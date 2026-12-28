@@ -53,6 +53,8 @@ public class GameState implements INBTSerializable<CompoundTag> {
 
     private boolean enableWeights = false;
     private GameMode gameMode = ModGameModes.MURDER;
+    // A random secret round must not replace the lobby's configured mode.
+    private @Nullable GameMode roundMode;
     private MapEffect mapEffect = ModMapEffects.HARPY_EXPRESS_NIGHT;
     private boolean bound = true;
     private GameStatus gameStatus = GameStatus.INACTIVE;
@@ -116,6 +118,12 @@ public class GameState implements INBTSerializable<CompoundTag> {
     }
 
     public void setGameStatus(GameStatus gameStatus) {
+        if (gameStatus != GameStatus.STARTING) {
+            cancelPendingMapReset();
+        }
+        if (gameStatus == GameStatus.INACTIVE) {
+            roundMode = null;
+        }
         this.gameStatus = gameStatus;
         this.sync();
     }
@@ -201,7 +209,10 @@ public class GameState implements INBTSerializable<CompoundTag> {
     }
 
     public void queueMapReset() {
-        this.ticksUntilNextResetAttempt = 10;
+        if (gameStatus == GameStatus.STARTING) {
+            ticksUntilNextResetAttempt = 10;
+            consecutiveResetRetries++;
+        }
     }
 
     public void cancelPendingMapReset() {
@@ -238,7 +249,11 @@ public class GameState implements INBTSerializable<CompoundTag> {
         if (this.gameMode == null) {
             this.gameMode = ModGameModes.MURDER;
         }
-        return this.gameMode;
+        return roundMode != null ? roundMode : gameMode;
+    }
+
+    public void selectRoundMode(GameMode mode) {
+        this.roundMode = mode;
     }
 
     public void setGameMode(GameMode gameMode) {
@@ -319,23 +334,14 @@ public class GameState implements INBTSerializable<CompoundTag> {
 
         MapVariablesState areas = serverLevel.getData(ModAttachments.MAP_VARIABLES);
 
-        if (this.ticksUntilNextResetAttempt > 0 && --this.ticksUntilNextResetAttempt == 0) {
-            if (GameplayHooks.tryResetTrain(serverLevel)) {
-                this.consecutiveResetRetries++;
-                this.queueMapReset();
-            } else {
-                this.ticksUntilNextResetAttempt = -1;
-                this.consecutiveResetRetries = 0;
-            }
-        }
-
         if (serverLevel.getGameTime() % 20 == 0) {
             for (ServerPlayer player : serverLevel.players()) {
                 boolean nonOpSpectator = player.isSpectator()
                         && serverLevel.getServer().getProfilePermissions(player.getGameProfile()) < 2;
-                boolean aliveInPlayArea = GameplayHooks.isPlayerAliveAndSurvival(player)
-                        && areas.getPlayArea().contains(player.position());
-                if (!this.isRunning() && (nonOpSpectator || aliveInPlayArea)) {
+                // A cancelled start must not wipe a waiting player when a custom lobby overlaps the train.
+                boolean aliveInPlayArea = player.isAlive() && player.gameMode.getGameModeForPlayer() == GameType.ADVENTURE
+                        && areas.getPlayArea().contains(player.position()) && !areas.getReadyArea().contains(player.position());
+                if (gameStatus == GameStatus.INACTIVE && (nonOpSpectator || aliveInPlayArea)) {
                     GameplayHooks.resetPlayer(player);
                 }
             }
@@ -396,7 +402,9 @@ public class GameState implements INBTSerializable<CompoundTag> {
             if (this.fade >= GameConstants.FADE_TIME + GameConstants.FADE_PAUSE) {
                 if (this.level instanceof ServerLevel serverLevel) {
                     if (this.gameStatus == GameStatus.STARTING) {
-                        GameplayHooks.initializeGame(serverLevel);
+                        if (!isMapResetPending() || --ticksUntilNextResetAttempt == 0) {
+                            GameplayHooks.initializeGame(serverLevel);
+                        }
                     } else if (this.gameStatus == GameStatus.STOPPING) {
                         GameplayHooks.finalizeGame(serverLevel);
                     }
@@ -407,7 +415,7 @@ public class GameState implements INBTSerializable<CompoundTag> {
         }
 
         if (this.isRunning()) {
-            this.gameMode.tickCommonGameLoop();
+            getGameMode().tickCommonGameLoop();
         }
     }
 
@@ -450,7 +458,7 @@ public class GameState implements INBTSerializable<CompoundTag> {
     }
 
     public UUID poisonMarkerFor(String owner) {
-        String key = this.gameMode == ModGameModes.SECRET_MURDER ? owner : "team";
+        String key = getGameMode() == ModGameModes.SECRET_MURDER ? owner : "team";
         return poisonMarkers.computeIfAbsent(key, ignored -> UUID.randomUUID());
     }
 
@@ -486,13 +494,20 @@ public class GameState implements INBTSerializable<CompoundTag> {
      * Secret Murder uses the same client representation as Murder, including its apparent allies.
      */
     public CompoundTag writeSyncTag(@Nullable ServerPlayer viewer) {
-        CompoundTag tag = writeSharedFields(this.gameMode == ModGameModes.SECRET_MURDER
+        CompoundTag tag = writeSharedFields(getGameMode() == ModGameModes.SECRET_MURDER
                 ? ModGameModes.MURDER : getGameMode());
-        if (viewer == null || !isRunning() || viewer.isSpectator()) {
+        if (viewer == null || !isRunning()) {
             return tag;
         }
         UUID id = viewer.getUUID();
         Role role = getRole(id);
+        if (viewer.isSpectator() || viewer.isCreative()) {
+            if (role == null && ServerConfig.SPEC.isLoaded() && ServerConfig.REFEREE_KILLER_NAMES.get()
+                    && viewer.hasPermissions(2)) {
+                tag.put(ModRoles.KILLER.identifier().toString(), nbtFromUuidList(getAllKillerTeamPlayers()));
+            }
+            return tag;
+        }
         if (role != null && role.canUseKiller()) {
             tag.putUUID("PoisonMarker", poisonMarkerFor(viewer.getStringUUID()));
         }
@@ -503,7 +518,7 @@ public class GameState implements INBTSerializable<CompoundTag> {
                     RandomSource.create(cohortSeed ^ id.getMostSignificantBits() ^ id.getLeastSignificantBits()));
             visible.add(id);
             tag.put(ModRoles.KILLER.identifier().toString(), nbtFromUuidList(visible));
-        } else if (role == ModRoles.KILLER && this.gameMode == ModGameModes.MURDER) {
+        } else if (role == ModRoles.KILLER && getGameMode() == ModGameModes.MURDER) {
             tag.put(role.identifier().toString(), nbtFromUuidList(getAllWithRole(role)));
         } else if (role != null) {
             tag.put(role.identifier().toString(), nbtFromUuidList(List.of(id)));
@@ -515,6 +530,9 @@ public class GameState implements INBTSerializable<CompoundTag> {
     public @NotNull CompoundTag serializeNBT(HolderLookup.@NotNull Provider provider) {
         CompoundTag tag = writeSharedFields(getGameMode());
         tag.putFloat("SecretMurderRoundChance", this.secretMurderRoundChance);
+        if (roundMode != null) {
+            tag.putString("ConfiguredGameMode", gameMode.identifier.toString());
+        }
         tag.putLong("CohortSeed", this.cohortSeed);
         for (Role role : ModRoles.ROLES) {
             tag.put(role.identifier().toString(), nbtFromUuidList(this.getAllWithRole(role)));
@@ -536,6 +554,14 @@ public class GameState implements INBTSerializable<CompoundTag> {
             ResourceLocation id = ResourceLocation.tryParse(tag.getString("GameMode"));
             GameMode parsed = ModGameModes.fromId(id);
             this.gameMode = parsed != null ? parsed : ModGameModes.MURDER;
+            this.roundMode = null;
+            if (tag.contains("ConfiguredGameMode", Tag.TAG_STRING)) {
+                GameMode configured = ModGameModes.fromId(ResourceLocation.tryParse(tag.getString("ConfiguredGameMode")));
+                if (configured != null) {
+                    roundMode = gameMode;
+                    gameMode = configured;
+                }
+            }
         }
         if (tag.contains("MapEffect", Tag.TAG_STRING)) {
             ResourceLocation id = ResourceLocation.tryParse(tag.getString("MapEffect"));

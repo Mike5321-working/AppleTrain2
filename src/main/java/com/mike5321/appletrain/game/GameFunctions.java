@@ -13,6 +13,7 @@ import com.mike5321.appletrain.entity.FirecrackerEntity;
 import com.mike5321.appletrain.entity.GrenadeEntity;
 import com.mike5321.appletrain.entity.NoteEntity;
 import com.mike5321.appletrain.entity.PlayerBodyEntity;
+import com.mike5321.appletrain.entity.SeatEntity;
 import com.mike5321.appletrain.network.AnnounceEndingPayload;
 import com.mike5321.appletrain.registry.ModDataComponents;
 import com.mike5321.appletrain.registry.ModEntities;
@@ -33,14 +34,16 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.TicketType;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.Clearable;
 import net.minecraft.world.Difficulty;
-import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
@@ -63,6 +66,11 @@ import java.util.List;
  * Core round lifecycle, player elimination, corpse/loot handling, and hot train-clone reset engine.
  */
 public final class GameFunctions {
+    private static final int MAX_RESET_RETRIES = 30;
+    private static final TicketType<ChunkPos> RESET_TICKET =
+            TicketType.create("appletrain_reset", java.util.Comparator.comparingLong(ChunkPos::toLong), 20);
+    private static final String ROUND_ENTITY = "appletrain:round_entity";
+
     private GameFunctions() {
     }
 
@@ -79,31 +87,73 @@ public final class GameFunctions {
     public static void startGame(@NotNull ServerLevel level, @NotNull GameMode gameMode, @NotNull MapEffect mapEffect, int timeTicks) {
         GameState game = level.getData(ModAttachments.GAME_STATE);
 
-        if (gameMode == ModGameModes.MURDER && level.random.nextFloat() <= game.getSecretMurderRoundChance()) {
-            gameMode = ModGameModes.SECRET_MURDER;
+        if (game.getGameStatus() != GameState.GameStatus.INACTIVE) {
+            return;
+        }
+        if (getReadyPlayerCount(level) < gameMode.minPlayerCount) {
+            notifyNotReady(level, gameMode);
+            return;
         }
 
-        int playerCount = getReadyPlayerCount(level);
+        game.cancelPendingMapReset();
+        level.getData(ModAttachments.ROUND_END).clear();
+        game.setLooseEndWinner(null);
         game.setGameMode(gameMode);
+        if (gameMode == ModGameModes.MURDER && level.random.nextFloat() < game.getSecretMurderRoundChance()) {
+            game.selectRoundMode(ModGameModes.SECRET_MURDER);
+        }
         game.setMapEffect(mapEffect);
         level.getData(ModAttachments.GAME_TIME).setResetTime(timeTicks);
+        game.setGameStatus(GameState.GameStatus.STARTING);
+    }
 
-        if (playerCount >= gameMode.minPlayerCount) {
-            game.setGameStatus(GameState.GameStatus.STARTING);
-        } else {
-            for (ServerPlayer player : level.players()) {
-                player.displayClientMessage(Component.translatable("game.start_error.not_enough_players", gameMode.minPlayerCount), true);
-            }
+    private static void notifyNotReady(ServerLevel level, GameMode mode) {
+        for (ServerPlayer player : level.players()) {
+            player.displayClientMessage(Component.translatable("game.start_error.not_enough_players", mode.minPlayerCount), true);
         }
     }
 
+    private static void cancelStart(ServerLevel level, GameState game) {
+        game.setGameStatus(GameState.GameStatus.INACTIVE);
+        level.getData(ModAttachments.AUTO_START).reset();
+    }
+
     public static void stopGame(@NotNull ServerLevel level) {
-        level.getData(ModAttachments.GAME_STATE).setGameStatus(GameState.GameStatus.STOPPING);
+        GameState game = level.getData(ModAttachments.GAME_STATE);
+        if (game.getGameStatus() == GameState.GameStatus.STARTING) {
+            cancelStart(level, game);
+        } else if (game.getGameStatus() == GameState.GameStatus.ACTIVE) {
+            game.setGameStatus(GameState.GameStatus.STOPPING);
+        }
     }
 
     public static void initializeGame(@NotNull ServerLevel serverLevel) {
         GameState gameState = serverLevel.getData(ModAttachments.GAME_STATE);
+        if (gameState.getGameStatus() != GameState.GameStatus.STARTING || gameState.isMapResetPending()) {
+            return;
+        }
         List<ServerPlayer> readyPlayers = getReadyPlayerList(serverLevel);
+        if (readyPlayers.size() < gameState.getGameMode().minPlayerCount) {
+            notifyNotReady(serverLevel, gameState.getGameMode());
+            cancelStart(serverLevel, gameState);
+            return;
+        }
+
+        // Keep the fade closed until the clone succeeds. No roles, teleports or inventory changes on failure.
+        ResetResult reset = resetTrain(serverLevel);
+        if (reset != ResetResult.COMPLETE) {
+            if (reset == ResetResult.WAITING && gameState.getConsecutiveResetRetries() < MAX_RESET_RETRIES) {
+                gameState.queueMapReset();
+                return;
+            }
+            AppleTrainMod.LOGGER.warn("Cancelling round start after {} train reset retries ({})",
+                    gameState.getConsecutiveResetRetries(), reset);
+            cancelStart(serverLevel, gameState);
+            for (ServerPlayer player : serverLevel.players()) {
+                player.displayClientMessage(Component.translatable("game.start_error.reset_failed"), true);
+            }
+            return;
+        }
 
         GameLifecycleEvent.fireStart(gameState.getGameMode());
         baseInitialize(serverLevel, gameState, readyPlayers);
@@ -174,9 +224,6 @@ public final class GameFunctions {
         gameState.setLooseEndWinner(null);
         serverLevel.getData(ModAttachments.GAME_TIME).reset();
 
-        // Queue hot train reset
-        gameState.queueMapReset();
-
         // Initialize map effects (speed, snow, fog, room keys & welcome letters)
         gameState.getMapEffect().initializeMapEffects(serverLevel, players);
 
@@ -186,14 +233,14 @@ public final class GameFunctions {
 
     public static List<ServerPlayer> getReadyPlayerList(@NotNull ServerLevel serverLevel) {
         AABB readyArea = serverLevel.getData(ModAttachments.MAP_VARIABLES).getReadyArea();
-        return serverLevel.getPlayers(player -> readyArea.contains(player.position()));
+        return serverLevel.getPlayers(player -> !isPlayerEliminated(player) && readyArea.contains(player.position()));
     }
 
     public static int getReadyPlayerCount(@NotNull Level level) {
         AABB readyArea = level.getData(ModAttachments.MAP_VARIABLES).getReadyArea();
         int count = 0;
         for (Player player : level.players()) {
-            if (readyArea.contains(player.position())) {
+            if (!isPlayerEliminated(player) && readyArea.contains(player.position())) {
                 count++;
             }
         }
@@ -202,6 +249,14 @@ public final class GameFunctions {
 
     public static void finalizeGame(@NotNull ServerLevel level) {
         GameState gameState = level.getData(ModAttachments.GAME_STATE);
+        gameState.cancelPendingMapReset();
+        if (gameState.getGameStatus() == GameState.GameStatus.STARTING) {
+            cancelStart(level, gameState);
+            return;
+        }
+        if (!gameState.isRunning()) {
+            return;
+        }
         GameLifecycleEvent.fireStop(gameState.getGameMode());
         gameState.getGameMode().finalizeGame(level, gameState);
 
@@ -215,27 +270,13 @@ public final class GameFunctions {
             resetPlayer(player);
         }
 
-        // Discard round entities
-        for (PlayerBodyEntity body : level.getEntities(ModEntities.PLAYER_BODY.get(), e -> true)) {
-            body.discard();
-        }
-        for (FirecrackerEntity entity : level.getEntities(ModEntities.FIRECRACKER.get(), e -> true)) {
-            entity.discard();
-        }
-        for (NoteEntity entity : level.getEntities(ModEntities.NOTE.get(), e -> true)) {
-            entity.discard();
-        }
-        for (GrenadeEntity entity : level.getEntities(ModEntities.GRENADE.get(), e -> true)) {
-            entity.discard();
-        }
-        for (var seat : level.getEntities(ModEntities.SEAT.get(), e -> true)) {
-            seat.discard();
-        }
+        clearRoundEntities(level);
 
         // Reset world game state
         level.getData(ModAttachments.GAME_TIME).reset();
         gameState.clearRoleMap();
         gameState.setGameStatus(GameState.GameStatus.INACTIVE);
+        level.getData(ModAttachments.AUTO_START).reset();
         trainState.setTime(0);
         gameState.sync();
 
@@ -264,6 +305,10 @@ public final class GameFunctions {
 
         MapVariablesState.PosWithOrientation spawnPos = player.level().getData(ModAttachments.MAP_VARIABLES).getSpawnPos();
         player.teleportTo(player.serverLevel(), spawnPos.pos.x, spawnPos.pos.y, spawnPos.pos.z, spawnPos.yaw, spawnPos.pitch);
+    }
+
+    public static boolean shouldRestrictGameplay(boolean enabled, @Nullable Player player, @Nullable GameType mode) {
+        return enabled && mode == GameType.ADVENTURE && player != null && player.isAlive();
     }
 
     public static boolean isPlayerEliminated(@Nullable Player player) {
@@ -375,21 +420,49 @@ public final class GameFunctions {
         return !stack.isEmpty() && (stack.is(ModItems.REVOLVER.get()) || ShouldDropOnDeathEvent.check(stack, victim));
     }
 
+    private static boolean isCleanupCandidate(Entity entity) {
+        return entity instanceof ItemEntity || entity instanceof PlayerBodyEntity || entity instanceof FirecrackerEntity
+                || entity instanceof NoteEntity || entity instanceof GrenadeEntity || entity instanceof SeatEntity;
+    }
+
+    public static void markRoundEntity(Entity entity) {
+        Level level = entity.level();
+        if (isCleanupCandidate(entity) && level.getData(ModAttachments.GAME_STATE).isRunning()
+                && level.getData(ModAttachments.MAP_VARIABLES).getPlayArea().contains(entity.position())) {
+            entity.getPersistentData().putBoolean(ROUND_ENTITY, true);
+        }
+    }
+
+    private static void clearRoundEntities(ServerLevel level) {
+        AABB area = level.getData(ModAttachments.MAP_VARIABLES).getPlayArea();
+        // An intersecting bounding box alone does not establish ownership or an in-bounds position.
+        for (Entity entity : level.getEntitiesOfClass(Entity.class, area, e -> isCleanupCandidate(e)
+                && area.contains(e.position()) && e.getPersistentData().getBoolean(ROUND_ENTITY))) {
+            entity.discard();
+        }
+    }
+
+    private static void requestChunks(ServerLevel level, BlockPos min, BlockPos max) {
+        ChunkPos.rangeClosed(new ChunkPos(min), new ChunkPos(max)).forEach(chunk ->
+                level.getChunkSource().addRegionTicket(RESET_TICKET, chunk, 0, chunk));
+    }
+
     private record BlockEntityInfo(CompoundTag tag, DataComponentMap components) {
     }
 
     private record BlockInfo(BlockPos pos, BlockState state, @Nullable BlockEntityInfo blockEntityInfo) {
     }
 
-    /**
-     * Clones the backup template area over the active train play area and cleans up round entities.
-     *
-     * @return {@code true} if another reset attempt should be queued (chunks unloaded or zero blocks copied);
-     *         {@code false} once the reset completes successfully.
-     */
+    private enum ResetResult { COMPLETE, WAITING, FAILED }
+
+    /** Retains the GameplayHooks convention that false means the reset completed. */
     public static boolean tryResetTrain(@NotNull ServerLevel serverLevel) {
-        if (!serverLevel.getServer().overworld().equals(serverLevel)) {
-            return false;
+        return resetTrain(serverLevel) != ResetResult.COMPLETE;
+    }
+
+    private static ResetResult resetTrain(ServerLevel serverLevel) {
+        if (serverLevel != serverLevel.getServer().overworld()) {
+            return ResetResult.FAILED;
         }
 
         MapVariablesState areas = serverLevel.getData(ModAttachments.MAP_VARIABLES);
@@ -409,12 +482,23 @@ public final class GameFunctions {
         );
         BoundingBox trainBox = BoundingBox.fromCorners(trainMinPos, trainMaxPos);
 
+        AABB play = areas.getPlayArea();
+        if (!play.contains(trainMinPos.getCenter()) || !play.contains(trainMaxPos.getCenter())
+                || !serverLevel.isInWorldBounds(backupMinPos) || !serverLevel.isInWorldBounds(backupMaxPos)
+                || !serverLevel.isInWorldBounds(trainMinPos) || !serverLevel.isInWorldBounds(trainMaxPos)
+                || backupTrainBox.intersects(trainBox)) {
+            AppleTrainMod.LOGGER.warn("Refusing invalid or overlapping train reset from {} to {} in {}", backupTrainBox, trainBox, play);
+            return ResetResult.FAILED;
+        }
         if (!serverLevel.hasChunksAt(backupMinPos, backupMaxPos) || !serverLevel.hasChunksAt(trainMinPos, trainMaxPos)) {
+            // The lobby may be far from the train. Expiring tickets allow loading before teleport.
+            requestChunks(serverLevel, backupMinPos, backupMaxPos);
+            requestChunks(serverLevel, trainMinPos, trainMaxPos);
             int retries = serverLevel.getData(ModAttachments.GAME_STATE).getConsecutiveResetRetries();
             if (retries == 0 || retries % 10 == 0) {
                 AppleTrainMod.LOGGER.info("Train reset deferred (attempt {}): Clone positions not loaded. Queueing another attempt.", retries + 1);
             }
-            return true;
+            return ResetResult.WAITING;
         }
 
         List<BlockInfo> solidBlocks = Lists.newArrayList();
@@ -485,31 +569,13 @@ public final class GameFunctions {
 
         serverLevel.getBlockTicks().copyAreaFrom(serverLevel.getBlockTicks(), backupTrainBox, offset);
         if (copiedCount == 0) {
-            AppleTrainMod.LOGGER.info("Train reset failed: No blocks copied. Queueing another attempt.");
-            return true;
+            AppleTrainMod.LOGGER.warn("Train reset failed: No blocks copied.");
+            return ResetResult.FAILED;
         }
 
-        // Discard leftover round entities & dropped items
-        for (PlayerBodyEntity body : serverLevel.getEntities(ModEntities.PLAYER_BODY.get(), e -> true)) {
-            body.discard();
-        }
-        for (ItemEntity item : serverLevel.getEntities(EntityType.ITEM, e -> true)) {
-            item.discard();
-        }
-        for (FirecrackerEntity entity : serverLevel.getEntities(ModEntities.FIRECRACKER.get(), e -> true)) {
-            entity.discard();
-        }
-        for (NoteEntity entity : serverLevel.getEntities(ModEntities.NOTE.get(), e -> true)) {
-            entity.discard();
-        }
-        for (GrenadeEntity entity : serverLevel.getEntities(ModEntities.GRENADE.get(), e -> true)) {
-            entity.discard();
-        }
-        for (var seat : serverLevel.getEntities(ModEntities.SEAT.get(), e -> true)) {
-            seat.discard();
-        }
+        clearRoundEntities(serverLevel);
 
         AppleTrainMod.LOGGER.info("Train reset successful ({} blocks copied).", copiedCount);
-        return false;
+        return ResetResult.COMPLETE;
     }
 }

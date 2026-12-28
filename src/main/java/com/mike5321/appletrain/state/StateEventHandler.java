@@ -293,7 +293,7 @@ public final class StateEventHandler {
         @Override
         public boolean tryStartGameFromHorn(@NotNull ServerLevel level, @NotNull Player player) {
             GameState gameState = level.getData(ModAttachments.GAME_STATE);
-            if (gameState.isRunning()) {
+            if (gameState.getGameStatus() != GameState.GameStatus.INACTIVE) {
                 return false;
             }
             GameMode mode = gameState.getGameMode();

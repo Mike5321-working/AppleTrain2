@@ -13,7 +13,6 @@ import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.item.RevolverItem;
 import com.mike5321.appletrain.network.ClientNetworkHooks;
 import com.mike5321.appletrain.network.GunShootPayload;
-import com.mike5321.appletrain.network.KnifeStabPayload;
 import com.mike5321.appletrain.registry.ModCosmetics;
 import com.mike5321.appletrain.registry.ModDataComponents;
 import com.mike5321.appletrain.registry.ModItemTags;
@@ -153,7 +152,9 @@ public final class ClientStateCache {
     }
 
     public static boolean shouldEnforceRestrictionsForLocalPlayer() {
-        return enforceGameplayRestrictions && isPlayerAliveAndInSurvival();
+        Minecraft client = Minecraft.getInstance();
+        return GameFunctions.shouldRestrictGameplay(enforceGameplayRestrictions, client.player,
+                client.gameMode != null ? client.gameMode.getPlayerMode() : null);
     }
 
     public static @Nullable ClientLevel getClientLevel() {
@@ -260,11 +261,7 @@ public final class ClientStateCache {
     }
 
     public static boolean shouldDisableHudAndDebug() {
-        if (!enforceGameplayRestrictions) {
-            return false;
-        }
-        Minecraft client = Minecraft.getInstance();
-        return client == null || (client.player != null && !client.player.isCreative() && !client.player.isSpectator());
+        return shouldEnforceRestrictionsForLocalPlayer();
     }
 
     public static int getInstinctHighlight(@Nullable Entity target) {
@@ -588,11 +585,6 @@ public final class ClientStateCache {
                     .setYRot(player.getRandom().nextFloat() * 360f)
                     .setRenderType(ModRenderTypes::additive);
             HAND_PARTICLE_MANAGER.spawn(handParticle);
-        }
-
-        @Override
-        public void onKnifeStabClient(@NotNull Player player, @NotNull Entity target) {
-            PacketDistributor.sendToServer(new KnifeStabPayload(target.getId()));
         }
 
         @Override

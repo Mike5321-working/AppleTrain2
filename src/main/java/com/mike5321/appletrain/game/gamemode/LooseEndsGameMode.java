@@ -83,7 +83,7 @@ public class LooseEndsGameMode extends GameMode {
         }
 
         if (winStatus != WinStatus.NONE && gameState.getGameStatus() == GameState.GameStatus.ACTIVE) {
-            serverLevel.getData(ModAttachments.ROUND_END).setRoundEndData(serverLevel.players(), winStatus);
+            serverLevel.getData(ModAttachments.ROUND_END).setRoundEndData(winStatus);
             GameFunctions.stopGame(serverLevel);
         }
     }

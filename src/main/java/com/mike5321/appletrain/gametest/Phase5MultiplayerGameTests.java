@@ -246,6 +246,72 @@ public final class Phase5MultiplayerGameTests {
         }
     }
 
+    @GameTest(template = "empty", batch = "referee_privacy")
+    public static void refereeVisibilityAndAdventureRestrictions(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        GameState game = level.getData(ModAttachments.GAME_STATE);
+        boolean original = ServerConfig.REFEREE_KILLER_NAMES.get();
+        // Simulate operator permissions without writing to ops.json.
+        class Viewer extends ServerPlayer {
+            private boolean operator;
+            private GameType mode;
+
+            Viewer(ServerLevel world) {
+                super(world.getServer(), world, new GameProfile(UUID.randomUUID(), "Referee"),
+                        ClientInformation.createDefault());
+            }
+
+            @Override
+            public boolean hasPermissions(int required) {
+                return operator && required <= 2;
+            }
+
+            @Override
+            public boolean isSpectator() {
+                return mode == GameType.SPECTATOR;
+            }
+
+            @Override
+            public boolean isCreative() {
+                return mode == GameType.CREATIVE;
+            }
+        }
+        try {
+            Viewer viewer = new Viewer(level);
+            GameState mirror = new GameState(level);
+            UUID killer = UUID.randomUUID();
+            game.setGameMode(ModGameModes.MURDER);
+            game.addRole(killer, ModRoles.KILLER);
+            game.addRole(UUID.randomUUID(), ModRoles.CIVILIAN);
+            game.setGameStatus(GameState.GameStatus.ACTIVE);
+            for (GameType mode : GameType.values()) {
+                viewer.mode = mode;
+                helper.assertTrue(GameFunctions.shouldRestrictGameplay(true, viewer, mode) == (mode == GameType.ADVENTURE)
+                        && !GameFunctions.shouldRestrictGameplay(false, viewer, mode), "Restriction scope for " + mode);
+                for (boolean enabled : List.of(false, true)) {
+                    ServerConfig.REFEREE_KILLER_NAMES.set(enabled);
+                    for (boolean operator : List.of(false, true)) {
+                        viewer.operator = operator;
+                        var tag = game.writeSyncTag(viewer);
+                        mirror.deserializeNBT(level.registryAccess(), tag);
+                        boolean allowed = enabled && operator && (viewer.isCreative() || viewer.isSpectator());
+                        helper.assertTrue(allowed ? mirror.getRoles().size() == 1 && mirror.isRole(killer, ModRoles.KILLER)
+                                : mirror.getRoles().isEmpty(), "Only opted-in non-playing referees may see killer markers");
+                        helper.assertFalse(tag.contains("PoisonMarker"), "Referees cannot receive poison markers");
+                    }
+                }
+            }
+            viewer.mode = GameType.SPECTATOR;
+            game.addRole(viewer, ModRoles.CIVILIAN);
+            mirror.deserializeNBT(level.registryAccess(), game.writeSyncTag(viewer));
+            helper.assertTrue(mirror.getRoles().isEmpty(), "Eliminated operators cannot use referee vision");
+            helper.succeed();
+        } finally {
+            ServerConfig.REFEREE_KILLER_NAMES.set(original);
+            resetWorldState(level);
+        }
+    }
+
     @GameTest(template = "empty", batch = "phase5_reconnect")
     public static void midGameDisconnectReconnectSync(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
@@ -545,63 +611,229 @@ public final class Phase5MultiplayerGameTests {
     public static void hotResetUnloadedChunkAutoRetry(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         MapVariablesState mapVars = level.getData(ModAttachments.MAP_VARIABLES);
-        AABB origTemplate = mapVars.getResetTemplateArea();
-        Vec3i origPasteOffset = mapVars.getResetPasteOffset();
-
+        var snapshot = mapVars.serializeNBT(level.registryAccess());
+        List<TestClient> clients = new ArrayList<>();
+        GameState game = level.getData(ModAttachments.GAME_STATE);
         try {
-            GameState game = level.getData(ModAttachments.GAME_STATE);
-            game.cancelPendingMapReset();
-
-            // Verify idle ticks do NOT underflow ticksUntilNextResetAttempt
-            for (int i = 0; i < 5; i++) {
-                game.serverTick();
-            }
-            helper.assertTrue(game.getTicksUntilNextResetAttempt() == -1,
-                    "Idle ticksUntilNextResetAttempt must stay at -1 without underflowing");
-
-            // Point template to unloaded far-away chunks (50000, 64, 50000)
-            mapVars.setResetTemplateArea(new AABB(50000, 64, 50000, 50001, 65, 50001));
-            mapVars.setResetPasteOffset(new Vec3i(0, 10, 0));
-            game.queueMapReset();
-            helper.assertTrue(game.isMapResetPending(), "queueMapReset should mark reset pending");
-
-            // Tick 10 times -> attempt 1 fails due to unloaded chunks -> auto-requeues
-            for (int i = 0; i < 10; i++) {
-                game.serverTick();
-            }
-            helper.assertTrue(game.isMapResetPending(), "Unloaded chunk reset must remain pending and re-queue");
-            helper.assertTrue(game.getConsecutiveResetRetries() == 1, "Retry counter should increment to 1");
-            helper.assertTrue(game.getTicksUntilNextResetAttempt() == 10, "Failed reset must reschedule 10 ticks later");
-
-            // Tick 10 more times -> attempt 2 fails -> retry counter reaches 2
-            for (int i = 0; i < 10; i++) {
-                game.serverTick();
-            }
-            helper.assertTrue(game.getConsecutiveResetRetries() == 2, "Retry counter should increment to 2");
-
-            // Now point template & paste offset to loaded test blocks -> next retry succeeds automatically!
             BlockPos src = helper.absolutePos(new BlockPos(1, 2, 1));
-            Vec3i loadedOffset = new Vec3i(4, 0, 0);
-            BlockPos dst = src.offset(loadedOffset);
+            BlockPos dst = src.east(4);
+            Vec3 lobby = src.south(3).getCenter();
+            clients.add(connectTestClient(level, "Waiting", lobby, GameType.ADVENTURE));
+            ServerPlayer waiting = clients.getFirst().player();
+            waiting.getInventory().setItem(0, new ItemStack(net.minecraft.world.item.Items.DIAMOND));
+            mapVars.setReadyArea(new AABB(lobby, lobby).inflate(1));
+            mapVars.setPlayAreaOffset(new Vec3i(4, 0, 0));
+            mapVars.setPlayArea(new AABB(dst).inflate(5));
             level.setBlock(src, Blocks.EMERALD_BLOCK.defaultBlockState(), Block.UPDATE_ALL);
             level.setBlock(dst, Blocks.COBBLESTONE.defaultBlockState(), Block.UPDATE_ALL);
-            mapVars.setResetTemplateArea(new AABB(src.getX(), src.getY(), src.getZ(), src.getX(), src.getY(), src.getZ()));
-            mapVars.setResetPasteOffset(loadedOffset);
+            mapVars.setResetTemplateArea(new AABB(src.getCenter(), src.getCenter()));
+            mapVars.setResetPasteOffset(new Vec3i(4, 0, 0));
+            game.queueMapReset();
+            helper.assertFalse(game.isMapResetPending(), "Idle rounds cannot queue a reset");
 
-            for (int i = 0; i < 10; i++) {
+            // Keep the destination local. The distant source chunk has not loaded in this tick.
+            BlockPos far = src.offset(50000, 0, 50000);
+            mapVars.setResetTemplateArea(new AABB(far.getCenter(), far.getCenter()));
+            mapVars.setResetPasteOffset(dst.subtract(far));
+            GameFunctions.startGame(level, ModGameModes.DISCOVERY, ModMapEffects.GENERIC, 1200);
+            game.setFade(GameConstants.FADE_TIME + GameConstants.FADE_PAUSE - 1);
+            game.serverTick();
+            helper.assertTrue(game.isMapResetPending() && game.getConsecutiveResetRetries() == 1,
+                    "Unloaded reset should retry before the round starts");
+            for (int i = 0; i < 10; i++) game.serverTick();
+            helper.assertTrue(game.getConsecutiveResetRetries() == 2 && game.getTicksUntilNextResetAttempt() == 10,
+                    "An unloaded retry should wait ten ticks");
+            helper.assertTrue(game.getRoles().isEmpty() && !game.isRunning(), "No gameplay before reset");
+
+            GameFunctions.stopGame(level);
+            mapVars.setResetTemplateArea(new AABB(src.getCenter(), src.getCenter()));
+            mapVars.setResetPasteOffset(new Vec3i(4, 0, 0));
+            // Force the once-per-second lobby cleanup even when this test started mid-second.
+            var data = (net.minecraft.world.level.storage.ServerLevelData) level.getLevelData();
+            long now = data.getGameTime();
+            try {
+                data.setGameTime(now - now % 20);
                 game.serverTick();
+            } finally {
+                data.setGameTime(now);
             }
-            helper.assertFalse(game.isMapResetPending(), "Map reset must clear pending flag once loaded retry succeeds");
-            helper.assertTrue(game.getConsecutiveResetRetries() == 0, "Retry counter must reset to 0 after success");
-            helper.assertTrue(level.getBlockState(dst).is(Blocks.EMERALD_BLOCK),
-                    "Loaded retry must clone template block into destination");
+            for (int i = 0; i < 10; i++) game.serverTick();
+            helper.assertTrue(!game.isMapResetPending() && level.getBlockState(dst).is(Blocks.COBBLESTONE),
+                    "Canceled starts must not modify the map later");
+            helper.assertTrue(waiting.position().equals(lobby) && waiting.getInventory().getItem(0).is(net.minecraft.world.item.Items.DIAMOND),
+                    "Cancelling a start must preserve waiting players and inventory");
 
+            mapVars.setResetPasteOffset(Vec3i.ZERO);
+            GameFunctions.startGame(level, ModGameModes.DISCOVERY, ModMapEffects.GENERIC, 1200);
+            GameFunctions.initializeGame(level);
+            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.INACTIVE && !game.isMapResetPending(),
+                    "Overlapping paste must abort immediately");
+
+            mapVars.setResetTemplateArea(new AABB(far.getCenter(), far.getCenter()));
+            mapVars.setResetPasteOffset(dst.subtract(far));
+            GameFunctions.startGame(level, ModGameModes.DISCOVERY, ModMapEffects.GENERIC, 1200);
+            game.setFade(GameConstants.FADE_TIME + GameConstants.FADE_PAUSE - 1);
+            for (int i = 0; i < 300; i++) game.serverTick();
+            helper.assertTrue(game.isMapResetPending() && game.getConsecutiveResetRetries() == 30,
+                    "Wait for all retries before aborting the start");
+            game.serverTick();
+            helper.assertTrue(waiting.position().equals(lobby) && waiting.getInventory().getItem(0).is(net.minecraft.world.item.Items.DIAMOND),
+                    "Timeout must preserve waiting players and inventory");
+            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.INACTIVE && !game.isMapResetPending()
+                    && game.getRoles().isEmpty() && level.getBlockState(dst).is(Blocks.COBBLESTONE),
+                    "A timed out start must return to the lobby without cloning or assigning roles");
+
+            GameFunctions.startGame(level, ModGameModes.DISCOVERY, ModMapEffects.GENERIC, 1200);
+            game.setFade(GameConstants.FADE_TIME + GameConstants.FADE_PAUSE - 1);
+            game.serverTick();
+            mapVars.setResetTemplateArea(new AABB(src.getCenter(), src.getCenter()));
+            mapVars.setResetPasteOffset(new Vec3i(4, 0, 0));
+            for (int i = 0; i < 10; i++) game.serverTick();
+            helper.assertTrue(game.isRunning() && !game.isMapResetPending() && game.getConsecutiveResetRetries() == 0,
+                    "Loaded retry must start the round and clear the pending flag");
+            helper.assertTrue(level.getBlockState(dst).is(Blocks.EMERALD_BLOCK), "Retry must clone the template");
             helper.succeed();
         } finally {
+            disconnectTestClients(level, clients);
             resetWorldState(level);
-            mapVars.setResetTemplateArea(origTemplate);
-            mapVars.setResetPasteOffset(origPasteOffset);
+            game.setFade(0);
+            mapVars.deserializeNBT(level.registryAccess(), snapshot);
         }
+    }
+
+    @GameTest(template = "empty", batch = "round_lifecycle")
+    public static void autoStartRechecksRosterAndRestoresLobby(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        GameState game = level.getData(ModAttachments.GAME_STATE);
+        List<TestClient> clients = new ArrayList<>();
+        var map = level.getData(ModAttachments.MAP_VARIABLES);
+        var original = map.serializeNBT(level.registryAccess());
+        var auto = level.getData(ModAttachments.AUTO_START);
+        var result = level.getData(ModAttachments.ROUND_END);
+        float origChance = game.getSecretMurderRoundChance();
+        try {
+            resetWorldState(level);
+            BlockPos src = helper.absolutePos(new BlockPos(1, 1, 1));
+            Vec3 base = src.south(3).above().getCenter();
+            map.setReadyArea(new AABB(base, base).inflate(1));
+            map.setSpawnPos(new MapVariablesState.PosWithOrientation(base, 0, 0));
+            map.setSpectatorSpawnPos(new MapVariablesState.PosWithOrientation(base.add(4, 0, 0), 0, 0));
+            map.setPlayAreaOffset(new Vec3i(4, 0, 0));
+            map.setPlayArea(new AABB(src.east(4)).inflate(2, 4, 5));
+            map.setResetTemplateArea(new AABB(src.getCenter(), src.getCenter()));
+            map.setResetPasteOffset(new Vec3i(4, 0, 0));
+            for (int i = 0; i < 6; i++) {
+                clients.add(connectTestClient(level, "Round" + i, base, GameType.ADVENTURE));
+            }
+            clients.add(connectTestClient(level, "Watching", base.add(8, 0, 0), GameType.ADVENTURE));
+            game.setGameMode(ModGameModes.MURDER);
+            game.setMapEffect(ModMapEffects.GENERIC);
+            game.setSecretMurderRoundChance(1f);
+            auto.setStartTime(2);
+            auto.tick();
+            helper.assertTrue(auto.getTime() == 1 && !game.isRunning(), "Full lobby countdown required");
+            auto.tick();
+            int fade = GameConstants.FADE_TIME + GameConstants.FADE_PAUSE;
+            for (int i = 0; i < fade; i++) {
+                game.serverTick();
+                auto.tick();
+            }
+            helper.assertTrue(game.isRunning() && auto.getTime() == 0 && game.getGameMode() == ModGameModes.SECRET_MURDER,
+                    "Countdown must stay at zero through secret round fade");
+            GameState restored = new GameState(level);
+            restored.deserializeNBT(level.registryAccess(), game.serializeNBT(level.registryAccess()));
+            helper.assertTrue(restored.getGameMode() == ModGameModes.SECRET_MURDER, "Active mode saved");
+            restored.setGameStatus(GameState.GameStatus.INACTIVE);
+            helper.assertTrue(restored.getGameMode() == ModGameModes.MURDER, "Configured mode survives save");
+            level.getData(ModAttachments.GAME_TIME).setTime(0);
+            game.serverTick();
+            helper.assertTrue(result.getWinStatus() == WinStatus.TIME && result.getPlayers().size() == 6
+                    && !result.didWin(clients.getLast().player().getUUID()), "Exclude spectators from standings and wins");
+            for (int i = 0; i < fade && game.isRunning(); i++) game.serverTick();
+            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.INACTIVE && auto.getTime() == 2
+                    && game.getGameMode() == ModGameModes.MURDER, "Restore the lobby mode and countdown");
+
+            game.setSecretMurderRoundChance(0f);
+            auto.tick();
+            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.INACTIVE, "No instant restart");
+            auto.tick();
+            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.STARTING
+                    && game.getGameMode() == ModGameModes.MURDER && result.getPlayers().isEmpty(),
+                    "New normal round must not inherit the secret mode or last scoreboard");
+            for (int i = 5; i < 7; i++) clients.get(i).player().teleportTo(base.x + 8, base.y, base.z);
+            for (int i = 0; i < fade; i++) game.serverTick();
+            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.INACTIVE && game.getRoles().isEmpty()
+                    && auto.getTime() == 2 && !game.isMapResetPending(), "Five players cannot start Murder");
+
+            clients.get(5).player().teleportTo(base.x, base.y, base.z);
+            GameFunctions.startGame(level, ModGameModes.SECRET_MURDER, ModMapEffects.GENERIC, 1200);
+            GameFunctions.initializeGame(level);
+            helper.assertTrue(game.getAllWithRole(ModRoles.SECRET_KILLER).size() == 6, "Explicit secret mode still works");
+            GameFunctions.stopGame(level);
+            GameFunctions.finalizeGame(level);
+            helper.assertTrue(result.getWinStatus() == WinStatus.NONE && result.getPlayers().isEmpty(),
+                    "Manual stop cannot replay an old result");
+            helper.succeed();
+        } finally {
+            auto.setStartTime(0);
+            game.setFade(0);
+            game.setSecretMurderRoundChance(origChance);
+            map.deserializeNBT(level.registryAccess(), original);
+            disconnectTestClients(level, clients);
+            resetWorldState(level);
+        }
+    }
+
+    @GameTest(template = "empty", batch = "round_cleanup")
+    public static void cleanupStaysInsideTrainAndEndsWithRound(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        GameState game = level.getData(ModAttachments.GAME_STATE);
+        var map = level.getData(ModAttachments.MAP_VARIABLES);
+        var original = map.serializeNBT(level.registryAccess());
+        try {
+            BlockPos src = helper.absolutePos(new BlockPos(1, 2, 1));
+            var dst = src.east(2);
+            map.setResetTemplateArea(new AABB(src.getCenter(), src.getCenter()));
+            map.setResetPasteOffset(new Vec3i(2, 0, 0));
+            map.setPlayArea(new AABB(dst).inflate(1));
+            level.setBlock(src, Blocks.GOLD_BLOCK.defaultBlockState(), Block.UPDATE_ALL);
+            level.setBlock(dst, Blocks.STONE.defaultBlockState(), Block.UPDATE_ALL);
+            ItemEntity existing = dropDiamond(level, dst.above());
+            NoteEntity existingNote = ModEntities.NOTE.get().create(level);
+            helper.assertTrue(existingNote != null, "Test note must exist");
+            existingNote.setPos(dst.above().getCenter());
+            level.addFreshEntity(existingNote);
+            game.setGameStatus(GameState.GameStatus.ACTIVE);
+            ItemEntity inside = dropDiamond(level, dst.above());
+            ItemEntity outside = dropDiamond(level, dst.east(3));
+            ItemEntity movedOutside = dropDiamond(level, dst.above());
+            movedOutside.setPos(map.getPlayArea().maxX + 0.01, dst.getY() + 1, dst.getZ() + 0.5);
+            game.queueMapReset();
+            GameFunctions.finalizeGame(level);
+            for (int i = 0; i < 12; i++) game.serverTick();
+            helper.assertTrue(!game.isMapResetPending() && level.getBlockState(dst).is(Blocks.STONE),
+                    "Inactive rounds must never run delayed clones");
+            helper.assertTrue(inside.isRemoved() && !outside.isRemoved() && !existing.isRemoved()
+                    && !existingNote.isRemoved() && !movedOutside.isRemoved(),
+                    "Only in-area entities created during play may be discarded");
+            helper.assertFalse(GameFunctions.tryResetTrain(level), "Valid reset");
+            helper.assertTrue(level.getBlockState(dst).is(Blocks.GOLD_BLOCK)
+                    && !outside.isRemoved() && !existing.isRemoved(), "Cloning must preserve unrelated items");
+            map.setResetPasteOffset(new Vec3i(5, 0, 0));
+            helper.assertTrue(GameFunctions.tryResetTrain(level) && !level.getBlockState(dst.east(3)).is(Blocks.GOLD_BLOCK),
+                    "An out-of-bounds paste must leave the world unchanged");
+            helper.succeed();
+        } finally {
+            map.deserializeNBT(level.registryAccess(), original);
+            resetWorldState(level);
+        }
+    }
+
+    private static ItemEntity dropDiamond(ServerLevel level, BlockPos pos) {
+        Vec3 p = pos.getCenter();
+        ItemEntity item = new ItemEntity(level, p.x, p.y, p.z, new ItemStack(net.minecraft.world.item.Items.DIAMOND));
+        if (!level.addFreshEntity(item)) throw new AssertionError("Could not spawn test item");
+        return item;
     }
 
     @GameTest(template = "empty", batch = "phase5_e2e_rounds")
@@ -682,7 +914,7 @@ public final class Phase5MultiplayerGameTests {
                 helper.assertTrue(game.getGameStatus() == GameState.GameStatus.ACTIVE, "Round " + (round + 1) + " should be ACTIVE");
                 helper.assertTrue(game.getLooseEndWinner() == null, "New round must clear previous looseEndWinner");
 
-                // Execute queued hot train reset
+                // No delayed reset should survive the transition into active play.
                 for (int t = 0; t < 10; t++) {
                     game.serverTick();
                 }

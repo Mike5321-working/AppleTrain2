@@ -7,6 +7,7 @@ import com.mike5321.appletrain.command.argument.MapEffectArgumentType;
 import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.game.GameplayHooks;
 import com.mike5321.appletrain.state.ModAttachments;
+import com.mike5321.appletrain.state.world.GameState;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import net.minecraft.commands.CommandSourceStack;
@@ -43,7 +44,7 @@ public final class StartCommand {
     }
 
     private static int execute(CommandSourceStack source, GameMode gameMode, MapEffect mapEffect, int minutes) {
-        if (source.getLevel().getData(ModAttachments.GAME_STATE).isRunning()) {
+        if (source.getLevel().getData(ModAttachments.GAME_STATE).getGameStatus() != GameState.GameStatus.INACTIVE) {
             source.sendFailure(Component.translatable("game.start_error.game_running"));
             return 0;
         }

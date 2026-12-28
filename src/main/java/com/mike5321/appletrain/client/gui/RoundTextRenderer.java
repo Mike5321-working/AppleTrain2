@@ -213,7 +213,8 @@ public final class RoundTextRenderer {
                 welcomeTime--;
             }
             if (endTime > 0) {
-                if (endTime == END_DURATION - (GameConstants.FADE_TIME * 2) && player != null) {
+                if (endTime == END_DURATION - (GameConstants.FADE_TIME * 2) && player != null
+                        && player.level().getData(ModAttachments.ROUND_END).getWinStatus() != WinStatus.NONE) {
                     boolean won = player.level().getData(ModAttachments.ROUND_END).didWin(player.getUUID());
                     player.level().playSound(
                             player,

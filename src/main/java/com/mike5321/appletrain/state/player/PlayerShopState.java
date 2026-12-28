@@ -15,7 +15,6 @@ import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.player.Player;
-import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.common.util.INBTSerializable;
 import org.jetbrains.annotations.NotNull;
 
@@ -58,9 +57,6 @@ public class PlayerShopState implements INBTSerializable<CompoundTag> {
             return;
         }
         ShopEntry entry = GameConstants.SHOP_ENTRIES.get(index);
-        if (!FMLEnvironment.production && this.balance < entry.price()) {
-            this.balance = entry.price() * 10;
-        }
         if (this.balance >= entry.price()
                 && !this.player.getCooldowns().isOnCooldown(entry.stack().getItem())
                 && entry.onBuy(this.player)) {
@@ -90,19 +86,25 @@ public class PlayerShopState implements INBTSerializable<CompoundTag> {
     }
 
     public static boolean useBlackout(@NotNull Player player) {
+        if (!player.level().getData(ModAttachments.BLACKOUT_STATE).triggerBlackout()) {
+            return false;
+        }
         player.getCooldowns().addCooldown(
                 ModItems.BLACKOUT.get(),
                 GameConstants.ITEM_COOLDOWNS.getOrDefault(ModItems.BLACKOUT.get(), 0)
         );
-        return player.level().getData(ModAttachments.BLACKOUT_STATE).triggerBlackout();
+        return true;
     }
 
     public static boolean usePsychoMode(@NotNull Player player) {
+        if (!player.getData(ModAttachments.PLAYER_PSYCHO).startPsycho()) {
+            return false;
+        }
         player.getCooldowns().addCooldown(
                 ModItems.PSYCHO_MODE.get(),
                 GameConstants.ITEM_COOLDOWNS.getOrDefault(ModItems.PSYCHO_MODE.get(), 0)
         );
-        return player.getData(ModAttachments.PLAYER_PSYCHO).startPsycho();
+        return true;
     }
 
     @Override

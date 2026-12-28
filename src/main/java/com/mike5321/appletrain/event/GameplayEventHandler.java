@@ -25,6 +25,7 @@ import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.util.TriState;
 import net.neoforged.neoforge.event.EventHooks;
+import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 import net.neoforged.neoforge.event.entity.living.LivingEntityUseItemEvent;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.event.entity.player.CanContinueSleepingEvent;
@@ -53,6 +54,11 @@ public final class GameplayEventHandler {
     }
 
     public static void register() {
+        NeoForge.EVENT_BUS.addListener((EntityJoinLevelEvent event) -> {
+            if (!event.getLevel().isClientSide && !event.loadedFromDisk()) {
+                GameFunctions.markRoundEntity(event.getEntity());
+            }
+        });
         NeoForge.EVENT_BUS.addListener(GameplayEventHandler::onAttackEntity);
         NeoForge.EVENT_BUS.addListener(GameplayEventHandler::onItemUseFinish);
         NeoForge.EVENT_BUS.addListener(GameplayEventHandler::onItemEntityPickupPre);

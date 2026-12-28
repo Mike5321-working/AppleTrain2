@@ -12,6 +12,7 @@ public final class ServerConfig {
 
     public static final ModConfigSpec.BooleanValue ENFORCE_GAMEPLAY_RESTRICTIONS;
     public static final ModConfigSpec.BooleanValue FORCE_SERVER_VIEW_DISTANCE;
+    public static final ModConfigSpec.BooleanValue REFEREE_KILLER_NAMES;
     public static final ModConfigSpec.BooleanValue ALLOW_FREE_WEAPON_SKINS;
     public static final ModConfigSpec.BooleanValue ENABLE_LEGACY_WATHE_MAP_COMPAT;
 
@@ -28,6 +29,10 @@ public final class ServerConfig {
                 .comment("Enforces no-jump, no-chat, no-F3/F5, and limited inventory restrictions for alive adventure players. Set to false for easy debugging.")
                 .translation("appletrain.configuration.enforceGameplayRestrictions")
                 .define("enforceGameplayRestrictions", true);
+        REFEREE_KILLER_NAMES = builder
+                .comment("Show killer names only to non-participating spectator or creative operators (permission 2+).")
+                .translation("appletrain.configuration.refereeKillerNames")
+                .define("refereeKillerNames", false);
         FORCE_SERVER_VIEW_DISTANCE = builder
                 .comment("Forces dedicated server view distance to 32 chunks so moving train scenery stays visible.")
                 .translation("appletrain.configuration.forceServerViewDistance")

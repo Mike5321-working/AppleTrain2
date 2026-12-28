@@ -1,7 +1,6 @@
 package com.mike5321.appletrain.util;
 
 import net.minecraft.core.BlockPos;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
@@ -42,10 +41,6 @@ public final class ClientHooks {
         handler.onPistolShootClient(player, stack, kind, targetEntityId);
     }
 
-    public static void onKnifeStabClient(@NotNull Player player, @NotNull Entity target) {
-        handler.onKnifeStabClient(player, target);
-    }
-
     public static @Nullable String getClientWeaponSkin(@NotNull UUID ownerUuid, @NotNull String itemPath) {
         return handler.getClientWeaponSkin(ownerUuid, itemPath);
     }
@@ -77,9 +72,6 @@ public final class ClientHooks {
         }
 
         default void onPistolShootClient(@NotNull Player player, @NotNull ItemStack stack, GunKind kind, int targetEntityId) {
-        }
-
-        default void onKnifeStabClient(@NotNull Player player, @NotNull Entity target) {
         }
 
         default @Nullable String getClientWeaponSkin(@NotNull UUID ownerUuid, @NotNull String itemPath) {
