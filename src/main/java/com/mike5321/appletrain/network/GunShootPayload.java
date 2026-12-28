@@ -69,7 +69,9 @@ public record GunShootPayload(int target) implements CustomPacketPayload {
                 }
             }
 
-            if (player.serverLevel().getEntity(payload.target()) instanceof Player target && target.distanceTo(player) < 65.0) {
+            if (player.serverLevel().getEntity(payload.target()) instanceof Player target
+                    && GameplayHooks.isPlayerAliveAndSurvival(target)
+                    && target.distanceTo(player) < 65.0) {
                 GameState game = player.level().getData(ModAttachments.GAME_STATE);
                 Item revolver = ModItems.REVOLVER.get();
                 boolean backfire = false;

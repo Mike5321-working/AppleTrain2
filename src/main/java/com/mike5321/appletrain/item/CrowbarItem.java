@@ -28,15 +28,18 @@ public class CrowbarItem extends Item implements AdventureUsable {
         }
         Player player = context.getPlayer();
         if (entity instanceof DoorBlockEntity door && !door.isBlasted() && player != null) {
-            level.playSound(null, context.getClickedPos(), ModSounds.ITEM_CROWBAR_PRY.get(), SoundSource.BLOCKS, 2.5f, 1f);
-            player.swing(InteractionHand.MAIN_HAND, true);
+            if (!level.isClientSide) {
+                level.playSound(null, context.getClickedPos(), ModSounds.ITEM_CROWBAR_PRY.get(), SoundSource.BLOCKS, 2.5f, 1f);
+                player.swing(InteractionHand.MAIN_HAND, true);
 
-            if (!player.isCreative()) {
-                int cooldown = GameplayHooks.getItemCooldownTicks(this);
-                player.getCooldowns().addCooldown(this, cooldown > 0 ? cooldown : 200);
+                if (!player.isCreative()) {
+                    int cooldown = GameplayHooks.getItemCooldownTicks(this);
+                    player.getCooldowns().addCooldown(this, cooldown > 0 ? cooldown : 200);
+                }
+
+                door.blast();
             }
-
-            door.blast();
+            return InteractionResult.sidedSuccess(level.isClientSide);
         }
         return super.useOn(context);
     }

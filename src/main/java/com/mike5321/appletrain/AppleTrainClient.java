@@ -4,6 +4,8 @@ import com.mike5321.appletrain.client.state.ClientStateCache;
 import com.mike5321.appletrain.client.util.BackgroundAmbienceManager;
 import com.mike5321.appletrain.client.util.ClientOptionLocker;
 import com.mike5321.appletrain.config.ClientConfig;
+import com.mike5321.appletrain.item.AttackUseItem;
+import com.mike5321.appletrain.network.AttackUsePayload;
 import com.mike5321.appletrain.registry.ModBlocks;
 import net.minecraft.client.CloudStatus;
 import net.minecraft.client.Minecraft;
@@ -19,9 +21,11 @@ import net.neoforged.fml.event.config.ModConfigEvent;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.gui.ConfigurationScreen;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.registries.DeferredBlock;
 
 import java.util.List;
@@ -42,6 +46,7 @@ public class AppleTrainClient {
 
         NeoForge.EVENT_BUS.addListener(this::onClientTickPost);
         NeoForge.EVENT_BUS.addListener(this::onClientLoggingOut);
+        NeoForge.EVENT_BUS.addListener(this::onInteractionKeyTriggered);
     }
 
     private void onClientSetup(final FMLClientSetupEvent event) {
@@ -132,6 +137,20 @@ public class AppleTrainClient {
 
     private void onClientLoggingOut(final ClientPlayerNetworkEvent.LoggingOut event) {
         ClientStateCache.clear();
+    }
+
+    private void onInteractionKeyTriggered(final InputEvent.InteractionKeyMappingTriggered event) {
+        if (!event.isAttack()) {
+            return;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.player != null && minecraft.player.getMainHandItem().getItem() instanceof AttackUseItem attackUseItem) {
+            attackUseItem.triggerAttackUseClient(minecraft.player);
+            PacketDistributor.sendToServer(AttackUsePayload.INSTANCE);
+            minecraft.options.keyAttack.setDown(false);
+            event.setSwingHand(false);
+            event.setCanceled(true);
+        }
     }
 
     private static void configureOptionLocks() {

@@ -12,6 +12,7 @@ import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Player;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
@@ -35,14 +36,21 @@ public record KnifeStabPayload(int target) implements CustomPacketPayload {
             if (!(context.player() instanceof ServerPlayer player)) {
                 return;
             }
+            if (!(player.getMainHandItem().is(ModItems.KNIFE.get()) || player.getOffhandItem().is(ModItems.KNIFE.get()))) {
+                return;
+            }
+            if (!player.isCreative() && player.getCooldowns().isOnCooldown(ModItems.KNIFE.get())) {
+                return;
+            }
             if (!(player.serverLevel().getEntity(payload.target()) instanceof Player target)) {
                 return;
             }
-            if (target.distanceTo(player) > 3.0) {
+            if (!GameplayHooks.isPlayerAliveAndSurvival(target) || target.distanceTo(player) > 3.0) {
                 return;
             }
             GameplayHooks.killPlayer(target, true, player, GameConstants.DeathReasons.KNIFE);
-            target.playSound(ModSounds.ITEM_KNIFE_STAB.get(), 1.0f, 1.0f);
+            target.level().playSound(null, target.getX(), target.getEyeY(), target.getZ(),
+                    ModSounds.ITEM_KNIFE_STAB.get(), SoundSource.PLAYERS, 1.0f, 1.0f);
             player.swing(InteractionHand.MAIN_HAND, true);
             if (!player.isCreative()
                     && player.level().getData(ModAttachments.GAME_STATE).getGameMode() != ModGameModes.LOOSE_ENDS) {

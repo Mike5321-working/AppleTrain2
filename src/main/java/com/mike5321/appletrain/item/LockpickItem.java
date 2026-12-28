@@ -35,24 +35,24 @@ public class LockpickItem extends Item implements AdventureUsable {
             BlockPos lowerPos = state.getValue(SmallDoorBlock.HALF) == DoubleBlockHalf.LOWER ? pos : pos.below();
             if (level.getBlockEntity(lowerPos) instanceof SmallDoorBlockEntity entity) {
                 if (player.isShiftKeyDown()) {
-                    entity.jam();
-                    SmallDoorBlockEntity neighborDoorEntity = SmallDoorBlock.getNeighborDoorEntity(state, level, lowerPos);
-                    if (neighborDoorEntity != null) {
-                        neighborDoorEntity.jam();
-                    }
-
-                    if (!player.isCreative()) {
-                        int cooldown = GameplayHooks.getItemCooldownTicks(this);
-                        if (cooldown > 0) {
-                            player.getCooldowns().addCooldown(this, cooldown);
-                        }
-                    }
-
                     if (!level.isClientSide) {
+                        entity.jam();
+                        SmallDoorBlockEntity neighborDoorEntity = SmallDoorBlock.getNeighborDoorEntity(state, level, lowerPos);
+                        if (neighborDoorEntity != null) {
+                            neighborDoorEntity.jam();
+                        }
+
+                        if (!player.isCreative()) {
+                            int cooldown = GameplayHooks.getItemCooldownTicks(this);
+                            if (cooldown > 0) {
+                                player.getCooldowns().addCooldown(this, cooldown);
+                            }
+                        }
+
                         level.playSound(null, lowerPos.getX() + 0.5f, lowerPos.getY() + 1, lowerPos.getZ() + 0.5f,
                                 ModSounds.ITEM_LOCKPICK_DOOR.get(), SoundSource.BLOCKS, 1f, 1f);
                     }
-                    return InteractionResult.SUCCESS;
+                    return InteractionResult.sidedSuccess(level.isClientSide);
                 }
             }
             return InteractionResult.PASS;

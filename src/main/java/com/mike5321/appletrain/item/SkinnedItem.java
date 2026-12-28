@@ -14,8 +14,11 @@ public interface SkinnedItem {
     ModCosmetics.ItemSkinsManager getSkinManager();
 
     default void ensureOwnerComponent(ItemStack stack, Entity entity) {
-        if (entity instanceof Player player && !stack.has(ModDataComponents.OWNER.get())) {
-            stack.set(ModDataComponents.OWNER.get(), player.getStringUUID());
+        if (entity instanceof Player player) {
+            String uuid = player.getStringUUID();
+            if (!uuid.equals(stack.get(ModDataComponents.OWNER.get()))) {
+                stack.set(ModDataComponents.OWNER.get(), uuid);
+            }
         }
     }
 }

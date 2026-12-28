@@ -4,7 +4,9 @@ import com.mike5321.appletrain.block.DoorPartBlock;
 import com.mike5321.appletrain.command.ModCommands;
 import com.mike5321.appletrain.config.ClientConfig;
 import com.mike5321.appletrain.config.ServerConfig;
+import com.mike5321.appletrain.event.GameplayEventHandler;
 import com.mike5321.appletrain.game.GameConstants;
+import com.mike5321.appletrain.gametest.Phase3GameplayGameTests;
 import com.mike5321.appletrain.network.ModNetwork;
 import com.mike5321.appletrain.registry.ModArgumentTypes;
 import com.mike5321.appletrain.registry.ModBlockEntities;
@@ -28,6 +30,7 @@ import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.config.ModConfig;
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
+import net.neoforged.neoforge.event.RegisterGameTestsEvent;
 import org.jetbrains.annotations.NotNull;
 import org.slf4j.Logger;
 
@@ -58,10 +61,16 @@ public class AppleTrainMod {
         ModArgumentTypes.register(modEventBus);
         ModNetwork.register(modEventBus);
         StateEventHandler.register(modEventBus);
+        GameplayEventHandler.register();
         ModCommands.register();
         Scheduler.init();
 
         modEventBus.addListener(this::onCommonSetup);
+        modEventBus.addListener(this::onRegisterGameTests);
+    }
+
+    private void onRegisterGameTests(final RegisterGameTestsEvent event) {
+        event.register(Phase3GameplayGameTests.class);
     }
 
     public static @NotNull ResourceLocation id(String path) {

@@ -4,6 +4,13 @@
   "compatibilityLevel": "JAVA_21",
   "plugin": "com.mike5321.appletrain.mixin.ModMixinPlugin",
   "mixins": [
+    "DedicatedPlayerListMixin",
+    "EntityMixin",
+    "FoodDataMixin",
+    "InventoryMixin",
+    "PlayerMixin",
+    "ServerGamePacketListenerImplMixin",
+    "ServerPlayerMixin"
   ],
   "client": [
   ],
