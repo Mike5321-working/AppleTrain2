@@ -1,16 +1,39 @@
 package com.mike5321.appletrain;
 
+import com.mike5321.appletrain.api.RoleAnnouncementTexts;
+import com.mike5321.appletrain.client.event.ClientEventHandler;
+import com.mike5321.appletrain.client.gui.MoodRenderer;
+import com.mike5321.appletrain.client.gui.RoundTextRenderer;
+import com.mike5321.appletrain.client.model.ModModelLayers;
+import com.mike5321.appletrain.client.model.item.WeaponSkinModelLoader;
+import com.mike5321.appletrain.client.particle.BlackSmokeParticle;
+import com.mike5321.appletrain.client.particle.FlashParticle;
+import com.mike5321.appletrain.client.particle.PoisonParticle;
+import com.mike5321.appletrain.client.particle.SnowflakeParticle;
+import com.mike5321.appletrain.client.render.blockentity.HornBlockEntityRenderer;
+import com.mike5321.appletrain.client.render.blockentity.PlateBlockEntityRenderer;
+import com.mike5321.appletrain.client.render.blockentity.SmallDoorBlockEntityRenderer;
+import com.mike5321.appletrain.client.render.blockentity.WheelBlockEntityRenderer;
+import com.mike5321.appletrain.client.render.entity.FirecrackerEntityRenderer;
+import com.mike5321.appletrain.client.render.entity.NoteEntityRenderer;
+import com.mike5321.appletrain.client.render.entity.PlayerBodyEntityRenderer;
+import com.mike5321.appletrain.client.screen.NoteScreen;
 import com.mike5321.appletrain.client.state.ClientStateCache;
 import com.mike5321.appletrain.client.util.BackgroundAmbienceManager;
 import com.mike5321.appletrain.client.util.ClientOptionLocker;
 import com.mike5321.appletrain.config.ClientConfig;
-import com.mike5321.appletrain.item.AttackUseItem;
-import com.mike5321.appletrain.network.AttackUsePayload;
+import com.mike5321.appletrain.registry.ModBlockEntities;
 import com.mike5321.appletrain.registry.ModBlocks;
+import com.mike5321.appletrain.registry.ModEntities;
+import com.mike5321.appletrain.registry.ModParticles;
+import com.mike5321.appletrain.registry.ModSounds;
+import com.mike5321.appletrain.state.world.GameState;
 import net.minecraft.client.CloudStatus;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ItemBlockRenderTypes;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.entity.NoopRenderer;
+import net.minecraft.client.renderer.entity.ThrownItemRenderer;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.level.block.Block;
 import net.neoforged.api.distmarker.Dist;
@@ -19,42 +42,140 @@ import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.event.config.ModConfigEvent;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
-import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
-import net.neoforged.neoforge.client.event.ClientTickEvent;
-import net.neoforged.neoforge.client.event.InputEvent;
+import net.neoforged.neoforge.client.event.EntityRenderersEvent;
+import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.client.event.RegisterParticleProvidersEvent;
 import net.neoforged.neoforge.client.gui.ConfigurationScreen;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
-import net.neoforged.neoforge.common.NeoForge;
-import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.registries.DeferredBlock;
 
 import java.util.List;
 
 /**
  * Client-only entrypoint for AppleTrain.
- * Registers the native NeoForge config screen, block render layers, client state/network handlers, and ticking.
+ * Registers the native NeoForge config screen, block render layers, keybinds, particles,
+ * entity/block-entity renderers, dynamic weapon skin models, GUI layers, ambience, and client events.
  */
 @Mod(value = AppleTrainMod.MOD_ID, dist = Dist.CLIENT)
 public class AppleTrainClient {
     public AppleTrainClient(IEventBus modEventBus, ModContainer modContainer) {
         modContainer.registerExtensionPoint(IConfigScreenFactory.class, ConfigurationScreen::new);
         ClientStateCache.installClientHandlers();
+        ClientStateCache.setUiCallbacks(
+                () -> MoodRenderer.arrowProgress = 1f,
+                (roleIndex, killers, targets) -> {
+                    if (roleIndex >= 0 && roleIndex < RoleAnnouncementTexts.ROLE_ANNOUNCEMENT_TEXTS.size()) {
+                        RoundTextRenderer.startWelcome(RoleAnnouncementTexts.ROLE_ANNOUNCEMENT_TEXTS.get(roleIndex), killers, targets);
+                    }
+                },
+                RoundTextRenderer::startEnd,
+                () -> Minecraft.getInstance().setScreen(new NoteScreen())
+        );
 
         modEventBus.addListener(this::onClientSetup);
         modEventBus.addListener(this::onConfigLoading);
         modEventBus.addListener(this::onConfigReloading);
+        modEventBus.addListener(this::onRegisterKeyMappings);
+        modEventBus.addListener(this::onRegisterParticleProviders);
+        modEventBus.addListener(ModModelLayers::onRegisterLayerDefinitions);
+        modEventBus.addListener(this::onRegisterRenderers);
+        modEventBus.addListener(WeaponSkinModelLoader::onRegisterAdditional);
+        modEventBus.addListener(WeaponSkinModelLoader::onModifyBakingResult);
+        modEventBus.addListener(ClientEventHandler::onRegisterGuiLayers);
 
-        NeoForge.EVENT_BUS.addListener(this::onClientTickPost);
-        NeoForge.EVENT_BUS.addListener(this::onClientLoggingOut);
-        NeoForge.EVENT_BUS.addListener(this::onInteractionKeyTriggered);
+        ClientEventHandler.registerGameEvents();
     }
 
     private void onClientSetup(final FMLClientSetupEvent event) {
         event.enqueueWork(() -> {
             configureOptionLocks();
             registerBlockRenderLayers();
+            registerBackgroundAmbience();
             AppleTrainMod.LOGGER.info("AppleTrain client setup initialized.");
         });
+    }
+
+    private void onRegisterKeyMappings(final RegisterKeyMappingsEvent event) {
+        event.register(ClientStateCache.INSTINCT_KEY);
+    }
+
+    private void onRegisterParticleProviders(final RegisterParticleProvidersEvent event) {
+        event.registerSpriteSet(ModParticles.SNOWFLAKE.get(), SnowflakeParticle.Provider::new);
+        event.registerSpriteSet(ModParticles.GUNSHOT.get(), FlashParticle.GunshotProvider::new);
+        event.registerSpriteSet(ModParticles.EXPLOSION.get(), FlashParticle.ExplosionProvider::new);
+        event.registerSpriteSet(ModParticles.BIG_EXPLOSION.get(), FlashParticle.BigExplosionProvider::new);
+        event.registerSpriteSet(ModParticles.POISON.get(), PoisonParticle.Provider::new);
+        event.registerSpriteSet(ModParticles.BLACK_SMOKE.get(), BlackSmokeParticle.Provider::new);
+    }
+
+    private void onRegisterRenderers(final EntityRenderersEvent.RegisterRenderers event) {
+        // Entity renderers
+        event.registerEntityRenderer(ModEntities.SEAT.get(), NoopRenderer::new);
+        event.registerEntityRenderer(ModEntities.FIRECRACKER.get(), FirecrackerEntityRenderer::new);
+        event.registerEntityRenderer(ModEntities.GRENADE.get(), ThrownItemRenderer::new);
+        event.registerEntityRenderer(ModEntities.NOTE.get(), NoteEntityRenderer::new);
+        event.registerEntityRenderer(ModEntities.PLAYER_BODY.get(), ctx -> new PlayerBodyEntityRenderer(ctx, false));
+
+        // Block entity renderers
+        event.registerBlockEntityRenderer(
+                ModBlockEntities.SMALL_GLASS_DOOR.get(),
+                ctx -> new SmallDoorBlockEntityRenderer(AppleTrainMod.id("textures/entity/small_glass_door.png"), ctx)
+        );
+        event.registerBlockEntityRenderer(
+                ModBlockEntities.SMALL_WOOD_DOOR.get(),
+                ctx -> new SmallDoorBlockEntityRenderer(AppleTrainMod.id("textures/entity/small_wood_door.png"), ctx)
+        );
+        event.registerBlockEntityRenderer(
+                ModBlockEntities.ANTHRACITE_STEEL_DOOR.get(),
+                ctx -> new SmallDoorBlockEntityRenderer(AppleTrainMod.id("textures/entity/anthracite_steel_door.png"), ctx)
+        );
+        event.registerBlockEntityRenderer(
+                ModBlockEntities.KHAKI_STEEL_DOOR.get(),
+                ctx -> new SmallDoorBlockEntityRenderer(AppleTrainMod.id("textures/entity/khaki_steel_door.png"), ctx)
+        );
+        event.registerBlockEntityRenderer(
+                ModBlockEntities.MAROON_STEEL_DOOR.get(),
+                ctx -> new SmallDoorBlockEntityRenderer(AppleTrainMod.id("textures/entity/maroon_steel_door.png"), ctx)
+        );
+        event.registerBlockEntityRenderer(
+                ModBlockEntities.MUNTZ_STEEL_DOOR.get(),
+                ctx -> new SmallDoorBlockEntityRenderer(AppleTrainMod.id("textures/entity/muntz_steel_door.png"), ctx)
+        );
+        event.registerBlockEntityRenderer(
+                ModBlockEntities.NAVY_STEEL_DOOR.get(),
+                ctx -> new SmallDoorBlockEntityRenderer(AppleTrainMod.id("textures/entity/navy_steel_door.png"), ctx)
+        );
+        event.registerBlockEntityRenderer(
+                ModBlockEntities.WHEEL.get(),
+                ctx -> new WheelBlockEntityRenderer(AppleTrainMod.id("textures/entity/wheel.png"), ctx)
+        );
+        event.registerBlockEntityRenderer(
+                ModBlockEntities.RUSTED_WHEEL.get(),
+                ctx -> new WheelBlockEntityRenderer(AppleTrainMod.id("textures/entity/rusted_wheel.png"), ctx)
+        );
+        event.registerBlockEntityRenderer(ModBlockEntities.BEVERAGE_PLATE.get(), PlateBlockEntityRenderer::new);
+        event.registerBlockEntityRenderer(ModBlockEntities.HORN.get(), HornBlockEntityRenderer::new);
+    }
+
+    private static void registerBackgroundAmbience() {
+        BackgroundAmbienceManager.register(
+                ModSounds.AMBIENT_TRAIN_INSIDE,
+                player -> ClientStateCache.isTrainMoving() && !AppleTrainMod.isSkyVisibleAdjacent(player),
+                20
+        );
+        BackgroundAmbienceManager.register(
+                ModSounds.AMBIENT_TRAIN_OUTSIDE,
+                player -> ClientStateCache.isTrainMoving() && AppleTrainMod.isSkyVisibleAdjacent(player),
+                20
+        );
+        BackgroundAmbienceManager.register(
+                ModSounds.AMBIENT_PSYCHO_DRONE,
+                player -> {
+                    GameState game = ClientStateCache.getGameState();
+                    return game != null && game.isPsychoActive();
+                },
+                20
+        );
     }
 
     @SuppressWarnings("deprecation")
@@ -123,33 +244,6 @@ public class AppleTrainClient {
     private void onConfigReloading(final ModConfigEvent.Reloading event) {
         if (event.getConfig().getSpec() == ClientConfig.SPEC) {
             syncLockedRenderDistance();
-        }
-    }
-
-    private void onClientTickPost(final ClientTickEvent.Post event) {
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.level != null && !minecraft.isPaused()) {
-            ClientStateCache.tickWorldStates(minecraft.level);
-        }
-        ClientOptionLocker.tick(minecraft);
-        BackgroundAmbienceManager.tick(minecraft);
-    }
-
-    private void onClientLoggingOut(final ClientPlayerNetworkEvent.LoggingOut event) {
-        ClientStateCache.clear();
-    }
-
-    private void onInteractionKeyTriggered(final InputEvent.InteractionKeyMappingTriggered event) {
-        if (!event.isAttack()) {
-            return;
-        }
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.player != null && minecraft.player.getMainHandItem().getItem() instanceof AttackUseItem attackUseItem) {
-            attackUseItem.triggerAttackUseClient(minecraft.player);
-            PacketDistributor.sendToServer(AttackUsePayload.INSTANCE);
-            minecraft.options.keyAttack.setDown(false);
-            event.setSwingHand(false);
-            event.setCanceled(true);
         }
     }
 

@@ -13,6 +13,24 @@
     "ServerPlayerMixin"
   ],
   "client": [
+    "client.EntityRenderDispatcherBodyMixin",
+    "client.GameRendererOutlineMixin",
+    "client.GuiHotbarTextureMixin",
+    "client.LivingEntityPsychoFeatureMixin",
+    "client.MinecraftInstinctMixin",
+    "client.PlayerPsychoSkinMixin",
+    "client.TrueDarknessLightTextureMixin",
+    "client.items.BipedGunPoseMixin",
+    "client.items.HeldItemPsychosisMixin",
+    "client.items.ItemInHandVfxMixin",
+    "client.restrictions.KeyMappingRestrictionMixin",
+    "client.restrictions.KeyboardRestrictionMixin",
+    "client.restrictions.OptionsPerspectiveMixin",
+    "client.restrictions.SleepingChatScreenMixin",
+    "client.scenery.CameraShakeMixin",
+    "client.scenery.ClientLevelMarkerMixin",
+    "client.scenery.LevelRendererEffectsMixin",
+    "client.scenery.SceneryLevelRendererMixin"
   ],
   "injectors": {
     "defaultRequire": 1
