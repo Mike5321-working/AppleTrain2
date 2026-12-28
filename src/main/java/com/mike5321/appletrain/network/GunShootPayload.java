@@ -46,6 +46,9 @@ public record GunShootPayload(int target) implements CustomPacketPayload {
             if (!(context.player() instanceof ServerPlayer player)) {
                 return;
             }
+            if (player.isSpectator()) {
+                return;
+            }
             ItemStack mainHandStack = player.getMainHandItem();
             if (!mainHandStack.is(ModItemTags.GUNS)) {
                 return;
@@ -81,7 +84,9 @@ public record GunShootPayload(int target) implements CustomPacketPayload {
 
                     if (game.isInnocent(target)) {
                         Scheduler.schedule(() -> {
-                            if (player.isRemoved() || !player.getInventory().contains(s -> s.is(ModItemTags.GUNS))) {
+                            if (player.isRemoved()
+                                    || !GameplayHooks.isPlayerAliveAndSurvival(player)
+                                    || !player.getInventory().contains(s -> s.is(ModItemTags.GUNS))) {
                                 return;
                             }
                             player.getInventory().clearOrCountMatchingItems(

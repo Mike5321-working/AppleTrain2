@@ -148,6 +148,16 @@ public class RoleWeightSavedData extends SavedData {
         this.reduceKillers();
         List<UUID> killers = new ArrayList<>();
         for (UUID uuid : this.forcedKillers) {
+            boolean inReadyList = false;
+            for (ServerPlayer p : players) {
+                if (p.getUUID().equals(uuid)) {
+                    inReadyList = true;
+                    break;
+                }
+            }
+            if (!inReadyList || killers.contains(uuid)) {
+                continue;
+            }
             killers.add(uuid);
             killerCount--;
             this.killerRounds.put(uuid, this.killerRounds.getOrDefault(uuid, 1) + 1);

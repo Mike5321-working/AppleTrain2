@@ -58,6 +58,7 @@ public class GameState implements INBTSerializable<CompoundTag> {
     private final Map<UUID, Role> roles = new HashMap<>();
 
     private int ticksUntilNextResetAttempt = -1;
+    private int consecutiveResetRetries = 0;
     private int psychosActive = 0;
     private @Nullable UUID looseEndWinner;
 
@@ -191,6 +192,23 @@ public class GameState implements INBTSerializable<CompoundTag> {
         this.ticksUntilNextResetAttempt = 10;
     }
 
+    public void cancelPendingMapReset() {
+        this.ticksUntilNextResetAttempt = -1;
+        this.consecutiveResetRetries = 0;
+    }
+
+    public boolean isMapResetPending() {
+        return this.ticksUntilNextResetAttempt > 0;
+    }
+
+    public int getTicksUntilNextResetAttempt() {
+        return this.ticksUntilNextResetAttempt;
+    }
+
+    public int getConsecutiveResetRetries() {
+        return this.consecutiveResetRetries;
+    }
+
     public int getPsychosActive() {
         return this.psychosActive;
     }
@@ -289,11 +307,13 @@ public class GameState implements INBTSerializable<CompoundTag> {
 
         MapVariablesState areas = serverLevel.getData(ModAttachments.MAP_VARIABLES);
 
-        if (--this.ticksUntilNextResetAttempt == 0) {
+        if (this.ticksUntilNextResetAttempt > 0 && --this.ticksUntilNextResetAttempt == 0) {
             if (GameplayHooks.tryResetTrain(serverLevel)) {
+                this.consecutiveResetRetries++;
                 this.queueMapReset();
             } else {
                 this.ticksUntilNextResetAttempt = -1;
+                this.consecutiveResetRetries = 0;
             }
         }
 
@@ -330,6 +350,13 @@ public class GameState implements INBTSerializable<CompoundTag> {
 
                         if (this.getRole(player) == null) {
                             player.setGameMode(GameType.SPECTATOR);
+                            player.getInventory().clearContent();
+                            player.getData(ModAttachments.PLAYER_MOOD).reset();
+                            player.getData(ModAttachments.PLAYER_SHOP).reset();
+                            player.getData(ModAttachments.PLAYER_POISON).reset();
+                            player.getData(ModAttachments.PLAYER_PSYCHO).clearWithoutDecrementingWorldCount();
+                            player.getData(ModAttachments.PLAYER_VARS).reset();
+                            player.getData(ModAttachments.PLAYER_NOTE).reset();
                         }
                     }
                 }

@@ -16,11 +16,19 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * Manages ticking and rendering of first-person hand particles.
  */
 public class HandParticleManager {
+    private static final int MAX_PARTICLES = 64;
     private final CopyOnWriteArrayList<HandParticle> particles = new CopyOnWriteArrayList<>();
     public static Vector3f vector;
 
     public void spawn(HandParticle particle) {
+        while (this.particles.size() >= MAX_PARTICLES) {
+            this.particles.remove(0);
+        }
         this.particles.add(particle);
+    }
+
+    public int getActiveParticleCount() {
+        return this.particles.size();
     }
 
     public void clear() {

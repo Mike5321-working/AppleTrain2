@@ -82,8 +82,7 @@ public final class ClientEventHandler {
             VanillaGuiLayers.VEHICLE_HEALTH,
             VanillaGuiLayers.AIR_LEVEL,
             VanillaGuiLayers.EXPERIENCE_BAR,
-            VanillaGuiLayers.EXPERIENCE_LEVEL,
-            VanillaGuiLayers.TAB_LIST
+            VanillaGuiLayers.EXPERIENCE_LEVEL
     );
 
     private static final ImprovedNoise WIND_NOISE = new ImprovedNoise(RandomSource.create());
@@ -94,6 +93,7 @@ public final class ClientEventHandler {
     public static void registerGameEvents() {
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onClientTickPost);
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onClientLoggingOut);
+        NeoForge.EVENT_BUS.addListener(ClientEventHandler::onEntityJoinLevel);
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onInteractionKeyTriggered);
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onTooltipColor);
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onItemTooltip);
@@ -196,7 +196,9 @@ public final class ClientEventHandler {
             return;
         }
         if (ClientStateCache.shouldEnforceRestrictionsForLocalPlayer()
-                && (VanillaGuiLayers.CHAT.equals(layer) || VanillaGuiLayers.DEBUG_OVERLAY.equals(layer))) {
+                && (VanillaGuiLayers.CHAT.equals(layer)
+                || VanillaGuiLayers.DEBUG_OVERLAY.equals(layer)
+                || VanillaGuiLayers.TAB_LIST.equals(layer))) {
             event.setCanceled(true);
         }
     }
@@ -223,6 +225,12 @@ public final class ClientEventHandler {
         RoundTextRenderer.reset();
         StoreRenderer.reset();
         TimeRenderer.reset();
+    }
+
+    private static void onEntityJoinLevel(net.neoforged.neoforge.event.entity.EntityJoinLevelEvent event) {
+        if (event.getLevel().isClientSide() && event.getEntity() instanceof Player player) {
+            ClientStateCache.flushPendingPlayerStates(player);
+        }
     }
 
     private static void onInteractionKeyTriggered(InputEvent.InteractionKeyMappingTriggered event) {

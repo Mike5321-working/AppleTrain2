@@ -26,12 +26,42 @@ public class SecretMurderGameMode extends GameMode {
         super(identifier, 10, 6);
     }
 
+    public static int getFakeKillerCount(int totalPlayers, int killerDividend) {
+        return Math.max(1, (int) Math.floor((double) totalPlayers / Math.max(1, killerDividend)));
+    }
+
+    /**
+     * Selects fake killer cohorts for a given Secret Murder participant.
+     * Matches {@link #getFakeKillerCount(int, int)}, returning {@code fakeKillerCount - 1} distinct other UUIDs.
+     */
+    public static @NotNull List<java.util.UUID> computeFakeCohorts(
+            @NotNull List<java.util.UUID> secretKillers,
+            @NotNull java.util.UUID localPlayerId,
+            int killerDividend,
+            @NotNull net.minecraft.util.RandomSource random
+    ) {
+        List<java.util.UUID> candidates = new java.util.ArrayList<>();
+        for (java.util.UUID uuid : secretKillers) {
+            if (!uuid.equals(localPlayerId)) {
+                candidates.add(uuid);
+            }
+        }
+        int totalKillers = getFakeKillerCount(secretKillers.size(), killerDividend);
+        int fakeCohortTarget = Math.max(0, totalKillers - 1);
+        List<java.util.UUID> selected = new java.util.ArrayList<>(fakeCohortTarget);
+        for (int i = 0; i < fakeCohortTarget && !candidates.isEmpty(); i++) {
+            int randomIndex = random.nextInt(candidates.size());
+            selected.add(candidates.remove(randomIndex));
+        }
+        return selected;
+    }
+
     private static int assignRolesAndGetFakeKillerCount(@NotNull List<ServerPlayer> players, @NotNull GameState gameState) {
         for (ServerPlayer player : players) {
             gameState.addRole(player, ModRoles.SECRET_KILLER);
             player.getData(ModAttachments.PLAYER_SHOP).setBalance(GameConstants.MONEY_START);
         }
-        return (int) Math.floor((double) players.size() / gameState.getKillerDividend());
+        return getFakeKillerCount(players.size(), gameState.getKillerDividend());
     }
 
     @Override

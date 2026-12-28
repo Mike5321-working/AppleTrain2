@@ -81,7 +81,7 @@ public class PlayerPoisonState implements INBTSerializable<CompoundTag> {
     }
 
     public void serverTick() {
-        if (this.poisonTicks > -1) {
+        if (this.poisonTicks > 0) {
             this.poisonTicks--;
             if (this.poisonTicks == 0) {
                 this.poisonTicks = -1;
@@ -123,5 +123,10 @@ public class PlayerPoisonState implements INBTSerializable<CompoundTag> {
         this.poisoner = tag.hasUUID("poisoner") ? tag.getUUID("poisoner") : null;
         this.poisonTicks = tag.contains("poisonTicks") ? tag.getInt("poisonTicks") : -1;
         this.initialPoisonTicks = tag.contains("initialPoisonTicks") ? tag.getInt("initialPoisonTicks") : 0;
+        if (this.poisonTicks <= 0) {
+            this.pulsing = false;
+            this.pulseProgress = 0f;
+            this.poisonPulseCooldown = 0;
+        }
     }
 }

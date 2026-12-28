@@ -62,8 +62,13 @@ public class PlayerPsychoState implements INBTSerializable<CompoundTag> {
         if (--this.psychoTicks == 0) {
             this.stopPsycho();
             this.sync();
-        } else if (this.psychoTicks % 20 == 0) {
-            this.sync();
+        } else {
+            if (GameplayHooks.isPlayerAliveAndSurvival(this.player) && !this.player.getMainHandItem().is(ModItems.BAT.get())) {
+                this.selectBatHotbarSlot();
+            }
+            if (this.psychoTicks % 20 == 0) {
+                this.sync();
+            }
         }
     }
 
@@ -72,7 +77,8 @@ public class PlayerPsychoState implements INBTSerializable<CompoundTag> {
             boolean wasActive = this.psychoTicks > 0;
             this.psychoTicks = GameConstants.PSYCHO_TIMER;
             this.armour = GameConstants.PSYCHO_MODE_ARMOUR;
-            if (!wasActive) {
+            this.selectBatHotbarSlot();
+            if (!wasActive && !this.player.level().isClientSide) {
                 GameState gameState = this.player.level().getData(ModAttachments.GAME_STATE);
                 gameState.setPsychosActive(gameState.getPsychosActive() + 1);
             }
@@ -82,17 +88,50 @@ public class PlayerPsychoState implements INBTSerializable<CompoundTag> {
         return false;
     }
 
+    /**
+     * Snaps the player's selected hotbar slot to the Bat slot and informs the client if on server.
+     */
+    public void selectBatHotbarSlot() {
+        for (int i = 0; i < 9; i++) {
+            if (this.player.getInventory().getItem(i).is(ModItems.BAT.get())) {
+                if (this.player.getInventory().selected != i) {
+                    this.player.getInventory().selected = i;
+                }
+                if (this.player instanceof net.minecraft.server.level.ServerPlayer serverPlayer && serverPlayer.connection != null) {
+                    serverPlayer.connection.send(new net.minecraft.network.protocol.game.ClientboundSetCarriedItemPacket(i));
+                }
+                break;
+            }
+        }
+    }
+
     public void stopPsycho() {
-        if (this.psychoTicks > 0) {
+        if (this.psychoTicks > 0 && !this.player.level().isClientSide) {
             GameState gameState = this.player.level().getData(ModAttachments.GAME_STATE);
             gameState.setPsychosActive(gameState.getPsychosActive() - 1);
         }
         this.psychoTicks = 0;
+        this.armour = 0;
         this.player.getInventory().clearOrCountMatchingItems(
                 stack -> stack.is(ModItems.BAT.get()),
                 Integer.MAX_VALUE,
                 this.player.inventoryMenu.getCraftSlots()
         );
+    }
+
+    /**
+     * Clears stale psycho state (e.g. a player reconnecting after a previous round ended)
+     * without decrementing the current world's {@code psychosActive} counter.
+     */
+    public void clearWithoutDecrementingWorldCount() {
+        this.psychoTicks = 0;
+        this.armour = 0;
+        this.player.getInventory().clearOrCountMatchingItems(
+                stack -> stack.is(ModItems.BAT.get()),
+                Integer.MAX_VALUE,
+                this.player.inventoryMenu.getCraftSlots()
+        );
+        this.sync();
     }
 
     public int getArmour() {

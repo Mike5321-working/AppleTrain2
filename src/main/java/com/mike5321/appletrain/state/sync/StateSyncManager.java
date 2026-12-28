@@ -118,10 +118,11 @@ public final class StateSyncManager {
             PacketDistributor.sendToPlayer(joiningPlayer, new SyncPlayerSkinsPayload(other.getUUID(), otherSkins.getAllSkins()));
         }
 
-        // Sync public states of players already in the same dimension.
+        // Sync public states bidirectionally for players in the same dimension.
         for (ServerPlayer other : joiningPlayer.serverLevel().players()) {
             if (other != joiningPlayer) {
                 syncPublicPlayerStatesToViewer(other, joiningPlayer);
+                syncPublicPlayerStatesToViewer(joiningPlayer, other);
             }
         }
     }

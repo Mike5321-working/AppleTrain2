@@ -26,7 +26,12 @@ public record StoreBuyPayload(int index) implements CustomPacketPayload {
     public static void handleServer(StoreBuyPayload payload, IPayloadContext context) {
         context.enqueueWork(() -> {
             if (context.player() instanceof ServerPlayer player) {
-                player.getData(ModAttachments.PLAYER_SHOP).tryBuy(payload.index());
+                boolean allowed = player.isCreative()
+                        || (com.mike5321.appletrain.game.GameplayHooks.isPlayerAliveAndSurvival(player)
+                        && player.level().getData(ModAttachments.GAME_STATE).canUseKillerFeatures(player));
+                if (allowed) {
+                    player.getData(ModAttachments.PLAYER_SHOP).tryBuy(payload.index());
+                }
             }
         });
     }

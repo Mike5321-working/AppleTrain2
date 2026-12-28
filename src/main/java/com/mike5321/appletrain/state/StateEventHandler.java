@@ -58,6 +58,7 @@ public final class StateEventHandler {
         NeoForge.EVENT_BUS.addListener(StateEventHandler::onLevelTickPost);
         NeoForge.EVENT_BUS.addListener(StateEventHandler::onPlayerTickPost);
         NeoForge.EVENT_BUS.addListener(StateEventHandler::onPlayerLoggedIn);
+        NeoForge.EVENT_BUS.addListener(StateEventHandler::onPlayerLoggedOut);
         NeoForge.EVENT_BUS.addListener(StateEventHandler::onPlayerChangedDimension);
         NeoForge.EVENT_BUS.addListener(StateEventHandler::onPlayerRespawn);
         NeoForge.EVENT_BUS.addListener(StateEventHandler::onStartTracking);
@@ -71,6 +72,7 @@ public final class StateEventHandler {
 
     private static void onConfigReloading(final ModConfigEvent.Reloading event) {
         if (event.getConfig().getSpec() == ServerConfig.SPEC) {
+            ServerConfig.clearRuntimeOverrides();
             MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
             if (server != null) {
                 server.execute(() -> {
@@ -127,7 +129,51 @@ public final class StateEventHandler {
 
     private static void onPlayerLoggedIn(final PlayerEvent.PlayerLoggedInEvent event) {
         if (event.getEntity() instanceof ServerPlayer serverPlayer) {
+            ServerLevel serverLevel = serverPlayer.serverLevel();
+            GameState gameState = serverLevel.getData(ModAttachments.GAME_STATE);
+            PlayerPsychoState psycho = serverPlayer.getData(ModAttachments.PLAYER_PSYCHO);
+
+            if (!gameState.isRunning()) {
+                // Player reconnected after a round ended: sanitize stale psycho/poison without altering world count
+                if (psycho.getPsychoTicks() > 0) {
+                    psycho.clearWithoutDecrementingWorldCount();
+                }
+                if (serverPlayer.getData(ModAttachments.PLAYER_POISON).poisonTicks > -1) {
+                    serverPlayer.getData(ModAttachments.PLAYER_POISON).reset();
+                }
+            } else if (gameState.getRole(serverPlayer) == null) {
+                // Late joiner (or reconnect into a new round they aren't part of): clean stale state & spectate
+                if (GameFunctions.isPlayerAliveAndSurvival(serverPlayer)) {
+                    serverPlayer.setGameMode(net.minecraft.world.level.GameType.SPECTATOR);
+                    serverPlayer.getInventory().clearContent();
+                    serverPlayer.getData(ModAttachments.PLAYER_MOOD).reset();
+                    serverPlayer.getData(ModAttachments.PLAYER_SHOP).reset();
+                    serverPlayer.getData(ModAttachments.PLAYER_POISON).reset();
+                    psycho.clearWithoutDecrementingWorldCount();
+                    serverPlayer.getData(ModAttachments.PLAYER_VARS).reset();
+                    serverPlayer.getData(ModAttachments.PLAYER_NOTE).reset();
+                    var specPos = serverLevel.getData(ModAttachments.MAP_VARIABLES).getSpectatorSpawnPos();
+                    serverPlayer.teleportTo(serverLevel, specPos.pos.x, specPos.pos.y, specPos.pos.z, specPos.yaw, specPos.pitch);
+                }
+            } else if (psycho.getPsychoTicks() > 0) {
+                // Mid-round reconnect of an active psycho participant: restore world psycho count & snap bat slot
+                gameState.setPsychosActive(gameState.getPsychosActive() + 1);
+                if (GameFunctions.isPlayerAliveAndSurvival(serverPlayer)) {
+                    psycho.selectBatHotbarSlot();
+                }
+            }
+
             StateSyncManager.syncAllToPlayerOnJoin(serverPlayer);
+        }
+    }
+
+    private static void onPlayerLoggedOut(final PlayerEvent.PlayerLoggedOutEvent event) {
+        if (event.getEntity() instanceof ServerPlayer serverPlayer) {
+            PlayerPsychoState psycho = serverPlayer.getData(ModAttachments.PLAYER_PSYCHO);
+            if (psycho.getPsychoTicks() > 0) {
+                GameState gameState = serverPlayer.serverLevel().getData(ModAttachments.GAME_STATE);
+                gameState.setPsychosActive(gameState.getPsychosActive() - 1);
+            }
         }
     }
 
@@ -138,6 +184,7 @@ public final class StateEventHandler {
             for (ServerPlayer other : serverPlayer.serverLevel().players()) {
                 if (other != serverPlayer) {
                     StateSyncManager.syncPublicPlayerStatesToViewer(other, serverPlayer);
+                    StateSyncManager.syncPublicPlayerStatesToViewer(serverPlayer, other);
                 }
             }
         }
@@ -145,6 +192,7 @@ public final class StateEventHandler {
 
     private static void onPlayerRespawn(final PlayerEvent.PlayerRespawnEvent event) {
         if (event.getEntity() instanceof ServerPlayer serverPlayer) {
+            StateSyncManager.syncServerConfigToPlayer(serverPlayer);
             StateSyncManager.syncAllWorldStatesToPlayer(serverPlayer);
             StateSyncManager.syncAllSelfStates(serverPlayer);
             StateSyncManager.syncPlayerSkins(serverPlayer);
@@ -302,13 +350,16 @@ public final class StateEventHandler {
 
         @Override
         public void setWeaponSkinName(@NotNull Player player, @NotNull ItemStack stack, @NotNull String skinName) {
-            if (!ServerConfig.isAllowFreeWeaponSkins()) {
-                return;
-            }
             String itemPath = BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath();
             if (player.level().isClientSide) {
+                if (!ClientHooks.isAllowFreeWeaponSkins()) {
+                    return;
+                }
                 ClientHooks.sendSetWeaponSkin(itemPath, skinName);
             } else {
+                if (!ServerConfig.isAllowFreeWeaponSkins()) {
+                    return;
+                }
                 player.getData(ModAttachments.PLAYER_SKIN).setSkin(itemPath, skinName);
             }
         }

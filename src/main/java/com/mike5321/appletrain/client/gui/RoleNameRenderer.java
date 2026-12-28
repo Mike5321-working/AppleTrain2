@@ -66,6 +66,9 @@ public final class RoleNameRenderer {
             }
         } else {
             nametagAlpha = Mth.lerp(delta / 4f, nametagAlpha, 0f);
+            if (nametagAlpha <= 0.05f || (target != null && target.isRemoved())) {
+                target = null;
+            }
         }
 
         if (nametagAlpha > 0.05f) {

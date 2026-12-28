@@ -2,6 +2,7 @@ package com.mike5321.appletrain.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.state.ModAttachments;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
@@ -19,7 +20,9 @@ public abstract class EntityMixin {
         Level level = this.level();
         if (level != null && level.getData(ModAttachments.GAME_STATE).isRunning()) {
             Entity self = (Entity) (Object) this;
-            if (self instanceof Player && other instanceof Player) {
+            if (self instanceof Player selfPlayer && other instanceof Player otherPlayer
+                    && GameFunctions.isPlayerAliveAndSurvival(selfPlayer)
+                    && GameFunctions.isPlayerAliveAndSurvival(otherPlayer)) {
                 return true;
             }
         }

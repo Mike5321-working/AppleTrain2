@@ -67,11 +67,31 @@ public final class ServerConfig {
         SPEC = builder.build();
     }
 
+    private static volatile Boolean runtimeRestrictionsOverride = null;
+
     private ServerConfig() {
     }
 
     public static boolean isEnforceGameplayRestrictions() {
+        Boolean override = runtimeRestrictionsOverride;
+        if (override != null) {
+            return override;
+        }
         return !SPEC.isLoaded() || ENFORCE_GAMEPLAY_RESTRICTIONS.get();
+    }
+
+    public static void setEnforceGameplayRestrictions(boolean enabled) {
+        if (SPEC.isLoaded()) {
+            runtimeRestrictionsOverride = null;
+            ENFORCE_GAMEPLAY_RESTRICTIONS.set(enabled);
+            SPEC.save();
+        } else {
+            runtimeRestrictionsOverride = enabled;
+        }
+    }
+
+    public static void clearRuntimeOverrides() {
+        runtimeRestrictionsOverride = null;
     }
 
     public static boolean isForceServerViewDistance() {

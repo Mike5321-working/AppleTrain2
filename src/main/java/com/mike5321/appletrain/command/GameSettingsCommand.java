@@ -152,6 +152,17 @@ public final class GameSettingsCommand {
                                                 })
                                         )
                                 )
+                                .then(Commands.literal("restrictions")
+                                        .then(Commands.argument("enabled", BoolArgumentType.bool())
+                                                .executes(context -> {
+                                                    boolean enabled = BoolArgumentType.getBool(context, "enabled");
+                                                    com.mike5321.appletrain.config.ServerConfig.setEnforceGameplayRestrictions(enabled);
+                                                    com.mike5321.appletrain.state.sync.StateSyncManager.syncServerConfigToAll(context.getSource().getServer());
+                                                    context.getSource().sendSuccess(() -> Component.literal("Set enforceGameplayRestrictions = " + enabled), true);
+                                                    return 1;
+                                                })
+                                        )
+                                )
                         )
         );
     }
@@ -173,6 +184,7 @@ public final class GameSettingsCommand {
                         + "\n  killerDividend=" + game.getKillerDividend()
                         + ", vigilanteDividend=" + game.getVigilanteDividend()
                         + "\n  bounds=" + game.isBound()
+                        + "\n  enforceGameplayRestrictions=" + com.mike5321.appletrain.config.ServerConfig.isEnforceGameplayRestrictions()
         ), false);
         return 1;
     }

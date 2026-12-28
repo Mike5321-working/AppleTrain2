@@ -33,7 +33,7 @@ public record KnifeStabPayload(int target) implements CustomPacketPayload {
 
     public static void handleServer(KnifeStabPayload payload, IPayloadContext context) {
         context.enqueueWork(() -> {
-            if (!(context.player() instanceof ServerPlayer player)) {
+            if (!(context.player() instanceof ServerPlayer player) || player.isSpectator()) {
                 return;
             }
             if (!(player.getMainHandItem().is(ModItems.KNIFE.get()) || player.getOffhandItem().is(ModItems.KNIFE.get()))) {

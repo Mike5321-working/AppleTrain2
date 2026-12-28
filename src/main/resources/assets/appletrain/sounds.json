@@ -62,7 +62,7 @@
 			"appletrain:block/vent_shaft/step2",
 			"appletrain:block/vent_shaft/step3"
 		],
-		"subtitle": "subtitles.block.generic.fall"
+		"subtitle": "subtitles.block.vent_shaft.fall"
 	},
 	"block.vent_shaft.hit": {
 		"sounds": [

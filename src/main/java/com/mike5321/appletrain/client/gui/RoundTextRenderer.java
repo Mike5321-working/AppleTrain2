@@ -47,6 +47,7 @@ public final class RoundTextRenderer {
     }
 
     public static void reset() {
+        FAIL_CACHE.clear();
         welcomeTime = 0;
         endTime = 0;
         killers = 0;

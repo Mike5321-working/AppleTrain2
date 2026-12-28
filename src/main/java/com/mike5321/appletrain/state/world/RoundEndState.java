@@ -67,6 +67,7 @@ public class RoundEndState implements INBTSerializable<CompoundTag> {
             return switch (this.winStatus) {
                 case KILLERS -> detail.role == RoleAnnouncementTexts.KILLER;
                 case PASSENGERS, TIME -> detail.role != RoleAnnouncementTexts.KILLER;
+                case LOOSE_END -> uuid.equals(this.level.getData(ModAttachments.GAME_STATE).getLooseEndWinner());
                 default -> false;
             };
         }

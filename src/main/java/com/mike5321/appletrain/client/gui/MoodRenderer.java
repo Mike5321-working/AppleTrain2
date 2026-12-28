@@ -57,8 +57,13 @@ public final class MoodRenderer {
 
     public static void renderHud(@NotNull Player player, @NotNull Font font, @NotNull GuiGraphics guiGraphics, @NotNull DeltaTracker deltaTracker) {
         GameState game = player.level().getData(ModAttachments.GAME_STATE);
-        if (!game.isRunning()
-                || !ClientStateCache.isPlayerAliveAndInSurvival()
+        if (!game.isRunning()) {
+            if (!RENDERERS.isEmpty()) {
+                reset();
+            }
+            return;
+        }
+        if (!ClientStateCache.isPlayerAliveAndInSurvival()
                 || (game.getGameMode() != ModGameModes.MURDER && game.getGameMode() != ModGameModes.SECRET_MURDER)) {
             return;
         }

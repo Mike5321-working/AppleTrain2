@@ -54,6 +54,10 @@ public final class ClientHooks {
         handler.sendSetWeaponSkin(itemPath, skinName);
     }
 
+    public static boolean isAllowFreeWeaponSkins() {
+        return handler.isAllowFreeWeaponSkins();
+    }
+
     public enum GunKind {
         PISTOL,
         REVOLVER,
@@ -83,6 +87,10 @@ public final class ClientHooks {
         }
 
         default void sendSetWeaponSkin(@NotNull String itemPath, @NotNull String skinName) {
+        }
+
+        default boolean isAllowFreeWeaponSkins() {
+            return true;
         }
     }
 }

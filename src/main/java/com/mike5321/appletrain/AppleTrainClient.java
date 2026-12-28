@@ -268,8 +268,17 @@ public class AppleTrainClient {
         int lockedRenderDistance = ClientConfig.getLockedRenderDistance();
         ClientOptionLocker.lockRenderDistance(lockedRenderDistance);
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft != null && minecraft.options != null) {
-            ClientOptionLocker.applyOrRestoreImmediately(minecraft);
+        if (minecraft != null) {
+            Runnable applyTask = () -> {
+                if (minecraft.options != null) {
+                    ClientOptionLocker.applyOrRestoreImmediately(minecraft);
+                }
+            };
+            if (minecraft.isSameThread()) {
+                applyTask.run();
+            } else {
+                minecraft.execute(applyTask);
+            }
         }
     }
 }

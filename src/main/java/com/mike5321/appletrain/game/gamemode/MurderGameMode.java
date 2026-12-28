@@ -34,8 +34,11 @@ public class MurderGameMode extends GameMode {
         }
 
         RoleWeightSavedData roleSelector = RoleWeightSavedData.get(level);
-        int killerCount = (int) Math.floor((double) players.size() / gameState.getKillerDividend());
-        int vigilanteCount = (int) Math.floor((double) players.size() / gameState.getVigilanteDividend());
+        int killerCount = (int) Math.floor((double) players.size() / Math.max(1, gameState.getKillerDividend()));
+        if (players.size() >= 2 && killerCount < 1) {
+            killerCount = 1;
+        }
+        int vigilanteCount = (int) Math.floor((double) players.size() / Math.max(1, gameState.getVigilanteDividend()));
         int totalKillers = roleSelector.assignKillers(level, gameState, players, killerCount);
         roleSelector.assignVigilantes(level, gameState, players, vigilanteCount);
         return totalKillers;

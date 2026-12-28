@@ -168,6 +168,7 @@ public final class GameFunctions {
         }
 
         gameState.clearRoleMap();
+        gameState.setLooseEndWinner(null);
         serverLevel.getData(ModAttachments.GAME_TIME).reset();
 
         // Queue hot train reset
@@ -206,6 +207,11 @@ public final class GameFunctions {
         trainState.setSpeed(0);
         trainState.setTimeOfDay(TrainState.TimeOfDay.DAY);
 
+        // Reset all players back to lobby first (dismounts any seated players)
+        for (ServerPlayer player : level.players()) {
+            resetPlayer(player);
+        }
+
         // Discard round entities
         for (PlayerBodyEntity body : level.getEntities(ModEntities.PLAYER_BODY.get(), e -> true)) {
             body.discard();
@@ -219,10 +225,8 @@ public final class GameFunctions {
         for (GrenadeEntity entity : level.getEntities(ModEntities.GRENADE.get(), e -> true)) {
             entity.discard();
         }
-
-        // Reset all players back to lobby
-        for (ServerPlayer player : level.players()) {
-            resetPlayer(player);
+        for (var seat : level.getEntities(ModEntities.SEAT.get(), e -> true)) {
+            seat.discard();
         }
 
         // Reset world game state
@@ -400,7 +404,10 @@ public final class GameFunctions {
         BoundingBox trainBox = BoundingBox.fromCorners(trainMinPos, trainMaxPos);
 
         if (!serverLevel.hasChunksAt(backupMinPos, backupMaxPos) || !serverLevel.hasChunksAt(trainMinPos, trainMaxPos)) {
-            AppleTrainMod.LOGGER.info("Train reset failed: Clone positions not loaded. Queueing another attempt.");
+            int retries = serverLevel.getData(ModAttachments.GAME_STATE).getConsecutiveResetRetries();
+            if (retries == 0 || retries % 10 == 0) {
+                AppleTrainMod.LOGGER.info("Train reset deferred (attempt {}): Clone positions not loaded. Queueing another attempt.", retries + 1);
+            }
             return true;
         }
 
@@ -491,6 +498,9 @@ public final class GameFunctions {
         }
         for (GrenadeEntity entity : serverLevel.getEntities(ModEntities.GRENADE.get(), e -> true)) {
             entity.discard();
+        }
+        for (var seat : serverLevel.getEntities(ModEntities.SEAT.get(), e -> true)) {
+            seat.discard();
         }
 
         AppleTrainMod.LOGGER.info("Train reset successful ({} blocks copied).", copiedCount);

@@ -80,6 +80,9 @@ public class PlayerMoodState implements INBTSerializable<CompoundTag> {
     public void clientTick() {
         if (!this.player.level().getData(ModAttachments.GAME_STATE).isRunning()
                 || !GameplayHooks.isPlayerAliveAndSurvival(this.player)) {
+            if (!this.psychosisItems.isEmpty()) {
+                this.psychosisItems.clear();
+            }
             return;
         }
         if (!this.tasks.isEmpty()) {
@@ -257,6 +260,9 @@ public class PlayerMoodState implements INBTSerializable<CompoundTag> {
 
     public void readSyncTag(@NotNull CompoundTag tag) {
         this.mood = tag.contains("mood", Tag.TAG_FLOAT) ? tag.getFloat("mood") : 1f;
+        if (this.mood >= GameConstants.MID_MOOD_THRESHOLD && !this.psychosisItems.isEmpty()) {
+            this.psychosisItems.clear();
+        }
         if (tag.contains("tasks", Tag.TAG_LIST)) {
             this.tasks.clear();
             for (Tag element : tag.getList("tasks", Tag.TAG_COMPOUND)) {
@@ -274,12 +280,17 @@ public class PlayerMoodState implements INBTSerializable<CompoundTag> {
 
     @Override
     public @NotNull CompoundTag serializeNBT(HolderLookup.@NotNull Provider provider) {
-        return this.writeSyncTag(true);
+        CompoundTag tag = this.writeSyncTag(true);
+        tag.putInt("nextTaskTimer", this.nextTaskTimer);
+        return tag;
     }
 
     @Override
     public void deserializeNBT(HolderLookup.@NotNull Provider provider, @NotNull CompoundTag tag) {
         this.readSyncTag(tag);
+        if (tag.contains("nextTaskTimer", Tag.TAG_INT)) {
+            this.nextTaskTimer = tag.getInt("nextTaskTimer");
+        }
     }
 
     public enum Task {

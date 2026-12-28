@@ -84,6 +84,8 @@ public final class ClientStateCache {
     public static final HandParticleManager HAND_PARTICLE_MANAGER = new HandParticleManager();
     public static final List<UUID> SECRET_MURDER_FAKE_COHORTS = new ArrayList<>();
     public static final Map<UUID, PlayerInfo> PLAYER_ENTRIES_CACHE = new ConcurrentHashMap<>();
+    private static final int MAX_PENDING_PLAYER_STATES = 64;
+    private static final Map<Integer, Map<PlayerStateKind, CompoundTag>> PENDING_PLAYER_STATES = new ConcurrentHashMap<>();
 
     public static final KeyMapping INSTINCT_KEY = new KeyMapping(
             "key." + AppleTrainMod.MOD_ID + ".instinct",
@@ -97,6 +99,7 @@ public final class ClientStateCache {
 
     private static float masterSoundLevel = 1.0f;
     private static boolean prevGameRunning = false;
+    private static boolean secretMurderCohortsInitialized = false;
 
     private static final Map<UUID, Map<String, String>> PLAYER_SKINS_CACHE = new ConcurrentHashMap<>();
     private static volatile boolean enforceGameplayRestrictions = true;
@@ -130,7 +133,9 @@ public final class ClientStateCache {
     public static void clear() {
         PLAYER_SKINS_CACHE.clear();
         PLAYER_ENTRIES_CACHE.clear();
+        PENDING_PLAYER_STATES.clear();
         SECRET_MURDER_FAKE_COHORTS.clear();
+        secretMurderCohortsInitialized = false;
         HAND_PARTICLE_MANAGER.clear();
         MatrixParticleManager.clear();
         prevInstinctLightLevel = -0.04f;
@@ -138,6 +143,13 @@ public final class ClientStateCache {
         prevGameRunning = false;
         enforceGameplayRestrictions = true;
         allowFreeWeaponSkins = true;
+
+        Minecraft mc = Minecraft.getInstance();
+        if (mc != null && mc.options != null && mc.getSoundManager() != null) {
+            float configuredMaster = mc.options.getSoundSourceVolume(SoundSource.MASTER);
+            masterSoundLevel = configuredMaster;
+            mc.getSoundManager().updateSourceVolume(SoundSource.MASTER, configuredMaster);
+        }
     }
 
     public static boolean isEnforceGameplayRestrictions() {
@@ -348,7 +360,10 @@ public final class ClientStateCache {
 
         LocalPlayer localPlayer = minecraft.player;
         if (!prevGameRunning && gameState.isRunning() && localPlayer != null) {
-            localPlayer.getInventory().selected = 8;
+            boolean isPsycho = localPlayer.getData(ModAttachments.PLAYER_PSYCHO).getPsychoTicks() > 0;
+            if (!isPsycho && gameState.getFade() > 0) {
+                localPlayer.getInventory().selected = 8;
+            }
         }
         prevGameRunning = gameState.isRunning();
 
@@ -361,25 +376,24 @@ public final class ClientStateCache {
             masterSoundLevel = minecraft.options.getSoundSourceVolume(SoundSource.MASTER);
         }
 
-        // Populate fake killer cohort list in Secret Murder mode
+        // Populate fake killer cohort list once per Secret Murder round from synced SECRET_KILLER roles
         if (gameState.getGameMode() == ModGameModes.SECRET_MURDER && gameState.isRunning() && localPlayer != null) {
-            if (SECRET_MURDER_FAKE_COHORTS.isEmpty()) {
-                List<AbstractClientPlayer> candidates = new ArrayList<>();
-                for (AbstractClientPlayer player : level.players()) {
-                    if (GameFunctions.isPlayerAliveAndSurvival(player) && !player.getUUID().equals(localPlayer.getUUID())) {
-                        candidates.add(player);
-                    }
-                }
-                int dividend = Math.max(1, gameState.getKillerDividend());
-                int killerCohortCount = (int) Math.floor((double) candidates.size() / dividend);
-                for (int i = 0; i < killerCohortCount - 1 && !candidates.isEmpty(); i++) {
-                    int randomIndex = level.random.nextInt(candidates.size());
-                    SECRET_MURDER_FAKE_COHORTS.add(candidates.get(randomIndex).getUUID());
-                    candidates.remove(randomIndex);
+            if (!secretMurderCohortsInitialized) {
+                List<UUID> secretKillers = gameState.getAllWithRole(ModRoles.SECRET_KILLER);
+                if (!secretKillers.isEmpty()) {
+                    SECRET_MURDER_FAKE_COHORTS.clear();
+                    SECRET_MURDER_FAKE_COHORTS.addAll(computeSecretMurderFakeCohorts(
+                            secretKillers,
+                            localPlayer.getUUID(),
+                            gameState.getKillerDividend(),
+                            level.random
+                    ));
+                    secretMurderCohortsInitialized = true;
                 }
             }
-        } else if (!SECRET_MURDER_FAKE_COHORTS.isEmpty()) {
+        } else if (secretMurderCohortsInitialized || !SECRET_MURDER_FAKE_COHORTS.isEmpty()) {
             SECRET_MURDER_FAKE_COHORTS.clear();
+            secretMurderCohortsInitialized = false;
         }
 
         // Spawn blizzard snowflake particles around player when train is moving and snowing
@@ -394,6 +408,50 @@ public final class ClientStateCache {
                     level.addParticle(ModParticles.SNOWFLAKE.get(), px, py, pz, 2.0 + playerVel.x, playerVel.y, playerVel.z);
                 }
             }
+        }
+    }
+
+    /**
+     * Selects fake killer cohorts for the local player in Secret Murder mode.
+     * Matches the server's total fake killer count {@code max(1, floor(totalSecretKillers / dividend))},
+     * yielding {@code fakeKillerCount - 1} distinct other players to highlight as fake teammates.
+     */
+    public static @NotNull List<UUID> computeSecretMurderFakeCohorts(
+            @NotNull List<UUID> secretKillers,
+            @NotNull UUID localPlayerId,
+            int killerDividend,
+            @NotNull RandomSource random
+    ) {
+        return com.mike5321.appletrain.game.gamemode.SecretMurderGameMode.computeFakeCohorts(
+                secretKillers, localPlayerId, killerDividend, random
+        );
+    }
+
+    /**
+     * Applies any buffered S2C player state packets that arrived slightly before the remote player entity joined the client level.
+     */
+    public static void flushPendingPlayerStates(@NotNull Player player) {
+        Map<PlayerStateKind, CompoundTag> pending = PENDING_PLAYER_STATES.remove(player.getId());
+        if (pending == null || pending.isEmpty()) {
+            return;
+        }
+        var provider = player.level().registryAccess();
+        pending.forEach((kind, data) -> applyPlayerState(player, kind, data, provider));
+    }
+
+    private static void applyPlayerState(
+            @NotNull Player player,
+            @NotNull PlayerStateKind kind,
+            @NotNull CompoundTag data,
+            @NotNull net.minecraft.core.HolderLookup.Provider provider
+    ) {
+        switch (kind) {
+            case MOOD -> player.getData(ModAttachments.PLAYER_MOOD).readSyncTag(data);
+            case SHOP -> player.getData(ModAttachments.PLAYER_SHOP).deserializeNBT(provider, data);
+            case POISON -> player.getData(ModAttachments.PLAYER_POISON).deserializeNBT(provider, data);
+            case PSYCHO -> player.getData(ModAttachments.PLAYER_PSYCHO).deserializeNBT(provider, data);
+            case NOTE -> player.getData(ModAttachments.PLAYER_NOTE).deserializeNBT(provider, data);
+            case PLAYER_VARS -> player.getData(ModAttachments.PLAYER_VARS).deserializeNBT(provider, data);
         }
     }
 
@@ -429,17 +487,15 @@ public final class ClientStateCache {
             }
             Entity entity = level.getEntity(entityId);
             if (!(entity instanceof Player player)) {
+                if (PENDING_PLAYER_STATES.size() >= MAX_PENDING_PLAYER_STATES) {
+                    PENDING_PLAYER_STATES.clear();
+                }
+                PENDING_PLAYER_STATES
+                        .computeIfAbsent(entityId, ignored -> new ConcurrentHashMap<>())
+                        .put(kind, data.copy());
                 return;
             }
-            var provider = level.registryAccess();
-            switch (kind) {
-                case MOOD -> player.getData(ModAttachments.PLAYER_MOOD).readSyncTag(data);
-                case SHOP -> player.getData(ModAttachments.PLAYER_SHOP).deserializeNBT(provider, data);
-                case POISON -> player.getData(ModAttachments.PLAYER_POISON).deserializeNBT(provider, data);
-                case PSYCHO -> player.getData(ModAttachments.PLAYER_PSYCHO).deserializeNBT(provider, data);
-                case NOTE -> player.getData(ModAttachments.PLAYER_NOTE).deserializeNBT(provider, data);
-                case PLAYER_VARS -> player.getData(ModAttachments.PLAYER_VARS).deserializeNBT(provider, data);
-            }
+            applyPlayerState(player, kind, data, level.registryAccess());
         }
 
         @Override
@@ -622,6 +678,11 @@ public final class ClientStateCache {
         @Override
         public void sendSetWeaponSkin(@NotNull String itemPath, @NotNull String skinName) {
             PacketDistributor.sendToServer(new SetWeaponSkinPayload(itemPath, skinName));
+        }
+
+        @Override
+        public boolean isAllowFreeWeaponSkins() {
+            return ClientStateCache.isAllowFreeWeaponSkins();
         }
     }
 }
