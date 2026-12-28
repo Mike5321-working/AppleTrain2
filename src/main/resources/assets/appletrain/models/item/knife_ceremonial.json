@@ -1,0 +1,6 @@
+{
+  "parent": "appletrain:item/template_knife",
+  "textures": {
+    "layer0": "appletrain:item/knife_ceremonial"
+  }
+}

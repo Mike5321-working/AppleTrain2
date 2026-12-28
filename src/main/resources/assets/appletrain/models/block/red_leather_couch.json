@@ -1,0 +1,6 @@
+{
+  "parent": "appletrain:block/template_leather_couch",
+  "textures": {
+    "texture": "appletrain:block/red_leather_couch"
+  }
+}

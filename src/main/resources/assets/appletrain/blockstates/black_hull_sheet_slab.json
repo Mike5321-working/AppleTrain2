@@ -1,0 +1,13 @@
+{
+  "variants": {
+    "type=bottom": {
+      "model": "appletrain:block/black_hull_sheet_slab"
+    },
+    "type=double": {
+      "model": "appletrain:block/black_hull_sheets"
+    },
+    "type=top": {
+      "model": "appletrain:block/black_hull_sheet_slab_top"
+    }
+  }
+}

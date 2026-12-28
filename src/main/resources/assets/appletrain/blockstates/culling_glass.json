@@ -1,0 +1,27 @@
+{
+  "variants": {
+    "facing=down": {
+      "model": "appletrain:block/culling_glass",
+      "x": 270
+    },
+    "facing=east": {
+      "model": "appletrain:block/culling_glass",
+      "y": 270
+    },
+    "facing=north": {
+      "model": "appletrain:block/culling_glass",
+      "y": 180
+    },
+    "facing=south": {
+      "model": "appletrain:block/culling_glass"
+    },
+    "facing=up": {
+      "model": "appletrain:block/culling_glass",
+      "x": 90
+    },
+    "facing=west": {
+      "model": "appletrain:block/culling_glass",
+      "y": 90
+    }
+  }
+}

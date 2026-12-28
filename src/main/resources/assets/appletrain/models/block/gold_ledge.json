@@ -1,0 +1,6 @@
+{
+  "parent": "appletrain:block/template_ledge",
+  "textures": {
+    "texture": "appletrain:block/gold_bar"
+  }
+}

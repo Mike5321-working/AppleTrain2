@@ -1,0 +1,86 @@
+package com.mike5321.appletrain.registry;
+
+import com.mike5321.appletrain.AppleTrainMod;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.world.level.block.SoundType;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.common.util.DeferredSoundType;
+import net.neoforged.neoforge.registries.DeferredHolder;
+import net.neoforged.neoforge.registries.DeferredRegister;
+
+/**
+ * All 38 SoundEvents (33 individual + 5 vent shaft block sounds) and the VENT_SHAFT SoundType.
+ */
+public final class ModSounds {
+    public static final DeferredRegister<SoundEvent> SOUNDS =
+            DeferredRegister.create(Registries.SOUND_EVENT, AppleTrainMod.MOD_ID);
+
+    // Vent shaft sound group events
+    public static final DeferredHolder<SoundEvent, SoundEvent> BLOCK_VENT_SHAFT_BREAK = register("block.vent_shaft.break");
+    public static final DeferredHolder<SoundEvent, SoundEvent> BLOCK_VENT_SHAFT_STEP = register("block.vent_shaft.step");
+    public static final DeferredHolder<SoundEvent, SoundEvent> BLOCK_VENT_SHAFT_PLACE = register("block.vent_shaft.place");
+    public static final DeferredHolder<SoundEvent, SoundEvent> BLOCK_VENT_SHAFT_HIT = register("block.vent_shaft.hit");
+    public static final DeferredHolder<SoundEvent, SoundEvent> BLOCK_VENT_SHAFT_FALL = register("block.vent_shaft.fall");
+
+    public static final SoundType VENT_SHAFT = new DeferredSoundType(
+            1.0F, 1.0F,
+            BLOCK_VENT_SHAFT_BREAK,
+            BLOCK_VENT_SHAFT_STEP,
+            BLOCK_VENT_SHAFT_PLACE,
+            BLOCK_VENT_SHAFT_HIT,
+            BLOCK_VENT_SHAFT_FALL
+    );
+
+    // Block special sounds
+    public static final DeferredHolder<SoundEvent, SoundEvent> BLOCK_CARGO_BOX_OPEN = register("block.cargo_box.open");
+    public static final DeferredHolder<SoundEvent, SoundEvent> BLOCK_CARGO_BOX_CLOSE = register("block.cargo_box.close");
+    public static final DeferredHolder<SoundEvent, SoundEvent> BLOCK_LIGHT_TOGGLE = register("block.light.toggle");
+    public static final DeferredHolder<SoundEvent, SoundEvent> BLOCK_PRIVACY_PANEL_TOGGLE = register("block.privacy_panel.toggle");
+    public static final DeferredHolder<SoundEvent, SoundEvent> BLOCK_SPACE_BUTTON_TOGGLE = register("block.space_button.toggle");
+    public static final DeferredHolder<SoundEvent, SoundEvent> BLOCK_BUTTON_TOGGLE_NO_POWER = register("block.button.toggle_no_power");
+    public static final DeferredHolder<SoundEvent, SoundEvent> BLOCK_DOOR_TOGGLE = register("block.door.toggle");
+    public static final DeferredHolder<SoundEvent, SoundEvent> BLOCK_SPRINKLER_RUN = register("block.sprinkler.run");
+    public static final DeferredHolder<SoundEvent, SoundEvent> BLOCK_DOOR_LOCKED = register("block.door.locked");
+
+    // Items
+    public static final DeferredHolder<SoundEvent, SoundEvent> ITEM_KEY_DOOR = register("item.key.door");
+    public static final DeferredHolder<SoundEvent, SoundEvent> ITEM_LOCKPICK_DOOR = register("item.lockpick.door");
+    public static final DeferredHolder<SoundEvent, SoundEvent> ITEM_KNIFE_PREPARE = register("item.knife.prepare");
+    public static final DeferredHolder<SoundEvent, SoundEvent> ITEM_KNIFE_STAB = register("item.knife.stab");
+    public static final DeferredHolder<SoundEvent, SoundEvent> ITEM_REVOLVER_CLICK = register("item.revolver.click");
+    public static final DeferredHolder<SoundEvent, SoundEvent> ITEM_REVOLVER_SHOOT = register("item.revolver.shoot");
+    public static final DeferredHolder<SoundEvent, SoundEvent> ITEM_DERRINGER_RELOAD = register("item.derringer.reload");
+    public static final DeferredHolder<SoundEvent, SoundEvent> ITEM_BAT_HIT = register("item.bat.hit");
+    public static final DeferredHolder<SoundEvent, SoundEvent> ITEM_CROWBAR_PRY = register("item.crowbar.pry");
+    public static final DeferredHolder<SoundEvent, SoundEvent> ITEM_GRENADE_THROW = register("item.grenade.throw");
+    public static final DeferredHolder<SoundEvent, SoundEvent> ITEM_GRENADE_EXPLODE = register("item.grenade.explode");
+    public static final DeferredHolder<SoundEvent, SoundEvent> ITEM_PSYCHO_ARMOUR = register("item.psycho.armour");
+
+    // Ambience
+    public static final DeferredHolder<SoundEvent, SoundEvent> AMBIENT_TRAIN_INSIDE = register("ambient.train.inside");
+    public static final DeferredHolder<SoundEvent, SoundEvent> AMBIENT_TRAIN_OUTSIDE = register("ambient.train.outside");
+    public static final DeferredHolder<SoundEvent, SoundEvent> AMBIENT_PSYCHO_DRONE = register("ambient.psycho_drone");
+    public static final DeferredHolder<SoundEvent, SoundEvent> AMBIENT_BLACKOUT = register("ambient.blackout");
+    public static final DeferredHolder<SoundEvent, SoundEvent> AMBIENT_TRAIN_HORN = register("ambient.train.horn");
+
+    // UI
+    public static final DeferredHolder<SoundEvent, SoundEvent> UI_SHOP_BUY = register("ui.shop.buy");
+    public static final DeferredHolder<SoundEvent, SoundEvent> UI_SHOP_BUY_FAIL = register("ui.shop.buy_fail");
+    public static final DeferredHolder<SoundEvent, SoundEvent> UI_PIANO = register("ui.piano");
+    public static final DeferredHolder<SoundEvent, SoundEvent> UI_PIANO_WIN = register("ui.piano_win");
+    public static final DeferredHolder<SoundEvent, SoundEvent> UI_PIANO_LOSE = register("ui.piano_lose");
+    public static final DeferredHolder<SoundEvent, SoundEvent> UI_PIANO_STINGER = register("ui.piano_stinger");
+    public static final DeferredHolder<SoundEvent, SoundEvent> UI_RISER = register("ui.riser");
+
+    private ModSounds() {
+    }
+
+    private static DeferredHolder<SoundEvent, SoundEvent> register(String name) {
+        return SOUNDS.register(name, () -> SoundEvent.createVariableRangeEvent(AppleTrainMod.id(name)));
+    }
+
+    public static void register(IEventBus modEventBus) {
+        SOUNDS.register(modEventBus);
+    }
+}

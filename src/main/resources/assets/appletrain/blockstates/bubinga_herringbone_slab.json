@@ -1,0 +1,13 @@
+{
+  "variants": {
+    "type=bottom": {
+      "model": "appletrain:block/bubinga_herringbone_slab"
+    },
+    "type=double": {
+      "model": "appletrain:block/bubinga_herringbone"
+    },
+    "type=top": {
+      "model": "appletrain:block/bubinga_herringbone_slab_top"
+    }
+  }
+}

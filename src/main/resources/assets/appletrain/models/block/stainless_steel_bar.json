@@ -1,0 +1,6 @@
+{
+  "parent": "appletrain:block/template_bar",
+  "textures": {
+    "texture": "appletrain:block/stainless_steel_bar"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "variants": {
+    "type=bottom": {
+      "model": "appletrain:block/smooth_mahogany_slab"
+    },
+    "type=double": {
+      "model": "appletrain:block/smooth_mahogany"
+    },
+    "type=top": {
+      "model": "appletrain:block/smooth_mahogany_slab_top"
+    }
+  }
+}

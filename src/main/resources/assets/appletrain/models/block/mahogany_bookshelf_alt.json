@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:block/cube_column",
+  "textures": {
+    "end": "appletrain:block/mahogany_planks",
+    "side": "appletrain:block/mahogany_bookshelf_alt"
+  }
+}

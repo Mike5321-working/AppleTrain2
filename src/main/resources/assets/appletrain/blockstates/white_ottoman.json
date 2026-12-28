@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=east": {
+      "model": "appletrain:block/white_ottoman",
+      "y": 90
+    },
+    "facing=north": {
+      "model": "appletrain:block/white_ottoman"
+    },
+    "facing=south": {
+      "model": "appletrain:block/white_ottoman",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "appletrain:block/white_ottoman",
+      "y": 270
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "parent": "appletrain:block/template_vent_hatch",
+  "textures": {
+    "texture": "appletrain:block/stainless_steel_vent_hatch"
+  }
+}

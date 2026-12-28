@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/stairs",
+  "textures": {
+    "bottom": "appletrain:block/ebony_herringbone",
+    "side": "appletrain:block/ebony_herringbone",
+    "top": "appletrain:block/ebony_herringbone"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "parent": "appletrain:block/template_trimmed_stairs",
+  "textures": {
+    "texture": "appletrain:block/trimmed_ebony_stairs_single"
+  }
+}

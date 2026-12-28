@@ -1,0 +1,7 @@
+{
+  "parent": "appletrain:block/template_branch_back",
+  "textures": {
+    "side": "minecraft:block/stripped_acacia_log",
+    "top": "appletrain:block/stripped_acacia_branch_top"
+  }
+}

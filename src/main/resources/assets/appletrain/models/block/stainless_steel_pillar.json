@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:block/cube_column",
+  "textures": {
+    "end": "appletrain:block/stainless_steel_pillar_top",
+    "side": "appletrain:block/stainless_steel_pillar"
+  }
+}

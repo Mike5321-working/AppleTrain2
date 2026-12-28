@@ -1,0 +1,13 @@
+{
+  "variants": {
+    "type=bottom": {
+      "model": "appletrain:block/smooth_navy_steel_slab"
+    },
+    "type=double": {
+      "model": "appletrain:block/smooth_navy_steel"
+    },
+    "type=top": {
+      "model": "appletrain:block/smooth_navy_steel_slab_top"
+    }
+  }
+}

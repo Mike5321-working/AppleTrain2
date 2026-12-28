@@ -1,0 +1,9 @@
+{
+  "parent": "appletrain:block/template_cabinet_open",
+  "textures": {
+    "front": "appletrain:block/bubinga_cabinet_front_open",
+    "shelf": "appletrain:block/bubinga_cabinet_front_open_shelf",
+    "side": "appletrain:block/bubinga_cabinet_side",
+    "wall": "appletrain:block/bubinga_cabinet_wall"
+  }
+}

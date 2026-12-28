@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/inner_stairs",
+  "textures": {
+    "bottom": "appletrain:block/smooth_mahogany",
+    "side": "appletrain:block/smooth_mahogany",
+    "top": "appletrain:block/smooth_mahogany"
+  }
+}

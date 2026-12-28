@@ -1,0 +1,9 @@
+{
+  "parent": "appletrain:block/template_cabinet_open",
+  "textures": {
+    "front": "appletrain:block/ebony_cabinet_front_open",
+    "shelf": "appletrain:block/ebony_cabinet_front_open_shelf",
+    "side": "appletrain:block/ebony_cabinet_side",
+    "wall": "appletrain:block/ebony_cabinet_wall"
+  }
+}

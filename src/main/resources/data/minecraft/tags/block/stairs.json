@@ -1,0 +1,21 @@
+{
+  "values": [
+    "appletrain:tarnished_gold_stairs",
+    "appletrain:gold_stairs",
+    "appletrain:pristine_gold_stairs",
+    "appletrain:metal_sheet_stairs",
+    "appletrain:stainless_steel_stairs",
+    "appletrain:marble_stairs",
+    "appletrain:marble_tile_stairs",
+    "appletrain:dark_marble_stairs",
+    "appletrain:white_hull_stairs",
+    "appletrain:black_hull_stairs",
+    "appletrain:black_hull_sheet_stairs",
+    "appletrain:mahogany_herringbone_stairs",
+    "appletrain:smooth_mahogany_stairs",
+    "appletrain:bubinga_herringbone_stairs",
+    "appletrain:smooth_bubinga_stairs",
+    "appletrain:ebony_herringbone_stairs",
+    "appletrain:smooth_ebony_stairs"
+  ]
+}

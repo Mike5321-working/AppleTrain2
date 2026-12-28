@@ -1,0 +1,7 @@
+{
+  "parent": "appletrain:block/template_branch_front",
+  "textures": {
+    "side": "minecraft:block/crimson_stem",
+    "top": "appletrain:block/crimson_stipe_top"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "parent": "appletrain:block/template_ornament_r0",
+  "textures": {
+    "texture": "appletrain:block/gold_ornament_side"
+  }
+}

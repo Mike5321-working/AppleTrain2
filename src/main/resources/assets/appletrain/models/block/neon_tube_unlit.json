@@ -1,0 +1,6 @@
+{
+  "parent": "appletrain:block/template_thick_bar",
+  "textures": {
+    "texture": "appletrain:block/neon_tube_unlit"
+  }
+}

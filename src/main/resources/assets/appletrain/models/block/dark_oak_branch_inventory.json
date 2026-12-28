@@ -1,0 +1,7 @@
+{
+  "parent": "appletrain:block/template_branch_inventory",
+  "textures": {
+    "side": "minecraft:block/dark_oak_log",
+    "top": "appletrain:block/dark_oak_branch_top"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "parent": "appletrain:block/template_vent_hatch_open",
+  "textures": {
+    "texture": "appletrain:block/dark_steel_vent_hatch"
+  }
+}

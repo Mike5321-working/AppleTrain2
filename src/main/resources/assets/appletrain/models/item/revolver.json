@@ -1,0 +1,6 @@
+{
+  "parent": "appletrain:item/template_pistol",
+  "textures": {
+    "layer0": "appletrain:item/revolver"
+  }
+}

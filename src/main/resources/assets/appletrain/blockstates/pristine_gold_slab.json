@@ -1,0 +1,13 @@
+{
+  "variants": {
+    "type=bottom": {
+      "model": "appletrain:block/pristine_gold_slab"
+    },
+    "type=double": {
+      "model": "appletrain:block/pristine_gold"
+    },
+    "type=top": {
+      "model": "appletrain:block/pristine_gold_slab_top"
+    }
+  }
+}

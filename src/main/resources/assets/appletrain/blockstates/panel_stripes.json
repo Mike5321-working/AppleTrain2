@@ -1,0 +1,11 @@
+{
+  "variants": {
+    "axis=x": {
+      "model": "appletrain:block/panel_stripes",
+      "y": 90
+    },
+    "axis=z": {
+      "model": "appletrain:block/panel_stripes"
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "parent": "appletrain:block/template_wall_lamp_wall",
+  "textures": {
+    "texture": "appletrain:block/wall_lamp_lit"
+  }
+}

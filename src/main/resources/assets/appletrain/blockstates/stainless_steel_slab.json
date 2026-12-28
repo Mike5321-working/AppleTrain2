@@ -1,0 +1,13 @@
+{
+  "variants": {
+    "type=bottom": {
+      "model": "appletrain:block/stainless_steel_slab"
+    },
+    "type=double": {
+      "model": "appletrain:block/stainless_steel"
+    },
+    "type=top": {
+      "model": "appletrain:block/stainless_steel_slab_top"
+    }
+  }
+}

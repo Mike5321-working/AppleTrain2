@@ -1,0 +1,6 @@
+{
+  "parent": "appletrain:block/template_branch_face",
+  "textures": {
+    "side": "appletrain:block/dark_steel"
+  }
+}

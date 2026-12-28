@@ -1,0 +1,7 @@
+{
+  "parent": "appletrain:block/template_branch_inventory",
+  "textures": {
+    "side": "minecraft:block/stripped_cherry_log",
+    "top": "appletrain:block/stripped_cherry_branch_top"
+  }
+}

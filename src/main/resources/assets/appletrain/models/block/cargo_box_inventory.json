@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/cube_bottom_top",
+  "textures": {
+    "bottom": "appletrain:block/cargo_box_bottom",
+    "side": "appletrain:block/cargo_box_side",
+    "top": "appletrain:block/cargo_box_top"
+  }
+}

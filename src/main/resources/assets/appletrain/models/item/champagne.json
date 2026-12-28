@@ -1,0 +1,6 @@
+{
+  "parent": "appletrain:item/small_item",
+  "textures": {
+    "layer0": "appletrain:item/champagne"
+  }
+}

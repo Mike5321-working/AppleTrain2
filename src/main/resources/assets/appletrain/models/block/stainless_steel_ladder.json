@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:block/ladder",
+  "textures": {
+    "particle": "appletrain:block/stainless_steel_ladder",
+    "texture": "appletrain:block/stainless_steel_ladder"
+  }
+}

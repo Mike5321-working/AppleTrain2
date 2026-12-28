@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=east": {
+      "model": "appletrain:block/horn",
+      "y": 90
+    },
+    "facing=north": {
+      "model": "appletrain:block/horn"
+    },
+    "facing=south": {
+      "model": "appletrain:block/horn",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "appletrain:block/horn",
+      "y": 270
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "parent": "appletrain:block/template_sprinkler",
+  "textures": {
+    "particle": "appletrain:block/stainless_steel",
+    "texture": "appletrain:block/stainless_steel_sprinkler"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "parent": "appletrain:block/template_branch_front",
+  "textures": {
+    "side": "minecraft:block/stripped_jungle_log",
+    "top": "appletrain:block/stripped_jungle_branch_top"
+  }
+}

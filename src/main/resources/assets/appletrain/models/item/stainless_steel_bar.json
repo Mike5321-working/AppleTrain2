@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "appletrain:item/stainless_steel_bar"
+  }
+}

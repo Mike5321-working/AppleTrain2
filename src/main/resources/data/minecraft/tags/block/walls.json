@@ -1,0 +1,15 @@
+{
+  "values": [
+    "appletrain:tarnished_gold_wall",
+    "appletrain:gold_wall",
+    "appletrain:pristine_gold_wall",
+    "appletrain:metal_sheet_wall",
+    "appletrain:stainless_steel_wall",
+    "appletrain:marble_wall",
+    "appletrain:marble_tile_wall",
+    "appletrain:dark_marble_wall",
+    "appletrain:white_hull_wall",
+    "appletrain:black_hull_wall",
+    "appletrain:black_hull_sheet_wall"
+  ]
+}

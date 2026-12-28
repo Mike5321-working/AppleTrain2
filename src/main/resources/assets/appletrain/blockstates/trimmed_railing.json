@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=east": {
+      "model": "appletrain:block/trimmed_railing",
+      "y": 90
+    },
+    "facing=north": {
+      "model": "appletrain:block/trimmed_railing"
+    },
+    "facing=south": {
+      "model": "appletrain:block/trimmed_railing",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "appletrain:block/trimmed_railing",
+      "y": 270
+    }
+  }
+}

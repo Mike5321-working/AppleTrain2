@@ -1,0 +1,9 @@
+{
+  "parent": "appletrain:block/template_cabinet_open",
+  "textures": {
+    "front": "appletrain:block/mahogany_cabinet_front_open",
+    "shelf": "appletrain:block/mahogany_cabinet_front_open_shelf",
+    "side": "appletrain:block/mahogany_cabinet_side",
+    "wall": "appletrain:block/mahogany_cabinet_wall"
+  }
+}

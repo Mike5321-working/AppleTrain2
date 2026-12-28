@@ -1,0 +1,13 @@
+{
+  "variants": {
+    "type=bottom": {
+      "model": "appletrain:block/gold_slab"
+    },
+    "type=double": {
+      "model": "appletrain:block/gold"
+    },
+    "type=top": {
+      "model": "appletrain:block/gold_slab_top"
+    }
+  }
+}

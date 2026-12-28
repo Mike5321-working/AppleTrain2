@@ -3,9 +3,13 @@ package com.mike5321.appletrain;
 import com.mike5321.appletrain.client.util.BackgroundAmbienceManager;
 import com.mike5321.appletrain.client.util.ClientOptionLocker;
 import com.mike5321.appletrain.config.ClientConfig;
+import com.mike5321.appletrain.registry.ModBlocks;
 import net.minecraft.client.CloudStatus;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.ItemBlockRenderTypes;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.level.block.Block;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
@@ -16,10 +20,13 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.gui.ConfigurationScreen;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.registries.DeferredBlock;
+
+import java.util.List;
 
 /**
  * Client-only entrypoint for AppleTrain.
- * Registers the native NeoForge config screen and hooks client option locking & background ambience ticking.
+ * Registers the native NeoForge config screen, block render layers, and client option/ambience ticking.
  */
 @Mod(value = AppleTrainMod.MOD_ID, dist = Dist.CLIENT)
 public class AppleTrainClient {
@@ -36,8 +43,66 @@ public class AppleTrainClient {
     private void onClientSetup(final FMLClientSetupEvent event) {
         event.enqueueWork(() -> {
             configureOptionLocks();
+            registerBlockRenderLayers();
             AppleTrainMod.LOGGER.info("AppleTrain client setup initialized.");
         });
+    }
+
+    @SuppressWarnings("deprecation")
+    private static void registerBlockRenderLayers() {
+        List<DeferredBlock<Block>> cutoutBlocks = List.of(
+                ModBlocks.STAINLESS_STEEL_VENT_HATCH,
+                ModBlocks.DARK_STEEL_VENT_HATCH,
+                ModBlocks.TARNISHED_GOLD_VENT_HATCH,
+                ModBlocks.METAL_SHEET_WALKWAY,
+                ModBlocks.STAINLESS_STEEL_LADDER,
+                ModBlocks.COCKPIT_DOOR,
+                ModBlocks.METAL_SHEET_DOOR,
+                ModBlocks.GOLDEN_GLASS_PANEL,
+                ModBlocks.CULLING_GLASS,
+                ModBlocks.STAINLESS_STEEL_WALKWAY,
+                ModBlocks.DARK_STEEL_WALKWAY,
+                ModBlocks.PANEL_STRIPES,
+                ModBlocks.RAIL_BEAM,
+                ModBlocks.TRIMMED_RAILING_POST,
+                ModBlocks.DIAGONAL_TRIMMED_RAILING,
+                ModBlocks.TRIMMED_RAILING,
+                ModBlocks.TRIMMED_EBONY_STAIRS,
+                ModBlocks.WHITE_LOUNGE_COUCH,
+                ModBlocks.WHITE_OTTOMAN,
+                ModBlocks.WHITE_TRIMMED_BED,
+                ModBlocks.BLUE_LOUNGE_COUCH,
+                ModBlocks.GREEN_LOUNGE_COUCH,
+                ModBlocks.BAR_STOOL,
+                ModBlocks.WALL_LAMP,
+                ModBlocks.SMALL_BUTTON,
+                ModBlocks.ELEVATOR_BUTTON,
+                ModBlocks.STAINLESS_STEEL_SPRINKLER,
+                ModBlocks.GOLD_SPRINKLER,
+                ModBlocks.GOLD_ORNAMENT,
+                ModBlocks.WHEEL,
+                ModBlocks.RUSTED_WHEEL,
+                ModBlocks.BARRIER_PANEL,
+                ModBlocks.FOOD_PLATTER,
+                ModBlocks.DRINK_TRAY,
+                ModBlocks.LIGHT_BARRIER,
+                ModBlocks.HORN
+        );
+        for (DeferredBlock<Block> block : cutoutBlocks) {
+            ItemBlockRenderTypes.setRenderLayer(block.get(), RenderType.cutout());
+        }
+
+        List<DeferredBlock<Block>> translucentBlocks = List.of(
+                ModBlocks.RHOMBUS_GLASS,
+                ModBlocks.PRIVACY_GLASS_PANEL,
+                ModBlocks.CULLING_BLACK_HULL,
+                ModBlocks.CULLING_WHITE_HULL,
+                ModBlocks.HULL_GLASS,
+                ModBlocks.RHOMBUS_HULL_GLASS
+        );
+        for (DeferredBlock<Block> block : translucentBlocks) {
+            ItemBlockRenderTypes.setRenderLayer(block.get(), RenderType.translucent());
+        }
     }
 
     private void onConfigLoading(final ModConfigEvent.Loading event) {

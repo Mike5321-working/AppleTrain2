@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/slab",
+  "textures": {
+    "bottom": "appletrain:block/bubinga_herringbone",
+    "side": "appletrain:block/bubinga_herringbone",
+    "top": "appletrain:block/bubinga_herringbone"
+  }
+}

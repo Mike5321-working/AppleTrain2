@@ -1,0 +1,7 @@
+{
+  "parent": "appletrain:block/template_branch_inventory",
+  "textures": {
+    "side": "minecraft:block/acacia_log",
+    "top": "appletrain:block/acacia_branch_top"
+  }
+}

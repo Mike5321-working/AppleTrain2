@@ -1,0 +1,7 @@
+{
+  "parent": "appletrain:block/template_glass_panel",
+  "textures": {
+    "edge": "appletrain:block/golden_glass_panel_trim",
+    "pane": "appletrain:block/golden_glass_panel"
+  }
+}

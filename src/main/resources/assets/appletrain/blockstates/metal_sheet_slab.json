@@ -1,0 +1,13 @@
+{
+  "variants": {
+    "type=bottom": {
+      "model": "appletrain:block/metal_sheet_slab"
+    },
+    "type=double": {
+      "model": "appletrain:block/metal_sheet"
+    },
+    "type=top": {
+      "model": "appletrain:block/metal_sheet_slab_top"
+    }
+  }
+}

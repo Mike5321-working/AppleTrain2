@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/stairs",
+  "textures": {
+    "bottom": "appletrain:block/stainless_steel",
+    "side": "appletrain:block/stainless_steel",
+    "top": "appletrain:block/stainless_steel"
+  }
+}

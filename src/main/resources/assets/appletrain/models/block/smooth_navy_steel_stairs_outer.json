@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/outer_stairs",
+  "textures": {
+    "bottom": "appletrain:block/smooth_navy_steel",
+    "side": "appletrain:block/smooth_navy_steel",
+    "top": "appletrain:block/smooth_navy_steel"
+  }
+}

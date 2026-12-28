@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/orientable",
+  "textures": {
+    "front": "appletrain:block/mahogany_cabinet_front",
+    "side": "appletrain:block/mahogany_cabinet_side",
+    "top": "appletrain:block/mahogany_cabinet_side"
+  }
+}

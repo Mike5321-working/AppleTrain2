@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/slab_top",
+  "textures": {
+    "bottom": "appletrain:block/marble",
+    "side": "appletrain:block/marble",
+    "top": "appletrain:block/marble"
+  }
+}

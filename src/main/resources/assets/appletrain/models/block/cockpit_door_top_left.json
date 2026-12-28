@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:block/door_top_left",
+  "textures": {
+    "bottom": "appletrain:block/cockpit_door_bottom",
+    "top": "appletrain:block/cockpit_door_top"
+  }
+}

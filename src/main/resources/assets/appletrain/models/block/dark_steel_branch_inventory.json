@@ -1,0 +1,7 @@
+{
+  "parent": "appletrain:block/template_branch_inventory",
+  "textures": {
+    "side": "appletrain:block/dark_steel",
+    "top": "appletrain:block/dark_steel_branch_top"
+  }
+}

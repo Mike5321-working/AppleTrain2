@@ -1,0 +1,28 @@
+{
+  "values": [
+    "appletrain:stainless_steel_branch",
+    "appletrain:dark_steel_branch",
+    "appletrain:oak_branch",
+    "appletrain:spruce_branch",
+    "appletrain:birch_branch",
+    "appletrain:jungle_branch",
+    "appletrain:acacia_branch",
+    "appletrain:dark_oak_branch",
+    "appletrain:mangrove_branch",
+    "appletrain:cherry_branch",
+    "appletrain:bamboo_pole",
+    "appletrain:crimson_stipe",
+    "appletrain:warped_stipe",
+    "appletrain:stripped_oak_branch",
+    "appletrain:stripped_spruce_branch",
+    "appletrain:stripped_birch_branch",
+    "appletrain:stripped_jungle_branch",
+    "appletrain:stripped_acacia_branch",
+    "appletrain:stripped_dark_oak_branch",
+    "appletrain:stripped_mangrove_branch",
+    "appletrain:stripped_cherry_branch",
+    "appletrain:stripped_bamboo_pole",
+    "appletrain:stripped_crimson_stipe",
+    "appletrain:stripped_warped_stipe"
+  ]
+}

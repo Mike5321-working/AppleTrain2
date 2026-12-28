@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/stairs",
+  "textures": {
+    "bottom": "appletrain:block/white_hull",
+    "side": "appletrain:block/white_hull",
+    "top": "appletrain:block/white_hull"
+  }
+}

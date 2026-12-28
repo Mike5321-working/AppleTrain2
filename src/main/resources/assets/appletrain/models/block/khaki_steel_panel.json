@@ -1,0 +1,6 @@
+{
+  "parent": "appletrain:block/template_panel",
+  "textures": {
+    "all": "appletrain:block/khaki_steel"
+  }
+}

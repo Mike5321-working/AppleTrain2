@@ -1,0 +1,6 @@
+{
+  "parent": "appletrain:block/template_trimmed_bed_head",
+  "textures": {
+    "texture": "appletrain:block/red_trimmed_bed"
+  }
+}

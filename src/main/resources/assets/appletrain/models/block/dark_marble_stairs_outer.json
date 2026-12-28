@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/outer_stairs",
+  "textures": {
+    "bottom": "appletrain:block/dark_marble",
+    "side": "appletrain:block/dark_marble",
+    "top": "appletrain:block/dark_marble"
+  }
+}

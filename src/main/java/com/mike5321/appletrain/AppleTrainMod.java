@@ -1,7 +1,17 @@
 package com.mike5321.appletrain;
 
+import com.mike5321.appletrain.block.DoorPartBlock;
 import com.mike5321.appletrain.config.ClientConfig;
 import com.mike5321.appletrain.config.ServerConfig;
+import com.mike5321.appletrain.registry.ModBlockEntities;
+import com.mike5321.appletrain.registry.ModBlocks;
+import com.mike5321.appletrain.registry.ModCosmetics;
+import com.mike5321.appletrain.registry.ModCreativeTabs;
+import com.mike5321.appletrain.registry.ModDataComponents;
+import com.mike5321.appletrain.registry.ModEntities;
+import com.mike5321.appletrain.registry.ModItems;
+import com.mike5321.appletrain.registry.ModParticles;
+import com.mike5321.appletrain.registry.ModSounds;
 import com.mojang.logging.LogUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
@@ -26,6 +36,16 @@ public class AppleTrainMod {
         modContainer.registerConfig(ModConfig.Type.SERVER, ServerConfig.SPEC);
         modContainer.registerConfig(ModConfig.Type.CLIENT, ClientConfig.SPEC);
 
+        // Register all Phase 1 DeferredRegisters
+        ModDataComponents.register(modEventBus);
+        ModSounds.register(modEventBus);
+        ModParticles.register(modEventBus);
+        ModBlocks.register(modEventBus);
+        ModItems.register(modEventBus);
+        ModBlockEntities.register(modEventBus);
+        ModEntities.register(modEventBus);
+        ModCreativeTabs.register(modEventBus);
+
         modEventBus.addListener(this::onCommonSetup);
     }
 
@@ -34,12 +54,20 @@ public class AppleTrainMod {
     }
 
     private void onCommonSetup(final FMLCommonSetupEvent event) {
-        LOGGER.info("AppleTrain common setup initialized.");
+        event.enqueueWork(() -> {
+            ModCosmetics.initialize();
+            ModBlocks.initStrippedBranches();
+            LOGGER.info("AppleTrain common setup initialized ({} blocks, {} items, {} block entities, {} entities).",
+                    ModBlocks.BLOCKS.getEntries().size(),
+                    ModItems.ITEMS.getEntries().size(),
+                    ModBlockEntities.BLOCK_ENTITIES.getEntries().size(),
+                    ModEntities.ENTITIES.getEntries().size());
+        });
     }
 
     /**
-     * Checks whether any diagonally adjacent horizontal position at the entity's eye level can see the sky.
-     * Phase 1 will exclude DoorPartBlock positions matching original Wathe behavior.
+     * Checks whether any diagonally adjacent horizontal position at the entity's eye level can see the sky,
+     * excluding positions inside a DoorPartBlock to match original Wathe behavior.
      */
     public static boolean isSkyVisibleAdjacent(@NotNull Entity entity) {
         BlockPos.MutableBlockPos mutable = new BlockPos.MutableBlockPos();
@@ -48,7 +76,7 @@ public class AppleTrainMod {
             for (int z = -1; z <= 1; z += 2) {
                 mutable.set(eyePos.getX() + x, eyePos.getY(), eyePos.getZ() + z);
                 if (entity.level().canSeeSky(mutable)) {
-                    return true;
+                    return !(entity.level().getBlockState(eyePos).getBlock() instanceof DoorPartBlock);
                 }
             }
         }

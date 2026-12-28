@@ -1,0 +1,7 @@
+{
+  "parent": "appletrain:block/template_sprinkler",
+  "textures": {
+    "particle": "appletrain:block/gold",
+    "texture": "appletrain:block/gold_sprinkler"
+  }
+}

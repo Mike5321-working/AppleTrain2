@@ -1,0 +1,8 @@
+{
+  "parent": "appletrain:block/template_vent_shaft_inventory",
+  "textures": {
+    "end": "appletrain:block/tarnished_gold_vent_shaft_opening",
+    "inside": "appletrain:block/tarnished_gold_vent_shaft_inside",
+    "side": "appletrain:block/tarnished_gold_vent_shaft_side"
+  }
+}

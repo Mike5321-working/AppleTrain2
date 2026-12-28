@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/slab",
+  "textures": {
+    "bottom": "appletrain:block/smooth_ebony",
+    "side": "appletrain:block/smooth_ebony",
+    "top": "appletrain:block/smooth_ebony"
+  }
+}

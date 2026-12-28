@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/slab_top",
+  "textures": {
+    "bottom": "appletrain:block/metal_sheet",
+    "side": "appletrain:block/metal_sheet",
+    "top": "appletrain:block/metal_sheet"
+  }
+}

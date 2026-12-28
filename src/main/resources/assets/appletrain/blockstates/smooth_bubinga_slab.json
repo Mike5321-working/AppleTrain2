@@ -1,0 +1,13 @@
+{
+  "variants": {
+    "type=bottom": {
+      "model": "appletrain:block/smooth_bubinga_slab"
+    },
+    "type=double": {
+      "model": "appletrain:block/smooth_bubinga"
+    },
+    "type=top": {
+      "model": "appletrain:block/smooth_bubinga_slab_top"
+    }
+  }
+}

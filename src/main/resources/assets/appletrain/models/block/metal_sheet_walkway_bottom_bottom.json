@@ -1,0 +1,7 @@
+{
+  "parent": "appletrain:block/template_walkway_bottom",
+  "textures": {
+    "side": "appletrain:block/metal_sheet_walkway_side",
+    "top": "appletrain:block/metal_sheet_walkway"
+  }
+}

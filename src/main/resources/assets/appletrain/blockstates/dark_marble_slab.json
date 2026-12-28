@@ -1,0 +1,13 @@
+{
+  "variants": {
+    "type=bottom": {
+      "model": "appletrain:block/dark_marble_slab"
+    },
+    "type=double": {
+      "model": "appletrain:block/dark_marble"
+    },
+    "type=top": {
+      "model": "appletrain:block/dark_marble_slab_top"
+    }
+  }
+}

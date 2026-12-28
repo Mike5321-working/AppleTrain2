@@ -1,0 +1,12 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "appletrain:block/mahogany_bookshelf"
+      },
+      {
+        "model": "appletrain:block/mahogany_bookshelf_alt"
+      }
+    ]
+  }
+}

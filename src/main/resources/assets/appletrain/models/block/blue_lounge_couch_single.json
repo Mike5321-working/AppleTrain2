@@ -1,0 +1,6 @@
+{
+  "parent": "appletrain:block/template_lounge_couch_single",
+  "textures": {
+    "texture": "appletrain:block/blue_lounge_couch"
+  }
+}

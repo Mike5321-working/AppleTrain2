@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "opaque=false": {
+      "model": "appletrain:block/hull_glass"
+    },
+    "opaque=true": {
+      "model": "appletrain:block/hull_glass_opaque"
+    }
+  }
+}

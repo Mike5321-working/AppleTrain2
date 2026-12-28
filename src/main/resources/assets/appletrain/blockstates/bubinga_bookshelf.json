@@ -1,0 +1,12 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "appletrain:block/bubinga_bookshelf"
+      },
+      {
+        "model": "appletrain:block/bubinga_bookshelf_alt"
+      }
+    ]
+  }
+}

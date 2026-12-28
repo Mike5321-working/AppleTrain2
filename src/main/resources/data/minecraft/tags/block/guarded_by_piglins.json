@@ -1,0 +1,26 @@
+{
+  "values": [
+    "appletrain:tarnished_gold",
+    "appletrain:tarnished_gold_stairs",
+    "appletrain:tarnished_gold_slab",
+    "appletrain:tarnished_gold_wall",
+    "appletrain:tarnished_gold_pillar",
+    "appletrain:gold",
+    "appletrain:gold_stairs",
+    "appletrain:gold_slab",
+    "appletrain:gold_wall",
+    "appletrain:gold_pillar",
+    "appletrain:pristine_gold",
+    "appletrain:pristine_gold_stairs",
+    "appletrain:pristine_gold_slab",
+    "appletrain:pristine_gold_wall",
+    "appletrain:pristine_gold_pillar",
+    "appletrain:tarnished_gold_vent_hatch",
+    "appletrain:tarnished_gold_vent_shaft",
+    "appletrain:gold_bar",
+    "appletrain:gold_ledge",
+    "appletrain:trimmed_lantern",
+    "appletrain:wall_lamp",
+    "appletrain:gold_ornament"
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "parent": "appletrain:block/template_bar_top",
+  "textures": {
+    "texture": "appletrain:block/gold_bar"
+  }
+}
