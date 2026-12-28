@@ -1,0 +1,72 @@
+package com.mike5321.appletrain;
+
+import com.mike5321.appletrain.config.ClientConfig;
+import com.mike5321.appletrain.config.ServerConfig;
+import com.mojang.logging.LogUtils;
+import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.Entity;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModContainer;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.config.ModConfig;
+import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
+import org.jetbrains.annotations.NotNull;
+import org.slf4j.Logger;
+
+/**
+ * Main common entrypoint for AppleTrain (NeoForge 1.21.1 port of Wathe).
+ */
+@Mod(AppleTrainMod.MOD_ID)
+public class AppleTrainMod {
+    public static final String MOD_ID = "appletrain";
+    public static final Logger LOGGER = LogUtils.getLogger();
+
+    public AppleTrainMod(IEventBus modEventBus, ModContainer modContainer) {
+        modContainer.registerConfig(ModConfig.Type.SERVER, ServerConfig.SPEC);
+        modContainer.registerConfig(ModConfig.Type.CLIENT, ClientConfig.SPEC);
+
+        modEventBus.addListener(this::onCommonSetup);
+    }
+
+    public static @NotNull ResourceLocation id(String path) {
+        return ResourceLocation.fromNamespaceAndPath(MOD_ID, path);
+    }
+
+    private void onCommonSetup(final FMLCommonSetupEvent event) {
+        LOGGER.info("AppleTrain common setup initialized.");
+    }
+
+    /**
+     * Checks whether any diagonally adjacent horizontal position at the entity's eye level can see the sky.
+     * Phase 1 will exclude DoorPartBlock positions matching original Wathe behavior.
+     */
+    public static boolean isSkyVisibleAdjacent(@NotNull Entity entity) {
+        BlockPos.MutableBlockPos mutable = new BlockPos.MutableBlockPos();
+        BlockPos eyePos = BlockPos.containing(entity.getEyePosition());
+        for (int x = -1; x <= 1; x += 2) {
+            for (int z = -1; z <= 1; z += 2) {
+                mutable.set(eyePos.getX() + x, eyePos.getY(), eyePos.getZ() + z);
+                if (entity.level().canSeeSky(mutable)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Checks whether the entity is exposed to the oncoming train wind along the -X travel axis.
+     */
+    public static boolean isExposedToWind(@NotNull Entity entity) {
+        BlockPos.MutableBlockPos mutable = new BlockPos.MutableBlockPos();
+        BlockPos eyePos = BlockPos.containing(entity.getEyePosition());
+        for (int x = 0; x <= 10; x++) {
+            mutable.set(eyePos.getX() - x, eyePos.getY(), eyePos.getZ());
+            if (!entity.level().canSeeSky(mutable)) {
+                return false;
+            }
+        }
+        return true;
+    }
+}

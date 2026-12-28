@@ -1,0 +1,61 @@
+package com.mike5321.appletrain.config;
+
+import net.neoforged.neoforge.common.ModConfigSpec;
+
+/**
+ * Client-side configuration (appletrain-client.toml).
+ * Replaces Wathe's MidnightLib config and adds a debug toggle for client option locks.
+ */
+public final class ClientConfig {
+    public static final ModConfigSpec SPEC;
+
+    public static final ModConfigSpec.BooleanValue ULTRA_PERF_MODE;
+    public static final ModConfigSpec.BooleanValue DISABLE_SCREEN_SHAKE;
+    public static final ModConfigSpec.BooleanValue ENABLE_CLIENT_OPTION_LOCKS;
+
+    static {
+        ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
+
+        builder.comment("Rendering and performance settings").push("performance");
+        ULTRA_PERF_MODE = builder
+                .comment("Ultra performance mode: lowers locked render distance to 2 chunks instead of 32.")
+                .translation("appletrain.configuration.ultraPerfMode")
+                .define("ultraPerfMode", false);
+        builder.pop();
+
+        builder.comment("Visual and camera comfort settings").push("visuals");
+        DISABLE_SCREEN_SHAKE = builder
+                .comment("Disables train movement and wind exposure camera shake.")
+                .translation("appletrain.configuration.disableScreenShake")
+                .define("disableScreenShake", false);
+        builder.pop();
+
+        builder.comment("Client option enforcement & debugging").push("debug");
+        ENABLE_CLIENT_OPTION_LOCKS = builder
+                .comment("Locks gamma, render distance, clouds, subtitles, auto-jump, and sound category volumes to the intended train atmosphere. Set to false during development or debugging.")
+                .translation("appletrain.configuration.enableClientOptionLocks")
+                .define("enableClientOptionLocks", true);
+        builder.pop();
+
+        SPEC = builder.build();
+    }
+
+    private ClientConfig() {
+    }
+
+    public static boolean isUltraPerfMode() {
+        return SPEC.isLoaded() && ULTRA_PERF_MODE.get();
+    }
+
+    public static boolean isScreenShakeDisabled() {
+        return SPEC.isLoaded() && DISABLE_SCREEN_SHAKE.get();
+    }
+
+    public static boolean isClientOptionLocksEnabled() {
+        return !SPEC.isLoaded() || ENABLE_CLIENT_OPTION_LOCKS.get();
+    }
+
+    public static int getLockedRenderDistance() {
+        return isUltraPerfMode() ? 2 : 32;
+    }
+}

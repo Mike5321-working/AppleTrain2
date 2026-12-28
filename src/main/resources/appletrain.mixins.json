@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "package": "com.mike5321.appletrain.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "plugin": "com.mike5321.appletrain.mixin.ModMixinPlugin",
+  "mixins": [
+  ],
+  "client": [
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
