@@ -1,8 +1,6 @@
 package com.mike5321.appletrain.client.state;
 
 import com.mike5321.appletrain.AppleTrainMod;
-import com.mike5321.appletrain.api.ModGameModes;
-import com.mike5321.appletrain.api.ModRoles;
 import com.mike5321.appletrain.api.event.CanSeePoisonEvent;
 import com.mike5321.appletrain.client.particle.HandParticle;
 import com.mike5321.appletrain.client.render.HandParticleManager;
@@ -66,8 +64,6 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -82,7 +78,6 @@ public final class ClientStateCache {
     public static final ResourceLocation GUNSHOT_TEXTURE = AppleTrainMod.id("textures/particle/gunshot.png");
 
     public static final HandParticleManager HAND_PARTICLE_MANAGER = new HandParticleManager();
-    public static final List<UUID> SECRET_MURDER_FAKE_COHORTS = new ArrayList<>();
     public static final Map<UUID, PlayerInfo> PLAYER_ENTRIES_CACHE = new ConcurrentHashMap<>();
     private static final int MAX_PENDING_PLAYER_STATES = 64;
     private static final Map<Integer, Map<PlayerStateKind, CompoundTag>> PENDING_PLAYER_STATES = new ConcurrentHashMap<>();
@@ -99,7 +94,6 @@ public final class ClientStateCache {
 
     private static float masterSoundLevel = 1.0f;
     private static boolean prevGameRunning = false;
-    private static boolean secretMurderCohortsInitialized = false;
 
     private static final Map<UUID, Map<String, String>> PLAYER_SKINS_CACHE = new ConcurrentHashMap<>();
     private static volatile boolean enforceGameplayRestrictions = true;
@@ -134,8 +128,6 @@ public final class ClientStateCache {
         PLAYER_SKINS_CACHE.clear();
         PLAYER_ENTRIES_CACHE.clear();
         PENDING_PLAYER_STATES.clear();
-        SECRET_MURDER_FAKE_COHORTS.clear();
-        secretMurderCohortsInitialized = false;
         HAND_PARTICLE_MANAGER.clear();
         MatrixParticleManager.clear();
         prevInstinctLightLevel = -0.04f;
@@ -290,14 +282,8 @@ public final class ClientStateCache {
             if (game == null) {
                 return -1;
             }
-            if (game.isRole(player, ModRoles.SECRET_KILLER)) {
-                if (SECRET_MURDER_FAKE_COHORTS.contains(target.getUUID())) {
-                    return 0xDD0000;
-                } else {
-                    return 0x4EDD35;
-                }
-            }
-            if (game.isInnocent(player)) {
+            // Unlisted players include both civilians and vigilantes. Never infer killer from absence.
+            if (game.getRole(player) == null || game.isInnocent(player)) {
                 float mood = player.getData(ModAttachments.PLAYER_MOOD).getMood();
                 if (mood < GameConstants.DEPRESSIVE_MOOD_THRESHOLD) {
                     return 0x171DC6;
@@ -376,26 +362,6 @@ public final class ClientStateCache {
             masterSoundLevel = minecraft.options.getSoundSourceVolume(SoundSource.MASTER);
         }
 
-        // Populate fake killer cohort list once per Secret Murder round from synced SECRET_KILLER roles
-        if (gameState.getGameMode() == ModGameModes.SECRET_MURDER && gameState.isRunning() && localPlayer != null) {
-            if (!secretMurderCohortsInitialized) {
-                List<UUID> secretKillers = gameState.getAllWithRole(ModRoles.SECRET_KILLER);
-                if (!secretKillers.isEmpty()) {
-                    SECRET_MURDER_FAKE_COHORTS.clear();
-                    SECRET_MURDER_FAKE_COHORTS.addAll(computeSecretMurderFakeCohorts(
-                            secretKillers,
-                            localPlayer.getUUID(),
-                            gameState.getKillerDividend(),
-                            level.random
-                    ));
-                    secretMurderCohortsInitialized = true;
-                }
-            }
-        } else if (secretMurderCohortsInitialized || !SECRET_MURDER_FAKE_COHORTS.isEmpty()) {
-            SECRET_MURDER_FAKE_COHORTS.clear();
-            secretMurderCohortsInitialized = false;
-        }
-
         // Spawn blizzard snowflake particles around player when train is moving and snowing
         if (isTrainMoving() && trainState.isSnowing() && localPlayer != null) {
             RandomSource random = localPlayer.getRandom();
@@ -409,22 +375,6 @@ public final class ClientStateCache {
                 }
             }
         }
-    }
-
-    /**
-     * Selects fake killer cohorts for the local player in Secret Murder mode.
-     * Matches the server's total fake killer count {@code max(1, floor(totalSecretKillers / dividend))},
-     * yielding {@code fakeKillerCount - 1} distinct other players to highlight as fake teammates.
-     */
-    public static @NotNull List<UUID> computeSecretMurderFakeCohorts(
-            @NotNull List<UUID> secretKillers,
-            @NotNull UUID localPlayerId,
-            int killerDividend,
-            @NotNull RandomSource random
-    ) {
-        return com.mike5321.appletrain.game.gamemode.SecretMurderGameMode.computeFakeCohorts(
-                secretKillers, localPlayerId, killerDividend, random
-        );
     }
 
     /**
@@ -581,56 +531,31 @@ public final class ClientStateCache {
 
     private static final class ClientInteractionHandler implements ClientHooks.Handler {
         @Override
-        public void onBeveragePlateClientTick(@NotNull Level level, @NotNull BlockPos pos, @NotNull BlockState state, @Nullable String poisoner) {
-            LocalPlayer localPlayer = getLocalPlayer();
-            if (localPlayer == null || poisoner == null) {
-                return;
+        public void onBeveragePlateClientTick(@NotNull Level level, @NotNull BlockPos pos, @NotNull BlockState state, @Nullable UUID marker) {
+            if (marker != null) {
+                showPoisonParticle(level, pos, 0.0, marker);
             }
-            if (!isKiller() && !CanSeePoisonEvent.check(localPlayer)) {
-                return;
-            }
-            GameState game = level.getData(ModAttachments.GAME_STATE);
-            if (game.getGameMode() == ModGameModes.SECRET_MURDER
-                    && !poisoner.equalsIgnoreCase(localPlayer.getStringUUID())) {
-                return;
-            }
-            if (Mth.nextInt(level.getRandom(), 0, 20) < 17) {
-                return;
-            }
-            level.addParticle(
-                    ModParticles.POISON.get(),
-                    pos.getX() + 0.5,
-                    pos.getY(),
-                    pos.getZ() + 0.5,
-                    0.0, 0.05, 0.0
-            );
         }
 
         @Override
-        public void onTrimmedBedClientTick(@NotNull Level level, @NotNull BlockPos pos, @NotNull BlockState state, boolean hasScorpion, @Nullable UUID poisoner) {
-            LocalPlayer localPlayer = getLocalPlayer();
-            if (localPlayer == null || !hasScorpion) {
+        public void onTrimmedBedClientTick(@NotNull Level level, @NotNull BlockPos pos, @NotNull BlockState state, boolean hasScorpion, @Nullable UUID marker) {
+            if (hasScorpion) {
+                showPoisonParticle(level, pos, 0.5, marker);
+            }
+        }
+
+        private void showPoisonParticle(Level level, BlockPos pos, double height, @Nullable UUID marker) {
+            LocalPlayer player = getLocalPlayer();
+            if (player == null || Mth.nextInt(level.getRandom(), 0, 20) < 17) {
                 return;
             }
-            if (!isKiller() && !CanSeePoisonEvent.check(localPlayer)) {
-                return;
+            boolean visible = isKiller()
+                    ? marker == null || level.getData(ModAttachments.GAME_STATE).matchesPoisonMarker(marker)
+                    : CanSeePoisonEvent.check(player);
+            if (visible) {
+                level.addParticle(ModParticles.POISON.get(), pos.getX() + 0.5, pos.getY() + height,
+                        pos.getZ() + 0.5, 0.0, 0.05, 0.0);
             }
-            if (Mth.nextInt(level.getRandom(), 0, 20) < 17) {
-                return;
-            }
-            GameState game = level.getData(ModAttachments.GAME_STATE);
-            if (game.getGameMode() == ModGameModes.SECRET_MURDER
-                    && poisoner != null
-                    && !poisoner.equals(localPlayer.getUUID())) {
-                return;
-            }
-            level.addParticle(
-                    ModParticles.POISON.get(),
-                    pos.getX() + 0.5,
-                    pos.getY() + 0.5,
-                    pos.getZ() + 0.5,
-                    0.0, 0.05, 0.0
-            );
         }
 
         @Override

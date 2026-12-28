@@ -19,6 +19,8 @@ import net.irisshaders.iris.pipeline.transform.transformer.SodiumTransformer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.fml.loading.FMLLoader;
+import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import net.neoforged.neoforge.common.NeoForge;
 import org.lwjgl.opengl.GL20C;
 
 import java.util.Map;
@@ -35,10 +37,21 @@ public final class ClientCompatVerifier {
     private ClientCompatVerifier() {
     }
 
-    public static void runIfEnabled() {
-        if (!Boolean.getBoolean(VERIFY_PROPERTY)) {
+    public static void registerIfEnabled() {
+        if (Boolean.getBoolean(VERIFY_PROPERTY)) {
+            NeoForge.EVENT_BUS.addListener(ClientCompatVerifier::onFrameRendered);
+        }
+    }
+
+    private static boolean started;
+
+    private static void onFrameRendered(RenderFrameEvent.Post event) {
+        Minecraft minecraft = Minecraft.getInstance();
+        // FMLClientSetupEvent runs while the initial reload can still mutate TextureManager.
+        if (started || !minecraft.isGameLoadFinished() || minecraft.getOverlay() != null) {
             return;
         }
+        started = true;
         var modList = FMLLoader.getLoadingModList();
         boolean sodiumLoaded = modList != null && modList.getModFileById("sodium") != null;
         boolean irisLoaded = modList != null && modList.getModFileById("iris") != null;
@@ -69,10 +82,11 @@ public final class ClientCompatVerifier {
                     "[CompatVerify] PASSED all client compatibility checks (sodium={}, iris={}, voicechat={})!",
                     sodiumLoaded, irisLoaded, voiceChatLoaded
             );
-            Minecraft.getInstance().stop();
         } catch (Throwable t) {
             AppleTrainMod.LOGGER.error("[CompatVerify] FAILED client compatibility verification!", t);
-            Runtime.getRuntime().halt(1);
+            throw new IllegalStateException("AppleTrain client compatibility verification failed", t);
+        } finally {
+            minecraft.stop();
         }
     }
 

@@ -1,6 +1,8 @@
 package com.mike5321.appletrain.blockentity;
 
 import com.mike5321.appletrain.registry.ModBlockEntities;
+import com.mike5321.appletrain.registry.ModDataComponents;
+import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.util.ClientHooks;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
@@ -19,8 +21,10 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 public class BeveragePlateBlockEntity extends BlockEntity {
+    private @Nullable UUID poisonMarker;
     private final List<ItemStack> storedItems = new ArrayList<>();
     private String poisoner = null;
     private PlateType plate = PlateType.DRINK;
@@ -38,7 +42,7 @@ public class BeveragePlateBlockEntity extends BlockEntity {
 
     public static <T extends BlockEntity> void clientTick(Level level, BlockPos pos, BlockState state, T blockEntity) {
         if (blockEntity instanceof BeveragePlateBlockEntity tray) {
-            ClientHooks.onBeveragePlateClientTick(level, pos, state, tray.getPoisoner());
+            ClientHooks.onBeveragePlateClientTick(level, pos, state, tray.poisonMarker);
         }
     }
 
@@ -75,22 +79,33 @@ public class BeveragePlateBlockEntity extends BlockEntity {
     @Override
     protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.saveAdditional(tag, registries);
-        CompoundTag itemsTag = new CompoundTag();
-        for (int i = 0; i < this.storedItems.size(); i++) {
-            if (!this.storedItems.get(i).isEmpty()) {
-                itemsTag.put("Item" + i, this.storedItems.get(i).save(registries));
-            }
-        }
-        tag.put("Items", itemsTag);
+        writeContents(tag, registries, false);
         if (this.poisoner != null) {
             tag.putString("poisoner", this.poisoner);
         }
+    }
+
+    private void writeContents(CompoundTag tag, HolderLookup.Provider registries, boolean forClient) {
+        CompoundTag itemsTag = new CompoundTag();
+        for (int i = 0; i < this.storedItems.size(); i++) {
+            ItemStack stack = this.storedItems.get(i);
+            // Block entity tags use persistent item codecs, bypassing the item network codec.
+            if (forClient && stack.has(ModDataComponents.POISONER.get())) {
+                stack = stack.copy();
+                stack.remove(ModDataComponents.POISONER.get());
+            }
+            if (!stack.isEmpty()) {
+                itemsTag.put("Item" + i, stack.save(registries));
+            }
+        }
+        tag.put("Items", itemsTag);
         tag.putBoolean("Drink", this.plate == PlateType.DRINK);
     }
 
     @Override
     protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.loadAdditional(tag, registries);
+        this.poisonMarker = tag.hasUUID("PoisonMarker") ? tag.getUUID("PoisonMarker") : null;
         this.storedItems.clear();
         if (tag.contains("Items")) {
             CompoundTag itemsTag = tag.getCompound("Items");
@@ -105,7 +120,13 @@ public class BeveragePlateBlockEntity extends BlockEntity {
 
     @Override
     public @NotNull CompoundTag getUpdateTag(HolderLookup.Provider registries) {
-        return this.saveWithoutMetadata(registries);
+        CompoundTag tag = new CompoundTag();
+        writeContents(tag, registries, true);
+        if (this.poisoner != null && this.level != null) {
+            tag.putUUID("PoisonMarker", this.level.getData(ModAttachments.GAME_STATE)
+                    .poisonMarkerFor(this.poisoner));
+        }
+        return tag;
     }
 
     @Override

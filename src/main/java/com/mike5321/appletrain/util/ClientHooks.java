@@ -26,12 +26,12 @@ public final class ClientHooks {
         handler = newHandler;
     }
 
-    public static void onBeveragePlateClientTick(@NotNull Level level, @NotNull BlockPos pos, @NotNull BlockState state, @Nullable String poisoner) {
-        handler.onBeveragePlateClientTick(level, pos, state, poisoner);
+    public static void onBeveragePlateClientTick(@NotNull Level level, @NotNull BlockPos pos, @NotNull BlockState state, @Nullable UUID marker) {
+        handler.onBeveragePlateClientTick(level, pos, state, marker);
     }
 
-    public static void onTrimmedBedClientTick(@NotNull Level level, @NotNull BlockPos pos, @NotNull BlockState state, boolean hasScorpion, @Nullable UUID poisoner) {
-        handler.onTrimmedBedClientTick(level, pos, state, hasScorpion, poisoner);
+    public static void onTrimmedBedClientTick(@NotNull Level level, @NotNull BlockPos pos, @NotNull BlockState state, boolean hasScorpion, @Nullable UUID marker) {
+        handler.onTrimmedBedClientTick(level, pos, state, hasScorpion, marker);
     }
 
     public static void openNoteScreen(@NotNull Player player) {
@@ -67,10 +67,10 @@ public final class ClientHooks {
     public interface Handler {
         Handler NO_OP = new Handler() {};
 
-        default void onBeveragePlateClientTick(@NotNull Level level, @NotNull BlockPos pos, @NotNull BlockState state, @Nullable String poisoner) {
+        default void onBeveragePlateClientTick(@NotNull Level level, @NotNull BlockPos pos, @NotNull BlockState state, @Nullable UUID marker) {
         }
 
-        default void onTrimmedBedClientTick(@NotNull Level level, @NotNull BlockPos pos, @NotNull BlockState state, boolean hasScorpion, @Nullable UUID poisoner) {
+        default void onTrimmedBedClientTick(@NotNull Level level, @NotNull BlockPos pos, @NotNull BlockState state, boolean hasScorpion, @Nullable UUID marker) {
         }
 
         default void openNoteScreen(@NotNull Player player) {

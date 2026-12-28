@@ -49,6 +49,7 @@ import com.mike5321.appletrain.state.world.RoundEndState;
 import com.mike5321.appletrain.state.world.TrainState;
 import com.mike5321.appletrain.util.PoisonUtils;
 import com.mojang.authlib.GameProfile;
+import io.netty.buffer.Unpooled;
 import io.netty.channel.embedded.EmbeddedChannel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -56,6 +57,7 @@ import net.minecraft.core.Vec3i;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.Connection;
+import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
 import net.minecraft.server.level.ClientInformation;
@@ -391,12 +393,34 @@ public final class Phase3GameplayGameTests {
             mood.tasks.put(PlayerMoodState.Task.EAT, new PlayerMoodState.EatTask());
             ItemStack poisonedApple = new ItemStack(Items.APPLE);
             poisonedApple.set(ModDataComponents.POISONER.get(), killer.getStringUUID());
+            RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), level.registryAccess());
+            try {
+                ItemStack.STREAM_CODEC.encode(buffer, poisonedApple);
+                ItemStack received = ItemStack.STREAM_CODEC.decode(buffer);
+                helper.assertFalse(killer.getStringUUID().equals(received.get(ModDataComponents.POISONER.get())),
+                        "Poisoned food must not disclose the poisoner over the network");
+            } finally {
+                buffer.release();
+            }
+            BlockPos platePos = helper.absolutePos(new BlockPos(5, 2, 5));
+            level.setBlock(platePos, ModBlocks.FOOD_PLATTER.get().defaultBlockState(), Block.UPDATE_ALL);
+            BeveragePlateBlockEntity plate = (BeveragePlateBlockEntity) level.getBlockEntity(platePos);
+            helper.assertTrue(plate != null, "Expected a food platter");
+            plate.addItem(poisonedApple);
+            plate.setPoisoner(killer.getStringUUID());
+            var plateUpdate = plate.getUpdateTag(level.registryAccess());
+            helper.assertTrue(plateUpdate.hasUUID("PoisonMarker") && !plateUpdate.toString().contains(killer.getStringUUID())
+                            && killer.getStringUUID().equals(plate.getStoredItems().getFirst().get(ModDataComponents.POISONER.get())),
+                    "Platter and stored food must not transmit the poisoner or lose server credit");
             EventHooks.onItemUseFinish(victim, poisonedApple, 0, ItemStack.EMPTY);
 
             PlayerPoisonState poison = victim.getData(ModAttachments.PLAYER_POISON);
             helper.assertTrue(poison.poisonTicks >= PlayerPoisonState.CLAMP_MIN_TICKS
                     && poison.poisonTicks <= PlayerPoisonState.CLAMP_MAX_TICKS, "Eating poisoned food should set poisonTicks");
             helper.assertTrue(killer.getUUID().equals(poison.poisoner), "Poisoner UUID should be recorded");
+            helper.assertTrue(poison.serializeNBT(level.registryAccess()).hasUUID("poisoner")
+                            && !poison.writeSyncTag().contains("poisoner"),
+                    "Poison credit is server-only");
             helper.assertTrue(mood.tasks.get(PlayerMoodState.Task.EAT).isFulfilled(victim), "Eating apple should fulfill EatTask");
 
             // 3. Bed scorpion sting preserves killer UUID
@@ -404,6 +428,10 @@ public final class Phase3GameplayGameTests {
             TrimmedBedBlockEntity bedBe = (TrimmedBedBlockEntity) level.getBlockEntity(bedHead);
             helper.assertTrue(bedBe != null, "TrimmedBedBlockEntity should exist at bed head");
             bedBe.setHasScorpion(true, killer.getUUID());
+            var bedUpdate = bedBe.getUpdateTag(level.registryAccess());
+            helper.assertTrue(!bedUpdate.contains("poisoner") && bedUpdate.hasUUID("PoisonMarker")
+                            && !bedUpdate.getUUID("PoisonMarker").equals(killer.getUUID()),
+                    "Scorpion update must use an anonymous particle marker");
             victim.startSleepInBed(bedHead);
             PoisonUtils.bedPoison(victim);
             helper.assertFalse(bedBe.hasScorpion(), "Scorpion should be consumed after stinging sleeper");

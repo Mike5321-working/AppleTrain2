@@ -1,7 +1,6 @@
 package com.mike5321.appletrain.client.gui;
 
 import com.mike5321.appletrain.api.ModGameModes;
-import com.mike5321.appletrain.client.state.ClientStateCache;
 import com.mike5321.appletrain.entity.NoteEntity;
 import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.state.ModAttachments;
@@ -80,9 +79,6 @@ public final class RoleNameRenderer {
             if (game.isRunning() && target != null) {
                 TrainRole playerRole = game.canUseKillerFeatures(player) ? TrainRole.KILLER : TrainRole.BYSTANDER;
                 if (game.getGameMode() == ModGameModes.MURDER && playerRole == TrainRole.KILLER && targetRole == TrainRole.KILLER) {
-                    displayCohortOverlay(font, guiGraphics);
-                }
-                if (game.getGameMode() == ModGameModes.SECRET_MURDER && ClientStateCache.SECRET_MURDER_FAKE_COHORTS.contains(target.getUUID())) {
                     displayCohortOverlay(font, guiGraphics);
                 }
             }

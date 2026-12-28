@@ -6,9 +6,11 @@ import com.mike5321.appletrain.api.ModGameModes;
 import com.mike5321.appletrain.api.ModMapEffects;
 import com.mike5321.appletrain.api.ModRoles;
 import com.mike5321.appletrain.api.Role;
+import com.mike5321.appletrain.compat.VoiceChatCompat;
 import com.mike5321.appletrain.config.ServerConfig;
 import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.game.GameplayHooks;
+import com.mike5321.appletrain.game.gamemode.SecretMurderGameMode;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.sync.StateSyncManager;
 import com.mike5321.appletrain.state.sync.WorldStateKind;
@@ -21,6 +23,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
@@ -56,6 +59,13 @@ public class GameState implements INBTSerializable<CompoundTag> {
     private int fade = 0;
 
     private final Map<UUID, Role> roles = new HashMap<>();
+
+    // Server-only seed keeps a viewer's decoys stable across periodic syncs, reconnects and saves.
+    private long cohortSeed = UUID.randomUUID().getLeastSignificantBits();
+
+    // Anonymous particle markers are shared by the team in Murder and personal in Secret Murder.
+    private final Map<String, UUID> poisonMarkers = new HashMap<>();
+    private @Nullable UUID localPoisonMarker;
 
     private int ticksUntilNextResetAttempt = -1;
     private int consecutiveResetRetries = 0;
@@ -184,7 +194,9 @@ public class GameState implements INBTSerializable<CompoundTag> {
     }
 
     public void clearRoleMap() {
+        this.cohortSeed = UUID.randomUUID().getLeastSignificantBits();
         this.roles.clear();
+        this.poisonMarkers.clear();
         this.setPsychosActive(0);
     }
 
@@ -350,6 +362,7 @@ public class GameState implements INBTSerializable<CompoundTag> {
 
                         if (this.getRole(player) == null) {
                             player.setGameMode(GameType.SPECTATOR);
+                            VoiceChatCompat.addPlayer(player.getUUID());
                             player.getInventory().clearContent();
                             player.getData(ModAttachments.PLAYER_MOOD).reset();
                             player.getData(ModAttachments.PLAYER_SHOP).reset();
@@ -436,13 +449,21 @@ public class GameState implements INBTSerializable<CompoundTag> {
         }
     }
 
-    @Override
-    public @NotNull CompoundTag serializeNBT(HolderLookup.@NotNull Provider provider) {
+    public UUID poisonMarkerFor(String owner) {
+        String key = this.gameMode == ModGameModes.SECRET_MURDER ? owner : "team";
+        return poisonMarkers.computeIfAbsent(key, ignored -> UUID.randomUUID());
+    }
+
+    public boolean matchesPoisonMarker(UUID marker) {
+        return marker != null && marker.equals(this.localPoisonMarker);
+    }
+
+    private CompoundTag writeSharedFields(GameMode mode) {
         CompoundTag tag = new CompoundTag();
         tag.putBoolean("EnableWeights", this.enableWeights);
         tag.putBoolean("Bound", this.bound);
 
-        tag.putString("GameMode", this.gameMode != null ? this.gameMode.identifier.toString() : ModGameModes.MURDER_ID.toString());
+        tag.putString("GameMode", mode.identifier.toString());
         tag.putString("MapEffect", this.mapEffect != null ? this.mapEffect.identifier.toString() : ModMapEffects.HARPY_EXPRESS_NIGHT_ID.toString());
         tag.putString("GameStatus", this.gameStatus.name());
 
@@ -450,18 +471,55 @@ public class GameState implements INBTSerializable<CompoundTag> {
         tag.putInt("PsychosActive", this.psychosActive);
 
         tag.putFloat("BackfireChancePerInnocentKill", this.backfireChancePerInnocentKill);
-        tag.putFloat("SecretMurderRoundChance", this.secretMurderRoundChance);
 
         tag.putInt("KillerDividend", this.killerDividend);
         tag.putInt("VigilanteDividend", this.vigilanteDividend);
 
+        if (this.looseEndWinner != null) {
+            tag.putUUID("LooseEndWinner", this.looseEndWinner);
+        }
+        return tag;
+    }
+
+    /**
+     * A null viewer gets only public fields. Never send the persistence tag over the network.
+     * Secret Murder uses the same client representation as Murder, including its apparent allies.
+     */
+    public CompoundTag writeSyncTag(@Nullable ServerPlayer viewer) {
+        CompoundTag tag = writeSharedFields(this.gameMode == ModGameModes.SECRET_MURDER
+                ? ModGameModes.MURDER : getGameMode());
+        if (viewer == null || !isRunning() || viewer.isSpectator()) {
+            return tag;
+        }
+        UUID id = viewer.getUUID();
+        Role role = getRole(id);
+        if (role != null && role.canUseKiller()) {
+            tag.putUUID("PoisonMarker", poisonMarkerFor(viewer.getStringUUID()));
+        }
+        if (role == ModRoles.SECRET_KILLER) {
+            List<UUID> participants = getAllWithRole(ModRoles.SECRET_KILLER);
+            participants.sort(UUID::compareTo);
+            List<UUID> visible = SecretMurderGameMode.computeFakeCohorts(participants, id, killerDividend,
+                    RandomSource.create(cohortSeed ^ id.getMostSignificantBits() ^ id.getLeastSignificantBits()));
+            visible.add(id);
+            tag.put(ModRoles.KILLER.identifier().toString(), nbtFromUuidList(visible));
+        } else if (role == ModRoles.KILLER && this.gameMode == ModGameModes.MURDER) {
+            tag.put(role.identifier().toString(), nbtFromUuidList(getAllWithRole(role)));
+        } else if (role != null) {
+            tag.put(role.identifier().toString(), nbtFromUuidList(List.of(id)));
+        }
+        return tag;
+    }
+
+    @Override
+    public @NotNull CompoundTag serializeNBT(HolderLookup.@NotNull Provider provider) {
+        CompoundTag tag = writeSharedFields(getGameMode());
+        tag.putFloat("SecretMurderRoundChance", this.secretMurderRoundChance);
+        tag.putLong("CohortSeed", this.cohortSeed);
         for (Role role : ModRoles.ROLES) {
             tag.put(role.identifier().toString(), nbtFromUuidList(this.getAllWithRole(role)));
         }
 
-        if (this.looseEndWinner != null) {
-            tag.putUUID("LooseEndWinner", this.looseEndWinner);
-        }
         return tag;
     }
 
@@ -508,6 +566,10 @@ public class GameState implements INBTSerializable<CompoundTag> {
             this.vigilanteDividend = Math.max(1, tag.getInt("VigilanteDividend"));
         }
 
+        this.localPoisonMarker = tag.hasUUID("PoisonMarker") ? tag.getUUID("PoisonMarker") : null;
+        if (tag.contains("CohortSeed", Tag.TAG_LONG)) {
+            this.cohortSeed = tag.getLong("CohortSeed");
+        }
         this.roles.clear();
         for (Role role : ModRoles.ROLES) {
             String key = role.identifier().toString();

@@ -24,7 +24,8 @@ public final class ModDataComponents {
     public static final DeferredHolder<DataComponentType<?>, DataComponentType<String>> POISONER =
             DATA_COMPONENTS.registerComponentType("poisoner", builder -> builder
                     .persistent(Codec.STRING)
-                    .networkSynchronized(ByteBufCodecs.STRING_UTF8));
+                    // Keep the component's wire format, but never transmit the server's kill credit.
+                    .networkSynchronized(ByteBufCodecs.STRING_UTF8.map(ignored -> "", ignored -> "")));
 
     public static final DeferredHolder<DataComponentType<?>, DataComponentType<Boolean>> USED =
             DATA_COMPONENTS.registerComponentType("used", builder -> builder

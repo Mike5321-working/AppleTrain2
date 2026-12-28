@@ -28,6 +28,7 @@ import com.mike5321.appletrain.state.player.PlayerMoodState;
 import com.mike5321.appletrain.state.player.PlayerPoisonState;
 import com.mike5321.appletrain.state.player.PlayerPsychoState;
 import com.mike5321.appletrain.state.sync.PlayerStateKind;
+import com.mike5321.appletrain.state.sync.StateSyncManager;
 import com.mike5321.appletrain.state.sync.SyncPlayerSkinsPayload;
 import com.mike5321.appletrain.state.sync.SyncPlayerStatePayload;
 import com.mike5321.appletrain.state.sync.SyncServerConfigPayload;
@@ -174,6 +175,75 @@ public final class Phase5MultiplayerGameTests {
         for (GrenadeEntity e : level.getEntities(ModEntities.GRENADE.get(), x -> true)) e.discard();
         for (SeatEntity e : level.getEntities(ModEntities.SEAT.get(), x -> true)) e.discard();
         for (ItemEntity e : level.getEntities(EntityType.ITEM, x -> true)) e.discard();
+    }
+
+    private static GameState receiveGameState(ServerLevel level, TestClient client) {
+        var packets = client.drainPayloads().stream()
+                .filter(SyncWorldStatePayload.class::isInstance)
+                .map(SyncWorldStatePayload.class::cast)
+                .filter(packet -> packet.kind() == WorldStateKind.GAME)
+                .toList();
+        if (packets.size() != 1 || packets.getFirst().data().contains("CohortSeed")) {
+            throw new AssertionError("Expected one viewer-specific GAME packet without the server seed");
+        }
+        GameState mirror = new GameState(level);
+        mirror.deserializeNBT(level.registryAccess(), packets.getFirst().data());
+        return mirror;
+    }
+
+    @GameTest(template = "empty", batch = "phase5_privacy")
+    public static void rolePrivacyForBroadcastJoinAndSave(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        GameState game = level.getData(ModAttachments.GAME_STATE);
+        List<TestClient> clients = new ArrayList<>();
+        try {
+            Vec3 base = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(4, 2, 4)));
+            for (int i = 0; i < 5; i++) {
+                clients.add(connectTestClient(level, "Privacy" + i, base, GameType.ADVENTURE));
+            }
+            var roles = List.of(ModRoles.CIVILIAN, ModRoles.VIGILANTE, ModRoles.KILLER, ModRoles.KILLER);
+            game.setGameMode(ModGameModes.MURDER);
+            for (int i = 0; i < roles.size(); i++) {
+                game.addRole(clients.get(i).player(), roles.get(i));
+            }
+            clients.get(4).player().setGameMode(GameType.SPECTATOR);
+            clients.forEach(TestClient::clearOutbound);
+            game.setGameStatus(GameState.GameStatus.ACTIVE);
+            for (int pass = 0; pass < 2; pass++) {
+                for (int i = 0; i < clients.size(); i++) {
+                    TestClient client = clients.get(i);
+                    if (pass == 1) {
+                        StateSyncManager.syncAllWorldStatesToPlayer(client.player());
+                    }
+                    GameState mirror = receiveGameState(level, client);
+                    if (i < 2) {
+                        helper.assertTrue(mirror.getRoles().size() == 1 && mirror.isRole(client.player(), roles.get(i)),
+                                "Passenger or vigilante must only receive their own identity");
+                    } else if (i < 4) {
+                        helper.assertTrue(mirror.getRoles().size() == 2
+                                        && mirror.isRole(clients.get(2).player(), ModRoles.KILLER)
+                                        && mirror.isRole(clients.get(3).player(), ModRoles.KILLER),
+                                "Killers should only see their own team");
+                    } else {
+                        helper.assertTrue(mirror.getRoles().isEmpty(), "Spectators must not receive the roster");
+                    }
+                }
+            }
+            GameState restored = new GameState(level);
+            restored.deserializeNBT(level.registryAccess(), game.serializeNBT(level.registryAccess()));
+            helper.assertTrue(restored.getRoles().size() == 4 && restored.getRoles().equals(game.getRoles()),
+                    "The complete role map must survive server persistence");
+            restored.deserializeNBT(level.registryAccess(), StateSyncManager.serializeWorldStateForSync(level, WorldStateKind.GAME));
+            helper.assertTrue(restored.getRoles().isEmpty(), "Public sync must clear stale roles");
+            clients.get(2).player().setGameMode(GameType.SPECTATOR);
+            game.sync();
+            helper.assertTrue(receiveGameState(level, clients.get(2)).getRoles().isEmpty(),
+                    "Eliminated players must no longer receive team details");
+            helper.succeed();
+        } finally {
+            disconnectTestClients(level, clients);
+            resetWorldState(level);
+        }
     }
 
     @GameTest(template = "empty", batch = "phase5_reconnect")
@@ -428,6 +498,29 @@ public final class Phase5MultiplayerGameTests {
                     .orElse(null);
             helper.assertTrue(welcome != null && welcome.killers() == 2 && welcome.targets() == 4,
                     "Secret Murder with 6 players / div 3 should announce killers=2, targets=4");
+
+            game.sync();
+            GameState saved = new GameState(level);
+            saved.deserializeNBT(level.registryAccess(), game.serializeNBT(level.registryAccess()));
+            helper.assertTrue(saved.getAllWithRole(ModRoles.SECRET_KILLER).size() == 6,
+                    "Only server persistence should contain the secret roster");
+            for (TestClient client : clients) {
+                GameState mirror = receiveGameState(level, client);
+                helper.assertTrue(mirror.getGameMode() == ModGameModes.MURDER
+                                && mirror.isRole(client.player(), ModRoles.KILLER)
+                                && mirror.getRoles().size() == 2 && mirror.getAllWithRole(ModRoles.KILLER).size() == 2,
+                        "Secret Murder should look like Murder with just one apparent ally");
+                StateSyncManager.syncAllWorldStatesToPlayer(client.player());
+                helper.assertTrue(receiveGameState(level, client).getRoles().equals(mirror.getRoles()),
+                        "Full sync must not reroll the secret cohort");
+                GameState reloadedView = new GameState(level);
+                reloadedView.deserializeNBT(level.registryAccess(), saved.writeSyncTag(client.player()));
+                helper.assertTrue(reloadedView.getRoles().equals(mirror.getRoles()),
+                        "Reloading must not reroll the secret cohort");
+                helper.assertTrue(mirror.matchesPoisonMarker(game.poisonMarkerFor(client.player().getStringUUID()))
+                                && !mirror.matchesPoisonMarker(game.poisonMarkerFor(UUID.randomUUID().toString())),
+                        "Only the player's own poison should be highlighted in Secret Murder");
+            }
 
             // Eliminate 5 players so SM5 wins
             ServerPlayer winner = serverPlayers.get(5);

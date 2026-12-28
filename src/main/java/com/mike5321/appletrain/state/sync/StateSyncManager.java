@@ -26,16 +26,27 @@ public final class StateSyncManager {
         if (!(level instanceof ServerLevel serverLevel) || serverLevel.players().isEmpty()) {
             return;
         }
+        if (kind == WorldStateKind.GAME) {
+            for (ServerPlayer viewer : serverLevel.players()) {
+                sendWorldState(viewer, kind);
+            }
+            return;
+        }
         CompoundTag tag = serializeWorldStateForSync(serverLevel, kind);
         PacketDistributor.sendToPlayersInDimension(serverLevel, new SyncWorldStatePayload(kind, tag));
     }
 
     public static void syncAllWorldStatesToPlayer(@NotNull ServerPlayer player) {
-        ServerLevel serverLevel = player.serverLevel();
         for (WorldStateKind kind : WorldStateKind.values()) {
-            CompoundTag tag = serializeWorldStateForSync(serverLevel, kind);
-            PacketDistributor.sendToPlayer(player, new SyncWorldStatePayload(kind, tag));
+            sendWorldState(player, kind);
         }
+    }
+
+    private static void sendWorldState(ServerPlayer viewer, WorldStateKind kind) {
+        CompoundTag tag = kind == WorldStateKind.GAME
+                ? viewer.serverLevel().getData(ModAttachments.GAME_STATE).writeSyncTag(viewer)
+                : serializeWorldStateForSync(viewer.serverLevel(), kind);
+        PacketDistributor.sendToPlayer(viewer, new SyncWorldStatePayload(kind, tag));
     }
 
     public static void syncPlayerState(@NotNull Player player, @NotNull PlayerStateKind kind) {
@@ -137,7 +148,7 @@ public final class StateSyncManager {
     public static CompoundTag serializeWorldStateForSync(@NotNull ServerLevel level, @NotNull WorldStateKind kind) {
         var provider = level.registryAccess();
         return switch (kind) {
-            case GAME -> level.getData(ModAttachments.GAME_STATE).serializeNBT(provider);
+            case GAME -> level.getData(ModAttachments.GAME_STATE).writeSyncTag(null);
             case TRAIN -> level.getData(ModAttachments.TRAIN_STATE).serializeNBT(provider);
             case MAP_VARIABLES -> level.getData(ModAttachments.MAP_VARIABLES).serializeNBT(provider);
             case BLACKOUT -> level.getData(ModAttachments.BLACKOUT_STATE).writeSyncTag();
@@ -152,7 +163,7 @@ public final class StateSyncManager {
         return switch (kind) {
             case MOOD -> player.getData(ModAttachments.PLAYER_MOOD).writeSyncTag(includePrivate);
             case SHOP -> player.getData(ModAttachments.PLAYER_SHOP).serializeNBT(provider);
-            case POISON -> player.getData(ModAttachments.PLAYER_POISON).serializeNBT(provider);
+            case POISON -> player.getData(ModAttachments.PLAYER_POISON).writeSyncTag();
             case PSYCHO -> player.getData(ModAttachments.PLAYER_PSYCHO).serializeNBT(provider);
             case NOTE -> player.getData(ModAttachments.PLAYER_NOTE).serializeNBT(provider);
             case PLAYER_VARS -> player.getData(ModAttachments.PLAYER_VARS).serializeNBT(provider);

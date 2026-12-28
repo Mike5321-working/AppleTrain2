@@ -252,7 +252,6 @@ public final class GameFunctions {
         player.getData(ModAttachments.PLAYER_PSYCHO).reset();
         player.getData(ModAttachments.PLAYER_VARS).reset();
         player.getData(ModAttachments.PLAYER_NOTE).reset();
-        VoiceChatCompat.resetPlayer(player.getUUID());
 
         HashSet<Item> cooldownItems = new HashSet<>(player.getCooldowns().cooldowns.keySet());
         for (Item item : cooldownItems) {
@@ -260,6 +259,7 @@ public final class GameFunctions {
         }
 
         player.setGameMode(GameType.ADVENTURE);
+        VoiceChatCompat.resetPlayer(player.getUUID());
         player.stopSleeping();
 
         MapVariablesState.PosWithOrientation spawnPos = player.level().getData(ModAttachments.MAP_VARIABLES).getSpawnPos();

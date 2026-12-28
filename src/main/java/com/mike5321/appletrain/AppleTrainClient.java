@@ -21,6 +21,7 @@ import com.mike5321.appletrain.client.screen.NoteScreen;
 import com.mike5321.appletrain.client.state.ClientStateCache;
 import com.mike5321.appletrain.client.util.BackgroundAmbienceManager;
 import com.mike5321.appletrain.client.util.ClientOptionLocker;
+import com.mike5321.appletrain.compat.ClientCompatVerifier;
 import com.mike5321.appletrain.config.ClientConfig;
 import com.mike5321.appletrain.registry.ModBlockEntities;
 import com.mike5321.appletrain.registry.ModBlocks;
@@ -84,6 +85,7 @@ public class AppleTrainClient {
         modEventBus.addListener(ClientEventHandler::onRegisterGuiLayers);
 
         ClientEventHandler.registerGameEvents();
+        ClientCompatVerifier.registerIfEnabled();
     }
 
     private void onClientSetup(final FMLClientSetupEvent event) {
@@ -92,7 +94,6 @@ public class AppleTrainClient {
             registerBlockRenderLayers();
             registerBackgroundAmbience();
             AppleTrainMod.LOGGER.info("AppleTrain client setup initialized.");
-            com.mike5321.appletrain.compat.ClientCompatVerifier.runIfEnabled();
         });
     }
 
