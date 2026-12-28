@@ -1,5 +1,6 @@
 package com.mike5321.appletrain;
 
+import com.mike5321.appletrain.client.state.ClientStateCache;
 import com.mike5321.appletrain.client.util.BackgroundAmbienceManager;
 import com.mike5321.appletrain.client.util.ClientOptionLocker;
 import com.mike5321.appletrain.config.ClientConfig;
@@ -16,6 +17,7 @@ import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.event.config.ModConfigEvent;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.gui.ConfigurationScreen;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
@@ -26,18 +28,20 @@ import java.util.List;
 
 /**
  * Client-only entrypoint for AppleTrain.
- * Registers the native NeoForge config screen, block render layers, and client option/ambience ticking.
+ * Registers the native NeoForge config screen, block render layers, client state/network handlers, and ticking.
  */
 @Mod(value = AppleTrainMod.MOD_ID, dist = Dist.CLIENT)
 public class AppleTrainClient {
     public AppleTrainClient(IEventBus modEventBus, ModContainer modContainer) {
         modContainer.registerExtensionPoint(IConfigScreenFactory.class, ConfigurationScreen::new);
+        ClientStateCache.installClientHandlers();
 
         modEventBus.addListener(this::onClientSetup);
         modEventBus.addListener(this::onConfigLoading);
         modEventBus.addListener(this::onConfigReloading);
 
         NeoForge.EVENT_BUS.addListener(this::onClientTickPost);
+        NeoForge.EVENT_BUS.addListener(this::onClientLoggingOut);
     }
 
     private void onClientSetup(final FMLClientSetupEvent event) {
@@ -119,8 +123,15 @@ public class AppleTrainClient {
 
     private void onClientTickPost(final ClientTickEvent.Post event) {
         Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.level != null && !minecraft.isPaused()) {
+            ClientStateCache.tickWorldStates(minecraft.level);
+        }
         ClientOptionLocker.tick(minecraft);
         BackgroundAmbienceManager.tick(minecraft);
+    }
+
+    private void onClientLoggingOut(final ClientPlayerNetworkEvent.LoggingOut event) {
+        ClientStateCache.clear();
     }
 
     private static void configureOptionLocks() {

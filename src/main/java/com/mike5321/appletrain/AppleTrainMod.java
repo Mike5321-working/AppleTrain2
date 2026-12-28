@@ -1,8 +1,12 @@
 package com.mike5321.appletrain;
 
 import com.mike5321.appletrain.block.DoorPartBlock;
+import com.mike5321.appletrain.command.ModCommands;
 import com.mike5321.appletrain.config.ClientConfig;
 import com.mike5321.appletrain.config.ServerConfig;
+import com.mike5321.appletrain.game.GameConstants;
+import com.mike5321.appletrain.network.ModNetwork;
+import com.mike5321.appletrain.registry.ModArgumentTypes;
 import com.mike5321.appletrain.registry.ModBlockEntities;
 import com.mike5321.appletrain.registry.ModBlocks;
 import com.mike5321.appletrain.registry.ModCosmetics;
@@ -12,6 +16,9 @@ import com.mike5321.appletrain.registry.ModEntities;
 import com.mike5321.appletrain.registry.ModItems;
 import com.mike5321.appletrain.registry.ModParticles;
 import com.mike5321.appletrain.registry.ModSounds;
+import com.mike5321.appletrain.state.ModAttachments;
+import com.mike5321.appletrain.state.StateEventHandler;
+import com.mike5321.appletrain.util.Scheduler;
 import com.mojang.logging.LogUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
@@ -36,7 +43,7 @@ public class AppleTrainMod {
         modContainer.registerConfig(ModConfig.Type.SERVER, ServerConfig.SPEC);
         modContainer.registerConfig(ModConfig.Type.CLIENT, ClientConfig.SPEC);
 
-        // Register all Phase 1 DeferredRegisters
+        // Register Phase 1 DeferredRegisters
         ModDataComponents.register(modEventBus);
         ModSounds.register(modEventBus);
         ModParticles.register(modEventBus);
@@ -45,6 +52,14 @@ public class AppleTrainMod {
         ModBlockEntities.register(modEventBus);
         ModEntities.register(modEventBus);
         ModCreativeTabs.register(modEventBus);
+
+        // Register Phase 2 State Attachments, Argument Types, Networking, Events, Scheduler & Commands
+        ModAttachments.register(modEventBus);
+        ModArgumentTypes.register(modEventBus);
+        ModNetwork.register(modEventBus);
+        StateEventHandler.register(modEventBus);
+        ModCommands.register();
+        Scheduler.init();
 
         modEventBus.addListener(this::onCommonSetup);
     }
@@ -55,13 +70,15 @@ public class AppleTrainMod {
 
     private void onCommonSetup(final FMLCommonSetupEvent event) {
         event.enqueueWork(() -> {
+            GameConstants.init();
             ModCosmetics.initialize();
             ModBlocks.initStrippedBranches();
-            LOGGER.info("AppleTrain common setup initialized ({} blocks, {} items, {} block entities, {} entities).",
+            LOGGER.info("AppleTrain common setup initialized ({} blocks, {} items, {} block entities, {} entities, {} attachments).",
                     ModBlocks.BLOCKS.getEntries().size(),
                     ModItems.ITEMS.getEntries().size(),
                     ModBlockEntities.BLOCK_ENTITIES.getEntries().size(),
-                    ModEntities.ENTITIES.getEntries().size());
+                    ModEntities.ENTITIES.getEntries().size(),
+                    ModAttachments.ATTACHMENT_TYPES.getEntries().size());
         });
     }
 

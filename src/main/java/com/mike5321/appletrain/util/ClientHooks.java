@@ -12,7 +12,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.UUID;
 
 /**
- * Physical-side-safe bridge for client-only callbacks invoked from common Block, BlockEntity, and Item classes.
+ * Physical-side-safe bridge for client-only callbacks invoked from common Block, BlockEntity, Item, and State classes.
  * Replaces Wathe's self-mixins (BeveragePlateBlockEntityMixin, TrimmedBedBlockEntityMixin, NoteItemMixin)
  * and prevents dedicated server classloading of net.minecraft.client.* classes.
  */
@@ -46,6 +46,14 @@ public final class ClientHooks {
         handler.onKnifeStabClient(player, target);
     }
 
+    public static @Nullable String getClientWeaponSkin(@NotNull UUID ownerUuid, @NotNull String itemPath) {
+        return handler.getClientWeaponSkin(ownerUuid, itemPath);
+    }
+
+    public static void sendSetWeaponSkin(@NotNull String itemPath, @NotNull String skinName) {
+        handler.sendSetWeaponSkin(itemPath, skinName);
+    }
+
     public enum GunKind {
         PISTOL,
         REVOLVER,
@@ -68,6 +76,13 @@ public final class ClientHooks {
         }
 
         default void onKnifeStabClient(@NotNull Player player, @NotNull Entity target) {
+        }
+
+        default @Nullable String getClientWeaponSkin(@NotNull UUID ownerUuid, @NotNull String itemPath) {
+            return null;
+        }
+
+        default void sendSetWeaponSkin(@NotNull String itemPath, @NotNull String skinName) {
         }
     }
 }

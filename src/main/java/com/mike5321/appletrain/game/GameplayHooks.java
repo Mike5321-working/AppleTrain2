@@ -1,15 +1,21 @@
 package com.mike5321.appletrain.game;
 
+import com.mike5321.appletrain.api.GameMode;
+import com.mike5321.appletrain.api.MapEffect;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * Modular bridge connecting Phase 1 blocks/items/entities to the Phase 2/3 state & gameplay engine.
- * Provides safe defaults during Phase 1 creative/world testing before Phase 2/3 binds the full game loop.
+ * Modular bridge connecting Phase 1 blocks/items/entities and Phase 2 states/commands/payloads
+ * to the Phase 2 state layer and Phase 3 full gameplay engine.
  */
 public final class GameplayHooks {
     private static volatile Handler handler = Handler.DEFAULT;
@@ -19,6 +25,10 @@ public final class GameplayHooks {
 
     public static void setHandler(@NotNull Handler newHandler) {
         handler = newHandler;
+    }
+
+    public static @NotNull Handler getHandler() {
+        return handler;
     }
 
     public static boolean isTrainMoving(@NotNull Level level) {
@@ -41,6 +51,42 @@ public final class GameplayHooks {
         return handler.isPlayerSpectatingOrCreative(player);
     }
 
+    public static boolean isPlayerEliminated(@Nullable Player player) {
+        return handler.isPlayerEliminated(player);
+    }
+
+    public static int getReadyPlayerCount(@NotNull Level level) {
+        return handler.getReadyPlayerCount(level);
+    }
+
+    public static void startGame(@NotNull ServerLevel level, @NotNull GameMode gameMode, @NotNull MapEffect mapEffect, int timeTicks) {
+        handler.startGame(level, gameMode, mapEffect, timeTicks);
+    }
+
+    public static void stopGame(@NotNull ServerLevel level) {
+        handler.stopGame(level);
+    }
+
+    public static void initializeGame(@NotNull ServerLevel level) {
+        handler.initializeGame(level);
+    }
+
+    public static void finalizeGame(@NotNull ServerLevel level) {
+        handler.finalizeGame(level);
+    }
+
+    public static void resetPlayer(@NotNull ServerPlayer player) {
+        handler.resetPlayer(player);
+    }
+
+    public static void limitPlayerToBox(@NotNull ServerPlayer player, @NotNull AABB box) {
+        handler.limitPlayerToBox(player, box);
+    }
+
+    public static boolean tryResetTrain(@NotNull ServerLevel level) {
+        return handler.tryResetTrain(level);
+    }
+
     public static boolean tryStartGameFromHorn(@NotNull ServerLevel level, @NotNull Player player) {
         return handler.tryStartGameFromHorn(level, player);
     }
@@ -61,11 +107,11 @@ public final class GameplayHooks {
         handler.toggleCreativePsycho(player);
     }
 
-    public static @NotNull String getWeaponSkinName(@NotNull net.minecraft.world.item.ItemStack stack) {
+    public static @NotNull String getWeaponSkinName(@NotNull ItemStack stack) {
         return handler.getWeaponSkinName(stack);
     }
 
-    public static void setWeaponSkinName(@NotNull Player player, @NotNull net.minecraft.world.item.ItemStack stack, @NotNull String skinName) {
+    public static void setWeaponSkinName(@NotNull Player player, @NotNull ItemStack stack, @NotNull String skinName) {
         handler.setWeaponSkinName(player, stack, skinName);
     }
 
@@ -77,20 +123,20 @@ public final class GameplayHooks {
         return handler.isPlayerNoteSet(player);
     }
 
-    public static int getItemCooldownTicks(@NotNull net.minecraft.world.item.Item item) {
+    public static int getItemCooldownTicks(@NotNull Item item) {
         return handler.getItemCooldownTicks(item);
     }
 
     public static int getDoorAutoCloseTicks() {
-        return 5 * 20;
+        return GameConstants.DOOR_AUTOCLOSE_TIME;
     }
 
     public static int getJammedDoorTicks() {
-        return 60 * 20;
+        return GameConstants.JAMMED_DOOR_TIME;
     }
 
     public static int getFirecrackerFuseTicks() {
-        return 15 * 20;
+        return GameConstants.FIRECRACKER_TIMER;
     }
 
     public interface Handler {
@@ -116,6 +162,36 @@ public final class GameplayHooks {
             return player != null && (player.isCreative() || player.isSpectator());
         }
 
+        default boolean isPlayerEliminated(@Nullable Player player) {
+            return player == null || !player.isAlive() || player.isCreative() || player.isSpectator();
+        }
+
+        default int getReadyPlayerCount(@NotNull Level level) {
+            return 0;
+        }
+
+        default void startGame(@NotNull ServerLevel level, @NotNull GameMode gameMode, @NotNull MapEffect mapEffect, int timeTicks) {
+        }
+
+        default void stopGame(@NotNull ServerLevel level) {
+        }
+
+        default void initializeGame(@NotNull ServerLevel level) {
+        }
+
+        default void finalizeGame(@NotNull ServerLevel level) {
+        }
+
+        default void resetPlayer(@NotNull ServerPlayer player) {
+        }
+
+        default void limitPlayerToBox(@NotNull ServerPlayer player, @NotNull AABB box) {
+        }
+
+        default boolean tryResetTrain(@NotNull ServerLevel level) {
+            return false;
+        }
+
         default boolean tryStartGameFromHorn(@NotNull ServerLevel level, @NotNull Player player) {
             return false;
         }
@@ -134,11 +210,11 @@ public final class GameplayHooks {
         default void toggleCreativePsycho(@NotNull Player player) {
         }
 
-        default @NotNull String getWeaponSkinName(@NotNull net.minecraft.world.item.ItemStack stack) {
+        default @NotNull String getWeaponSkinName(@NotNull ItemStack stack) {
             return "default";
         }
 
-        default void setWeaponSkinName(@NotNull Player player, @NotNull net.minecraft.world.item.ItemStack stack, @NotNull String skinName) {
+        default void setWeaponSkinName(@NotNull Player player, @NotNull ItemStack stack, @NotNull String skinName) {
         }
 
         default String[] getPlayerNoteLines(@NotNull Player player) {
@@ -149,8 +225,8 @@ public final class GameplayHooks {
             return false;
         }
 
-        default int getItemCooldownTicks(@NotNull net.minecraft.world.item.Item item) {
-            return 0;
+        default int getItemCooldownTicks(@NotNull Item item) {
+            return GameConstants.ITEM_COOLDOWNS.getOrDefault(item, 0);
         }
     }
 }
