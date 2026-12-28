@@ -1,0 +1,120 @@
+package com.mike5321.appletrain.compat;
+
+import com.mike5321.appletrain.AppleTrainMod;
+import com.mike5321.appletrain.state.ModAttachments;
+import com.mike5321.appletrain.state.world.GameState;
+import de.maxhenkel.voicechat.api.ForgeVoicechatPlugin;
+import de.maxhenkel.voicechat.api.Group;
+import de.maxhenkel.voicechat.api.VoicechatConnection;
+import de.maxhenkel.voicechat.api.VoicechatPlugin;
+import de.maxhenkel.voicechat.api.VoicechatServerApi;
+import de.maxhenkel.voicechat.api.events.EventRegistration;
+import de.maxhenkel.voicechat.api.events.PlayerConnectedEvent;
+import de.maxhenkel.voicechat.api.events.VoicechatServerStartedEvent;
+import de.maxhenkel.voicechat.api.events.VoicechatServerStoppedEvent;
+import net.minecraft.server.level.ServerPlayer;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.UUID;
+
+/**
+ * NeoForge Simple Voice Chat plugin isolating eliminated players and spectators into a hidden
+ * persistent {@value #SPECTATOR_GROUP_NAME} voice group during active rounds, and removing them
+ * when rounds reset or restart.
+ */
+@ForgeVoicechatPlugin
+public class TrainVoicePlugin implements VoicechatPlugin {
+    public static final UUID GROUP_ID = UUID.randomUUID();
+    public static final String SPECTATOR_GROUP_NAME = "Train Spectators";
+
+    public static volatile @Nullable VoicechatServerApi SERVER_API;
+    public static volatile @Nullable Group GROUP;
+
+    public TrainVoicePlugin() {
+    }
+
+    public static boolean isVoiceChatMissing() {
+        return SERVER_API == null;
+    }
+
+    public static synchronized @Nullable Group getOrCreateSpectatorGroup(@NotNull VoicechatServerApi api) {
+        if (GROUP == null) {
+            GROUP = api.groupBuilder()
+                    .setHidden(true)
+                    .setId(GROUP_ID)
+                    .setName(SPECTATOR_GROUP_NAME)
+                    .setPersistent(true)
+                    .setType(Group.Type.OPEN)
+                    .build();
+        }
+        return GROUP;
+    }
+
+    public static void addPlayer(@NotNull UUID player) {
+        VoicechatServerApi api = SERVER_API;
+        if (api == null) {
+            return;
+        }
+        VoicechatConnection connection = api.getConnectionOf(player);
+        if (connection != null) {
+            Group group = getOrCreateSpectatorGroup(api);
+            if (group != null) {
+                connection.setGroup(group);
+            }
+        }
+    }
+
+    public static void resetPlayer(@NotNull UUID player) {
+        VoicechatServerApi api = SERVER_API;
+        if (api == null) {
+            return;
+        }
+        VoicechatConnection connection = api.getConnectionOf(player);
+        if (connection != null) {
+            connection.setGroup(null);
+        }
+    }
+
+    @Override
+    public void registerEvents(@NotNull EventRegistration registration) {
+        registration.registerEvent(VoicechatServerStartedEvent.class, event -> {
+            SERVER_API = event.getVoicechat();
+            GROUP = null;
+            AppleTrainMod.LOGGER.info("AppleTrain Simple Voice Chat integration initialized.");
+        });
+        registration.registerEvent(VoicechatServerStoppedEvent.class, event -> {
+            SERVER_API = null;
+            GROUP = null;
+        });
+        registration.registerEvent(PlayerConnectedEvent.class, this::onVoicechatPlayerConnected);
+    }
+
+    private void onVoicechatPlayerConnected(@NotNull PlayerConnectedEvent event) {
+        VoicechatConnection connection = event.getConnection();
+        if (connection == null || connection.getPlayer() == null) {
+            return;
+        }
+        Object rawPlayer = connection.getPlayer().getPlayer();
+        if (!(rawPlayer instanceof ServerPlayer serverPlayer)) {
+            return;
+        }
+        GameState gameState = serverPlayer.serverLevel().getData(ModAttachments.GAME_STATE);
+        if (gameState.isRunning() && serverPlayer.isSpectator()) {
+            Group group = getOrCreateSpectatorGroup(event.getVoicechat());
+            if (group != null) {
+                connection.setGroup(group);
+            }
+        } else if (!gameState.isRunning()) {
+            Group currentGroup = connection.getGroup();
+            if (currentGroup != null && GROUP_ID.equals(currentGroup.getId())) {
+                connection.setGroup(null);
+            }
+        }
+    }
+
+    @Override
+    public String getPluginId() {
+        return AppleTrainMod.MOD_ID;
+    }
+}

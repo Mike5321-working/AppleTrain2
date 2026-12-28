@@ -8,6 +8,7 @@ import com.mike5321.appletrain.api.ModGameModes;
 import com.mike5321.appletrain.api.event.AllowPlayerDeathEvent;
 import com.mike5321.appletrain.api.event.GameLifecycleEvent;
 import com.mike5321.appletrain.api.event.ShouldDropOnDeathEvent;
+import com.mike5321.appletrain.compat.VoiceChatCompat;
 import com.mike5321.appletrain.entity.FirecrackerEntity;
 import com.mike5321.appletrain.entity.GrenadeEntity;
 import com.mike5321.appletrain.entity.NoteEntity;
@@ -149,9 +150,10 @@ public final class GameFunctions {
             player.setGameMode(GameType.SPECTATOR);
             player.teleportTo(serverLevel, spectatorSpawn.pos.x, spectatorSpawn.pos.y, spectatorSpawn.pos.z,
                     spectatorSpawn.yaw, spectatorSpawn.pitch);
+            VoiceChatCompat.addPlayer(player.getUUID());
         }
 
-        // Clear items, reset player state attachments, and clear cooldowns
+        // Clear items, reset player state attachments, voice chat group, and clear cooldowns
         for (ServerPlayer player : players) {
             player.getInventory().clearContent();
             player.getData(ModAttachments.PLAYER_MOOD).reset();
@@ -160,6 +162,7 @@ public final class GameFunctions {
             player.getData(ModAttachments.PLAYER_PSYCHO).reset();
             player.getData(ModAttachments.PLAYER_VARS).reset();
             player.getData(ModAttachments.PLAYER_NOTE).reset();
+            VoiceChatCompat.resetPlayer(player.getUUID());
 
             HashSet<Item> cooldownItems = new HashSet<>(player.getCooldowns().cooldowns.keySet());
             for (Item item : cooldownItems) {
@@ -249,6 +252,7 @@ public final class GameFunctions {
         player.getData(ModAttachments.PLAYER_PSYCHO).reset();
         player.getData(ModAttachments.PLAYER_VARS).reset();
         player.getData(ModAttachments.PLAYER_NOTE).reset();
+        VoiceChatCompat.resetPlayer(player.getUUID());
 
         HashSet<Item> cooldownItems = new HashSet<>(player.getCooldowns().cooldowns.keySet());
         for (Item item : cooldownItems) {
@@ -363,6 +367,8 @@ public final class GameFunctions {
         if (gameState.isInnocent(victim)) {
             victim.level().getData(ModAttachments.GAME_TIME).addTime(GameConstants.TIME_ON_CIVILIAN_KILL);
         }
+
+        VoiceChatCompat.addPlayer(victim.getUUID());
     }
 
     public static boolean shouldDropOnDeath(@NotNull ItemStack stack, @NotNull Player victim) {

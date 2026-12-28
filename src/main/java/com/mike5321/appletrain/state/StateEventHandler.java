@@ -141,6 +141,7 @@ public final class StateEventHandler {
                 if (serverPlayer.getData(ModAttachments.PLAYER_POISON).poisonTicks > -1) {
                     serverPlayer.getData(ModAttachments.PLAYER_POISON).reset();
                 }
+                com.mike5321.appletrain.compat.VoiceChatCompat.resetPlayer(serverPlayer.getUUID());
             } else if (gameState.getRole(serverPlayer) == null) {
                 // Late joiner (or reconnect into a new round they aren't part of): clean stale state & spectate
                 if (GameFunctions.isPlayerAliveAndSurvival(serverPlayer)) {
@@ -155,11 +156,19 @@ public final class StateEventHandler {
                     var specPos = serverLevel.getData(ModAttachments.MAP_VARIABLES).getSpectatorSpawnPos();
                     serverPlayer.teleportTo(serverLevel, specPos.pos.x, specPos.pos.y, specPos.pos.z, specPos.yaw, specPos.pitch);
                 }
-            } else if (psycho.getPsychoTicks() > 0) {
-                // Mid-round reconnect of an active psycho participant: restore world psycho count & snap bat slot
-                gameState.setPsychosActive(gameState.getPsychosActive() + 1);
-                if (GameFunctions.isPlayerAliveAndSurvival(serverPlayer)) {
-                    psycho.selectBatHotbarSlot();
+                if (serverPlayer.isSpectator()) {
+                    com.mike5321.appletrain.compat.VoiceChatCompat.addPlayer(serverPlayer.getUUID());
+                }
+            } else {
+                if (psycho.getPsychoTicks() > 0) {
+                    // Mid-round reconnect of an active psycho participant: restore world psycho count & snap bat slot
+                    gameState.setPsychosActive(gameState.getPsychosActive() + 1);
+                    if (GameFunctions.isPlayerAliveAndSurvival(serverPlayer)) {
+                        psycho.selectBatHotbarSlot();
+                    }
+                }
+                if (serverPlayer.isSpectator()) {
+                    com.mike5321.appletrain.compat.VoiceChatCompat.addPlayer(serverPlayer.getUUID());
                 }
             }
 

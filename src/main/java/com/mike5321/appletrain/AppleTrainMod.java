@@ -72,6 +72,7 @@ public class AppleTrainMod {
     private void onRegisterGameTests(final RegisterGameTestsEvent event) {
         event.register(Phase3GameplayGameTests.class);
         event.register(com.mike5321.appletrain.gametest.Phase5MultiplayerGameTests.class);
+        event.register(com.mike5321.appletrain.gametest.Phase6CompatGameTests.class);
     }
 
     public static @NotNull ResourceLocation id(String path) {

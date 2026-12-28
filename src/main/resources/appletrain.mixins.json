@@ -30,7 +30,14 @@
     "client.scenery.CameraShakeMixin",
     "client.scenery.ClientLevelMarkerMixin",
     "client.scenery.LevelRendererEffectsMixin",
-    "client.scenery.SceneryLevelRendererMixin"
+    "client.scenery.SceneryLevelRendererMixin",
+    "compat.sodium.DefaultChunkRendererMixin",
+    "compat.sodium.DefaultShaderInterfaceMixin",
+    "compat.sodium.OcclusionCullerMixin",
+    "compat.sodium.RenderSectionManagerMixin",
+    "compat.sodium.ShaderLoaderMixin",
+    "compat.sodium.SodiumShaderMixin",
+    "compat.sodium.SodiumTransformerMixin"
   ],
   "injectors": {
     "defaultRequire": 1

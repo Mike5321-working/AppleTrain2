@@ -92,6 +92,7 @@ public class AppleTrainClient {
             registerBlockRenderLayers();
             registerBackgroundAmbience();
             AppleTrainMod.LOGGER.info("AppleTrain client setup initialized.");
+            com.mike5321.appletrain.compat.ClientCompatVerifier.runIfEnabled();
         });
     }
 
