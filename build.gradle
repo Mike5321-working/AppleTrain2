@@ -102,7 +102,10 @@ if (providers.gradleProperty('verifyCompat').map(Boolean::parseBoolean).getOrEls
     }
 }
 
-sourceSets.main.resources { srcDir 'src/generated/resources' }
+sourceSets.main.resources {
+    srcDir 'src/generated/resources'
+    exclude '.cache/**'
+}
 
 configurations {
     runtimeClasspath.extendsFrom localRuntime
