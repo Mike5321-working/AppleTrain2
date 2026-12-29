@@ -191,8 +191,26 @@ final class TemplateSnapshot implements BlockGetter {
         }
     }
 
-    IllegalArgumentException error(String problem, BlockPos local) {
-        return new IllegalArgumentException(template.name() + " " + problem + " @" + box.world(local).toShortString());
+    /** Keep the construction target separate from the translated message and the order of the catalogue. */
+    static final class Fault extends IllegalArgumentException {
+        final TrainTemplate source;
+        final BlockPos position;
+
+        Fault(TrainTemplate source, BlockPos position, String message) {
+            super(message);
+            this.source = source;
+            this.position = position.immutable();
+        }
+    }
+
+    Fault error(String problem, BlockPos local) {
+        BlockPos pos = box.world(local);
+        return new Fault(template, pos, template.name() + " " + problem + " @" + pos.toShortString());
+    }
+
+    BlockPos openingFloor(boolean rear, BlockPos offset) {
+        return box.min().offset(rear ? box.length() - 1 : 0, baseline + offset.getY() - 1,
+                box.width() / 2 + offset.getZ());
     }
 
     boolean safe(BlockPos feet) {

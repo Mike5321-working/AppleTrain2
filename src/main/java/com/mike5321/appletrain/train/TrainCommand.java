@@ -324,17 +324,7 @@ public final class TrainCommand {
         if (player.level().dimension() != Level.OVERWORLD || run == null || run.game != null || !run.journey.accessible()) {
             throw new IllegalStateException("请在主世界预览或独立运行时上车");
         }
-        for (CarInstance car : run.cars) {
-            if (number != 0 && car.number() != number) continue;
-            for (TrainTemplate.Spawn spawn : car.spawns()) {
-                BlockPos feet = car.box().world(spawn.feet());
-                if (TemplateSnapshot.safe(i.world, feet) && i.world.players().stream().noneMatch(p -> p != player && p.blockPosition().equals(feet))) {
-                    Workshop.board(player, feet, spawn.yaw());
-                    return;
-                }
-            }
-        }
-        throw new IllegalStateException("没有可用出生点");
+        Workshop.board(player, run, number);
     }
 
     private static void status(Input i) {

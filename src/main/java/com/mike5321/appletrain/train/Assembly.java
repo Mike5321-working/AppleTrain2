@@ -29,6 +29,7 @@ final class Assembly implements AutoCloseable {
     private static final int MAX_LENGTH = 512;
     private final TrainPlan plan;
     private final Journey.Mode mode;
+    private final int seamSlot;
     private final long seed;
     private final List<String> chosen;
     private final Itinerary route;
@@ -45,6 +46,8 @@ final class Assembly implements AutoCloseable {
     private TemplateSnapshot.Capture capture;
     private final List<CarInstance> cars = new ArrayList<>();
     private final Set<BlockPos> endWindows = new LinkedHashSet<>();
+    private record End(TemplateSnapshot snapshot, boolean rear) {}
+    private final Map<End, Set<BlockPos>> openings = new LinkedHashMap<>();
     private final Placement placement = new Placement();
     private int minLength;
     private int maxLength;
@@ -60,6 +63,18 @@ final class Assembly implements AutoCloseable {
 
     Assembly(ServerLevel world, ServerLevel source, TrainData data, TrainPlan plan, Journey.Mode mode,
              long seed, @Nullable RoutePlan line, Map<Integer, String> overrides) {
+        this(world, source, data, plan, mode, seed, line, overrides, 0);
+    }
+
+    /** A scoped workshop check reads no scenery or destination and cannot create a run. */
+    static Assembly seams(ServerLevel world, ServerLevel source, TrainData data, TrainPlan plan, int slot) {
+        if (slot < 1 || slot > plan.slots().size()) throw new IllegalArgumentException("请选择车号");
+        return new Assembly(world, source, data, plan, Journey.Mode.PREVIEW, 0, null, Map.of(), slot);
+    }
+
+    private Assembly(ServerLevel world, ServerLevel source, TrainData data, TrainPlan plan, Journey.Mode mode,
+                     long seed, @Nullable RoutePlan line, Map<Integer, String> overrides, int seamSlot) {
+        this.seamSlot = seamSlot;
         this.plan = plan;
         this.mode = mode;
         this.seed = seed;
@@ -73,10 +88,13 @@ final class Assembly implements AutoCloseable {
             }
             chosen.set(position - 1, name);
         });
-        for (TrainPlan.Slot slot : plan.slots()) {
-            for (String id : slot.candidates()) definitions.put(id, data.template(id, true));
+        for (int i = 0; i < plan.slots().size(); i++) {
+            if (seamSlot != 0 && Math.abs(i + 1 - seamSlot) > 1) continue;
+            for (String id : plan.slots().get(i).candidates()) definitions.put(id, data.template(id, true));
         }
-        if (!plan.route().isEmpty()) {
+        if (seamSlot != 0) {
+            route = Itinerary.EMPTY;
+        } else if (!plan.route().isEmpty()) {
             if (line == null || !line.name().equals(plan.route())) throw new IllegalArgumentException("线路不符 " + plan.route());
             route = line.resolve(data.templates, seed);
             for (String id : line.references()) definitions.put(id, data.template(id, false));
@@ -137,6 +155,15 @@ final class Assembly implements AutoCloseable {
                 if (budget == 0) return false;
             }
         }
+        if (seamSlot != 0) {
+            int first = Math.max(1, seamSlot - 1);
+            int last = Math.min(plan.slots().size(), seamSlot + 1);
+            for (int i = first; i < last; i++) checkSeam(i);
+            report.forEach(output);
+            output.accept(plan.name() + " 已复核 #" + first + " 至 #" + last + " 的车厢与接缝 " + definitions.keySet());
+            prepared = true;
+            return true;
+        }
         if (cars.isEmpty()) {
             planLayout();
             checkScenery();
@@ -176,12 +203,8 @@ final class Assembly implements AutoCloseable {
                 maxZ = Math.max(maxZ, first.max().getZ() - plan.origin().getZ());
                 report.add("#" + number + " " + candidate + " " + box.dimensions() + " 基准 Y=" + (snap.baseline + box.min().getY())
                         + " 出生 " + snap.template.spawns().size() + " 房间 " + snap.locks.size());
-                if (index > 0) {
-                    for (String previous : plan.slots().get(index - 1).candidates()) {
-                        checkJoin(snapshots.get(previous), snap, index);
-                    }
-                }
             }
+            if (index > 0) checkSeam(index);
             TemplateSnapshot snap = snapshots.get(chosen.get(index));
             TrainBox dest = carAt(snap, actual);
             if ((maxVolume += largest) > 524288L) throw new IllegalArgumentException(plan.name() + " 最大编组体积超过 524288 格");
@@ -221,16 +244,41 @@ final class Assembly implements AutoCloseable {
         return box.at(plan.origin().offset(x, 0, 0), snap.baseline, box.width() / 2);
     }
 
+    private void checkSeam(int number) {
+        for (String right : plan.slots().get(number).candidates()) {
+            for (String left : plan.slots().get(number - 1).candidates()) {
+                checkJoin(snapshots.get(left), snapshots.get(right), number);
+            }
+        }
+    }
+
+    private Set<BlockPos> openings(TemplateSnapshot snapshot, boolean rear) {
+        return openings.computeIfAbsent(new End(snapshot, rear), end -> end.snapshot.openings(end.rear));
+    }
+
     private void checkJoin(TemplateSnapshot before, TemplateSnapshot after, int number) {
-        Set<BlockPos> tail = before.openings(true);
-        Set<BlockPos> head = after.openings(false);
+        Set<BlockPos> tail = openings(before, true);
+        Set<BlockPos> head = openings(after, false);
         String label = plan.name() + " #" + number + " " + before.template.name() + " → #" + (number + 1) + " " + after.template.name();
         if (Collections.disjoint(tail, head)) {
-            int dy = tail.stream().flatMap(a -> head.stream().filter(b -> a.getZ() == b.getZ())
-                    .map(b -> a.getY() - b.getY())).min(java.util.Comparator.comparingInt(Math::abs)).orElse(0);
+            // Compare openings in the same lane. On equal height differences prefer the central aisle.
+            BlockPos rear = BlockPos.ZERO.above(), front = rear;
+            int dy = 0;
+            for (BlockPos a : tail) for (BlockPos b : head) {
+                if (a.getZ() != b.getZ()) continue;
+                int delta = a.getY() - b.getY();
+                if (dy == 0 || Math.abs(delta) < Math.abs(dy)
+                        || Math.abs(delta) == Math.abs(dy) && Math.abs(a.getZ()) < Math.abs(rear.getZ())) {
+                    rear = a;
+                    front = b;
+                    dy = delta;
+                }
+            }
             String reason = dy == 0 ? "检查基准、偏心或多框的空气" : "尾端比下一节" + (dy > 0 ? "高 " : "低 ") + Math.abs(dy) + " 格";
-            throw new IllegalArgumentException(label + " 端面通道不通，" + reason + "，尾端 " + before.template.box().max().toShortString()
-                    + " / 首端 " + after.template.box().min().toShortString());
+            BlockPos left = before.openingFloor(true, rear), right = after.openingFloor(false, front);
+            boolean blockedFront = head.isEmpty() && !tail.isEmpty();
+            throw new TemplateSnapshot.Fault(blockedFront ? after.template : before.template, blockedFront ? right : left,
+                    label + " 端面通道不通，" + reason + "，尾端 " + left.toShortString() + " / 首端 " + right.toShortString());
         }
         if (tail.stream().noneMatch(p -> p.getZ() == 0 && head.contains(p))) report.add(label + " 通道偏心");
     }
@@ -329,7 +377,7 @@ final class Assembly implements AutoCloseable {
     }
 
     TrainRun begin() {
-        if (!prepared) throw new IllegalStateException("列车尚未通过预检");
+        if (!prepared || seamSlot != 0) throw new IllegalStateException("列车尚未通过整列预检");
         return new TrainRun(mode, plan, seed, cars, route, scenery);
     }
 
@@ -396,8 +444,8 @@ final class Assembly implements AutoCloseable {
 
     private void verifyPassage(CarInstance car) {
         CarInstance previous = cars.get(verifiedCars - 1);
-        Set<BlockPos> from = snapshots.get(previous.template()).openings(true);
-        Set<BlockPos> to = snapshots.get(car.template()).openings(false);
+        Set<BlockPos> from = openings(snapshots.get(previous.template()), true);
+        Set<BlockPos> to = openings(snapshots.get(car.template()), false);
         BlockPos end = new BlockPos(car.box().min().getX(), plan.origin().getY(), plan.origin().getZ());
         for (BlockPos offset : to) {
             BlockPos feet = end.offset(offset);

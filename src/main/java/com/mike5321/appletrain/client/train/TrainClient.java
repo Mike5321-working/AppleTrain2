@@ -158,7 +158,18 @@ public final class TrainClient {
 
     private void build(InputEvent.InteractionKeyMappingTriggered event) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null || !Yard.building(mc.level) || (!event.isAttack() && !event.isUseItem())) return;
+        if (mc.level == null || mc.player == null || (!event.isAttack() && !event.isUseItem())) return;
+        if (Workshop.is(mc.level) && event.isUseItem()
+                && mc.player.getItemInHand(event.getHand()).is(ModItems.TRAIN_CONTROLLER.get())) {
+            // Keep the vanilla hit packet for the first click, suppress its repeats until release.
+            if (placing) {
+                event.setCanceled(true);
+                event.setSwingHand(false);
+            }
+            placing = true;
+            return;
+        }
+        if (!Yard.building(mc.level)) return;
         event.setCanceled(true);
         event.setSwingHand(false);
         if (event.getHand() == InteractionHand.MAIN_HAND && mc.screen == null) {

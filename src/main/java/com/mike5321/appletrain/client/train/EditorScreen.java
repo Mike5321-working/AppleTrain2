@@ -423,12 +423,13 @@ final class EditorScreen extends ControlScreen {
         String seed = "" + draft.getLong("Seed");
         section(g, "检查与试车", "运行区    " + (data.contains("Live") ? data.getString("Live") : "空闲"));
         row(g, act("种子 " + seed, () -> form("重放抽取", a -> send("seed", a), new Field("种子", seed))),
+                call("#" + (slot + 1) + " 接缝", "seams", Integer.toString(slot + 1)),
                 good("检查全部", () -> send("check")), call("试车", "preview"), call("收回", "retract"));
         if (data.getInt("Preview") > 0 || data.getBoolean("Boarded")) {
             row(g, call("登上第 " + (slot + 1) + " 节", "board", "" + (slot + 1)), call("离车", "leave"), call("刷新", "refresh"));
         }
         if (!data.getString("Target").isEmpty() && !authors.containsKey(data.getString("Target"))) {
-            row(g, call("定位错误   " + data.getString("Target"), "locate", data.getString("Target"), "-1"));
+            row(g, call("定位错误   " + data.getString("Target"), "locateFault", data.getString("Target")));
         }
         section(g, "试车抽取", draft.getCompound("Picks").isEmpty() ? "按种子" : "含指定候选 · 仅用于试车");
         cars(g);

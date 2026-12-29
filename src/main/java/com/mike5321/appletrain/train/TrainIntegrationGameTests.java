@@ -334,6 +334,32 @@ public final class TrainIntegrationGameTests {
             data.templates.put("sleeper", TrainTemplate.car("sleeper", box));
             TrainPlan longPlan = data.plan("demo").set(2, List.of("sleeper"));
             data.plans.put("long", new TrainPlan("long", 1, head, longPlan.slots(), longPlan.route()));
+            // Only the sleeper's rear is raised. The preceding join must still pass.
+            for (int z = 0; z < 9; z++) {
+                level.setBlock(base.offset(27, 3, z), Blocks.SPRUCE_PLANKS.defaultBlockState(), BlockJournal.FLAGS);
+            }
+            try (Assembly job = new Assembly(level, level, data, data.plan("long"), Journey.Mode.PREVIEW, 42)) {
+                int attempts = 0;
+                while (!job.prepare(feedback::add)) test.assertTrue(++attempts < 128, "Sleeper survey stalled");
+                test.fail("Raised rear aisle passed preflight");
+            } catch (TemplateSnapshot.Fault fault) {
+                test.assertTrue(fault.getMessage().contains("long #2 sleeper → #3 dining")
+                        && fault.getMessage().contains("尾端比下一节高 1 格")
+                        && fault.source.equals(data.template("sleeper", true))
+                        && fault.position.equals(base.offset(27, 3, 4))
+                        && level.isEmptyBlock(head), "Wrong join location: " + fault.getMessage());
+            } finally {
+                for (int z = 0; z < 9; z++) {
+                    level.setBlock(base.offset(27, 3, z), Blocks.AIR.defaultBlockState(), BlockJournal.FLAGS);
+                }
+            }
+            try (Assembly check = Assembly.seams(level, level, data, data.plan("long"), 2)) {
+                int attempts = 0;
+                while (!check.prepare(feedback::add)) test.assertTrue(++attempts < 128, "Local survey stalled");
+                test.assertTrue(check.versions().keySet().equals(java.util.Set.of("engine", "sleeper", "dining"))
+                        && level.isEmptyBlock(head), "Local check read unrelated templates or touched the destination");
+                rejects(test, check::begin, "start from local check");
+            }
             service.prepare(level, "long", Journey.Mode.PREVIEW, false, 42, feedback::add);
         }
 

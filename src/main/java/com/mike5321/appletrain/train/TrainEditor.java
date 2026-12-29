@@ -43,11 +43,13 @@ final class TrainEditor {
         int[] thumbnail = new int[0];
         String caption = "";
         String target = "";
+        @Nullable BlockPos targetBlock;
         void reset() {
             report = List.of();
             rooms = Map.of();
             checked = Map.of();
             target = "";
+            targetBlock = null;
         }
     }
 
@@ -100,7 +102,7 @@ final class TrainEditor {
                 case "refresh" -> {}
                 case "library" -> s.page = Math.clamp(Integer.parseInt(args.getFirst()), 0, data.templates.size() / 64);
                 case "focus" -> focus(p, s, args.getFirst());
-                case "enter", "return", "tool", "board", "leave", "locate", "anchor", "spawn", "marker" -> {
+                case "enter", "return", "tool", "board", "leave", "locate", "locateFault", "anchor", "spawn", "marker" -> {
                     executeInWorld(p, s, op, args);
                     return;
                 }
@@ -152,15 +154,18 @@ final class TrainEditor {
                     s.checked = old.versions;
                     s.result = "已恢复上版到草稿。请检查当前工地与历史版本的差异";
                 }
-                case "check", "publish" -> {
+                case "check", "seams", "publish" -> {
                     require(d);
                     d.validate(data);
                     if (job != null) throw new IllegalStateException("已有其他地图正在检查");
-                    Assembly survey = new Assembly(world, data.service.source(world), data, d.release(),
-                            Journey.Mode.PREVIEW, d.seed, d.line, d.picks);
+                    boolean partial = op.equals("seams");
+                    Assembly survey = partial
+                            ? Assembly.seams(world, data.service.source(world), data, d.release(), Integer.parseInt(args.getFirst()))
+                            : new Assembly(world, data.service.source(world), data, d.release(),
+                                    Journey.Mode.PREVIEW, d.seed, d.line, d.picks);
                     survey.surveyAround(data.active);
                     job = new Survey(owner, d, op, survey, new ArrayList<>(), s.checked);
-                    s.result = "正在加载原作并复核所有候选…";
+                    s.result = partial ? "正在复核本节和相邻车厢…" : "正在加载原作并复核所有候选…";
                 }
                 case "preview" -> {
                     require(d);
@@ -216,8 +221,14 @@ final class TrainEditor {
     private static void problem(Session s, RuntimeException e) {
         s.result = TrainControl.message(e);
         s.failed = true;
-        s.target = s.templates.keySet().stream()
-                .filter(id -> (" " + s.result + " ").contains(" " + id + " ")).findFirst().orElse("");
+        s.targetBlock = null;
+        if (e instanceof TemplateSnapshot.Fault fault) {
+            s.target = fault.source.name();
+            if (fault.source.box().contains(fault.position)) s.targetBlock = fault.position;
+        } else {
+            s.target = s.templates.keySet().stream()
+                    .filter(id -> (" " + s.result + " ").contains(" " + id + " ")).findFirst().orElse("");
+        }
         if (!(e instanceof IllegalArgumentException || e instanceof IllegalStateException || e instanceof IndexOutOfBoundsException)) {
             AppleTrainMod.LOGGER.error("Train editor", e);
         }
@@ -237,16 +248,22 @@ final class TrainEditor {
             task.draft.validate(data);
             s.failed = false;
             s.target = "";
-            s.rooms = task.assembly.rooms();
+            s.targetBlock = null;
+            boolean partial = task.operation.equals("seams");
             Map<String, Long> versions = task.assembly.versions();
             List<String> changes = versions.keySet().stream().filter(k -> task.expected.containsKey(k)
                     && !Objects.equals(versions.get(k), task.expected.get(k))).toList();
-            s.checked = versions;
+            if (!partial) {
+                s.rooms = task.assembly.rooms();
+                s.checked = versions;
+            }
             if (!changes.isEmpty()) {
                 task.report.add("原作与上次记录不同 " + changes);
                 if (task.operation.equals("publish")) throw new IllegalStateException("原作有改建 " + changes + "，请查看差异后再发布");
             }
-            if (task.operation.equals("publish")) {
+            if (partial) {
+                s.result = "相邻接缝检查通过 · 未检查整列、线路与场地";
+            } else if (task.operation.equals("publish")) {
                 publish(task.draft, versions);
                 PlanDraft fresh = PlanDraft.open(data, s.current);
                 fresh.seed = task.draft.seed;
@@ -309,21 +326,20 @@ final class TrainEditor {
                     throw new IllegalStateException("没有已就绪的预览");
                 }
                 int number = Integer.parseInt(a.getFirst());
-                CarInstance car = run.cars.get(number - 1);
-                ServerLevel world = p.server.overworld();
-                BlockPos safe = car.spawns().stream().map(spawn -> car.box().world(spawn.feet()))
-                        .filter(pos -> TemplateSnapshot.safe(world, pos) && world.players().stream()
-                                .noneMatch(other -> other.blockPosition().equals(pos)))
-                        .findFirst().orElseThrow(() -> new IllegalStateException("本节无可用出生点"));
-                if (Workshop.is(p.level())) Workshop.leave(p);
-                Workshop.board(p, safe, 90);
+                Workshop.board(p, run, number);
             }
             default -> {
                 TrainTemplate t = current(s, a.getFirst());
                 data.yard.editable(t.name());
-                if (op.equals("locate")) {
-                    int mark = Integer.parseInt(a.get(1));
-                    BlockPos pos = mark < 0 ? t.box().min() : t.box().world(t.markers().get(mark).pos());
+                if (op.equals("locate") || op.equals("locateFault")) {
+                    BlockPos pos = t.box().min();
+                    if (op.equals("locateFault")) {
+                        if (!s.target.equals(t.name())) throw new IllegalStateException("请重新检查");
+                        if (s.targetBlock != null) pos = s.targetBlock;
+                    } else {
+                        int mark = Integer.parseInt(a.get(1));
+                        if (mark >= 0) pos = t.box().world(t.markers().get(mark).pos());
+                    }
                     if (!Workshop.is(p.level())) Workshop.enter(p);
                     Workshop.locate(p, t, pos);
                 } else {

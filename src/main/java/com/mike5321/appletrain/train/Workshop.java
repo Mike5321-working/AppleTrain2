@@ -92,11 +92,26 @@ public final class Workshop {
         returnToSafety(player, TrainData.get(player.serverLevel()).returns);
     }
 
-    static void board(ServerPlayer player, BlockPos feet, float yaw) {
-        TrainData data = TrainData.get(player.serverLevel());
-        data.boarding.putIfAbsent(player.getUUID(), new ReturnPoint(player.level().dimension(), player.position(), player.getYRot(), player.getXRot()));
-        data.setDirty();
-        teleport(player, player.serverLevel(), Vec3.atBottomCenterOf(feet), yaw, 0);
+    /** Commands and the editor use the same unoccupied spawn and its authored direction. */
+    static void board(ServerPlayer player, TrainRun run, int number) {
+        ServerLevel world = player.server.overworld();
+        for (CarInstance car : run.cars) {
+            if (number != 0 && car.number() != number) continue;
+            for (TrainTemplate.Spawn spawn : car.spawns()) {
+                BlockPos feet = car.box().world(spawn.feet());
+                if (!TemplateSnapshot.safe(world, feet) || world.players().stream()
+                        .anyMatch(other -> other != player && other.blockPosition().equals(feet))) continue;
+                if (is(player.level())) leave(player);
+                var origin = new ReturnPoint(player.level().dimension(), player.position(), player.getYRot(), player.getXRot());
+                teleport(player, world, Vec3.atBottomCenterOf(feet), spawn.yaw(), 0);
+                if (player.level() != world) throw new IllegalStateException("无法进入列车所在的主世界");
+                TrainData data = TrainData.get(world);
+                data.boarding.putIfAbsent(player.getUUID(), origin);
+                data.setDirty();
+                return;
+            }
+        }
+        throw new IllegalStateException(number == 0 ? "没有可用出生点" : "第 " + number + " 节无可用出生点");
     }
 
     static void leaveTrain(ServerPlayer player) {
