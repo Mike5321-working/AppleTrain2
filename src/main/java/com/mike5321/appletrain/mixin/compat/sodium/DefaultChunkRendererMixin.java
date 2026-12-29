@@ -13,13 +13,13 @@ import net.caffeinemc.mods.sodium.client.gl.device.MultiDrawBatch;
 import net.caffeinemc.mods.sodium.client.render.chunk.ChunkRenderMatrices;
 import net.caffeinemc.mods.sodium.client.render.chunk.DefaultChunkRenderer;
 import net.caffeinemc.mods.sodium.client.render.chunk.LocalSectionIndex;
-import net.caffeinemc.mods.sodium.client.render.chunk.data.SectionRenderDataStorage;
 import net.caffeinemc.mods.sodium.client.render.chunk.lists.ChunkRenderList;
 import net.caffeinemc.mods.sodium.client.render.chunk.lists.ChunkRenderListIterable;
 import net.caffeinemc.mods.sodium.client.render.chunk.region.RenderRegion;
 import net.caffeinemc.mods.sodium.client.render.chunk.shader.ChunkShaderInterface;
 import net.caffeinemc.mods.sodium.client.render.chunk.terrain.TerrainRenderPass;
 import net.caffeinemc.mods.sodium.client.render.viewport.CameraTransform;
+import net.caffeinemc.mods.sodium.client.util.iterator.ByteIterator;
 import net.minecraft.client.Minecraft;
 import org.lwjgl.system.MemoryUtil;
 import org.spongepowered.asm.mixin.Mixin;
@@ -31,8 +31,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.nio.ByteBuffer;
 
 /**
- * Populates and binds the per-region {@code ubo_SectionOffsets} GPU uniform buffer during Sodium's
- * chunk rendering loop so outside scenery chunks scroll seamlessly while train sections stay anchored.
+ * Populates and binds the per-region {@code ubo_SectionOffsets} GPU uniform buffer during Sodium
+ * 0.8.x's chunk rendering loop so outside scenery chunks scroll seamlessly while train sections
+ * stay anchored.
  */
 @Mixin(value = DefaultChunkRenderer.class, remap = false)
 public abstract class DefaultChunkRendererMixin {
@@ -40,28 +41,42 @@ public abstract class DefaultChunkRendererMixin {
     private static final int APPLETRAIN_UBO_BYTES = RenderRegion.REGION_SIZE * SodiumSceneryHelper.SECTION_STRIDE_BYTES;
 
     @Unique
-    private static ByteBuffer appletrain$offsetBuffer;
+    private ByteBuffer appletrain$offsetBuffer;
 
     @Unique
     private GlMutableBuffer appletrain$glBuffer;
 
     @Unique
-    private static ByteBuffer appletrain$ensureOffsetBuffer() {
-        if (appletrain$offsetBuffer == null) {
-            appletrain$offsetBuffer = MemoryUtil.memCalloc(APPLETRAIN_UBO_BYTES);
+    private ByteBuffer appletrain$ensureOffsetBuffer() {
+        if (this.appletrain$offsetBuffer == null) {
+            this.appletrain$offsetBuffer = MemoryUtil.memCalloc(APPLETRAIN_UBO_BYTES);
         }
-        return appletrain$offsetBuffer;
+        return this.appletrain$offsetBuffer;
     }
 
     @ModifyExpressionValue(
             method = "render",
             at = @At(
                     value = "FIELD",
-                    target = "Lnet/caffeinemc/mods/sodium/client/gui/SodiumGameOptions$PerformanceSettings;useBlockFaceCulling:Z"
+                    target = "Lnet/caffeinemc/mods/sodium/client/gui/SodiumOptions$PerformanceSettings;useBlockFaceCulling:Z"
             )
     )
     private boolean appletrain$disableBlockFaceCullingWhileMoving(boolean original) {
         return !ClientStateCache.usesLegacyScrolling() && original;
+    }
+
+    @ModifyExpressionValue(
+            method = "render",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/caffeinemc/mods/sodium/client/render/chunk/region/RenderRegion;getCachedBatch(Lnet/caffeinemc/mods/sodium/client/render/chunk/terrain/TerrainRenderPass;)Lnet/caffeinemc/mods/sodium/client/gl/device/MultiDrawBatch;"
+            )
+    )
+    private MultiDrawBatch appletrain$invalidateCachedBatchWhileMoving(MultiDrawBatch batch) {
+        if (ClientStateCache.usesLegacyScrolling()) {
+            batch.clear();
+        }
+        return batch;
     }
 
     @Inject(
@@ -77,14 +92,58 @@ public abstract class DefaultChunkRendererMixin {
             ChunkRenderListIterable renderLists,
             TerrainRenderPass renderPass,
             CameraTransform camera,
+            boolean indexedRenderingEnabled,
             CallbackInfo ci,
-            @Local(ordinal = 0) ChunkShaderInterface shader
+            @Local(ordinal = 0) ChunkShaderInterface shader,
+            @Local(ordinal = 0) ChunkRenderList renderList,
+            @Local(ordinal = 0) RenderRegion region
     ) {
+        ByteBuffer buffer = appletrain$ensureOffsetBuffer();
+        MemoryUtil.memSet(MemoryUtil.memAddress(buffer), 0, buffer.capacity());
+
+        TrainState trainState = ClientStateCache.getTrainState();
+        if (trainState != null && trainState.legacyScrolling()) {
+            float trainSpeed = trainState.getSpeed();
+            Minecraft minecraft = Minecraft.getInstance();
+            float partialTick = minecraft != null ? minecraft.getTimer().getGameTimeDeltaPartialTick(true) : 0f;
+            float time = trainState.getTime() + partialTick;
+
+            ByteIterator iterator = renderList.sectionsWithGeometryIterator(renderPass.isTranslucent());
+            if (iterator != null) {
+                int regionOriginX = region.getOriginX();
+                int regionOriginY = region.getOriginY();
+                int regionOriginZ = region.getOriginZ();
+                while (iterator.hasNext()) {
+                    int sectionIndex = iterator.nextByteAsInt();
+                    if (sectionIndex < 0 || sectionIndex >= RenderRegion.REGION_SIZE) {
+                        continue;
+                    }
+                    int blockX = regionOriginX + LocalSectionIndex.unpackX(sectionIndex) * SodiumSceneryHelper.CHUNK_SIZE;
+                    int blockY = regionOriginY + LocalSectionIndex.unpackY(sectionIndex) * SodiumSceneryHelper.CHUNK_SIZE;
+                    int blockZ = regionOriginZ + LocalSectionIndex.unpackZ(sectionIndex) * SodiumSceneryHelper.CHUNK_SIZE;
+
+                    SodiumSceneryHelper.writeSectionOffset(
+                            buffer,
+                            sectionIndex,
+                            blockX,
+                            blockY,
+                            blockZ,
+                            camera.intZ,
+                            camera.fracX,
+                            camera.fracY,
+                            camera.fracZ,
+                            true,
+                            trainSpeed,
+                            time
+                    );
+                }
+            }
+        }
+
         if (this.appletrain$glBuffer != null) {
             commandList.deleteBuffer(this.appletrain$glBuffer);
             this.appletrain$glBuffer = null;
         }
-        ByteBuffer buffer = appletrain$ensureOffsetBuffer();
         this.appletrain$glBuffer = commandList.createMutableBuffer();
         commandList.uploadData(this.appletrain$glBuffer, buffer, GlBufferUsage.STREAM_DRAW);
 
@@ -107,80 +166,17 @@ public abstract class DefaultChunkRendererMixin {
             ChunkRenderListIterable renderLists,
             TerrainRenderPass renderPass,
             CameraTransform camera,
-            CallbackInfo ci
+            boolean indexedRenderingEnabled,
+            CallbackInfo ci,
+            @Local(ordinal = 0) MultiDrawBatch batch
     ) {
         if (this.appletrain$glBuffer != null) {
             commandList.deleteBuffer(this.appletrain$glBuffer);
             this.appletrain$glBuffer = null;
         }
-    }
-
-    @Inject(method = "fillCommandBuffer", at = @At("HEAD"))
-    private static void appletrain$clearRegionOffsetBuffer(
-            MultiDrawBatch batch,
-            RenderRegion region,
-            SectionRenderDataStorage renderDataStorage,
-            ChunkRenderList renderList,
-            CameraTransform camera,
-            TerrainRenderPass pass,
-            boolean useBlockFaceCulling,
-            CallbackInfo ci
-    ) {
-        ByteBuffer buffer = appletrain$ensureOffsetBuffer();
-        MemoryUtil.memSet(MemoryUtil.memAddress(buffer), 0, buffer.capacity());
-    }
-
-    @Inject(
-            method = "fillCommandBuffer",
-            at = @At(
-                    value = "INVOKE",
-                    target = "Lnet/caffeinemc/mods/sodium/client/render/chunk/data/SectionRenderDataUnsafe;getSliceMask(J)I"
-            )
-    )
-    private static void appletrain$computeSectionOffset(
-            MultiDrawBatch batch,
-            RenderRegion region,
-            SectionRenderDataStorage renderDataStorage,
-            ChunkRenderList renderList,
-            CameraTransform camera,
-            TerrainRenderPass pass,
-            boolean useBlockFaceCulling,
-            CallbackInfo ci,
-            @Local(name = "sectionIndex") int sectionIndex
-    ) {
-        if (sectionIndex < 0 || sectionIndex >= RenderRegion.REGION_SIZE) {
-            return;
+        if (ClientStateCache.usesLegacyScrolling()) {
+            batch.clear();
         }
-
-        ByteBuffer buffer = appletrain$ensureOffsetBuffer();
-        TrainState trainState = ClientStateCache.getTrainState();
-        boolean trainMoving = trainState != null && trainState.legacyScrolling();
-        float trainSpeed = trainMoving ? trainState.getSpeed() : 0f;
-        float time = 0f;
-        if (trainMoving) {
-            Minecraft minecraft = Minecraft.getInstance();
-            float partialTick = minecraft != null ? minecraft.getTimer().getGameTimeDeltaPartialTick(true) : 0f;
-            time = trainState.getTime() + partialTick;
-        }
-
-        int blockX = region.getOriginX() + LocalSectionIndex.unpackX(sectionIndex) * SodiumSceneryHelper.CHUNK_SIZE;
-        int blockY = region.getOriginY() + LocalSectionIndex.unpackY(sectionIndex) * SodiumSceneryHelper.CHUNK_SIZE;
-        int blockZ = region.getOriginZ() + LocalSectionIndex.unpackZ(sectionIndex) * SodiumSceneryHelper.CHUNK_SIZE;
-
-        SodiumSceneryHelper.writeSectionOffset(
-                buffer,
-                sectionIndex,
-                blockX,
-                blockY,
-                blockZ,
-                camera.intZ,
-                camera.fracX,
-                camera.fracY,
-                camera.fracZ,
-                trainMoving,
-                trainSpeed,
-                time
-        );
     }
 
     @Inject(method = "delete", at = @At("HEAD"))
@@ -189,9 +185,9 @@ public abstract class DefaultChunkRendererMixin {
             commandList.deleteBuffer(this.appletrain$glBuffer);
             this.appletrain$glBuffer = null;
         }
-        if (appletrain$offsetBuffer != null) {
-            MemoryUtil.memFree(appletrain$offsetBuffer);
-            appletrain$offsetBuffer = null;
+        if (this.appletrain$offsetBuffer != null) {
+            MemoryUtil.memFree(this.appletrain$offsetBuffer);
+            this.appletrain$offsetBuffer = null;
         }
     }
 }

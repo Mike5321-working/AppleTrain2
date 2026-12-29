@@ -51,7 +51,12 @@ import java.util.UUID;
 public final class Phase6CompatGameTests {
     private static final String SAMPLE_SODIUM_BLOCK_LAYER_VSH = """
             #version 330 core
+            #import <sodium:include/fog.glsl>
             #import <sodium:include/chunk_vertex.glsl>
+            #import <sodium:include/chunk_matrices.glsl>
+            out vec4 v_Color;
+            out vec2 v_TexCoord;
+            flat out uint v_Material;
             uniform int u_FogShape;
             uniform vec3 u_RegionOffset;
             void main() {
@@ -59,6 +64,7 @@ public final class Phase6CompatGameTests {
                 vec3 translation = u_RegionOffset + _get_draw_translation(_draw_id);
                 vec3 position = _vert_position + translation;
                 gl_Position = u_ProjectionMatrix * u_ModelViewMatrix * vec4(position, 1.0);
+                v_Material = _material_params;
             }
             """;
 
@@ -132,7 +138,7 @@ public final class Phase6CompatGameTests {
 
     @GameTest(template = "empty", batch = "phase6_compat")
     public static void sodiumShaderPatchingAndUboMath(GameTestHelper helper) {
-        // 1. Verify Sodium GLSL shader patching & idempotence
+        // 1. Verify Sodium 0.8.x GLSL shader patching & idempotence
         String patched = SodiumSceneryHelper.patchSodiumVertexShader(SAMPLE_SODIUM_BLOCK_LAYER_VSH);
         int structIdx = patched.indexOf(SodiumSceneryHelper.GLSL_STRUCT_DECL);
         int uboIdx = patched.indexOf(SodiumSceneryHelper.GLSL_UBO_DECL);

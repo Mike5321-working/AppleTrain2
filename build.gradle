@@ -20,6 +20,20 @@ repositories {
     }
     mavenCentral()
     maven {
+        name = "CaffeineMC"
+        url = "https://maven.caffeinemc.net/releases"
+        content {
+            includeGroup "net.caffeinemc"
+        }
+    }
+    maven {
+        name = "Sinytra"
+        url = "https://maven.su5ed.dev/releases"
+        content {
+            includeGroup "org.sinytra.forgified-fabric-api"
+        }
+    }
+    maven {
         name = "Modrinth"
         url = "https://api.modrinth.com/maven"
         content {
@@ -96,19 +110,6 @@ def cleanGameTestWorld = tasks.register("cleanGameTestWorld", Delete) {
 }
 tasks.named("runGameTestServer") { dependsOn(cleanGameTestWorld) }
 
-// Minecraft can log a shutdown exception and still exit with status zero.
-if (providers.gradleProperty('verifyCompat').map(Boolean::parseBoolean).getOrElse(false)) {
-    tasks.named('runClient').configure {
-        doLast {
-            def log = file('run/logs/latest.log').getText('UTF-8')
-            if (!log.contains('[CompatVerify] PASSED all client compatibility checks') ||
-                    log.contains('[CompatVerify] FAILED') || log.contains('Shutdown failure!')) {
-                throw new GradleException('Client verification or shutdown failed. See run/logs/latest.log')
-            }
-        }
-    }
-}
-
 sourceSets.main.resources {
     srcDir 'src/generated/resources'
     exclude '.cache/**'
@@ -127,15 +128,36 @@ boolean withIris = providers.gradleProperty('withIris').map(Boolean::parseBoolea
 boolean withSodium = withIris || providers.gradleProperty('withSodium').map(Boolean::parseBoolean).getOrElse(false)
 boolean withVoiceChat = providers.gradleProperty('withVoiceChat').map(Boolean::parseBoolean).getOrElse(false)
 
+// Minecraft can log a shutdown exception and still exit with status zero.
+if (providers.gradleProperty('verifyCompat').map(Boolean::parseBoolean).getOrElse(false)) {
+    tasks.named('runClient').configure {
+        doLast {
+            def log = file('run/logs/latest.log').getText('UTF-8')
+            def expected = "[CompatVerify] PASSED all client compatibility checks (sodium=${withSodium}, iris=${withIris}, voicechat=${withVoiceChat})!"
+            if (!log.contains(expected) ||
+                    log.contains('[CompatVerify] FAILED') || log.contains('Shutdown failure!')) {
+                throw new GradleException("Client verification or shutdown failed (expected: ${expected}). See run/logs/latest.log")
+            }
+        }
+    }
+}
+
 dependencies {
     // Phase 6 optional ecosystem integrations (compile-only so zero required third-party mods)
-    compileOnly "maven.modrinth:sodium:${sodium_version}"
+    compileOnly "net.caffeinemc:sodium-neoforge-mod:${sodium_version}"
     compileOnly "maven.modrinth:iris:${iris_version}"
     compileOnly "io.github.douira:glsl-transformer:${glsl_transformer_version}"
     compileOnly "de.maxhenkel.voicechat:voicechat-api:${voicechat_api_version}"
 
     if (withSodium) {
-        localRuntime "maven.modrinth:sodium:${sodium_version}"
+        additionalRuntimeClasspath("net.caffeinemc:sodium-neoforge:${sodium_version}") {
+            transitive = false
+        }
+        localRuntime "net.caffeinemc:sodium-neoforge-mod:${sodium_version}"
+        localRuntime "org.sinytra.forgified-fabric-api:fabric-api-base:0.4.42+d1308ded19"
+        localRuntime "org.sinytra.forgified-fabric-api:fabric-renderer-api-v1:3.4.1+9125b6dc19"
+        localRuntime "org.sinytra.forgified-fabric-api:fabric-rendering-data-attachment-v1:0.3.48+73761d2e19"
+        localRuntime "org.sinytra.forgified-fabric-api:fabric-block-view-api-v2:1.0.10+9afaaf8c19"
     }
     if (withIris) {
         localRuntime "maven.modrinth:iris:${iris_version}"

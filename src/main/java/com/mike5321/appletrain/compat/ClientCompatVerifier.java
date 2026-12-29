@@ -118,6 +118,16 @@ public final class ClientCompatVerifier {
                 if (target == null) {
                     throw new AssertionError("Null target class");
                 }
+                boolean hasAppleTrainMember = false;
+                for (var method : target.getDeclaredMethods()) {
+                    if (method.getName().contains("appletrain$")) {
+                        hasAppleTrainMember = true;
+                        break;
+                    }
+                }
+                if (!hasAppleTrainMember) {
+                    throw new AssertionError("Expected AppleTrain Mixin members on " + target.getName());
+                }
             }
 
             if (!SodiumShaderInterface.class.isAssignableFrom(DefaultShaderInterface.class)) {
@@ -139,7 +149,10 @@ public final class ClientCompatVerifier {
             GlShader compiled = ShaderLoader.loadShader(ShaderType.VERTEX, vshId, constants);
             compiled.delete();
 
-            AppleTrainMod.LOGGER.info("[CompatVerify] Sodium 0.6.13 Mixins (5/5) and GLSL UBO vertex shader compilation verified.");
+            var modList = FMLLoader.getLoadingModList();
+            var sodiumMod = modList != null ? modList.getModFileById("sodium") : null;
+            String sodiumVer = sodiumMod != null ? sodiumMod.versionString() : "unknown";
+            AppleTrainMod.LOGGER.info("[CompatVerify] Sodium {} Mixins (5/5) and GLSL UBO vertex shader compilation verified.", sodiumVer);
         }
     }
 

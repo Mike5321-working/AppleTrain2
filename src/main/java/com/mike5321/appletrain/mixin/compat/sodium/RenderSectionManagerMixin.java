@@ -1,10 +1,10 @@
 package com.mike5321.appletrain.mixin.compat.sodium;
 
-import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.mike5321.appletrain.client.state.ClientStateCache;
 import net.caffeinemc.mods.sodium.client.render.chunk.RenderSectionManager;
 import net.minecraft.client.Camera;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
@@ -15,6 +15,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  */
 @Mixin(value = RenderSectionManager.class, remap = false)
 public class RenderSectionManagerMixin {
+    @Shadow
+    private float getRenderDistance() {
+        throw new AssertionError();
+    }
+
     @Inject(method = "shouldUseOcclusionCulling", at = @At("HEAD"), cancellable = true)
     private void appletrain$disableOcclusionCullingWhileMoving(
             Camera camera,
@@ -26,14 +31,10 @@ public class RenderSectionManagerMixin {
         }
     }
 
-    @ModifyExpressionValue(
-            method = "getSearchDistance",
-            at = @At(
-                    value = "FIELD",
-                    target = "Lnet/caffeinemc/mods/sodium/client/gui/SodiumGameOptions$PerformanceSettings;useFogOcclusion:Z"
-            )
-    )
-    private boolean appletrain$disableFogOcclusionWhileMoving(boolean original) {
-        return !ClientStateCache.usesLegacyScrolling() && original;
+    @Inject(method = "getSearchDistance", at = @At("HEAD"), cancellable = true)
+    private void appletrain$disableFogOcclusionWhileMoving(CallbackInfoReturnable<Float> cir) {
+        if (ClientStateCache.usesLegacyScrolling()) {
+            cir.setReturnValue(this.getRenderDistance());
+        }
     }
 }
