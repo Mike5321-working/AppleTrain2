@@ -64,7 +64,7 @@ public record TrainTemplate(String name, int revision, TrainBox box, @Nullable B
         }
     }
 
-    public enum Purpose { FRONT, REAR, SIDE, ROOF, DEVICE, DECORATION, WINDOW, END_WINDOW }
+    public enum Purpose { FRONT, REAR, SIDE, ROOF, DEVICE, DECORATION, WINDOW, END_WINDOW, ROOM, FRAGILE }
 
     /** Local aperture and outside clearance, in blocks. Markers are metadata, not live switches. */
     public record Marker(String name, Purpose purpose, BlockPos pos, Direction facing, int width, int height, int clearance) {
@@ -139,14 +139,14 @@ public record TrainTemplate(String name, int revision, TrainBox box, @Nullable B
             return tag;
         }
 
-        static Scenery load(CompoundTag tag) {
+        public static Scenery load(CompoundTag tag) {
             return new Scenery(Layer.valueOf(tag.getString("Layer")), tag.getInt("Base"), tag.getInt("Center"),
                     tag.getString("Entry"), tag.getString("Exit"), tag.getInt("Line"),
                     tag.contains("Side") ? Direction.valueOf(tag.getString("Side")) : null);
         }
     }
 
-    CompoundTag save() {
+    public CompoundTag save() {
         CompoundTag tag = new CompoundTag();
         tag.putString("Name", name);
         tag.putInt("Revision", revision);
@@ -158,7 +158,7 @@ public record TrainTemplate(String name, int revision, TrainBox box, @Nullable B
         return tag;
     }
 
-    static TrainTemplate load(CompoundTag tag) {
+    public static TrainTemplate load(CompoundTag tag) {
         return new TrainTemplate(tag.getString("Name"), tag.getInt("Revision"), TrainBox.load(tag.getCompound("Box")),
                 tag.contains("Anchor") ? BlockPos.of(tag.getLong("Anchor")) : null,
                 TrainTags.read(tag, "Spawns", Spawn::load), TrainTags.read(tag, "Markers", Marker::load),

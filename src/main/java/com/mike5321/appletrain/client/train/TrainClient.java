@@ -6,6 +6,13 @@ import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.train.Journey;
 import com.mike5321.appletrain.train.TrainBox;
 import com.mike5321.appletrain.train.TrainNetwork;
+import com.mike5321.appletrain.train.TrainControl;
+import com.mike5321.appletrain.train.TrainTemplate;
+import com.mojang.blaze3d.platform.InputConstants;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.world.phys.AABB;
+import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import org.lwjgl.glfw.GLFW;
 import com.mike5321.appletrain.train.TrainView;
 import com.mike5321.appletrain.train.Workshop;
 import net.minecraft.client.Minecraft;
@@ -35,6 +42,9 @@ import java.util.Locale;
 
 /** Client-only hooks. The server owns the selection, the odometer and the station interlock. */
 public final class TrainClient {
+    private static final KeyMapping EDIT_KEY = new KeyMapping("key.appletrain.editor", InputConstants.Type.KEYSYM,
+            GLFW.GLFW_KEY_K, "category.appletrain.keybinds");
+    private @Nullable TrainTemplate marked;
     private final SceneRenderer scenery = new SceneRenderer();
     private BlockPos first, second;
     private String mode = "SELECT";
@@ -43,6 +53,7 @@ public final class TrainClient {
 
     public static void register(IEventBus modBus) {
         TrainClient client = new TrainClient();
+        modBus.addListener((RegisterKeyMappingsEvent event) -> event.register(EDIT_KEY));
         TrainNetwork.installClient(client::receive);
         modBus.addListener((RegisterClientReloadListenersEvent event) -> event.registerReloadListener(
                 (ResourceManagerReloadListener) manager -> client.scenery.clear()));
@@ -57,6 +68,7 @@ public final class TrainClient {
 
     private void reset() {
         first = second = null;
+        marked = null;
         mode = "SELECT";
         scenery.clear();
     }
@@ -69,7 +81,18 @@ public final class TrainClient {
     private void receive(CompoundTag packet) {
         var level = Minecraft.getInstance().level;
         if (level == null) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (packet.getString("Kind").equals("Editor")) {
+            if (mc.screen instanceof EditorScreen editor) editor.receive(packet);
+            else if (packet.getBoolean("Open")) mc.setScreen(new EditorScreen(packet));
+            return;
+        }
+        if (packet.getString("Kind").equals("Dismiss")) {
+            if (mc.screen instanceof ControlScreen) mc.setScreen(null);
+            return;
+        }
         if (Workshop.is(level) && packet.getString("Kind").equals("Selection")) {
+            marked = packet.contains("Template") ? TrainTemplate.load(packet.getCompound("Template")) : null;
             first = packet.contains("First") ? BlockPos.of(packet.getLong("First")) : null;
             second = packet.contains("Second") ? BlockPos.of(packet.getLong("Second")) : null;
             mode = packet.getString("Mode");
@@ -94,6 +117,10 @@ public final class TrainClient {
     }
 
     private void tick(ClientTickEvent.Post event) {
+        Minecraft mc = Minecraft.getInstance();
+        while (EDIT_KEY.consumeClick()) {
+            if (mc.screen == null && mc.player != null) TrainControl.send("editor", 0);
+        }
         scenery.tick(view());
     }
 
@@ -121,10 +148,48 @@ public final class TrainClient {
             var buffers = mc.renderBuffers().bufferSource();
             LevelRenderer.renderLineBox(event.getPoseStack(), buffers.getBuffer(RenderType.lines()),
                     box.bounds().inflate(0.005).move(-eye.x, -eye.y, -eye.z), 0.2f, 1f, second == null ? 0.4f : 1f, 1f);
+            if (marked != null) drawMarkers(mc, event, marked, eye);
             buffers.endBatch(RenderType.lines());
         } else if (mc.level != null && mc.level.dimension() == Level.OVERWORLD) {
             TrainView view = view();
             if (view != null && view.nearby(event.getCamera().getPosition(), 96)) scenery.render(event, mc.level, view);
+        }
+    }
+
+    private void drawMarkers(Minecraft mc, RenderLevelStageEvent event, TrainTemplate template, Vec3 eye) {
+        var buffers = mc.renderBuffers().bufferSource();
+        var pose = event.getPoseStack();
+        TrainBox box = template.box();
+        int index = 0;
+        if (template.anchor() != null) {
+            LevelRenderer.renderLineBox(pose, buffers.getBuffer(RenderType.lines()),
+                    new AABB(box.world(template.anchor())).inflate(.015).move(eye.scale(-1)), 1f, .7f, .1f, 1f);
+        }
+        for (var spawn : template.spawns()) {
+            AABB outline = new AABB(box.world(spawn.feet())).expandTowards(0, 1, 0).deflate(.05);
+            LevelRenderer.renderLineBox(pose, buffers.getBuffer(RenderType.lines()), outline.move(eye.scale(-1)), .3f, 1f, .4f, 1f);
+        }
+        for (var m : template.markers()) {
+            index++;
+            BlockPos pos = box.world(m.pos());
+            if (pos.getCenter().distanceToSqr(eye) > 64 * 64) continue;
+            Direction face = m.facing();
+            AABB aperture = new AABB(pos).expandTowards(face.getAxis() == Direction.Axis.X ? 0 : m.width() - 1,
+                    m.height() - 1, face.getAxis() == Direction.Axis.X ? m.width() - 1 : 0);
+            LevelRenderer.renderLineBox(pose, buffers.getBuffer(RenderType.lines()), aperture.inflate(.02).move(eye.scale(-1)), 1f, .68f, .2f, 1f);
+            if (m.clearance() > 0) {
+                AABB outside = aperture.move(face.getStepX(), face.getStepY(), face.getStepZ())
+                        .expandTowards(Vec3.atLowerCornerOf(face.getNormal()).scale(m.clearance() - 1));
+                LevelRenderer.renderLineBox(pose, buffers.getBuffer(RenderType.lines()), outside.move(eye.scale(-1)), .3f, .85f, 1f, 1f);
+            }
+            String label = "#" + index + " " + m.name() + " " + face + "  Y" + pos.getY();
+            pose.pushPose();
+            pose.translate(pos.getX() + .5 - eye.x, pos.getY() + m.height() + .14 - eye.y, pos.getZ() + .5 - eye.z);
+            pose.mulPose(event.getCamera().rotation());
+            pose.scale(.025f, -.025f, .025f);
+            mc.font.drawInBatch(label, -mc.font.width(label) / 2f, 0, 0xffffda96, false, pose.last().pose(),
+                    buffers, net.minecraft.client.gui.Font.DisplayMode.SEE_THROUGH, 0xa011252d, 0xf000f0);
+            pose.popPose();
         }
     }
 

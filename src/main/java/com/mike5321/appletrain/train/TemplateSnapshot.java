@@ -120,6 +120,12 @@ final class TemplateSnapshot implements BlockGetter {
         for (TrainTemplate.Marker marker : template.markers()) {
             if (!box.contains(box.world(marker.pos()))) throw error("标记越界 " + marker.name(), marker.pos());
             if (marker.purpose() == TrainTemplate.Purpose.END_WINDOW) checkEndWindow(marker);
+            if (marker.purpose() == TrainTemplate.Purpose.ROOM
+                    && (!(getBlockState(marker.pos()).getBlock() instanceof SmallDoorBlock)
+                    || getBlockState(marker.pos()).getBlock() instanceof TrainDoorBlock
+                    || getBlockState(marker.pos()).getValue(SmallDoorBlock.HALF) != DoubleBlockHalf.LOWER)) {
+                throw error("房门标记必须位于室内门下半部 " + marker.name(), marker.pos());
+            }
             if (marker.purpose() == TrainTemplate.Purpose.DEVICE && getBlockState(marker.pos()).isAir()) {
                 throw error("设备方块不存在 " + marker.name(), marker.pos());
             }

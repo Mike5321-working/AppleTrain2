@@ -12,6 +12,7 @@ final class SiteCheck {
     static final int READ_BUDGET = 32_768;
     private record Plot(TrainBox box, String label) {}
     private final List<Plot> plots = new ArrayList<>();
+    TrainRun current;
     private long total;
     private int index;
     private Iterator<BlockPos> positions;
@@ -30,6 +31,7 @@ final class SiteCheck {
             while (positions.hasNext()) {
                 if (budget-- <= 0) return false;
                 BlockPos pos = positions.next();
+                if (current != null && (current.body.owns(pos) || current.platform.owns(pos))) continue;
                 if (!level.getBlockState(pos).isAir() || level.getBlockEntity(pos) != null) {
                     throw new IllegalArgumentException(plot.label + " 目标有建筑 @" + pos.toShortString());
                 }
@@ -42,11 +44,16 @@ final class SiteCheck {
     }
 
     void checkPlayers(ServerLevel level) {
-        for (Plot plot : plots) checkPlayers(level, plot.box, plot.label);
+        for (Plot plot : plots) checkPlayers(level, plot.box, plot.label, current);
     }
 
     static void checkPlayers(ServerLevel level, TrainBox box, String label) {
+        checkPlayers(level, box, label, null);
+    }
+
+    private static void checkPlayers(ServerLevel level, TrainBox box, String label, TrainRun current) {
         for (var player : level.players()) {
+            if (current != null && current.intersects(player.getBoundingBox())) continue;
             if (player.getBoundingBox().intersects(box.bounds())) {
                 throw new IllegalArgumentException(label + " 有玩家占用 " + player.getName().getString() + " @" + player.blockPosition().toShortString());
             }

@@ -167,7 +167,14 @@ public final class Workshop {
     }
 
     public static void enforce(ServerPlayer player) {
-        if (is(player.level()) && !allowed(player)) leave(player);
+        if (!is(player.level())) return;
+        if (!allowed(player)) {
+            leave(player);
+        } else if (player.getY() < player.serverLevel().getMinBuildHeight() - 4) {
+            BlockPos safe = nearby(player.serverLevel(), LANDING, 4);
+            if (safe == null) leave(player);
+            else teleport(player, player.serverLevel(), Vec3.atBottomCenterOf(safe), -45, 10);
+        }
     }
 
     enum ToolMode { SELECT, ANCHOR, SPAWN, MARKER }
@@ -194,12 +201,41 @@ public final class Workshop {
         TrainNetwork.selection(player, selection);
     }
 
+    static void locate(ServerPlayer player, TrainTemplate template, BlockPos target) {
+        if (!allowed(player) || !is(player.level()) || !template.box().contains(target)) {
+            throw new IllegalArgumentException("定位越界");
+        }
+        ServerLevel level = player.serverLevel();
+        template.box().checkWorld(level, template.name());
+        BlockPos landing = nearby(level, target, 5);
+        if (landing == null) landing = nearby(level, new BlockPos(target.getX(), template.box().max().getY() + 1, target.getZ()), 3);
+        if (landing != null) {
+            teleport(player, level, Vec3.atBottomCenterOf(landing), player.getYRot(), player.getXRot());
+            player.lookAt(net.minecraft.commands.arguments.EntityAnchorArgument.Anchor.EYES, target.getCenter());
+        } else if (player.getAbilities().mayfly) {
+            BlockPos above = new BlockPos(target.getX(), template.box().max().getY() + 2, target.getZ());
+            if (!level.isInWorldBounds(above.above()) || !level.isEmptyBlock(above) || !level.isEmptyBlock(above.above())) {
+                throw new IllegalStateException("目标附近缺少安全落脚点");
+            }
+            player.getAbilities().flying = true;
+            player.onUpdateAbilities();
+            teleport(player, level, Vec3.atBottomCenterOf(above), 0, 90);
+        } else throw new IllegalStateException("目标附近缺少安全落脚点");
+        mark(player, template, ToolMode.SELECT, null);
+        player.sendSystemMessage(Component.literal(template.name() + " @ " + target.toShortString()));
+    }
+
     static void mark(ServerPlayer player, TrainTemplate template, ToolMode mode, @Nullable TrainTemplate.Marker marker) {
         select(player, new Selection(template.box().min(), template.box().max(), mode, template.name(), template.revision(), marker));
     }
 
     private static void cancelInAir(PlayerInteractEvent.RightClickItem event) {
-        if (is(event.getLevel()) && event.getItemStack().is(ModItems.TRAIN_CONTROLLER) && event.getEntity().isShiftKeyDown()) {
+        if (!event.getItemStack().is(ModItems.TRAIN_CONTROLLER)) return;
+        if (!event.getEntity().isShiftKeyDown()) {
+            event.setCanceled(true);
+            event.setCancellationResult(InteractionResult.SUCCESS);
+            if (event.getEntity() instanceof ServerPlayer player && allowed(player)) TrainData.get(player.serverLevel()).editor.open(player);
+        } else if (is(event.getLevel())) {
             event.setCanceled(true);
             event.setCancellationResult(InteractionResult.SUCCESS);
             if (event.getEntity() instanceof ServerPlayer p && allowed(p)) select(p, Selection.empty());

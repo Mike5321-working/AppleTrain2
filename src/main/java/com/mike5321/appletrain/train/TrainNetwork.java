@@ -63,6 +63,7 @@ public final class TrainNetwork {
     public static void installClient(Consumer<CompoundTag> handler) { receiver = handler; }
 
     public static void register(PayloadRegistrar registrar) {
+        TrainControl.register(registrar);
         registrar.playToClient(Update.TYPE, Update.CODEC, (packet, context) ->
                 context.enqueueWork(() -> receiver.accept(packet.tag())));
         registrar.playToClient(Progress.TYPE, Progress.CODEC, (packet, context) -> context.enqueueWork(() -> {
@@ -82,6 +83,8 @@ public final class TrainNetwork {
         CompoundTag tag = new CompoundTag();
         tag.putString("Kind", "Selection");
         tag.putString("Mode", selection.mode().name());
+        TrainTemplate template = TrainData.get(player.serverLevel()).templates.get(selection.template());
+        if (template != null) tag.put("Template", template.save());
         if (selection.first() != null) tag.putLong("First", selection.first().asLong());
         if (selection.second() != null) tag.putLong("Second", selection.second().asLong());
         PacketDistributor.sendToPlayer(player, new Update(tag));

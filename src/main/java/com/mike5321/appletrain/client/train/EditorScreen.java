@@ -1,0 +1,427 @@
+package com.mike5321.appletrain.client.train;
+
+import com.mike5321.appletrain.train.Itinerary;
+import com.mike5321.appletrain.train.RoutePlan;
+import com.mike5321.appletrain.train.TrainBox;
+import com.mike5321.appletrain.train.TrainPlan;
+import com.mike5321.appletrain.train.TrainTemplate;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.Consumer;
+import java.util.function.ToIntFunction;
+
+/** The client edits by intent. Only the server can validate, persist and activate a plan. */
+final class EditorScreen extends ControlScreen {
+    private final Map<String, TrainTemplate> index = new LinkedHashMap<>();
+    private final Map<String, Integer> places = new LinkedHashMap<>();
+    private TrainPlan plan, published;
+    private RoutePlan route;
+    private TrainTemplate focus;
+    private List<String> library = List.of(), chosen = List.of();
+    private Itinerary path;
+    private String lineError = "";
+    private int filter, slot, step, meter;
+    private int nextSlot = -1, nextStep = -1;
+    private List<String> options;
+    private Consumer<String> pick;
+    private String prompt;
+
+    EditorScreen(CompoundTag tag) {
+        super("列车工坊", "edit", tag, "模板库", "标记", "编组", "线路", "发布");
+        receive(tag);
+        if (plan != null && !tag.getBoolean("Workshop")) tab = 2;
+    }
+
+    @Override void receive(CompoundTag tag) {
+        super.receive(tag);
+        index.clear();
+        places.clear();
+        for (Tag entry : data.getList("Templates", Tag.TAG_COMPOUND)) {
+            CompoundTag t = (CompoundTag) entry;
+            TrainTemplate model = new TrainTemplate(t.getString("Name"), t.getInt("Revision"), TrainBox.load(t),
+                    null, List.of(), List.of(), t.contains("Scenery") ? TrainTemplate.Scenery.load(t.getCompound("Scenery")) : null);
+            index.put(model.name(), model);
+            places.put(model.name(), t.getInt("Places"));
+        }
+        library = strings(data, "Library");
+        focus = data.contains("Focus") ? TrainTemplate.load(data.getCompound("Focus")) : null;
+        CompoundTag draft = data.getCompound("Draft");
+        plan = draft.contains("Plan") ? TrainPlan.load(draft.getCompound("Plan")) : null;
+        published = data.contains("Published") ? TrainPlan.load(data.getCompound("Published")) : null;
+        route = draft.contains("Line") ? RoutePlan.load(draft.getCompound("Line")) : null;
+        // The old snapshot can be drawn for many frames before a remote edit is accepted.
+        if (!tag.getBoolean("Failed")) {
+            if (nextSlot >= 0) slot = nextSlot;
+            if (nextStep >= 0) step = nextStep;
+        }
+        nextSlot = nextStep = -1;
+        slot = Math.clamp(slot, 0, plan == null ? 0 : Math.max(0, plan.slots().size() - 1));
+        step = Math.clamp(step, 0, route == null ? 0 : Math.max(0, route.steps().size() - 1));
+        long seed = draft.getLong("Seed");
+        path = null;
+        chosen = new ArrayList<>();
+        lineError = "";
+        if (plan != null && !plan.slots().isEmpty()) {
+            chosen = new ArrayList<>(plan.draw(seed));
+            CompoundTag picks = draft.getCompound("Picks");
+            for (String key : picks.getAllKeys()) chosen.set(Integer.parseInt(key) - 1, picks.getString(key));
+        }
+        if (route != null) {
+            try {
+                path = route.resolve(index, seed);
+                meter = Math.clamp(meter, 0, path.length());
+            } catch (IllegalArgumentException ex) { lineError = ex.getMessage(); }
+        }
+    }
+
+    @Override String subtitle() {
+        return plan == null ? "未选择地图" : plan.name() + (published == null ? "  ·  新草稿" : "  ·  v" + published.revision()
+                + (plan.equals(published) ? "" : "  + 草稿"));
+    }
+    @Override String hint() { return "自动保存私人草稿   ·   数字键 1–5 切页   ·   滚轮查看更多"; }
+    @Override void change(int page) {
+        options = null;
+        super.change(page);
+    }
+
+    private void choose(String title, List<String> ids, Consumer<String> action) {
+        prompt = title;
+        options = ids;
+        pick = action;
+        home();
+    }
+
+    private void chooseTemplate(boolean car, String title, Consumer<String> action) {
+        choose(title, library.stream().filter(id -> index.get(id).isCar() == car).toList(), action);
+    }
+
+    private void name(String title, String action) {
+        form(title, args -> send(action, args), new Field("名称 ID", ""));
+    }
+
+    private void position(boolean create) {
+        var pos = create ? new BlockPos(0, 100, 64) : plan.origin();
+        List<Field> fields = new ArrayList<>();
+        if (create) fields.add(new Field("地图 ID", "map1"));
+        fields.add(new Field("车头 X", pos.getX()));
+        fields.add(new Field("地板 Y", pos.getY()));
+        fields.add(new Field("轨道中心 Z", pos.getZ()));
+        form(create ? "新地图 · 主世界起点" : "调整主世界起点", args -> send(create ? "new" : "origin", args), fields.toArray(Field[]::new));
+    }
+
+    @Override void body(GuiGraphics g) {
+        if (options != null) {
+            section(g, prompt, options.size() + " 项");
+            row(g, act("‹ 返回", () -> { options = null; home(); }));
+            if (options.isEmpty()) line(g, "当前页没有匹配项，请先在模板库或线路页创建", DIM);
+            for (String id : options) {
+                TrainTemplate t = index.get(id);
+                item(g, id, t == null ? "选择  ›" : type(t) + "   " + dims(t), false, () -> {
+                    options = null;
+                    pick.accept(id);
+                    home();
+                });
+            }
+            return;
+        }
+        switch (tab) {
+            case 0 -> library(g);
+            case 1 -> markers(g);
+            case 2 -> formation(g);
+            case 3 -> timeline(g);
+            case 4 -> review(g);
+        }
+    }
+
+    private static String type(TrainTemplate t) {
+        return t.isCar() ? "车厢" : t.scenery().station() ? "站台" : switch (t.scenery().layer()) {
+            case SLICE -> "切片";
+            case TRACK -> "轨道";
+            case LEFT -> "左侧";
+            case RIGHT -> "右侧";
+            case FAR_LEFT -> "左远景";
+            case FAR_RIGHT -> "右远景";
+        };
+    }
+
+    private static String dims(TrainTemplate t) {
+        TrainBox b = t.box();
+        return b.length() + "×" + b.height() + "×" + b.width();
+    }
+
+    private void library(GuiGraphics g) {
+        boolean inside = data.getBoolean("Workshop");
+        TrainBox box = data.contains("Box") ? TrainBox.load(data.getCompound("Box")) : null;
+        section(g, "工地", box == null ? "控制器右键选择两角" : box.dimensions() + "   @" + box.min().toShortString());
+        row(g, inside ? call("返回大厅", "return") : call("进入工地", "enter"), call("领取控制器", "tool"),
+                good("登记车厢", () -> name("将选区保存为车厢", "saveCar")), act("登记景物", () -> scenery(null)));
+        if (focus != null) {
+            String id = focus.name();
+            section(g, type(focus) + "  " + id, "v" + focus.revision() + "    " + dims(focus) + "    @" + focus.box().min().toShortString());
+            int[] pixels = data.getIntArray("Image");
+            if (pixels.length > 0) {
+                int len = focus.box().length(), h = focus.box().height();
+                double scale = Math.min(6, Math.min((double)(w - 6) / len, 52.0 / h));
+                int ox = x + (int)((w - len * scale) / 2);
+                int sh = (int)Math.ceil(h * scale);
+                g.fill(x, y, x + w, y + sh + 6, INK);
+                for (int i = 0; i < pixels.length; i++) if (pixels[i] != 0) {
+                    int col = i % len, row = i / len;
+                    g.fill(ox + (int)(col * scale), y + 3 + (int)(row * scale),
+                            ox + (int)Math.ceil((col + 1) * scale), y + 3 + (int)Math.ceil((row + 1) * scale), pixels[i]);
+                }
+                y += sh + 8;
+            } else line(g, data.getString("Caption"), DIM);
+            line(g, "引用   " + String.join("   ", strings(data, "References")), DIM);
+            row(g, call("定位原作", "locate", id, "-1"), act("标记", () -> change(1)),
+                    focus.isCar() ? call("刷新侧视", "focus", id) : act("环境参数", () -> scenery(focus)),
+                    act("复制登记", () -> form("复制引用 · 保留相同原作", a -> send("copyTemplate", id, a[0]), new Field("新 ID", ""))));
+            row(g, act("按现有选框更新", () -> confirm("更新共用模板", "将移动选框，标记保持原世界位置。请核对引用地图。", () -> send("reselect", id))),
+                    warn("删除登记", () -> confirm("删除 " + id, "有引用时拒绝删除。原建筑会保留。", () -> send("deleteTemplate", id))));
+        }
+        section(g, "模板库", library.size() + " 项   ·   点击查看侧视、引用与位置");
+        row(g, filter, act("全部", () -> filter = 0), act("车厢", () -> filter = 1), act("分层", () -> filter = 2),
+                act("切片", () -> filter = 3), act("站台", () -> filter = 4));
+        for (String id : library) {
+            var t = index.get(id);
+            if (filter != 0 && filter != (t.isCar() ? 1 : t.scenery().station() ? 4 :
+                    t.scenery().layer() == TrainTemplate.Layer.SLICE ? 3 : 2)) continue;
+            item(g, id + "    v" + t.revision(), type(t) + "   " + dims(t), focus != null && id.equals(focus.name()),
+                    () -> { send("focus", id); home(); });
+        }
+        if (data.getInt("Last") > 0) {
+            int page = data.getInt("Page");
+            row(g, call("上一页", "library", "" + (page - 1)), call("下一页", "library", "" + (page + 1)));
+        }
+    }
+
+    private void scenery(TrainTemplate t) {
+        TrainTemplate.Scenery s = t == null ? null : t.scenery();
+        form("景物 · 基准和停车线使用局部坐标", a -> send(t == null ? "saveScene" : "scene", a),
+                t == null ? new Field("景物 ID", "") : new Field("景物 ID", t.name(), List.of(t.name())),
+                new Field("图层", s == null ? "TRACK" : s.layer().name(), "TRACK", "LEFT", "RIGHT", "FAR_LEFT", "FAR_RIGHT", "SLICE"),
+                new Field("基准 Y", s == null ? 0 : s.baseY()), new Field("中心 Z", s == null ? 0 : s.centerZ()),
+                new Field("入口", s == null ? "open" : s.entry()), new Field("出口", s == null ? "open" : s.exit()),
+                new Field("停车线 X", s == null ? 0 : s.stopLine()),
+                new Field("开门侧", s == null || s.side() == null ? "" : s.side().name(), "", "NORTH", "SOUTH"));
+    }
+
+    private void markers(GuiGraphics g) {
+        if (focus == null) {
+            section(g, "组件定位", "请从模板库选择一项");
+            row(g, good("打开模板库", () -> change(0)));
+            return;
+        }
+        String id = focus.name();
+        section(g, id, "地板基准 " + (focus.anchor() == null ? "最低点" : focus.anchor().toShortString()) + "   " + focus.box());
+        line(g, "手持控制器选择模式后，在原作右键目标。潜行右键结束。", DIM);
+        if (focus.isCar()) row(g, call("点选基准", "anchor", id), call("自动基准", "clearAnchor", id), call("点选出生点", "spawn", id));
+        row(g, call("查看标记", "locate", id, "-1"), good("新建标记", () -> form("组件标记 · 右键定位", a ->
+                        send("marker", id, a[0], a[1], a[2], a[3], a[4], a[5]),
+                new Field("名称", "right"), new Field("用途", "SIDE", Arrays.stream(TrainTemplate.Purpose.values()).map(Enum::name).toList()),
+                new Field("朝向", "NORTH", "NORTH", "SOUTH", "UP", "DOWN", "WEST", "EAST"),
+                new Field("宽度", 1), new Field("高度", 2), new Field("外侧净空", 3))));
+        section(g, "出生点", "局部坐标 · 从选框最小角起算");
+        for (int i = 0; i < focus.spawns().size(); i++) {
+            String n = "" + i;
+            item(g, "#" + (i + 1) + "    " + focus.spawns().get(i).feet().toShortString(), "移除", false,
+                    () -> confirm("移除出生点", "原作保持不变", () -> send("removeSpawn", id, n)));
+        }
+        section(g, "设备与端口", "仅登记位置，通行和供电须在运行中确认");
+        for (int i = 0; i < focus.markers().size(); i++) {
+            var m = focus.markers().get(i);
+            String n = "" + i;
+            item(g, "#" + (i + 1) + "  " + m.name() + "     " + m.purpose(), m.facing() + "   " + m.pos().toShortString(),
+                    false, () -> send("locate", id, n));
+            row(g, call("定位  " + m.width() + "×" + m.height() + "    净空 " + m.clearance(), "locate", id, n),
+                    warn("移除标记", () -> send("removePoint", id, n)));
+        }
+    }
+
+    private void plans(GuiGraphics g) {
+        section(g, "地图方案", "独立草稿 · 所有修改自动保存");
+        var ids = new LinkedHashSet<>(strings(data, "Drafts"));
+        ids.addAll(strings(data, "Plans"));
+        row(g, good("新建", () -> position(true)), act("打开", () -> choose("已发布与私人草稿", List.copyOf(ids), id -> send("load", id))),
+                act("另存为", () -> name("保留原草稿并创建副本", "fork")), act("起点", () -> position(plan == null)));
+    }
+
+    private String range(ToIntFunction<String> value) {
+        int shortest = 0, longest = 0;
+        for (var pos : plan.slots()) {
+            var stat = pos.candidates().stream().mapToInt(value).summaryStatistics();
+            if (stat.getMin() < 0) return "待检查";
+            shortest += stat.getMin();
+            longest += stat.getMax();
+        }
+        return shortest + (shortest == longest ? "" : "–" + longest);
+    }
+
+    private int length(String name) { return index.containsKey(name) ? index.get(name).box().length() : -1; }
+
+    private void cars(GuiGraphics g) {
+        int total = chosen.stream().mapToInt(n -> Math.max(1, length(n))).sum();
+        if (total == 0) return;
+        int dx = x;
+        int end = 0;
+        for (int i = 0; i < chosen.size(); i++) {
+            end += Math.max(1, length(chosen.get(i)));
+            int last = x + w * end / total;
+            int colour = i == slot ? MINT : i % 2 == 0 ? 0xff3a6670 : 0xff477881;
+            g.fill(dx, y + 1, last - 1, y + 18, colour);
+            if (last - dx > 17) {
+                String id = String.format(java.util.Locale.ROOT, "%02d", i + 1);
+                put(g, id, dx + 3, y + 6, last - dx - 5, i == slot ? INK : TEXT);
+            }
+            int k = i;
+            hit(dx, y, last - dx, 19, () -> slot = k, "car", i);
+            dx = last;
+        }
+        y += 22;
+    }
+
+    private void formation(GuiGraphics g) {
+        plans(g);
+        if (plan == null) { line(g, "新建地图后即可添加车厢", DIM); return; }
+        CompoundTag rooms = data.getCompound("Rooms");
+        section(g, plan.name(), "起点 " + plan.origin().toShortString() + "    " + (plan.route().isEmpty() ? "未选线路" : plan.route()));
+        line(g, "长度 " + range(this::length) + " m    出生 " + range(id -> places.getOrDefault(id, -1))
+                + "    房间 " + range(id -> rooms.contains(id) ? rooms.getInt(id) : -1), MINT);
+        cars(g);
+        row(g, good("+ 追加车厢", () -> chooseTemplate(true, "添加固定车厢", id -> {
+                    nextSlot = plan.slots().size();
+                    send("slot", "" + (nextSlot + 1), id);
+                })), act("选择线路", () -> change(3)), act("检查与试车", () -> change(4)));
+        if (plan.slots().isEmpty()) return;
+        var selected = plan.slots().get(slot);
+        String n = "" + (slot + 1);
+        section(g, "#" + n + "  " + chosen.get(slot), (selected.locked() ? "已锁定" : "可拖动排序") + "   " + selected.candidates().size() + " 个候选");
+        row(g, call(selected.locked() ? "解锁位置" : "锁定位置", "lock", n),
+                act("替换固定", () -> chooseTemplate(true, "替换 #" + n, id -> send("slot", n, id))),
+                act("添加候选", () -> chooseTemplate(true, "随机池 #" + n, id -> send("candidate", n, id))),
+                warn("移除该位", () -> confirm("移除 #" + n, "后续车号将改变，原模板保留。", () -> send("move", n, "0"))));
+        if (selected.candidates().size() > 1) {
+            String fixed = data.getCompound("Draft").getCompound("Picks").getString(n);
+            for (String id : selected.candidates()) {
+                row(g, call((id.equals(fixed) ? "取消指定  " : "指定试车  ") + id, "pick", n, id),
+                        call("移出随机池", "removeCandidate", n, id));
+            }
+        }
+        section(g, "车头 → 车尾", "点击选中 · 拖动换序");
+        for (int i = 0; i < plan.slots().size(); i++) {
+            var pos = plan.slots().get(i);
+            int k = i;
+            item(g, "#" + (i + 1) + "  " + chosen.get(i) + (pos.locked() ? "  [锁]" : ""),
+                    length(chosen.get(i)) + " m    " + (pos.candidates().size() == 1 ? "固定" : "随机 ×" + pos.candidates().size()),
+                    slot == i, () -> { slot = k; home(); }, "car", i);
+        }
+    }
+
+    @Override void drop(String group, int from, int to) {
+        if (group.equals("car")) { nextSlot = to; send("move", "" + (from + 1), "" + (to + 1)); }
+        else if (group.equals("step")) { nextStep = to; send("stepMove", "" + from, "" + to); }
+    }
+
+    @Override void slide(int mouseX, int begin, int width) {
+        if (path != null) meter = Math.clamp((long)(mouseX - begin) * path.length() / width, 0, path.length());
+    }
+
+    private void editStep(String op, int n) {
+        chooseTemplate(false, "线路片段 #" + (n + 1), id -> {
+            nextStep = n;
+            send("step", Integer.toString(n), op, id);
+        });
+    }
+
+    private void timeline(GuiGraphics g) {
+        if (plan == null) { plans(g); return; }
+        section(g, "线路", route == null ? "请选择或新建" : route.name() + "   共用地图 " + String.join(", ", strings(data, "LineRefs")));
+        row(g, act("选择线路", () -> choose("选择线路", strings(data, "Routes"), id -> send("route", id))),
+                act("新建线路", () -> name("新建线路", "line")), act("另存线路", () -> name("复制线路到草稿", "lineCopy")), call("解绑", "route", ""));
+        if (route == null) return;
+        row(g, route.mode().ordinal(), call("固定", "mode", "FIXED"), call("无限", "mode", "INFINITE"), call("随机", "mode", "RANDOM"));
+        if (path != null) {
+            int len = path.length();
+            int tail = meter - chosen.stream().mapToInt(this::length).sum() + 1;
+            section(g, meter + " / " + len + " m", "拖动时间轴   ·   金色表示站台");
+            for (int i = 0; i < path.segments().size(); i++) {
+                var p = path.segments().get(i);
+                int left = x + w * p.start() / len, right = x + w * p.end() / len;
+                g.fill(left, y, Math.max(left + 1, right - 1), y + 13, p.stop() >= 0 ? GOLD : i % 2 == 0 ? 0xff477881 : 0xff355b62);
+            }
+            int cursor = x + w * meter / len;
+            g.fill(cursor - 1, y - 2, cursor + 1, y + 15, TEXT);
+            hit(x, y, w, 15, () -> {}, "distance", 0);
+            y += 17;
+            line(g, "车头   " + String.join(" + ", path.segments().get(path.segmentAt(meter) - 1).layers()), MINT);
+            line(g, "车尾   " + String.join(" + ", path.segments().get(path.segmentAt(tail) - 1).layers()), DIM);
+        } else line(g, lineError, RED);
+        row(g, good("+ 追加片段", () -> editStep("insert", route.steps().size())),
+                act("在前面插入", () -> editStep("insert", step)), act("检查与试车", () -> change(4)));
+        if (route.steps().isEmpty()) return;
+        section(g, "#" + (step + 1), route.steps().get(step));
+        row(g, act("替换", () -> editStep("replace", step)), act("叠加图层", () -> editStep("layer", step)),
+                act("随机候选", () -> editStep("choice", step)), warn("移除", () -> send("stepMove", "" + step, "-1")));
+        for (int i = 0; i < route.steps().size(); i++) {
+            int k = i;
+            String range = "";
+            if (path != null) {
+                var p = path.segments().get(i);
+                range = (p.stop() < 0 ? "" : "停 " + p.stop() + "    ") + p.start() + "–" + p.end() + " m";
+            }
+            item(g, "#" + (i + 1) + "   " + route.steps().get(i), range, i == step, () -> { step = k; home(); }, "step", i);
+        }
+    }
+
+    private void review(GuiGraphics g) {
+        if (plan == null) { plans(g); return; }
+        var draft = data.getCompound("Draft");
+        String seed = "" + draft.getLong("Seed");
+        section(g, "检查与试车", "运行区    " + (data.contains("Live") ? data.getString("Live") : "空闲"));
+        row(g, act("种子 " + seed, () -> form("重放抽取", a -> send("seed", a), new Field("种子", seed))),
+                good("检查全部", () -> send("check")), call("试车", "preview"), call("收回", "retract"));
+        if (data.getInt("Preview") > 0 || data.getBoolean("Boarded")) {
+            row(g, call("登上第 " + (slot + 1) + " 节", "board", "" + (slot + 1)), call("离车", "leave"), call("刷新", "refresh"));
+        }
+        if (!data.getString("Target").isEmpty()) {
+            row(g, call("定位错误   " + data.getString("Target"), "locate", data.getString("Target"), "-1"));
+        }
+        section(g, "试车抽取", draft.getCompound("Picks").isEmpty() ? "按种子" : "含指定候选 · 仅用于试车");
+        cars(g);
+        line(g, String.join("   ›   ", chosen), TEXT);
+        if (published == null) line(g, "新地图   " + plan.name(), MINT);
+        else {
+            int changed = Math.abs(published.slots().size() - plan.slots().size());
+            for (int i = 0; i < Math.min(published.slots().size(), plan.slots().size()); i++) {
+                if (!published.slots().get(i).equals(plan.slots().get(i))) changed++;
+            }
+            line(g, "发布版 v" + published.revision() + "   ·   变动 " + changed + " 处   ·   " + published.route() + " → " + plan.route(), DIM);
+            if (!published.origin().equals(plan.origin())) line(g, "起点   " + published.origin().toShortString() + " → " + plan.origin().toShortString(), GOLD);
+        }
+        boolean changedLine = !Objects.equals(draft.get("BaseLine"), draft.get("Line"));
+        if (changedLine) line(g, "线路已改   ·   同步影响 " + strings(data, "LineRefs"), GOLD);
+        row(g, good("发布", () -> confirm("发布 " + plan.name(), changedLine ? "将更新共用线路。当前车上的旅客不会移动。" :
+                        "重新检查所有候选后更新正式方案。当前行程保持原版。", () -> send("publish"))),
+                call("选为下一局", "select"), call("重读原作", "refreshSources"), call("刷新状态", "refresh"));
+        section(g, "草稿与历史", "下一局   " + (data.getString("Selected").isEmpty() ? "旧地图" : data.getString("Selected")));
+        row(g, act("另存", () -> name("保留草稿另存", "fork")),
+                act("重载正式版", () -> confirm("重载正式版", "将替换本人的当前草稿。保留改动请先另存。", () -> send("reload", plan.name()))),
+                act("恢复上版", () -> confirm("恢复到草稿", "将替换当前草稿。原建筑可能已改建，请重新检查。", () -> send("restore"))),
+                warn("删草稿", () -> confirm("删除草稿", "只删除你自己的草稿，正式方案不变。", () -> send("drop"))));
+        var report = strings(data, "Report");
+        if (!report.isEmpty()) {
+            section(g, "检查详情", report.size() + " 条");
+            for (String line : report.reversed()) line(g, line, DIM);
+        }
+    }
+}

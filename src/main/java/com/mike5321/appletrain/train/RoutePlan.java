@@ -27,6 +27,12 @@ public record RoutePlan(String name, Mode mode, List<String> steps) {
         return ids;
     }
 
+    void validateStep(String step, Map<String, TrainTemplate> templates) {
+        String[] alternatives = step.split("\\|", -1);
+        if (alternatives.length > 16) throw new IllegalArgumentException("每段最多 16 个候选");
+        for (String option : alternatives) Option.parse(option, templates);
+    }
+
     /** Validate every path before drawing. A bad branch must not be masked by a lucky seed. */
     public Itinerary resolve(Map<String, TrainTemplate> templates, long seed) {
         if (steps.isEmpty()) throw new IllegalArgumentException(name + " 没有线路片段");
@@ -107,7 +113,7 @@ public record RoutePlan(String name, Mode mode, List<String> steps) {
         }
     }
 
-    CompoundTag save() {
+    public CompoundTag save() {
         CompoundTag tag = new CompoundTag();
         tag.putString("Name", name);
         tag.putString("Mode", mode.name());
@@ -115,7 +121,7 @@ public record RoutePlan(String name, Mode mode, List<String> steps) {
         return tag;
     }
 
-    static RoutePlan load(CompoundTag tag) {
+    public static RoutePlan load(CompoundTag tag) {
         return new RoutePlan(tag.getString("Name"), Mode.valueOf(tag.getString("Mode")), TrainTags.strings(tag, "Steps"));
     }
 }

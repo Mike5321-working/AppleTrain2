@@ -116,6 +116,19 @@ public final class TrainService {
         output.accept((check ? "检查 " : "准备 ") + plan + "，正在加载区块");
     }
 
+    ServerLevel source(ServerLevel level) { return workshop.apply(level); }
+
+    void preview(ServerLevel level, TrainPlan plan, @Nullable RoutePlan line, long seed,
+                 java.util.Map<Integer, String> picks, Consumer<String> output) {
+        idle(level);
+        assembly = new Assembly(level, source(level), data, plan, Journey.Mode.PREVIEW, seed, line, picks);
+        pending = Journey.Mode.PREVIEW;
+        checking = false;
+        this.output = output;
+        level.getData(ModAttachments.GAME_STATE).cancelPendingMapReset();
+        output.accept("正在准备草稿预览 " + plan.name());
+    }
+
     public void prepareGame(ServerLevel level) {
         prepare(level, data.selected, Journey.Mode.GAME, false, level.random.nextLong(), message -> {
             AppleTrainMod.LOGGER.info("[AppleTrain] {}", message);
@@ -129,6 +142,7 @@ public final class TrainService {
         if (level.dimension() != Level.OVERWORLD) return;
         TrainData data = TrainData.get(level);
         if (!data.available()) return;
+        data.editor.tick(level);
         TrainService service = data.service;
         try {
             service.update(level);
@@ -420,6 +434,7 @@ public final class TrainService {
     }
 
     public static void disconnect(ServerPlayer player) {
+        TrainData.get(player.serverLevel()).editor.disconnect(player.getUUID());
         TrainData data = TrainData.get(player.serverLevel());
         data.selections.remove(player.getUUID());
         data.service.network.forget(player.getUUID());

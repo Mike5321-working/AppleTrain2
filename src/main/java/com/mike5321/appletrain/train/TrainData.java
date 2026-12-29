@@ -40,6 +40,7 @@ public final class TrainData extends SavedData {
     // Transient resources have the same lifetime as this server, never the lifetime of the JVM.
     final Map<UUID, Workshop.Selection> selections = new HashMap<>();
     final TrainService service;
+    final TrainEditor editor = new TrainEditor(this);
     private @Nullable CompoundTag unreadable;
 
     TrainData() { this(Workshop::level); }
@@ -93,6 +94,7 @@ public final class TrainData extends SavedData {
         tag.put("Plans", TrainTags.write(plans.values(), TrainPlan::save));
         tag.put("Routes", TrainTags.write(routes.values(), RoutePlan::save));
         tag.putString("Selected", selected);
+        tag.put("Editor", editor.save());
         if (active != null) tag.put("Active", active.save());
         if (unfinishedDemo != null) tag.put("UnfinishedDemo", unfinishedDemo.save());
         tag.put("Returns", TrainTags.write(returns.entrySet(), e -> {
@@ -124,6 +126,7 @@ public final class TrainData extends SavedData {
             for (TrainPlan p : TrainTags.read(tag, "Plans", TrainPlan::load)) result.plans.put(p.name(), p);
             for (RoutePlan r : TrainTags.read(tag, "Routes", RoutePlan::load)) result.routes.put(r.name(), r);
             result.selected = tag.getString("Selected");
+            result.editor.load(tag.getCompound("Editor"));
             for (CompoundTag p : TrainTags.read(tag, "Returns", t -> t)) result.returns.put(p.getUUID("Player"), Workshop.ReturnPoint.load(p));
             for (CompoundTag p : TrainTags.read(tag, "Boarding", t -> t)) result.boarding.put(p.getUUID("Player"), Workshop.ReturnPoint.load(p));
             for (Tag p : tag.getList("PendingLobby", Tag.TAG_INT_ARRAY)) result.pendingLobby.add(NbtUtils.loadUUID(p));

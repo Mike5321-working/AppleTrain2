@@ -119,6 +119,7 @@ public final class TrainCommand {
         var root = literal("appletrain:train").requires(source -> source.hasPermission(2));
         root.executes(action(TrainCommand::status));
         root.then(literal("status").executes(action(TrainCommand::status)));
+        root.then(literal("editor").executes(action(i -> i.data.editor.open(i.player()))));
         root.then(literal("workshop")
                 .then(literal("enter").executes(action(i -> Workshop.enter(i.player()))))
                 .then(literal("leave").executes(action(i -> Workshop.leave(i.player())))));
@@ -259,7 +260,7 @@ public final class TrainCommand {
             i.changed("已删除登记，工地建筑保留 " + i.id());
         }))));
         root.then(literal("mark").then(id(kind).then(argument("name", StringArgumentType.word())
-                .then(choice("purpose", "front", "rear", "side", "roof", "device", "decoration", "window", "end_window")
+                .then(choice("purpose", "front", "rear", "side", "roof", "device", "decoration", "window", "end_window", "room", "fragile")
                         .then(choice("face", "north", "south", "west", "east", "up", "down")
                                 .then(argument("width", IntegerArgumentType.integer(1, 32))
                                         .then(argument("height", IntegerArgumentType.integer(1, 32))
@@ -374,6 +375,8 @@ public final class TrainCommand {
 
     private static LiteralArgumentBuilder<CommandSourceStack> slots() {
         return literal("slot")
+                .then(literal("lock").then(id(Kind.PLAN).then(position(false).executes(action(i ->
+                        i.plan(i.data.plan(i.id()).toggleLock(i.number("position"))))))))
                 .then(literal("set").then(id(Kind.PLAN).then(position(true)
                         .then(literal("fixed").then(argument("car", StringArgumentType.word())
                                 .suggests((c, b) -> SharedSuggestionProvider.suggest(names(c, Kind.CAR), b))

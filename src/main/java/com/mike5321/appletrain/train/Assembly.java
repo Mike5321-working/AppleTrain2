@@ -55,17 +55,28 @@ final class Assembly implements AutoCloseable {
     private int verifiedCells;
 
     Assembly(ServerLevel world, ServerLevel source, TrainData data, TrainPlan plan, Journey.Mode mode, long seed) {
+        this(world, source, data, plan, mode, seed, plan.route().isEmpty() ? null : data.route(plan.route()), Map.of());
+    }
+
+    Assembly(ServerLevel world, ServerLevel source, TrainData data, TrainPlan plan, Journey.Mode mode,
+             long seed, @Nullable RoutePlan line, Map<Integer, String> overrides) {
         this.plan = plan;
         this.mode = mode;
         this.seed = seed;
         this.world = world;
         this.source = source;
-        this.chosen = plan.draw(seed);
+        this.chosen = new ArrayList<>(plan.draw(seed));
+        overrides.forEach((position, name) -> {
+            if (position < 1 || position > chosen.size() || !plan.slots().get(position - 1).candidates().contains(name)) {
+                throw new IllegalArgumentException("指定预览不在候选中 #" + position + " " + name);
+            }
+            chosen.set(position - 1, name);
+        });
         for (TrainPlan.Slot slot : plan.slots()) {
             for (String id : slot.candidates()) definitions.put(id, data.template(id, true));
         }
         if (!plan.route().isEmpty()) {
-            RoutePlan line = data.route(plan.route());
+            if (line == null || !line.name().equals(plan.route())) throw new IllegalArgumentException("线路不符 " + plan.route());
             route = line.resolve(data.templates, seed);
             for (String id : line.references()) definitions.put(id, data.template(id, false));
             layers.include(line, definitions);
@@ -85,6 +96,21 @@ final class Assembly implements AutoCloseable {
             throw e;
         }
     }
+
+    Map<String, Long> versions() {
+        Map<String, Long> result = new LinkedHashMap<>();
+        snapshots.forEach((name, snapshot) -> result.put(name, snapshot.version));
+        return result;
+    }
+
+    Map<String, Integer> rooms() {
+        Map<String, Integer> result = new LinkedHashMap<>();
+        snapshots.forEach((name, snapshot) -> result.put(name, snapshot.locks.size()));
+        return result;
+    }
+
+    /** Only for surveying a future departure. Dispatch always surveys the actual empty site. */
+    void surveyAround(@Nullable TrainRun active) { targets.current = active; }
 
     /** Optional check-only calls never mutate the destination. */
     boolean prepare(Consumer<String> output) {
@@ -193,7 +219,10 @@ final class Assembly implements AutoCloseable {
         Set<BlockPos> head = after.openings(false);
         String label = plan.name() + " #" + number + " " + before.template.name() + " → #" + (number + 1) + " " + after.template.name();
         if (Collections.disjoint(tail, head)) {
-            throw new IllegalArgumentException(label + " 端面通道不通，检查基准、偏心或多框的空气，尾端 " + before.template.box().max().toShortString()
+            int dy = tail.stream().flatMap(a -> head.stream().filter(b -> a.getZ() == b.getZ())
+                    .map(b -> a.getY() - b.getY())).min(java.util.Comparator.comparingInt(Math::abs)).orElse(0);
+            String reason = dy == 0 ? "检查基准、偏心或多框的空气" : "尾端比下一节" + (dy > 0 ? "高 " : "低 ") + Math.abs(dy) + " 格";
+            throw new IllegalArgumentException(label + " 端面通道不通，" + reason + "，尾端 " + before.template.box().max().toShortString()
                     + " / 首端 " + after.template.box().min().toShortString());
         }
         if (tail.stream().noneMatch(p -> p.getZ() == 0 && head.contains(p))) report.add(label + " 通道偏心");
