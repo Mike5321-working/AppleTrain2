@@ -6,7 +6,6 @@ import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
 import org.lwjgl.glfw.GLFW;
@@ -16,23 +15,37 @@ import java.util.List;
 import java.util.function.Consumer;
 
 /** Common in-world console: fixed navigation and status, scrollable work surface, small validated forms. */
-abstract class ControlScreen extends Screen {
+final class ControlScreen extends Screen {
     static final int PANEL = 0xff11242b, INK = 0xff0b1c22, TILE = 0xff1b343c, HOVER = 0xff31545c;
     static final int TEXT = 0xffe9f2ee, DIM = 0xffa2bdc2, MINT = 0xff78dfbe, GOLD = 0xffffcd7b, RED = 0xffff9986;
     private final List<Hit> hits = new ArrayList<>();
-    private final String prefix;
-    final String[] tabs;
-    CompoundTag data;
-    int tab, x, y, w, top, bottom, mx, my;
+    private final boolean admin, isolated;
+    private final List<Anchor> anchors = new ArrayList<>();
+    private record Anchor(String prefix, int page, String label, int position) {}
+    private DispatchPanel dispatch;
+    private EditorPanel editor;
+    private PowerPanel power;
+    private YardPanel yard;
+    private final ControlPanel idlePower = new ControlPanel(this, "power", new CompoundTag(), "能源") {
+        @Override void body(GuiGraphics g) {
+            line(g, "独立运行或对局就绪后，可在主世界开启能源调度。预览使用手动调速。", DIM);
+        }
+    };
+    private ControlPanel submitting;
+    private int top, bottom, mx, my, drawingPage, ticks;
+    int clickedPage;
     private int left, right, scroll, extent;
-    private boolean clipped, pending;
+    private boolean clipped, failed;
+    private String status = "", requested;
+    private int requestedPage;
+    private Anchor pinned;
     private String tooltip = "";
     private Form dialog;
     private final List<EditBox> inputs = new ArrayList<>();
     private Hit drag;
     private int grabY;
 
-    private record Hit(int x, int y, int w, int h, Runnable run, String group, int number) {
+    private record Hit(int x, int y, int w, int h, Runnable run, String group, int number, int page) {
         boolean over(double px, double py) { return px >= x && px < x + w && py >= y && py < y + h; }
     }
     record Action(String title, int colour, Runnable run) {}
@@ -42,30 +55,99 @@ abstract class ControlScreen extends Screen {
     }
     private record Form(String title, String warning, List<Field> fields, Consumer<String[]> confirm) {}
 
-    ControlScreen(String name, String prefix, CompoundTag tag, String... tabs) {
-        super(Component.literal(name));
-        this.prefix = prefix;
-        this.tabs = tabs;
-        this.data = tag;
+    ControlScreen(CompoundTag header) {
+        super(Component.literal("列车管理中心"));
+        admin = header.getBoolean("Admin");
+        isolated = header.getBoolean("Private");
+        requested = header.getString("Anchor");
     }
 
-    static List<String> strings(CompoundTag t, String key) {
-        return t.getList(key, Tag.TAG_STRING).stream().map(Tag::getAsString).toList();
+    void receive(String kind, CompoundTag tag) {
+        // Never let a refresh recreate a dismissed console or discard another panel's draft.
+        switch (kind) {
+            case "Dispatch" -> {
+                if (!admin) return;
+                if (dispatch == null) dispatch = new DispatchPanel(this, tag);
+                else dispatch.receive(tag);
+                if (!tag.getBoolean("Power")) power = null;
+                else if (power == null && tag.getBoolean("Refresh")) TrainControl.send("power", 0);
+            }
+            case "Editor" -> {
+                if (!admin) return;
+                if (editor == null) editor = new EditorPanel(this, tag);
+                else editor.receive(tag);
+            }
+            case "Yard" -> {
+                if (yard == null) yard = new YardPanel(this, tag);
+                else yard.receive(tag);
+            }
+            case "Power" -> {
+                if (isolated) return;
+                if (power == null || !power.matches(tag)) power = new PowerPanel(this, tag);
+                else power.receive(tag);
+            }
+            case "PowerClosed" -> { power = null; submitting = null; }
+        }
+        if (!tag.getBoolean("Refresh") && !tag.getBoolean("Open")) {
+            status = tag.getString("Status");
+            failed = tag.getBoolean("Failed");
+        }
+        if (dialog == null && !tag.getBoolean("Refresh")) hits.clear();
     }
 
-    void receive(CompoundTag tag) { data = tag; pending = false; }
-    void send(String op, String... values) {
-        if (pending || String.join("\t", values).length() > 2048) return;
-        pending = true;
-        TrainControl.send(prefix + "." + op, data.getLong("Token"), values);
+    @Override public void tick() {
+        if (++ticks % 10 == 0 && admin && (dispatch == null || !dispatch.pending)) TrainControl.send("dispatch.refresh", 0);
+        if (power != null && !power.pending && ticks % 15 == 0) power.refresh();
     }
-    void change(int page) { tab = page; scroll = 0; }
-    void home() { scroll = 0; }
-    String subtitle() { return ""; }
-    String hint() { return "滚轮翻页    Esc 关闭"; }
-    abstract void body(GuiGraphics gui);
-    void drop(String group, int from, int to) {}
-    void slide(int mouseX, int begin, int width) {}
+
+    void submitted(ControlPanel panel) { submitting = panel; }
+    void tour(String name) {
+        if (editor == null) return;
+        editor.send("tour", name);
+        jump("edit", 3);
+    }
+
+    void leaveTrain() { if (editor != null) editor.send("leave"); }
+    void jump(String prefix, int page) { requested = prefix; requestedPage = page; }
+    void anchor(ControlPanel panel, int page, String label, int y) {
+        drawingPage = page;
+        anchors.add(new Anchor(panel.prefix, page, label, y - top + scroll - 6));
+    }
+
+    private void navigate(GuiGraphics g, int start, int fw, boolean rail, int cols) {
+        int active = 0;
+        for (int i = 0; i < anchors.size(); ++i) {
+            Anchor a = anchors.get(i);
+            if (a.position <= scroll + 2) active = i;
+            if (a.prefix.equals(requested) && a.page == requestedPage) {
+                pinned = a;
+                requested = "";
+                break;
+            }
+        }
+        // The last sections can share a scroll position. Keep the user's explicit choice highlighted.
+        if (pinned != null) {
+            for (int i = 0; i < anchors.size(); ++i) {
+                Anchor a = anchors.get(i);
+                if (a.prefix.equals(pinned.prefix) && a.page == pinned.page) {
+                    active = i;
+                    scroll = Math.min(extent, a.position);
+                    break;
+                }
+            }
+        }
+        for (int i = 0; i < anchors.size(); i++) {
+            Anchor a = anchors.get(i);
+            int bx = rail ? left + 5 : left + (i % cols) * fw / cols;
+            int bx2 = rail ? left + 93 : left + (i % cols + 1) * fw / cols - 1;
+            int by = rail ? start + 6 + i * 22 : start + 1 + i / cols * 21;
+            boolean current = i == active;
+            button(g, bx, by, bx2 - bx, 20, new Action(a.label, current ? GOLD : DIM, () -> {
+                if (editor != null) editor.cancelPicker();
+                jump(a.prefix, a.page);
+            }), current);
+        }
+    }
 
     @Override public boolean isPauseScreen() { return false; }
 
@@ -101,35 +183,29 @@ abstract class ControlScreen extends Screen {
         for (int i = 0; i < 3; i++) g.fill(left + 10 + i * 5, north + 8, left + 12 + i * 5, north + 21, GOLD);
         put(g, title.getString(), left + 31, north + 10, fw / 2 - 30, TEXT);
         int sub = left + Math.max(font.width(title.getString()) + 46, fw / 2 - 34);
-        put(g, subtitle(), sub, north + 10, right - sub - 33, MINT);
+        put(g, dispatch != null ? dispatch.summary() : isolated ? "私人造车与试跑" : "乘客服务",
+                sub, north + 10, right - sub - 33, MINT);
         button(g, right - 23, north + 5, 18, 17, act("×", this::onClose), false);
-        boolean rail = fw >= 500 && tabs.length > 1;
         int start = north + 25, end = south - 25;
-        int nav = rail ? 104 : 0;
+        var panels = new ArrayList<ControlPanel>();
+        if (dispatch != null) panels.add(dispatch);
+        if (power != null) panels.add(power);
+        else if (admin) panels.add(idlePower);
+        if (editor != null) panels.add(editor);
+        if (yard != null) panels.add(yard);
+        int count = panels.stream().mapToInt(panel -> panel.headings.length).sum();
+        boolean rail = fw >= 500 && count * 22 + 10 <= end - start;
+        int cols = Math.max(1, Math.min(count, fw / 58));
+        int nav = rail ? 98 : 0;
         if (rail) g.fill(left, start, left + nav, end, 0xff102028);
-        if (tabs.length > 1) {
-            for (int i = 0; i < tabs.length; i++) {
-                int k = i;
-                int bx = rail ? left + 5 : left + i * fw / tabs.length;
-                int bx2 = rail ? left + nav - 5 : left + (i + 1) * fw / tabs.length - 1;
-                int by = rail ? start + 6 + i * 24 : start + 1;
-                boolean current = tab == i;
-                String label = rail ? "0" + (i + 1) + "   " + tabs[i] : tabs[i];
-                button(g, bx, by, bx2 - bx, rail ? 22 : 20, new Action(label, current ? GOLD : DIM, () -> change(k)), current);
-                if (current) {
-                    if (rail) g.fill(bx, by, bx + 2, by + 22, GOLD);
-                    else g.fill(bx, by + 18, bx2, by + 20, GOLD);
-                }
-            }
-        }
-        top = start + (rail || tabs.length <= 1 ? 0 : 22);
+        top = start + (rail || count <= 1 ? 0 : Math.ceilDiv(count, cols) * 21 + 1);
         bottom = end;
-        x = left + nav + 9;
-        w = right - x - 10;
-        y = top + 6 - scroll;
+        int x = left + nav + 9, w = right - x - 10;
+        int y = top + 6 - scroll;
+        anchors.clear();
         clipped = true;
         g.enableScissor(left + nav, top, right, bottom);
-        body(g);
+        for (ControlPanel panel : panels) y = panel.render(g, font, x, y, w, top, bottom);
         g.disableScissor();
         clipped = false;
         extent = Math.max(0, y + 5 + scroll - bottom);
@@ -141,10 +217,10 @@ abstract class ControlScreen extends Screen {
             g.fill(right - 5, top + offset, right - 2, top + offset + thumb, DIM);
         }
         g.fill(left, end, right, south, INK);
-        String status = data.getString("Status");
-        if (pending) status = "正在提交…";
-        if (status.isEmpty()) status = hint();
-        put(g, status, left + 9, end + 9, fw - 20, data.getBoolean("Failed") ? RED : DIM);
+        if (count > 1) navigate(g, start, fw, rail, cols);
+        String note = submitting != null && submitting.pending ? "正在提交…" : status;
+        if (note.isEmpty()) note = "点击栏目定位   ·   滚轮浏览   ·   Esc 关闭";
+        put(g, note, left + 9, end + 9, fw - 20, failed ? RED : DIM);
         if (drag != null && !drag.group.equals("distance") && Math.abs(my - grabY) > 3) {
             g.fill(x, Math.clamp(my, top, bottom - 2), x + w, Math.clamp(my, top, bottom - 2) + 2, GOLD);
         }
@@ -171,25 +247,9 @@ abstract class ControlScreen extends Screen {
         g.drawString(font, text, a, b, colour, false);
     }
 
-    void line(GuiGraphics g, String text, int colour) { put(g, text, x, y + 3, w, colour); y += 15; }
-    void paragraph(GuiGraphics g, String message, int colour) {
-        for (var part : font.split(Component.literal(message), w)) {
-            if (y + 14 >= top && y < bottom) g.drawString(font, part, x, y + 3, colour, false);
-            y += 14;
-        }
-    }
-    void section(GuiGraphics g, String title, String value) {
-        y += 2;
-        int a = x + font.width(title) + 13;
-        put(g, title, x, y + 4, w, GOLD);
-        if (!value.isEmpty()) put(g, value, a, y + 4, w - a + x, DIM);
-        y += 18;
-    }
-    void gap() { y += 5; }
-    Action act(String title, Runnable run) { return new Action(title, TEXT, run); }
-    Action good(String title, Runnable run) { return new Action(title, MINT, run); }
-    Action warn(String title, Runnable run) { return new Action(title, RED, run); }
-    Action call(String label, String op, String... args) { return act(label, () -> send(op, args)); }
+    static Action act(String title, Runnable run) { return new Action(title, TEXT, run); }
+    static Action good(String title, Runnable run) { return new Action(title, MINT, run); }
+    static Action warn(String title, Runnable run) { return new Action(title, RED, run); }
     void button(GuiGraphics g, int a, int b, int bw, int bh, Action action, boolean on) {
         if (bw < 2 || clipped && (b + bh <= top || b >= bottom)) return;
         boolean hover = over(a, b, bw, bh);
@@ -202,31 +262,8 @@ abstract class ControlScreen extends Screen {
     void hit(int a, int b, int bw, int bh, Runnable run, String group, int number) {
         int y0 = clipped ? Math.max(top, b) : b;
         int y1 = clipped ? Math.min(bottom, b + bh) : b + bh;
-        if (y1 > y0) hits.add(new Hit(a, y0, bw, y1 - y0, run, group, number));
+        if (y1 > y0) hits.add(new Hit(a, y0, bw, y1 - y0, run, group, number, drawingPage));
     }
-    void row(GuiGraphics g, Action... actions) { row(g, -1, actions); }
-    void row(GuiGraphics g, int selected, Action... actions) {
-        for (int i = 0; i < actions.length; i++) {
-            int a = x + i * (w + 3) / actions.length;
-            button(g, a, y, x + (i + 1) * (w + 3) / actions.length - a - 3, 18, actions[i], selected == i);
-        }
-        y += 21;
-    }
-    void item(GuiGraphics g, String text, String value, boolean selected, Runnable click) {
-        item(g, text, value, selected, click, "", -1);
-    }
-    void item(GuiGraphics g, String text, String value, boolean selected, Runnable click, String group, int index) {
-        if (y + 19 >= top && y < bottom) {
-            g.fill(x, y, x + w, y + 18, over(x, y, w, 18) ? HOVER : selected ? 0xff294750 : TILE);
-            if (selected) g.fill(x, y, x + 2, y + 18, MINT);
-            int left = Math.max(w / 2, w - font.width(value) - 16);
-            put(g, text, x + 6, y + 5, left - 9, selected ? MINT : TEXT);
-            put(g, value, x + Math.max(w - font.width(value) - 6, left), y + 5, w - left - 4, DIM);
-            hit(x, y, w, 18, click, group, index);
-        }
-        y += 20;
-    }
-
     void form(String title, Consumer<String[]> confirm, Field... fields) {
         show(new Form(title, "", List.of(fields), confirm));
     }
@@ -296,11 +333,12 @@ abstract class ControlScreen extends Screen {
         if (dialog != null && super.mouseClicked(px, py, button)) return true;
         for (Hit hit : hits.reversed()) {
             if (!hit.over(px, py)) continue;
+            clickedPage = hit.page;
             minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 0.8f));
             if (!hit.group.isEmpty()) {
                 drag = hit;
                 grabY = (int) py;
-                if (hit.group.equals("distance")) slide((int)px, hit.x, hit.w);
+                if (editor != null && hit.group.equals("distance")) editor.slide((int)px, hit.x, hit.w);
             } else {
                 hit.run.run();
                 hits.clear();
@@ -312,7 +350,8 @@ abstract class ControlScreen extends Screen {
 
     @Override public boolean mouseDragged(double px, double py, int button, double dx, double dy) {
         if (drag == null) return super.mouseDragged(px, py, button, dx, dy);
-        if (drag.group.equals("distance")) slide((int)px, drag.x, drag.w);
+        pinned = null;
+        if (editor != null && drag.group.equals("distance")) editor.slide((int)px, drag.x, drag.w);
         else if (py < top + 8 || py > bottom - 8) scroll = Math.clamp(scroll + (py < top + 8 ? -6 : 6), 0, extent);
         return true;
     }
@@ -324,15 +363,19 @@ abstract class ControlScreen extends Screen {
         if (start.group.equals("distance")) return true;
         for (Hit other : hits) {
             if (!start.group.equals(other.group) || !other.over(px, py)) continue;
+            clickedPage = start.page;
             if (start.number == other.number) start.run.run();
-            else drop(start.group, start.number, other.number);
+            else if (editor != null) editor.drop(start.group, start.number, other.number);
             break;
         }
         return true;
     }
 
     @Override public boolean mouseScrolled(double px, double py, double horizontal, double vertical) {
-        if (dialog == null) scroll = Math.clamp(scroll - (int)(vertical * 30), 0, extent);
+        if (dialog == null) {
+            pinned = null;
+            scroll = Math.clamp(scroll - (int)(vertical * 30), 0, extent);
+        }
         return true;
     }
 
@@ -341,14 +384,12 @@ abstract class ControlScreen extends Screen {
             if (key == GLFW.GLFW_KEY_ESCAPE) { show(null); return true; }
             if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) { commit(); return true; }
         } else {
-            if (key == GLFW.GLFW_KEY_HOME) { home(); return true; }
+            if (TrainClient.EDIT_KEY.matches(key, scan)) { onClose(); return true; }
+            pinned = null;
+            if (key == GLFW.GLFW_KEY_HOME) { scroll = 0; return true; }
             if (key == GLFW.GLFW_KEY_END) { scroll = extent; return true; }
             if (key == GLFW.GLFW_KEY_PAGE_DOWN || key == GLFW.GLFW_KEY_PAGE_UP) {
                 scroll = Math.clamp(scroll + (key == GLFW.GLFW_KEY_PAGE_DOWN ? 1 : -1) * (bottom - top - 10), 0, extent);
-                return true;
-            }
-            if (key >= GLFW.GLFW_KEY_1 && key < GLFW.GLFW_KEY_1 + tabs.length) {
-                change(key - GLFW.GLFW_KEY_1);
                 return true;
             }
         }

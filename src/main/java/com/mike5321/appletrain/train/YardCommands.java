@@ -55,7 +55,7 @@ final class YardCommands {
 
     static LiteralArgumentBuilder<CommandSourceStack> register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(literal("appletrain:yard").executes(c -> {
-            YardPanel.open(c.getSource().getPlayerOrException());
+            TrainConsole.open(c.getSource().getPlayerOrException(), "yard");
             return 1;
         }));
         var root = literal("yard").requires(s -> s.hasPermission(2));

@@ -11,22 +11,25 @@ import java.util.List;
 
 import static com.mike5321.appletrain.train.PowerDispatch.*;
 
+import static com.mike5321.appletrain.client.train.ControlScreen.*;
+
 /** Local changes are proposals. Only an accepted response replaces the live allocation. */
-final class PowerScreen extends ControlScreen {
+final class PowerPanel extends ControlPanel {
     private List<Device> devices = List.of();
     private int[] given = new int[0], draft = new int[0];
-    private int expanded, ticks;
+    private int expanded;
+    private boolean byCar = true;
     private boolean stale;
     private final String run;
 
-    PowerScreen(CompoundTag tag) {
-        super("全车能源   /   调度台", "power", tag, "按车厢", "全部设备", "电源与回路");
+    PowerPanel(ControlScreen screen, CompoundTag tag) {
+        super(screen, "power", tag, "能源");
         run = tag.getUUID("Run").toString();
         receive(tag);
     }
 
     @Override void receive(CompoundTag tag) {
-        if (!run.equals(tag.getUUID("Run").toString())) { onClose(); return; }
+
         boolean refresh = tag.getBoolean("Refresh");
         boolean editing = !Arrays.equals(given, draft);
         if (refresh && editing && tag.getLong("Token") != data.getLong("Token")) {
@@ -47,15 +50,14 @@ final class PowerScreen extends ControlScreen {
         stale = false;
     }
 
-    @Override public void tick() {
-        if (++ticks % 15 == 0) TrainControl.send("power.refresh", 0, run);
-    }
+    boolean matches(CompoundTag tag) { return run.equals(tag.getUUID("Run").toString()); }
+    void refresh() { TrainControl.send("power.refresh", 0, run); }
 
     private boolean controls() { return data.getBoolean("Control"); }
     @Override String subtitle() {
         return (controls() ? "调度" : "只读") + "   v" + data.getLong("Token") + "     " + data.getInt("Speed") + " km/h";
     }
-    @Override String hint() { return "点击车厢展开设备    预览不会改变现场    Esc 关闭"; }
+
 
     private void pick(String name) {
         draft = preset(devices, name);
@@ -85,7 +87,7 @@ final class PowerScreen extends ControlScreen {
         int tick = x + w * plan.assigned() / scale;
         g.fill(tick - 1, y - 2, tick + 1, y + 8, GOLD);
         y += 12;
-        if (controls() && tab < 2) {
+        if (controls()) {
             row(g, act("行驶", () -> pick("travel")), act("全部请求", () -> pick("all")), act("卸货优先", () -> pick("unload")),
                     act("保持提速", () -> pick("fast")), act("全关", () -> pick("off")));
             int limit = Math.min(plan.speed(), data.getInt("Target"));
@@ -100,28 +102,26 @@ final class PowerScreen extends ControlScreen {
             else if (plan.shortage() > 0) line(g, "超出供给 " + plan.shortage() + " 点，提交将被拒绝。", RED);
             else if (!stopped.isEmpty()) line(g, "将停机   " + String.join("  ", stopped), GOLD);
             row(g, good("提交分配", () -> send("apply", run, encode(draft))),
-                    act("重新加载", () -> { draft = given.clone(); send("refresh", run); }));
+                    act("重新加载", () -> { draft = given.clone(); refresh(); }));
         }
-        if (tab == 2) {
-            section(g, "备用电池", "储能 " + data.getInt("Stored") + " / " + data.getInt("Capacity") + " 点·刻    在供 " + live.reserve());
-            if (controls() && data.getInt("Capacity") > 0) row(g, call(data.getBoolean("Reserve") ? "关闭备用放电" : "允许备用放电", "reserve", run));
-            line(g, data.contains("Guest") ? data.getString("Guest") : "副车未接入 · 各车独立结算", DIM);
-            section(g, "设备回路", "切断或复位不会改变已分配点数");
-            for (int i = 0; i < devices.size(); ++i) {
-                Device d = devices.get(i);
-                int index = i;
-                String action = d.condition() == Condition.CUT ? "接通" : "切断";
-                item(g, d.label() + "   " + d.name(), d.condition().text + (data.getBoolean("Admin") ? "    " + action : ""),
-                        d.available(), () -> {
-                            if (data.getBoolean("Admin")) send("breaker", run, Integer.toString(index));
-                        });
-            }
-        } else {
-            section(g, "负载明细", "需求 / 分配 / 输出     金色为拟分配");
-            if (tab == 0) grouped(g, live);
-            else for (int i = 0; i < devices.size(); i++) if (devices.get(i).type().load()) device(g, i, live);
-            gap();
-            line(g, "吊机累计卸货 " + data.getLong("Moved") + " 件    " + data.getString("Hoist"), DIM);
+        row(g, byCar ? 0 : 1, act("按车厢", () -> byCar = true), act("全部设备", () -> byCar = false));
+        section(g, "负载明细", "需求 / 分配 / 输出     金色为拟分配");
+        if (byCar) grouped(g, live);
+        else for (int i = 0; i < devices.size(); i++) if (devices.get(i).type().load()) device(g, i, live);
+        gap();
+        line(g, "吊机累计卸货 " + data.getLong("Moved") + " 件    " + data.getString("Hoist"), DIM);
+        section(g, "备用电池", "储能 " + data.getInt("Stored") + " / " + data.getInt("Capacity") + " 点·刻    在供 " + live.reserve());
+        if (controls() && data.getInt("Capacity") > 0) row(g, call(data.getBoolean("Reserve") ? "关闭备用放电" : "允许备用放电", "reserve", run));
+        line(g, data.contains("Guest") ? data.getString("Guest") : "副车未接入 · 各车独立结算", DIM);
+        section(g, "设备回路", "切断或复位不会改变已分配点数");
+        for (int i = 0; i < devices.size(); ++i) {
+            Device d = devices.get(i);
+            int index = i;
+            String action = d.condition() == Condition.CUT ? "接通" : "切断";
+            item(g, d.label() + "   " + d.name(), d.condition().text + (data.getBoolean("Admin") ? "    " + action : ""),
+                    d.available(), () -> {
+                        if (data.getBoolean("Admin")) send("breaker", run, Integer.toString(index));
+                    });
         }
     }
 

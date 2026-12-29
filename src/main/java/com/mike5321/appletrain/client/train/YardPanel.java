@@ -9,16 +9,20 @@ import net.minecraft.nbt.Tag;
 import java.util.ArrayList;
 import java.util.List;
 
+import static com.mike5321.appletrain.client.train.ControlScreen.*;
+
 /** Free building, inspection and release management without OP commands. */
-final class YardScreen extends ControlScreen {
+final class YardPanel extends ControlPanel {
     private String order = "", line = "";
 
-    YardScreen(CompoundTag tag) {
-        super("私人造车间", "yard", tag, tag.getBoolean("Trial") || !tag.contains("Author")
-                ? new String[]{"行程"} : new String[]{"我的工位", "建材与标记", "自检与试跑", "作品版本"});
+    YardPanel(ControlScreen screen, CompoundTag tag) {
+        super(screen, "yard", tag, tag.getBoolean("Trial") ? new String[]{"私人试跑"}
+                : !tag.contains("Author") ? new String[]{"造车间"}
+                : tag.getBoolean("Inside") ? new String[]{"我的工位", "建材标记", "自检试跑", "作品版本"}
+                : new String[]{"造车间", "作品版本"});
         if (tag.getBoolean("Inside")) {
             order = String.valueOf(tag.getInt("Slot"));
-            tab = 1;
+            screen.jump("yard", 1);
         }
     }
 
@@ -26,11 +30,6 @@ final class YardScreen extends ControlScreen {
         if (!data.contains("Author")) return "个人工位";
         String suffix = data.getBoolean("Trial") ? "私人试跑" : "造车区 " + data.getInt("Author");
         return data.getString("Name") + "    /    " + suffix;
-    }
-
-    @Override String hint() {
-        return data.getBoolean("Trial") ? "使用速度按钮发车    Esc 返回车内"
-                : "Y 打开面板    Esc 关闭    在工位中可双击跳跃飞行";
     }
 
     @Override void body(GuiGraphics g) {
@@ -44,12 +43,10 @@ final class YardScreen extends ControlScreen {
             line(g, "/appletrain:train yard grant <玩家>", MINT);
         } else if (tab == 0) {
             bays(g);
-        } else if (tab == 3) {
+        } else if (tab == headings.length - 1) {
             versions(g);
-        } else if (!data.getBoolean("Inside")) {
-            section(g, "请先进入工位", "每个工位保存一节车");
-            row(g, good("选择我的工位", () -> change(0)));
         } else {
+            if (!data.contains("Car")) return;
             TrainTemplate t = TrainTemplate.load(data.getCompound("Car"));
             if (tab == 1) materials(g, t);
             else testing(g, t);
@@ -137,7 +134,7 @@ final class YardScreen extends ControlScreen {
     private void testing(GuiGraphics g, TrainTemplate t) {
         section(g, "工位 " + data.getInt("Slot") + "    " + t.box().length() + " 格", "金色外门    绿色走廊    红色待修正");
         layout(g, t);
-        line(g, "地板 Y2   净空 2 格   端窗 2   侧门 1   顶灯 1 路   出生 " + t.spawns().getFirst().feet().toShortString(), DIM);
+        line(g, "地板 Y2   净空 2 格   端窗 2   侧门 1   顶灯 1 路   出生 " + (t.spawns().isEmpty() ? "未设置" : t.spawns().getFirst().feet().toShortString()), DIM);
         if (data.contains("Fault")) {
             paragraph(g, data.getString("Status"), RED);
             row(g, call("重新检查", "check"), good("查看问题位置", () -> send("locate")));

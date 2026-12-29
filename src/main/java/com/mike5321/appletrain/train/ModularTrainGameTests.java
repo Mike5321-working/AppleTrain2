@@ -149,6 +149,86 @@ public final class ModularTrainGameTests {
         test.succeed();
     }
 
+    @GameTest(template = "empty", batch = "phase7_to_13")
+    public static void eventZonesKeepOneOdometerAndTail(GameTestHelper test) {
+        var scenes = new java.util.LinkedHashMap<String, TrainTemplate>();
+        for (String id : List.of("a", "b", "c", "d", "e", "bridge", "pass")) {
+            scenes.put(id, scene(id, "open", "open", 16, TrainTemplate.Layer.TRACK));
+        }
+        scenes.put("station", scene("station", "open", "open", 112, TrainTemplate.Layer.SLICE)
+                .scene(new TrainTemplate.Scenery(TrainTemplate.Layer.SLICE, 0, 0, "open", "open", 12, Direction.NORTH)));
+        var plan = new RoutePlan("tour", RoutePlan.Mode.EVENT,
+                List.of("a", "b", "bridge", "c", "d", "pass", "e", "station"), List.of(
+                new RoutePlan.Zone("ab", 0, 0), new RoutePlan.Zone("cd", 2, 3),
+                new RoutePlan.Zone("once", 5, -1), new RoutePlan.Zone("third", 6, 6),
+                new RoutePlan.Zone("finish", 7, -1)));
+        var initial = RoutePlan.load(plan.save()).resolve(scenes, 42);
+        java.util.function.Function<String, TrainTemplate.Scenery> source = id -> scenes.get(id).scenery();
+        test.assertTrue(initial.loops() && initial.nextStation(0) == null && initial.terminus() == Long.MAX_VALUE
+                && initial.segmentAt(32000) == 1 && initial.segmentAt(32016) == 2, "Small map exhausted");
+        var changed = initial.switchTo("cd", 32001, source);
+        long start = changed.visits().getLast().at();
+        test.assertTrue(start == 32160 && changed.switchTo("cd", 32002, source) == changed, "Repeated trigger rescheduled");
+        rejects(test, () -> changed.switchTo("third", 32002, source), "conflicting trigger");
+        rejects(test, () -> changed.switchTo("missing", start, source), "invalid zone");
+        var copy = Itinerary.load(changed.save());
+        test.assertTrue(copy.equals(changed) && copy.window(start - 512, start - 1).equals(initial.window(start - 512, start - 1)),
+                "Save or switch changed the view behind the head");
+        test.assertTrue(copy.window(start - 16, start + 79).stream().map(o -> o.segment().layers().getFirst()).toList()
+                .equals(List.of("b", "bridge", "c", "d", "c", "d")), "Entry must play exactly once");
+        var third = copy.switchTo("once", start + 18, source);
+        long at = third.visits().getLast().at();
+        test.assertTrue(third.segmentAt(at) == 6 && third.segmentAt(at + 16) == 7 && third.segmentAt(at + 8000) == 7,
+                "Single pass did not continue into the third loop");
+        var back = third.switchTo("ab", at + 20, source);
+        var finish = back.switchTo("finish", back.visits().getLast().at() + 16, source);
+        long stop = finish.visits().getLast().at() + 100;
+        test.assertTrue(finish.nextStation(at * 72).stop() == stop && finish.nextStation(stop * 72) == null
+                && finish.terminus() == stop + 12 && !finish.loops() && finish.window(stop + 12, stop + 20).isEmpty(),
+                "Terminal zone ignored the real platform or ended early");
+        var journey = new Journey();
+        journey.ready();
+        journey.setSpeed(360);
+        while (!journey.advance(stop)) {}
+        test.assertTrue(journey.units() == stop * 72 && journey.speed() == 0, "Station overshoot");
+        var frozen = Journey.load(journey.save());
+        frozen.setSpeed(72);
+        while (!frozen.advance(finish.terminus())) {}
+        test.assertTrue(frozen.distance() == stop + 12, "Resume changed the terminal mileage");
+        test.succeed();
+    }
+
+    @GameTest(template = "empty", batch = "phase7_to_13")
+    public static void eventZoneDraftValidation(GameTestHelper test) {
+        TrainData data = new TrainData();
+        data.templates.put("a", scene("a", "open", "open", 16, TrainTemplate.Layer.TRACK));
+        data.templates.put("portal", scene("portal", "open", "dark", 32, TrainTemplate.Layer.SLICE));
+        data.templates.put("b", scene("b", "dark", "dark", 16, TrainTemplate.Layer.TRACK));
+        var draft = PlanDraft.create("trial", ORIGIN);
+        draft.edit(data, "line", List.of("road"));
+        draft.edit(data, "mode", List.of("EVENT"));
+        for (String id : List.of("a", "portal", "b")) {
+            draft.edit(data, "step", List.of(Integer.toString(draft.line.steps().size()), "insert", id));
+        }
+        rejects(test, () -> draft.line.resolve(data.templates, 0), "invalid loop seam");
+        rejects(test, () -> draft.edit(data, "zone", List.of("tunnel", "2", "0")), "zero loop index");
+        draft.edit(data, "zone", List.of("tunnel", "2", "once"));
+        test.assertTrue(!draft.line.zones().getLast().loops(), "Single zone unexpectedly loops");
+        draft.edit(data, "zone", List.of("tunnel", "2", "3"));
+        rejects(test, () -> draft.edit(data, "zone", List.of("start", "2", "2")), "duplicate ID");
+        rejects(test, () -> draft.edit(data, "zone", List.of("tunnel", "2", "4")), "bad loop index");
+        var copy = PlanDraft.load(draft.save());
+        copy.edit(data, "lineCopy", List.of("other"));
+        test.assertTrue(copy.line.zones().equals(draft.line.zones()), "Copied draft lost zones");
+        var line = copy.line.resolve(data.templates, 0);
+        var inside = line.switchTo("tunnel", 1, id -> data.templates.get(id).scenery());
+        rejects(test, () -> inside.switchTo("start", 600, id -> data.templates.get(id).scenery()), "bad transition seam");
+        copy.edit(data, "mergeZone", List.of("2"));
+        copy.edit(data, "mode", List.of("FIXED"));
+        test.assertTrue(copy.line.zones().isEmpty() && copy.line.resolve(data.templates, 0).terminus() == 64, "Fixed route regressed");
+        test.succeed();
+    }
+
     private static CarInstance coach(int number, int offset) {
         return new CarInstance(UUID.randomUUID(), number, "coach", 42,
                 COACH.at(ORIGIN.offset(offset, 0, 0), 2, 4), List.of(new TrainTemplate.Spawn(new BlockPos(3, 3, 4), 90)),

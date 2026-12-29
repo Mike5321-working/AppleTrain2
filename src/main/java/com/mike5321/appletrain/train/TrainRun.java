@@ -27,7 +27,7 @@ public final class TrainRun {
     final TrainPlan plan;
     final long seed;
     final List<CarInstance> cars;
-    final Itinerary route;
+    Itinerary route;
     final Map<String, TemplateSnapshot> scenes;
     final VehicleState vehicle;
     final Journey journey;
@@ -55,6 +55,7 @@ public final class TrainRun {
     long stationEnd = -1;
     @Nullable TrainBox stationBox;
     int resumeSpeed;
+    int cruiseSpeed = 72;
     boolean ended;
     String problem = "";
 
@@ -172,6 +173,7 @@ public final class TrainRun {
         tag.putString("StationId", stationId);
         tag.putLong("StationEnd", stationEnd);
         tag.putInt("Resume", resumeSpeed);
+        tag.putInt("Cruise", cruiseSpeed);
         tag.putLongArray("Doors", doors.stream().mapToLong(BlockPos::asLong).toArray());
         if (stationBox != null) tag.put("StationBox", stationBox.save());
         tag.putBoolean("Ended", ended);
@@ -216,6 +218,8 @@ public final class TrainRun {
         result.stationId = tag.getString("StationId");
         result.stationEnd = tag.getLong("StationEnd");
         result.resumeSpeed = tag.getInt("Resume");
+        if (tag.contains("Cruise")) result.cruiseSpeed = Math.clamp(tag.getInt("Cruise"), 1, Journey.MAX_SPEED);
+        else if (result.speed() > 0) result.cruiseSpeed = result.speed();
         if (tag.contains("StationBox")) result.stationBox = TrainBox.load(tag.getCompound("StationBox"));
         for (long door : tag.getLongArray("Doors")) result.doors.add(BlockPos.of(door));
         result.ended = tag.getBoolean("Ended");

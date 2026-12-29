@@ -98,7 +98,7 @@ final class PlanDraft {
         if (action.equals("line") || action.equals("lineCopy")) {
             String id = TrainTemplate.id(args.getFirst());
             if (data.routes.containsKey(id)) throw new IllegalArgumentException("已有同名线路 " + id);
-            bind(action.equals("lineCopy") && line != null ? new RoutePlan(id, line.mode(), line.steps())
+            bind(action.equals("lineCopy") && line != null ? new RoutePlan(id, line.mode(), line.steps(), line.zones())
                     : new RoutePlan(id, RoutePlan.Mode.FIXED, List.of()));
             baseLine = null;
             return;
@@ -106,13 +106,37 @@ final class PlanDraft {
         if (line == null) throw new IllegalStateException("请先选择或新建线路");
         List<String> steps = new ArrayList<>(line.steps());
         RoutePlan.Mode mode = line.mode();
+        var zones = new ArrayList<>(line.zones());
         switch (action) {
-            case "mode" -> mode = RoutePlan.Mode.valueOf(args.getFirst());
+            case "mode" -> {
+                mode = RoutePlan.Mode.valueOf(args.getFirst());
+                if (mode != RoutePlan.Mode.EVENT) zones.clear();
+            }
+            case "zone" -> {
+                if (mode != RoutePlan.Mode.EVENT) throw new IllegalStateException("请先启用事件分区");
+                int first = Integer.parseInt(args.get(1)) - 1;
+                int repeat = -1;
+                if (!args.get(2).equals("once")) {
+                    repeat = Integer.parseInt(args.get(2)) - 1;
+                    if (repeat < 0) throw new IllegalArgumentException("循环起始段从 1 开始");
+                }
+                zones.removeIf(z -> z.first() == first);
+                zones.add(new RoutePlan.Zone(args.getFirst(), first, repeat));
+                zones.sort(java.util.Comparator.comparingInt(RoutePlan.Zone::first));
+            }
+            case "mergeZone" -> {
+                int first = Integer.parseInt(args.getFirst()) - 1;
+                if (first <= 0 || !zones.removeIf(z -> z.first() == first)) throw new IllegalArgumentException("请选择要并入前区的分区");
+            }
             case "step" -> {
                 int i = Integer.parseInt(args.getFirst());
                 String op = args.get(1);
                 String layer = data.template(args.get(2), false).name();
-                if (op.equals("insert")) steps.add(i, layer);
+                if (op.equals("insert")) {
+                    steps.add(i, layer);
+                    zones.replaceAll(z -> new RoutePlan.Zone(z.id(), z.first() > i ? z.first() + 1 : z.first(),
+                            z.repeat() > i ? z.repeat() + 1 : z.repeat()));
+                }
                 else if (op.equals("replace")) steps.set(i, layer);
                 else if (op.equals("layer") || op.equals("choice")) {
                     String value = steps.get(i) + (op.equals("layer") ? "+" : "|") + layer;
@@ -126,10 +150,16 @@ final class PlanDraft {
                 int to = Integer.parseInt(args.get(1));
                 String value = steps.remove(from);
                 if (to >= 0) steps.add(to, value);
+                else if (steps.isEmpty()) zones.clear();
+                else zones.replaceAll(z -> new RoutePlan.Zone(z.id(), z.first() > from ? z.first() - 1 : z.first(),
+                        z.repeat() > from ? z.repeat() - 1 : z.repeat()));
             }
             default -> throw new IllegalArgumentException("未知线路操作");
         }
-        RoutePlan result = new RoutePlan(line.name(), mode, steps);
+        if (mode == RoutePlan.Mode.EVENT && zones.isEmpty() && !steps.isEmpty()) {
+            zones.add(new RoutePlan.Zone("start", 0, 0));
+        }
+        RoutePlan result = new RoutePlan(line.name(), mode, steps, zones);
         if (steps.stream().mapToInt(String::length).sum() > 48_000) throw new IllegalStateException("线路过长，请简化候选");
         line = result;
     }

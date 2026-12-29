@@ -44,13 +44,9 @@ import java.util.Locale;
 
 /** Client-only hooks. The server owns the selection, the odometer and the station interlock. */
 public final class TrainClient {
-    private static final KeyMapping YARD_KEY = new KeyMapping("key.appletrain.yard", InputConstants.Type.KEYSYM,
-            GLFW.GLFW_KEY_Y, "category.appletrain.keybinds");
-    private static final KeyMapping POWER_KEY = new KeyMapping("key.appletrain.power", InputConstants.Type.KEYSYM,
-            GLFW.GLFW_KEY_U, "category.appletrain.keybinds");
     private static final KeyMapping FIRE_KEY = new KeyMapping("key.appletrain.fire", InputConstants.Type.KEYSYM,
             GLFW.GLFW_KEY_G, "category.appletrain.keybinds");
-    private static final KeyMapping EDIT_KEY = new KeyMapping("key.appletrain.editor", InputConstants.Type.KEYSYM,
+    static final KeyMapping EDIT_KEY = new KeyMapping("key.appletrain.editor", InputConstants.Type.KEYSYM,
             GLFW.GLFW_KEY_K, "category.appletrain.keybinds");
     private @Nullable TrainTemplate marked;
     private final SideRenderer side = new SideRenderer();
@@ -64,10 +60,8 @@ public final class TrainClient {
 
     public static void register(IEventBus modBus) {
         TrainClient client = new TrainClient();
-        modBus.addListener((RegisterKeyMappingsEvent event) -> event.register(POWER_KEY));
         modBus.addListener((RegisterKeyMappingsEvent event) -> event.register(FIRE_KEY));
         modBus.addListener((RegisterKeyMappingsEvent event) -> event.register(EDIT_KEY));
-        modBus.addListener((RegisterKeyMappingsEvent event) -> event.register(YARD_KEY));
         NeoForge.EVENT_BUS.addListener(client::build);
         TrainNetwork.installClient(client::receive);
         modBus.addListener((RegisterClientReloadListenersEvent event) -> event.registerReloadListener(
@@ -100,9 +94,14 @@ public final class TrainClient {
         var level = Minecraft.getInstance().level;
         if (level == null) return;
         Minecraft mc = Minecraft.getInstance();
-        if (packet.getString("Kind").equals("Yard")) {
-            if (mc.screen instanceof YardScreen panel) panel.receive(packet);
-            else if (packet.getBoolean("Open")) mc.setScreen(new YardScreen(packet));
+        String kind = packet.getString("Kind");
+        if (kind.equals("Console")) {
+            mc.setScreen(new ControlScreen(packet));
+            return;
+        }
+        if (kind.equals("Yard") || kind.equals("Editor") || kind.equals("Power")
+                || kind.equals("PowerClosed") || kind.equals("Dispatch")) {
+            if (mc.screen instanceof ControlScreen console) console.receive(kind, packet);
             return;
         }
         if (Yard.building(level) && packet.getString("Kind").equals("YardTool")) {
@@ -113,16 +112,6 @@ public final class TrainClient {
             first = marked.box().min();
             second = marked.box().max();
             mode = packet.getString("Mode");
-            return;
-        }
-        if (packet.getString("Kind").equals("Power")) {
-            if (mc.screen instanceof PowerScreen panel) panel.receive(packet);
-            else if (packet.getBoolean("Open")) mc.setScreen(new PowerScreen(packet));
-            return;
-        }
-        if (packet.getString("Kind").equals("Editor")) {
-            if (mc.screen instanceof EditorScreen editor) editor.receive(packet);
-            else if (packet.getBoolean("Open")) mc.setScreen(new EditorScreen(packet));
             return;
         }
         if (packet.getString("Kind").equals("Dismiss")) {
@@ -195,17 +184,11 @@ public final class TrainClient {
         Minecraft mc = Minecraft.getInstance();
         if (!mc.options.keyAttack.isDown()) erasing = false;
         if (!mc.options.keyUse.isDown()) placing = false;
-        while (YARD_KEY.consumeClick()) {
-            if (mc.screen == null && mc.player != null) TrainControl.send("yard", 0);
-        }
-        while (POWER_KEY.consumeClick()) {
-            if (mc.screen == null && mc.player != null) TrainControl.send("power", 0);
-        }
         while (FIRE_KEY.consumeClick()) {
             if (mc.screen == null && mc.player != null) requestShot();
         }
         while (EDIT_KEY.consumeClick()) {
-            if (mc.screen == null && mc.player != null) TrainControl.send("editor", 0);
+            if (mc.screen == null && mc.player != null) TrainControl.send("console", 0);
         }
         scenery.tick(view());
         side.update(mc.level, view());
@@ -301,8 +284,8 @@ public final class TrainClient {
                 if (box != null && mc.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK) {
                     target = "    (" + box.local(hit.getBlockPos()).toShortString() + ")";
                 }
-                gui.drawString(mc.font, box == null ? "Y  打开造车面板" : mode + target, 6, 6, 0x78dfbe);
-                gui.drawString(mc.font, "Y 面板   右键建造/标记   潜行替换   左键拆除/取消", 6, 20, 0xe9f2ee);
+                gui.drawString(mc.font, box == null ? "K  打开造车面板" : mode + target, 6, 6, 0x78dfbe);
+                gui.drawString(mc.font, "K 面板   右键建造/标记   潜行替换   左键拆除/取消", 6, 20, 0xe9f2ee);
                 if (fault != null) gui.drawString(mc.font, "待修正  " + fault.toShortString(), 6, 34, 0xff9986);
                 return;
             }

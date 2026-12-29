@@ -20,8 +20,10 @@ import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.ToIntFunction;
 
+import static com.mike5321.appletrain.client.train.ControlScreen.*;
+
 /** The client edits by intent. Only the server can validate, persist and activate a plan. */
-final class EditorScreen extends ControlScreen {
+final class EditorPanel extends ControlPanel {
     private final Map<String, TrainTemplate> index = new LinkedHashMap<>();
     private final Map<String, Integer> places = new LinkedHashMap<>();
     private final Map<String, String> authors = new LinkedHashMap<>();
@@ -38,10 +40,9 @@ final class EditorScreen extends ControlScreen {
     private Consumer<String> pick;
     private String prompt;
 
-    EditorScreen(CompoundTag tag) {
-        super("列车工坊", "edit", tag, "模板库", "标记", "编组", "线路", "发布");
+    EditorPanel(ControlScreen screen, CompoundTag tag) {
+        super(screen, "edit", tag, "模板库", "标记", "编组", "线路", "发布");
         receive(tag);
-        if (plan != null && !tag.getBoolean("Workshop")) tab = 2;
     }
 
     @Override void receive(CompoundTag tag) {
@@ -96,13 +97,16 @@ final class EditorScreen extends ControlScreen {
         return plan == null ? "未选择地图" : plan.name() + (published == null ? "  ·  新草稿" : "  ·  v" + published.revision()
                 + (plan.equals(published) ? "" : "  + 草稿"));
     }
-    @Override String hint() { return "自动保存私人草稿   ·   数字键 1–5 切页   ·   滚轮查看更多"; }
+    private int pickerPage;
+    void cancelPicker() { options = null; }
+
     @Override void change(int page) {
-        options = null;
+        cancelPicker();
         super.change(page);
     }
 
     private void choose(String title, List<String> ids, Consumer<String> action) {
+        pickerPage = screen.clickedPage;
         prompt = title;
         options = ids;
         pick = action;
@@ -134,7 +138,7 @@ final class EditorScreen extends ControlScreen {
     }
 
     @Override void body(GuiGraphics g) {
-        if (options != null) {
+        if (options != null && tab == pickerPage) {
             section(g, prompt, options.size() + " 项");
             row(g, act("‹ 返回", () -> { options = null; home(); }));
             if (options.isEmpty()) line(g, "当前页没有匹配项，请先在模板库或线路页创建", DIM);
@@ -377,13 +381,45 @@ final class EditorScreen extends ControlScreen {
         });
     }
 
+    private Action mode(String label, String mode) {
+        if (route.zones().isEmpty()) return call(label, "mode", mode);
+        return act(label, () -> confirm("切换线路模式", "将清除当前草稿中的分区设置，保留所有景物片段。", () -> send("mode", mode)));
+    }
+
+    private void editZone(int first, String id, int repeat) {
+        form("分区从 #" + (first + 1) + " 开始 · 循环前的片段只进场一次",
+                a -> send("zone", a[0], Integer.toString(first + 1), a[1].equals("单次") ? "once" : a[2]),
+                new Field("分区 ID", id), new Field("播放", repeat < 0 ? "单次" : "循环", "循环", "单次"),
+                new Field("循环起始段", Math.max(first, repeat) + 1));
+    }
+
+    private void zones(GuiGraphics g) {
+        section(g, "事件分区", "选中下方片段可在此分区，点击已有区可修改");
+        paragraph(g, "每区到下一区前结束。入口到循环起始段之前是过渡景色。单次区播完接下一区，末区单次播完到站。", DIM);
+        for (int i = 0; i < route.zones().size(); i++) {
+            var z = route.zones().get(i);
+            int end = i + 1 < route.zones().size() ? route.zones().get(i + 1).first() : route.steps().size();
+            item(g, z.id() + "   #" + (z.first() + 1) + "–" + end,
+                    z.loops() ? (z.repeat() > z.first() ? "过渡 → " : "") + "循环 #" + (z.repeat() + 1) + "–" + end : "单次",
+                    step >= z.first() && step < end, () -> editZone(z.first(), z.id(), z.repeat()));
+        }
+        var here = route.zones().stream().filter(z -> z.first() == step).findFirst();
+        if (here.isEmpty()) {
+            row(g, good("从 #" + (step + 1) + " 新建分区", () -> editZone(step, "zone_" + (step + 1), step)));
+        } else if (step > 0) {
+            row(g, warn("并入前区", () -> confirm("合并分区", "将移除 " + here.get().id() + " 的分区入口，保留景物。",
+                    () -> send("mergeZone", Integer.toString(step + 1)))));
+        }
+    }
+
     private void timeline(GuiGraphics g) {
-        if (plan == null) { plans(g); return; }
+        if (plan == null) { row(g, act("先新建或载入编组", () -> change(2))); return; }
         section(g, "线路", route == null ? "请选择或新建" : route.name() + "   共用地图 " + String.join(", ", strings(data, "LineRefs")));
         row(g, act("选择线路", () -> choose("选择线路", strings(data, "Routes"), id -> send("route", id))),
                 act("新建线路", () -> name("新建线路", "line")), act("另存线路", () -> name("复制线路到草稿", "lineCopy")), call("解绑", "route", ""));
         if (route == null) return;
-        row(g, route.mode().ordinal(), call("固定", "mode", "FIXED"), call("无限", "mode", "INFINITE"), call("随机", "mode", "RANDOM"));
+        row(g, route.mode().ordinal(), mode("固定", "FIXED"), mode("无限", "INFINITE"),
+                mode("随机", "RANDOM"), call("事件分区", "mode", "EVENT"));
         if (path != null) {
             int len = path.length();
             int tail = meter - chosen.stream().mapToInt(this::length).sum() + 1;
@@ -397,12 +433,13 @@ final class EditorScreen extends ControlScreen {
             g.fill(cursor - 1, y - 2, cursor + 1, y + 15, TEXT);
             hit(x, y, w, 15, () -> {}, "distance", 0);
             y += 17;
-            line(g, "车头   " + String.join(" + ", path.segments().get(path.segmentAt(meter) - 1).layers()), MINT);
-            line(g, "车尾   " + String.join(" + ", path.segments().get(path.segmentAt(tail) - 1).layers()), DIM);
+            line(g, "车头   " + String.join(" + ", path.segments().get(path.rawIndex(meter)).layers()), MINT);
+            line(g, "车尾   " + String.join(" + ", path.segments().get(path.rawIndex(tail)).layers()), DIM);
         } else line(g, lineError, RED);
         row(g, good("+ 追加片段", () -> editStep("insert", route.steps().size())),
                 act("在前面插入", () -> editStep("insert", step)), act("检查与试车", () -> change(4)));
         if (route.steps().isEmpty()) return;
+        if (route.mode() == RoutePlan.Mode.EVENT) zones(g);
         section(g, "#" + (step + 1), route.steps().get(step));
         row(g, act("替换", () -> editStep("replace", step)), act("叠加图层", () -> editStep("layer", step)),
                 act("随机候选", () -> editStep("choice", step)), warn("移除", () -> send("stepMove", "" + step, "-1")));
@@ -418,13 +455,16 @@ final class EditorScreen extends ControlScreen {
     }
 
     private void review(GuiGraphics g) {
-        if (plan == null) { plans(g); return; }
+        if (plan == null) { row(g, act("先新建或载入编组", () -> change(2))); return; }
         var draft = data.getCompound("Draft");
         String seed = "" + draft.getLong("Seed");
         section(g, "检查与试车", "运行区    " + (data.contains("Live") ? data.getString("Live") : "空闲"));
         row(g, act("种子 " + seed, () -> form("重放抽取", a -> send("seed", a), new Field("种子", seed))),
                 call("#" + (slot + 1) + " 接缝", "seams", Integer.toString(slot + 1)),
-                good("检查全部", () -> send("check")), call("试车", "preview"), call("收回", "retract"));
+                good("检查全部", () -> send("check")), act("试车", () -> {
+                    send("preview");
+                    screen.jump("dispatch", 0);
+                }), call("收回", "retract"));
         if (data.getInt("Preview") > 0 || data.getBoolean("Boarded")) {
             row(g, call("登上第 " + (slot + 1) + " 节", "board", "" + (slot + 1)), call("离车", "leave"), call("刷新", "refresh"));
         }

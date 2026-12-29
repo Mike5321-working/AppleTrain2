@@ -27,6 +27,23 @@ import java.util.Map;
 final class DemoTrain implements AutoCloseable {
     private static final String NAME = "demo";
     private static final String LINE = "snow_line";
+    private static final List<String> SNOW_STEPS = List.of(
+                "snow+signs", "snow+signs", "snow+signs", "snow+signs", "tunnel_in", "tunnel", "tunnel",
+                "tunnel_out", "forest", "forest", "station_track+station");
+
+    /** A private example for new and existing demo worlds. Never rewrite the fixed line. */
+    static PlanDraft tour(TrainData data, String name) {
+        if (data.routes.containsKey(name)) throw new IllegalArgumentException("已有同名线路");
+        TrainPlan demo = data.plan(NAME);
+        RoutePlan route = new RoutePlan(name, RoutePlan.Mode.EVENT, SNOW_STEPS, List.of(
+                new RoutePlan.Zone("snow", 0, 0), new RoutePlan.Zone("forest", 4, 8),
+                new RoutePlan.Zone("station", 10, -1)));
+        route.resolve(data.templates, 42);
+        PlanDraft draft = new PlanDraft(null, new TrainPlan(name, 1, demo.origin(), demo.slots(), name), route);
+        draft.baseLine = null;
+        draft.watch(data);
+        return draft;
+    }
     private final Map<String, TrainTemplate> templates = new LinkedHashMap<>();
     private final Map<BlockPos, BlockState> blocks = new LinkedHashMap<>();
     private final Map<BlockPos, CompoundTag> entities = new LinkedHashMap<>();
@@ -74,9 +91,7 @@ final class DemoTrain implements AutoCloseable {
 
     private void original(BlockPos site, BlockPos origin) {
         this.plan = new TrainPlan(NAME, 1, origin, List.of(slot("engine"), slot("coach"), slot("dining"), slot("coach")), LINE);
-        this.route = new RoutePlan(LINE, RoutePlan.Mode.FIXED, List.of(
-                "snow+signs", "snow+signs", "snow+signs", "snow+signs", "tunnel_in", "tunnel", "tunnel",
-                "tunnel_out", "forest", "forest", "station_track+station"));
+        this.route = new RoutePlan(LINE, RoutePlan.Mode.FIXED, SNOW_STEPS);
         car(site, "engine", 16, Blocks.DARK_PRISMARINE);
         car(site.offset(20, 0, 0), "coach", 24, Blocks.RED_TERRACOTTA);
         car(site.offset(48, 0, 0), "dining", 20, Blocks.BLUE_TERRACOTTA);

@@ -67,16 +67,19 @@ final class PowerService {
                 && (run.game == null || run.players.contains(p.getUUID())) && run.carAt(p.blockPosition()) != null;
     }
 
+    static boolean visible(ServerPlayer p, TrainData data) {
+        TrainRun run = TrainService.active(p.serverLevel());
+        return run != null && !data.service.restoring && run.journey.accessible() && run.mode != Journey.Mode.PREVIEW
+                && (run.game == null || !run.players.isEmpty()) && (p.hasPermissions(2)
+                || run.carAt(p.blockPosition()) != null && (run.game == null || run.players.contains(p.getUUID())));
+    }
+
     static void action(ServerPlayer p, TrainData data, String op, long expected, List<String> args) {
         ServerLevel world = p.serverLevel();
         TrainRun run = TrainService.active(world);
         boolean opening = op.isEmpty();
-        if (run == null || data.service.restoring || !run.journey.accessible() || run.mode == Journey.Mode.PREVIEW
-                || run.game != null && run.players.isEmpty() || !p.hasPermissions(2)
-                && (run.carAt(p.blockPosition()) == null || run.game != null && !run.players.contains(p.getUUID()))
-                || !opening && !args.getFirst().equals(run.id.toString())) {
-            if (opening) p.displayClientMessage(net.minecraft.network.chat.Component.literal("请在运行中的主车上查看能源"), true);
-            else TrainControl.reply(p, "Dismiss", new CompoundTag());
+        if (run == null || !visible(p, data) || !opening && !args.getFirst().equals(run.id.toString())) {
+            TrainControl.reply(p, "PowerClosed", new CompoundTag());
             return;
         }
         boolean failed = false;

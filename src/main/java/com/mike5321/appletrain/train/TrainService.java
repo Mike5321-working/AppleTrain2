@@ -380,8 +380,8 @@ public final class TrainService {
         // Changing READY to STOPPED/RUNNING during the start fade would prevent boarding.
         if (run.game != null && run.players.isEmpty()) throw new IllegalStateException("正在等待玩家上车，对局开始后才能调速");
         if (run.ended && requested > 0) throw new IllegalStateException("已到终点，请结束后重新发车");
+        if (requested < 0 || requested > Journey.MAX_SPEED) throw new IllegalArgumentException("车速范围为 0–" + Journey.MAX_SPEED);
         int speed = Math.max(0, Math.min(requested, traction.permittedSpeed(run.vehicle.id(), requested)));
-        if (speed > Journey.MAX_SPEED) throw new IllegalArgumentException("车速超过 " + Journey.MAX_SPEED);
         if (run.grid != null) {
             if (run.station == TrainRun.Station.LEAVING) run.resumeSpeed = 0;
             else if (speed > 0 && run.station != TrainRun.Station.NONE) {
@@ -392,7 +392,25 @@ public final class TrainService {
         } else if (run.station == TrainRun.Station.LEAVING) run.resumeSpeed = speed;
         else if (speed > 0 && run.station != TrainRun.Station.NONE) stations.depart(level, run, speed);
         else run.journey.setSpeed(speed);
+        if (requested > 0) run.cruiseSpeed = requested;
         publish(level);
+    }
+
+    String switchZone(ServerLevel level, String id) {
+        TrainRun run = data.active;
+        if (restoring || run == null || !run.journey.accessible() || run.ended) throw new IllegalStateException("没有可切换的行程");
+        long distance = run.journey.units() / 72;
+        Itinerary next = run.route.switchTo(id, distance, key -> run.scenes.get(key).template.scenery());
+        if (next != run.route) {
+            if (!next.loops() && (run.air != null && run.air.phase != AirRun.Phase.AWAY
+                    || run.side != null && run.side.phase != SideRun.Phase.AWAY)) {
+                throw new IllegalStateException("请先结束接驳，再驶向终点");
+            }
+            run.route = next;
+            publish(level);
+        }
+        long at = next.visits().getLast().at();
+        return at > distance ? "将在 " + at + " m 进入 " + id : "已在 " + id;
     }
 
     void end(ServerLevel level, Journey.Mode mode) {

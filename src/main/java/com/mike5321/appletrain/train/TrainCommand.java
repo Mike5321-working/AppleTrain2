@@ -126,7 +126,7 @@ public final class TrainCommand {
         root.then(combat());
         root.then(side());
         root.then(power());
-        root.then(literal("editor").executes(action(i -> i.data.editor.open(i.player()))));
+        root.then(literal("editor").executes(action(i -> TrainConsole.open(i.player(), "edit"))));
         root.then(literal("workshop")
                 .then(literal("enter").executes(action(i -> Workshop.enter(i.player()))))
                 .then(literal("leave").executes(action(i -> Workshop.leave(i.player())))));
@@ -168,6 +168,12 @@ public final class TrainCommand {
                     .then(argument("seed", LongArgumentType.longArg()).executes(action(i ->
                             dispatch(i, name, LongArgumentType.getLong(i.context, "seed")))))));
         }
+        root.then(literal("zone").then(argument("zone", StringArgumentType.word())
+                .suggests((c, b) -> {
+                    TrainRun run = TrainData.get(c.getSource().getServer().overworld()).active;
+                    return SharedSuggestionProvider.suggest(run == null ? List.<String>of()
+                            : run.route.zones().stream().map(RoutePlan.Zone::id).toList(), b);
+                }).executes(action(i -> i.say(i.data.service.switchZone(i.world, i.text("zone")))))));
         root.then(literal("speed").then(argument("speed", IntegerArgumentType.integer(0, Journey.MAX_SPEED))
                 .executes(action(i -> {
                     i.data.service.speed(i.world, i.number("speed"));
@@ -248,7 +254,7 @@ public final class TrainCommand {
 
     private static LiteralArgumentBuilder<CommandSourceStack> power() {
         var root = literal("power");
-        root.then(literal("panel").executes(action(i -> PowerService.action(i.player(), i.data, "", 0, List.of()))));
+        root.then(literal("panel").executes(action(i -> TrainConsole.open(i.player(), "power"))));
         root.then(literal("status").executes(action(i -> i.say(PowerService.status(SideService.live(i.data))))));
         root.then(literal("enable").executes(action(i -> setPower(i, "enable", ""))));
         root.then(literal("preset").then(choice("value", "travel", "all", "unload", "fast", "off")
@@ -351,11 +357,16 @@ public final class TrainCommand {
             if (edition != null) i.say("#" + car.number() + " 锁定 " + edition.summary());
         }
         if (view.segment() > 0) {
-            List<Itinerary.Segment> order = run.route.segments();
-            int next = view.segment();
-            if (next == order.size() && run.route.loops()) next = 0;
-            i.say("当前段 " + order.get(view.segment() - 1).layers() + " · 下一段 "
-                    + (next == order.size() ? "终点" : order.get(next).layers()));
+            long at = Math.min(view.units() / 72, run.route.terminus() - 1);
+            var current = run.route.window(at, at).getFirst();
+            var next = run.route.window(current.end(), current.end());
+            i.say("当前段 " + current.segment().layers() + " · 下一段 "
+                    + (next.isEmpty() ? "终点" : next.getFirst().segment().layers()));
+            if (run.route.event()) {
+                var v = run.route.visits().getLast();
+                i.say("分区 " + run.route.zoneAt(current.index()).id() + (v.at() > at
+                        ? " → " + run.route.zones().get(v.zone()).id() + " @" + v.at() + " m" : ""));
+            }
         }
         if (!run.offline.isEmpty()) i.say("等待离线乘客返回 " + run.offline);
         if (!run.problem.isEmpty()) i.say(run.problem);
@@ -537,7 +548,7 @@ public final class TrainCommand {
             RoutePlan route = i.data.route(i.id());
             var steps = new ArrayList<>(route.steps());
             steps.addAll(List.of(i.text("values").trim().split("\\s+")));
-            RoutePlan changed = new RoutePlan(route.name(), route.mode(), steps);
+            RoutePlan changed = new RoutePlan(route.name(), route.mode(), steps, route.zones());
             changed.references().forEach(id -> i.data.template(id, false));
             i.route(changed);
         })))));

@@ -130,9 +130,9 @@ final class SideService {
         if (run.route.segments().isEmpty()) throw new IllegalArgumentException("未绑定并行线路");
         long mileage = (long) run.distance();
         int required = lane.max().getX() - run.plan.origin().getX() + 58;
-        if (!run.route.loops() && run.route.length() - mileage < 768) throw new IllegalArgumentException("并行段剩余不足 768 米");
+        if (!run.route.loops() && run.route.terminus() - mileage < 768) throw new IllegalArgumentException("并行段剩余不足 768 米");
         for (var segment : run.route.segments()) {
-            if (!run.route.loops() && segment.end() + required < mileage) continue;
+            if (!run.route.event() && !run.route.loops() && segment.end() + required < mileage) continue;
             if (segment.stop() >= 0) throw new IllegalArgumentException("并行走廊与站台重叠，请在驶离站区后请求");
             for (String id : segment.layers()) {
                 TemplateSnapshot scene = run.scenes.get(id);

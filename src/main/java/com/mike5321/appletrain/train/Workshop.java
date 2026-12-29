@@ -255,7 +255,7 @@ public final class Workshop {
         if (!event.getEntity().isShiftKeyDown()) {
             event.setCanceled(true);
             event.setCancellationResult(InteractionResult.SUCCESS);
-            if (event.getEntity() instanceof ServerPlayer player && allowed(player)) TrainData.get(player.serverLevel()).editor.open(player);
+            if (event.getEntity() instanceof ServerPlayer player && allowed(player)) TrainConsole.open(player, "edit");
         } else if (is(event.getLevel())) {
             event.setCanceled(true);
             event.setCancellationResult(InteractionResult.SUCCESS);

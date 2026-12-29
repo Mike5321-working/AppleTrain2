@@ -223,6 +223,35 @@ public final class TrainIntegrationGameTests {
                     .thenWaitUntil(() -> test.assertTrue(data.active.ended, "Did not reach terminus"))
                     .thenExecute(this::verifyTerminus)
                     .thenWaitUntil(this::idle)
+                    .thenExecute(() -> {
+                        var tour = DemoTrain.tour(data, "tour");
+                        tour.validate(data);
+                        service.preview(level, tour.release(), tour.line, 42, tour.picks, feedback::add);
+                    })
+                    .thenWaitUntil(this::ready)
+                    .thenExecute(() -> service.speed(level, 360))
+                    .thenWaitUntil(() -> test.assertTrue(data.active.distance() > 560, "Snow loop reached old terminus"))
+                    .thenExecute(() -> {
+                        service.switchZone(level, "forest");
+                        service.speed(level, 0);
+                        var saved = TrainRun.load(data.active.save());
+                        test.assertTrue(saved.cruiseSpeed == 360 && saved.speed() == 0
+                                && saved.route.equals(data.active.route) && saved.scenes.containsKey("tunnel"),
+                                "Pause lost the target or cruise speed");
+                        service.speed(level, saved.cruiseSpeed);
+                    })
+                    .thenWaitUntil(() -> test.assertTrue(data.active.view(level).segment() == 9, "Missed forest after tunnel"))
+                    .thenExecute(() -> service.switchZone(level, "station"))
+                    .thenWaitUntil(() -> test.assertTrue(data.active.station() == TrainRun.Station.OPEN, "Tour station never opened"))
+                    .thenExecute(() -> {
+                        var run = data.active;
+                        test.assertTrue(run.distance() == run.route.terminus() - 12 && run.doors.size() == 4,
+                                "Shifted stop line did not line up with the real platform");
+                        service.speed(level, 72);
+                    })
+                    .thenWaitUntil(() -> test.assertTrue(data.active.ended, "One-shot station never ended"))
+                    .thenExecute(() -> service.end(level, Journey.Mode.PREVIEW))
+                    .thenWaitUntil(this::idle)
                     .thenExecute(this::connect);
             abortBoarding();
             round(ModGameModes.DISCOVERY, "demo", 1);

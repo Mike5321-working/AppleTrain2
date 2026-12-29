@@ -115,12 +115,12 @@ final class TrainEditor {
                     }
                     s.result = "模板库已保存，已发车的副本不变";
                 }
-                case "new", "fork" -> {
+                case "new", "fork", "tour" -> {
                     String name = TrainTemplate.id(args.getFirst());
                     if (mine.containsKey(name) || data.plans.containsKey(name)) throw new IllegalArgumentException("该名称已有方案或草稿");
                     if (mine.size() >= 64) throw new IllegalStateException("每人最多 64 份草稿，请先删除闲置草稿");
                     PlanDraft created = op.equals("new") ? PlanDraft.create(name, PlanDraft.origin(args.subList(1, 4)))
-                            : require(d).fork(name);
+                            : op.equals("tour") ? DemoTrain.tour(data, name) : require(d).fork(name);
                     new TrainBox(created.plan.origin(), created.plan.origin()).checkWorld(world, name);
                     mine.put(name, created);
                     s.current = name;

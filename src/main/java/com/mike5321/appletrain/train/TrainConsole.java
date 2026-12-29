@@ -1,0 +1,139 @@
+package com.mike5321.appletrain.train;
+
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.Level;
+
+import java.util.List;
+
+/** One entry point. Each panel retains its own authority, revision and response size limit. */
+final class TrainConsole {
+    private TrainConsole() {}
+
+    static void open(ServerPlayer player, String anchor) {
+        TrainData data = TrainData.get(player.serverLevel());
+        if (!data.available()) throw new IllegalStateException("列车存档处于只读保护状态");
+        boolean admin = !Yard.isolated(player.level()) && Workshop.allowed(player);
+        CompoundTag header = new CompoundTag();
+        header.putString("Anchor", anchor);
+        header.putBoolean("Admin", admin);
+        header.putBoolean("Private", Yard.isolated(player.level()));
+        TrainControl.reply(player, "Console", header);
+        if (admin) {
+            status(player, data, "", false, false);
+            data.editor.open(player);
+        }
+        if (!Yard.isolated(player.level()) && PowerService.visible(player, data)) {
+            PowerService.action(player, data, "", 0, List.of());
+        }
+        YardPanel.open(player);
+    }
+
+    static void action(ServerPlayer p, TrainData data, String op, List<String> args) {
+        if (Yard.isolated(p.level()) || !Workshop.allowed(p)) {
+            TrainControl.reply(p, "Dismiss", new CompoundTag());
+            return;
+        }
+        try {
+            ServerLevel level = p.server.overworld();
+            TrainRun run = data.active;
+            String message = "";
+            if (op.equals("run")) {
+                String plan = data.plan(args.getFirst()).name();
+                long seed = args.get(1).isBlank() ? level.random.nextLong() : Long.parseLong(args.get(1));
+                data.service.prepare(level, plan, Journey.Mode.STANDALONE, false, seed, text -> progress(p, data, text));
+                message = "正在准备 " + plan;
+            } else if (op.equals("demo")) {
+                data.service.createDemo(level, PlanDraft.origin(args.subList(0, 3)), PlanDraft.origin(args.subList(3, 6)),
+                        text -> progress(p, data, text));
+                message = "正在生成演示原作";
+            } else if (!op.equals("refresh")) {
+                if (run == null || !run.id.toString().equals(args.getFirst())) throw new IllegalStateException("行程已更换，请重新确认");
+                switch (op) {
+                    case "speed" -> data.service.speed(level, Integer.parseInt(args.get(1)));
+                    case "resume" -> data.service.speed(level, run.cruiseSpeed);
+                    case "zone" -> message = data.service.switchZone(level, args.get(1));
+                    case "board" -> {
+                        if (p.level().dimension() != Level.OVERWORLD || run.game != null || !run.journey.accessible()
+                                || TrainService.inRound(p)) throw new IllegalStateException("请在主世界预览或独立运行时上车");
+                        Workshop.board(p, run, Integer.parseInt(args.get(1)));
+                        TrainControl.reply(p, "Dismiss", new CompoundTag());
+                        return;
+                    }
+                    case "end" -> {
+                        if (run.mode == Journey.Mode.GAME) throw new IllegalStateException("对局中不能回收列车");
+                        data.service.end(level, run.mode);
+                        message = "正在回收";
+                    }
+                    default -> throw new IllegalArgumentException("无效调度操作");
+                }
+            }
+            status(p, data, message, false, op.equals("refresh"));
+        } catch (IllegalArgumentException | IllegalStateException | IndexOutOfBoundsException e) {
+            status(p, data, TrainControl.message(e), true, false);
+        }
+    }
+
+    private static void progress(ServerPlayer p, TrainData data, String text) {
+        if (p.hasDisconnected() || !Workshop.allowed(p) || Yard.isolated(p.level())) return;
+        if (text.startsWith("已创建 demo")) {
+            data.editor.open(p);
+            text = "演示车已创建。可准备列车，或新建分区示例。";
+        } else if (text.startsWith("列车就绪")) {
+            text = "列车就绪，可上车或发车。";
+        } else if (!text.startsWith("列车操作失败")) {
+            p.sendSystemMessage(Component.literal(text));
+            return;
+        }
+        p.sendSystemMessage(Component.literal(text));
+        status(p, data, text, text.startsWith("列车操作失败"), false);
+    }
+
+    private static void status(ServerPlayer p, TrainData data, String message, boolean failed, boolean refresh) {
+        var tag = new CompoundTag();
+        tag.putString("Status", message);
+        tag.putBoolean("Failed", failed);
+        tag.putBoolean("Refresh", refresh);
+        tag.putBoolean("Power", PowerService.visible(p, data));
+        tag.putBoolean("Boarded", data.boarding.containsKey(p.getUUID()));
+        TrainRun run = data.active;
+        if (run == null) {
+            tag.putBoolean("Busy", TrainService.occupied(p.server.overworld()));
+            tag.put("Plans", TrainTags.strings(data.plans.keySet()));
+            tag.putString("Selected", data.selected);
+        } else {
+            tag.putString("Run", run.id.toString());
+            tag.putString("Plan", run.plan.name());
+            tag.putString("Route", run.route.name());
+            tag.putString("Mode", run.mode.name());
+            tag.putString("Phase", run.phase().name());
+            tag.putBoolean("Ready", !data.service.restoring && run.journey.accessible() && (run.game == null || !run.players.isEmpty()));
+            tag.putBoolean("Ended", run.ended);
+            tag.putString("Station", run.station.name());
+            tag.putString("Problem", run.problem);
+            tag.putInt("Cars", run.cars.size());
+            tag.putInt("Speed", run.speed());
+            tag.putInt("Target", run.grid != null ? run.grid.requested : run.speed());
+            tag.putInt("Cruise", run.cruiseSpeed);
+            long metres = run.journey.units() / 72;
+            tag.putLong("Metres", metres);
+            tag.putLong("Lap", run.route.lap(metres));
+            tag.putLong("End", run.route.terminus());
+            if (run.route.event()) {
+                int index = run.route.segmentAt(metres) - 1;
+                var zone = run.route.zoneAt(index);
+                tag.putString("Zone", zone.id());
+                tag.putBoolean("Entering", index < zone.repeat());
+                tag.put("Zones", TrainTags.write(run.route.zones(), RoutePlan.Zone::save));
+                var last = run.route.visits().getLast();
+                if (last.at() > metres) {
+                    tag.putString("Next", run.route.zones().get(last.zone()).id());
+                    tag.putLong("Remaining", last.at() - metres);
+                }
+            }
+        }
+        TrainControl.reply(p, "Dispatch", tag);
+    }
+}
