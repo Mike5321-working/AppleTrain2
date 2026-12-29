@@ -41,7 +41,7 @@ final class TrainCombat {
         Vec3 origin = player.getEyePosition(), direction = player.getLookAngle();
         TrainRay.Impact hit = TrainRay.first(level, run, player, origin, direction);
         Vec3 end = hit == null ? origin.add(direction.scale(TrainRay.RANGE)) : hit.point();
-        trace(level, player, origin, end);
+        trace(level, origin, end);
         String result = resolve(level, run, hit);
         player.displayClientMessage(Component.literal("§6" + result), true);
         TrainData.get(level).setDirty();
@@ -66,8 +66,8 @@ final class TrainCombat {
         return "命中副车乘务员 · " + (int)s.health + " / 20";
     }
 
-    private static void trace(ServerLevel world, Entity source, Vec3 origin, Vec3 end) {
-        world.playSound(null, source.blockPosition(), SoundEvents.CROSSBOW_SHOOT, SoundSource.PLAYERS, .45f, 1.25f);
+    private static void trace(ServerLevel world, Vec3 origin, Vec3 end) {
+        world.playSound(null, BlockPos.containing(origin), SoundEvents.CROSSBOW_SHOOT, SoundSource.PLAYERS, .45f, 1.25f);
         int count = Math.clamp((int)Math.ceil(origin.distanceTo(end)), 2, 24);
         for (int i = 1; i <= count; i++) {
             Vec3 p = origin.lerp(end, i / (double)count);
@@ -77,24 +77,35 @@ final class TrainCombat {
 
     /** Explicitly enabled return fire only. The same cover and range rules apply in both directions. */
     static void tick(ServerLevel level, TrainRun run) {
+        if (run.damage.mode != DamageBook.Mode.HOSTILE || level.getGameTime() % 80 != 0) return;
+        AirRun air = run.air;
+        if (air != null && air.present() && !air.open() && air.body != null && air.target != AirRun.Target.EXIT) {
+            returnFire(level, run, null, air.frame.world(new Vec3(-2, 1, -3.58)));
+        }
         SideRun s = run.side;
-        if (run.damage.mode != DamageBook.Mode.HOSTILE || s == null || s.health <= 0 || level.getGameTime() % 80 != 0
+        if (s == null || s.health <= 0
                 || s.phase == SideRun.Phase.AWAY || s.phase == SideRun.Phase.EVACUATING || s.phase == SideRun.Phase.REMOVING) return;
         Entity actor = level.getEntity(s.crew);
         if (!(actor instanceof LivingEntity living) || !actor.isAlive() || !actor.getPersistentData().hasUUID(SideService.CREW)
                 || !actor.getPersistentData().getUUID(SideService.CREW).equals(s.vehicle.id())) return;
-        Vec3 from = actor.getEyePosition();
-        ServerPlayer target = level.players().stream().filter(p -> canShoot(run, p) && p.distanceToSqr(actor) <= TrainRay.RANGE * TrainRay.RANGE)
-                .min(Comparator.comparingDouble(p -> p.distanceToSqr(actor))).orElse(null);
+        returnFire(level, run, living, actor.getEyePosition());
+    }
+
+    private static void returnFire(ServerLevel level, TrainRun run, LivingEntity actor, Vec3 from) {
+        ServerPlayer target = level.players().stream().filter(p -> canShoot(run, p)
+                        && p.distanceToSqr(from) <= TrainRay.RANGE * TrainRay.RANGE
+                        && (actor != null || !run.air.overlaps(p.getBoundingBox())))
+                .min(Comparator.comparingDouble(p -> p.distanceToSqr(from))).orElse(null);
         if (target == null) return;
         TrainRay.Impact hit = TrainRay.first(level, run, actor, from, target.getEyePosition().subtract(from));
         if (hit == null) return;
-        trace(level, actor, from, hit.point());
+        trace(level, from, hit.point());
         if (hit.actor() == target) {
             if (!target.isCreative() && target.getHealth() > 2) {
-                target.hurt(level.damageSources().mobAttack(living), Math.min(2f, target.getHealth() - 2f));
+                target.hurt(actor == null ? level.damageSources().generic() : level.damageSources().mobAttack(actor),
+                        Math.min(2f, target.getHealth() - 2f));
             }
-            target.displayClientMessage(Component.literal("§c乘务员还击 · 寻找掩护"), true);
+            target.displayClientMessage(Component.literal(actor == null ? "§c飞行器还击 · 寻找掩护" : "§c乘务员还击 · 寻找掩护"), true);
         } else if (hit.hull() != null) {
             try { TrainDamage.strike(level, hit.hull(), hit.local()); }
             catch (IllegalStateException blocked) { /* A replaced block is cover, never ours to remove. */ }

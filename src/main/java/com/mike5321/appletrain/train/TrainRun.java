@@ -32,7 +32,9 @@ public final class TrainRun {
     final VehicleState vehicle;
     final Journey journey;
     @Nullable SideRun side;
+    @Nullable AirRun air;
     @Nullable PowerGrid grid;
+    @Nullable CreateDrive drive;
     DamageBook damage = new DamageBook();
     final Set<UUID> players = new LinkedHashSet<>();
     final Map<UUID, GameType> spectators = new LinkedHashMap<>();
@@ -100,13 +102,15 @@ public final class TrainRun {
     }
 
     public boolean contains(BlockPos pos) {
-        return carAt(pos) != null || stationBox != null && stationBox.contains(pos) || side != null && side.contains(pos);
+        return carAt(pos) != null || stationBox != null && stationBox.contains(pos) || side != null && side.contains(pos)
+                || air != null && air.contains(pos);
     }
 
     /** Include the top of a normal jump above the roof when reserving support for a passenger. */
     boolean intersects(AABB area) {
         for (CarInstance car : cars) if (car.box().bounds().inflate(0, 2, 0).intersects(area)) return true;
-        return stationBox != null && stationBox.bounds().inflate(0, 2, 0).intersects(area) || side != null && side.overlaps(area);
+        return stationBox != null && stationBox.bounds().inflate(0, 2, 0).intersects(area) || side != null && side.overlaps(area)
+                || air != null && air.overlaps(area);
     }
 
     /** A player may break a copy. A later replacement at the same coordinate belongs to the builder. */
@@ -155,7 +159,9 @@ public final class TrainRun {
         tag.put("Combat", damage.save());
         tag.put("Vehicle", vehicle.save());
         if (grid != null) tag.put("Power", grid.save());
+        if (drive != null) tag.putLong("Drive", drive.start.asLong());
         if (side != null) tag.put("Side", side.save());
+        if (air != null) tag.put("Air", air.save());
         tag.put("Route", route.save());
         tag.put("Scenery", TrainTags.write(scenes.values(), TemplateSnapshot::save));
         tag.put("Body", body.save());
@@ -190,12 +196,19 @@ public final class TrainRun {
                 tag.getLong("Seed"), Journey.load(tag.getCompound("Journey")), vehicle, new ArrayList<>(vehicle.cars()),
                 Itinerary.load(tag.getCompound("Route")), scenes);
         if (tag.contains("Power")) result.grid = PowerGrid.load(vehicle, tag.getCompound("Power"));
+        if (result.grid != null && tag.contains("Drive")) {
+            var pos = BlockPos.of(tag.getLong("Drive"));
+            if (result.cars.getLast().box().contains(pos) && result.cars.getLast().box().contains(pos.east(2))) {
+                result.drive = new CreateDrive(pos);
+            }
+        }
         result.damage = DamageBook.load(tag.getCompound("Combat"));
         result.body = BlockJournal.load(tag.getCompound("Body"));
         if (tag.contains("Side")) {
             result.side = SideRun.load(tag.getCompound("Side"));
             if (!result.side.vehicle.run().equals(result.id)) throw new IllegalArgumentException("副车不属于此行程");
         }
+        if (tag.contains("Air")) result.air = AirRun.load(result, tag.getCompound("Air"));
         result.platform = BlockJournal.load(tag.getCompound("Platform"));
         result.station = Station.valueOf(tag.getString("Station"));
         result.stationId = tag.getString("StationId");

@@ -44,6 +44,12 @@ final class BlockJournal {
         }
         return false;
     }
+    /** Adopt only glass that our blueprint placed before Sable relocated it into this plot. */
+    void window(ServerLevel level, BlockPos position) {
+        var state = level.getBlockState(position);
+        if (state.is(Blocks.GLASS)) written.put(position, state);
+    }
+
     boolean release(BlockPos pos) { return written.remove(pos) != null; }
 
     TrainBox extent() {

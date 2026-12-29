@@ -201,6 +201,13 @@ final class DemoTrain implements AutoCloseable {
             put(base, 9, 5, 0, Blocks.WAXED_COPPER_BULB);
             device(markers, "medical", 8, 5, 0);
             device(markers, "heat", 9, 5, 0);
+            // The hatch is beside the landing, so a passenger walking off the gangway has a solid floor.
+            for (int y = 3; y <= 6; y++) {
+                blocks.put(base.offset(7, y, 7), Blocks.LADDER.defaultBlockState()
+                        .setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.NORTH));
+            }
+            markers.add(new TrainTemplate.Marker("rescue", TrainTemplate.Purpose.ROOF,
+                    new BlockPos(8, 6, 8), Direction.UP, 1, 2, 3));
         }
         markers.add(new TrainTemplate.Marker("right", TrainTemplate.Purpose.SIDE, new BlockPos(5, 3, 0), Direction.NORTH, 1, 2, 3));
         if (!engine) markers.add(new TrainTemplate.Marker("front_glass", TrainTemplate.Purpose.END_WINDOW,
@@ -274,7 +281,7 @@ final class DemoTrain implements AutoCloseable {
             }
             if (x % 9 == 4) {
                 tree(base, x, 3, 2, 9 + x % 4);
-                tree(base, x, 35, 1, 9 + x % 3);
+                tree(base, x, 43, 6, 9 + x % 3); // leave the southern flight path clear
             }
         }
     }

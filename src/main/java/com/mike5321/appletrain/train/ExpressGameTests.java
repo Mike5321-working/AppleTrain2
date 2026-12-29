@@ -6,6 +6,8 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
+import org.joml.Quaterniond;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -18,6 +20,29 @@ import static com.mike5321.appletrain.train.ModularTrainGameTests.rejects;
 @PrefixGameTestTemplate(false)
 public final class ExpressGameTests {
     private ExpressGameTests() {}
+
+    @GameTest(template = "empty", batch = "phase18_frames")
+    public static void movingCarrierUsesExactlyOneReferenceFrame(GameTestHelper test) {
+        Journey train = new Journey();
+        train.ready();
+        train.setSpeed(144);
+        Vec3 roof = new Vec3(48.5, 104.5, 67.5);
+        var straight = new Quaterniond();
+        for (int i = 0; i < 200; i++) {
+            train.advance(Long.MAX_VALUE);
+            var matched = FlightFrame.route(train, roof, i * 2 + 2, 144, 0, 7, straight);
+            var world = FlightFrame.world(roof.add(0, 0, 7), straight, Vec3.ZERO);
+            test.assertTrue(matched.aligned(world.keel()) && world.aligned(matched.keel()), "double scroll while matching");
+        }
+        var ahead = FlightFrame.route(train, roof, 403, 180, 4, 7, straight);
+        var behind = FlightFrame.route(train, roof, 388, 72, 8, 7, new Quaterniond().rotateY(.4));
+        test.assertTrue(ahead.keel().equals(roof.add(-3, 4, 7)) && ahead.velocity().x == -.5
+                && behind.keel().equals(roof.add(12, 8, 7)) && behind.velocity().x == 1, "relative position/velocity");
+        Vec3 port = new Vec3(0, 1, -3);
+        test.assertTrue(behind.local(behind.world(port)).distanceToSqr(port) < 1.e-12
+                && !behind.aligned(behind.keel()), "rotated port or boarding while moving");
+        test.succeed();
+    }
 
     @GameTest(template = "empty", batch = "phase17_changes")
     public static void onlyNaturalOxidationPreservesOwnership(GameTestHelper test) {

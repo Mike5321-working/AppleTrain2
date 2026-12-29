@@ -120,6 +120,9 @@ final class SideService {
     /** Reserve a clear parallel corridor for the entire loop; a future station cannot silently replace this lane. */
     static void checkTrack(TrainRun run, SideRun s) {
         TrainBox lane = s.envelope;
+        if (run.air != null && run.air.phase != AirRun.Phase.AWAY && run.air.lane.bounds().intersects(lane.bounds())) {
+            throw new IllegalArgumentException("副车与空域重叠");
+        }
         if (lane.length() > 112) throw new IllegalArgumentException("副线有效车长上限 112 米");
         for (CarInstance c : run.cars) if (lane.bounds().intersects(c.box().bounds())
                 || s.bridge.bounds().intersects(c.box().bounds())) throw new IllegalArgumentException("两车或跳板净空重叠");
@@ -342,7 +345,7 @@ final class SideService {
 
     private void progress(ServerLevel world, TrainRun run, SideRun s) {
         reserve(world, s);
-        if (!lease.ready()) return;
+        if (!lease.entitiesReady()) return;
         s.advance(run);
         crew(world, s);
         switch (s.phase) {

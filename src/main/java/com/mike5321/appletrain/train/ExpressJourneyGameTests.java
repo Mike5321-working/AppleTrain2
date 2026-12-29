@@ -73,7 +73,7 @@ public final class ExpressJourneyGameTests {
             state.setGameStatus(GameState.GameStatus.INACTIVE);
             state.cancelPendingMapReset();
             preload(new TrainBox(site, site.offset(136, 20, 230)));
-            preload(new TrainBox(head.offset(-144, -4, -18), head.offset(144, 8, 8)));
+            preload(new TrainBox(head.offset(-144, -4, -18), head.offset(144, 8, 14)));
             service.createDemo(level, site, head, feedback::add);
             test.startSequence()
                     .thenWaitUntil(() -> test.assertTrue(hold.ready() && data.plans.containsKey("demo"), feedback.toString()))
@@ -81,6 +81,7 @@ public final class ExpressJourneyGameTests {
                     .thenWaitUntil(() -> test.assertTrue(data.plans.containsKey("express"), feedback.toString()))
                     .thenExecute(() -> service.prepare(level, "express", Journey.Mode.STANDALONE, false, 42, feedback::add))
                     .thenWaitUntil(() -> test.assertTrue(data.active != null && data.active.journey.accessible(), feedback.toString()))
+                    .thenExecute(this::roof)
                     .thenExecute(this::power)
                     .thenExecuteAfter(45, this::powered)
                     .thenExecuteAfter(30, () -> {
@@ -130,6 +131,45 @@ public final class ExpressJourneyGameTests {
                     "Expected " + phase + " but " + (side() == null ? feedback : side().status()));
         }
         void command(String op) { service.side.command(level, op); }
+
+        // Synthetic carrier tests the admission boundary on a real world deck, without optional binaries.
+        // This intentionally does not assert support for any third-party physics implementation.
+        void roof() {
+            TrainRun run = data.active;
+            AirRun a = AirService.plan(run);
+            run.air = a;
+            a.ship = UUID.randomUUID();
+            a.plot = a.berth;
+            a.state(AirRun.Phase.HOLD);
+            var valid = new VehicleState.Alignment(Vec3.ZERO, Vec3.ZERO, true, true);
+            var moving = new VehicleState.Alignment(Vec3.ZERO, new Vec3(.2, 0, 0), true, true);
+            var access = new VehicleState.Access(VehicleState.Representation.WORLD, true, true, true);
+            BlockPos gate = a.plot.offset(AirHull.HATCH);
+            BlockPos plank = a.roof.south();
+            level.setBlock(gate, AirHull.GATE.defaultBlockState(), BlockJournal.FLAGS);
+            level.setBlock(gate.above(), AirHull.GATE.defaultBlockState(), BlockJournal.FLAGS);
+            rejects(test, () -> AirBoarding.connect(level, run, a, moving, access), "in-flight landing");
+            rejects(test, () -> AirBoarding.connect(level, run, a, valid, access), "missing cabin floor");
+            test.assertTrue(level.isEmptyBlock(plank) && level.getBlockState(gate).is(AirHull.GATE)
+                    && a.deck.size() == 0, "interrupted transfer left a bridge");
+            level.setBlock(gate.below(), Blocks.OAK_PLANKS.defaultBlockState(), BlockJournal.FLAGS);
+            level.setBlock(gate.below().south(), Blocks.OAK_PLANKS.defaultBlockState(), BlockJournal.FLAGS);
+            AirBoarding.connect(level, run, a, valid, access);
+            var saved = TrainRun.load(run.save());
+            test.assertTrue(a.open() && saved.air.open() && saved.air.ship.equals(a.ship)
+                    && saved.air.vehicle.id().equals(a.vehicle.id()), "courier identity or gate lost");
+            AirBoarding.verify(level, saved, saved.air);
+            UUID offline = UUID.randomUUID();
+            run.offline.add(offline);
+            rejects(test, () -> AirService.requireClear(level, run, a), "offline guest");
+            run.offline.remove(offline);
+            AirBoarding.close(level, run, a);
+            test.assertTrue(level.isEmptyBlock(plank) && level.getBlockState(gate).is(AirHull.GATE), "gate close");
+            for (BlockPos pos : List.of(gate, gate.above(), gate.below(), gate.below().south())) {
+                level.setBlock(pos, Blocks.AIR.defaultBlockState(), BlockJournal.FLAGS);
+            }
+            run.air = null;
+        }
 
         void power() {
             TrainRun run = data.active;

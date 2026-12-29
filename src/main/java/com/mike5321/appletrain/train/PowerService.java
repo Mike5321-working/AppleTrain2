@@ -130,7 +130,7 @@ final class PowerService {
             for (int i = 0; i < g.devices.size(); i++) {
                 if (g.devices.get(i).type() == Type.CRANE && g.result.output()[i] > 0) running = true;
             }
-            tag.putString("Hoist", running ? g.hoist : "");
+            tag.putString("Hoist", (run.drive == null ? "" : run.drive.state + " ") + (running ? g.hoist : ""));
             tag.putInt("Target", g.requested);
             tag.put("Devices", TrainTags.write(g.devices, Device::save));
             if (run.side != null && run.side.grid != null && run.side.phase != SideRun.Phase.AWAY) {

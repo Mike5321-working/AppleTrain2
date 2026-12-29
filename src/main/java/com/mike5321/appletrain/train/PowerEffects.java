@@ -28,13 +28,13 @@ final class PowerEffects {
         if (grid == null) return;
         boolean blackout = level.getData(ModAttachments.BLACKOUT_STATE).isBlackoutActive();
         sense(level, grid, run.body, blackout);
-        apply(level, grid, run.body);
+        apply(level, grid, run.body, run.drive);
         grid.tickBattery();
         if (run.side != null && run.side.grid != null && run.side.phase != SideRun.Phase.AWAY) {
             var s = run.side;
             if (s.open()) {
                 sense(level, s.grid, s.body, false);
-                apply(level, s.grid, s.body);
+                apply(level, s.grid, s.body, null);
             } else {
                 s.grid.refresh(false, i -> {
                     var n = s.grid.nodes.get(i);
@@ -45,7 +45,7 @@ final class PowerEffects {
         }
     }
 
-    private static void apply(ServerLevel level, PowerGrid grid, BlockJournal owned) {
+    private static void apply(ServerLevel level, PowerGrid grid, BlockJournal owned, CreateDrive drive) {
         for (int i = 0; i < grid.nodes.size(); i++) {
             var n = grid.nodes.get(i);
             BlockPos p = n.pos();
@@ -66,6 +66,10 @@ final class PowerEffects {
                     if (owned.owns(p)) lit(level, p, on);
                 }
                 case CRANE -> {
+                    if (drive != null && drive.start.equals(p.offset(-2, 0, 4))) {
+                        on = drive.rotate(level, on);
+                        if (!on) grid.hoist = "";
+                    }
                     if (owned.owns(p.above()) && level.getBlockState(p.above()).getBlock() instanceof CopperBulbBlock) lit(level, p.above(), on);
                     if (on && level.getGameTime() % 40 == 0) transfer(level, grid, owned, n);
                 }

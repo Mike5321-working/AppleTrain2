@@ -119,6 +119,7 @@ public final class TrainCommand {
         var root = literal("appletrain:train").requires(source -> source.hasPermission(2));
         root.executes(action(TrainCommand::status));
         root.then(literal("status").executes(action(TrainCommand::status)));
+        root.then(compat());
         root.then(combat());
         root.then(side());
         root.then(power());
@@ -177,6 +178,37 @@ public final class TrainCommand {
         dispatcher.register(root);
     }
 
+    private static LiteralArgumentBuilder<CommandSourceStack> compat() {
+        var root = literal("compat");
+        root.then(literal("status").executes(action(i -> {
+            i.say(CreateDrive.feature());
+            i.say(SableBridge.FEATURE.status());
+        })));
+        var motor = literal("motor");
+        for (String op : List.of("fit", "remove", "status")) {
+            motor.then(literal(op).executes(action(i -> {
+                TrainRun run = SideService.live(i.data);
+                if (op.equals("fit")) CreateDrive.fit(i.world, run);
+                if (op.equals("remove")) CreateDrive.remove(i.world, run);
+                i.changed(run.drive == null ? "未安装传动装置" : "车尾 @" + run.drive.start.toShortString() + " · " + run.drive.state);
+            })));
+        }
+        root.then(motor);
+        var air = literal("air");
+        for (String op : List.of("status", "launch", "match", "pass", "trail", "climb", "dock", "cancel", "leave", "disable")) {
+            air.then(literal(op).executes(action(i -> {
+                var run = SideService.live(i.data);
+                if (!op.equals("status")) {
+                    i.data.service.air.command(i.world, run, op);
+                    i.data.setDirty();
+                }
+                i.say(run.air == null ? "没有空邮" : run.air.status());
+            })));
+        }
+        root.then(air);
+        return root;
+    }
+
     private static LiteralArgumentBuilder<CommandSourceStack> combat() {
         var root = literal("combat");
         for (var name : List.of("peace", "drill", "hostile")) {
@@ -194,12 +226,16 @@ public final class TrainCommand {
         var position = argument("x", IntegerArgumentType.integer(0, 255)).then(argument("y", IntegerArgumentType.integer(0, 95))
                 .then(argument("z", IntegerArgumentType.integer(0, 255)).executes(action(i -> {
                     TrainRun run = SideService.live(i.data);
-                    if (!List.of("main", "guest").contains(i.text("side"))) throw new IllegalArgumentException("请指定 main 或 guest");
-                    var hull = TrainDamage.hull(run, i.text("side").equals("guest"), i.number("car"));
+                    var hull = switch (i.text("side")) {
+                        case "main", "guest" -> TrainDamage.hull(run, i.text("side").equals("guest"), i.number("car"));
+                        case "air" -> TrainRay.Hull.air(run);
+                        default -> throw new IllegalArgumentException("请指定 main、guest 或 air");
+                    };
+                    if (i.number("car") != hull.car().number()) throw new IllegalArgumentException("没有该车厢");
                     BlockPos local = new BlockPos(i.number("x"), i.number("y"), i.number("z"));
                     i.changed(TrainDamage.repair(i.world, hull, local));
                 }))));
-        root.then(literal("repair").then(choice("side", "main", "guest").then(argument("car", IntegerArgumentType.integer(1, 32))
+        root.then(literal("repair").then(choice("side", "main", "guest", "air").then(argument("car", IntegerArgumentType.integer(1, 32))
                 .then(position))));
         return root;
     }

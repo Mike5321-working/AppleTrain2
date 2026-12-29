@@ -41,7 +41,7 @@ final class TrainDamage {
     }
 
     private static BlockState read(ServerLevel level, Hull h, BlockPos local) {
-        if (!h.car().box().contains(h.world(local))) throw new IllegalArgumentException("命中越界");
+        if (!h.car().box().contains(h.car().box().world(local))) throw new IllegalArgumentException("命中越界");
         if (h.installed()) {
             BlockPos pos = h.world(local);
             if (h.journal().owns(pos)) {
@@ -62,6 +62,8 @@ final class TrainDamage {
 
     static String strike(ServerLevel level, Hull h, BlockPos hit) {
         TrainRun run = h.run();
+        if (h.air() != null && !h.journal().owns(h.world(hit))) return "吊舱结构受保护";
+        if (h.run().drive != null && h.run().drive.owns(h.world(hit))) return "传动设备受保护";
         BlockState state = read(level, h, hit);
         if (state.isAir() || state.getBlock() instanceof TrainDoorBlock || protectedPart(h, hit)) return "关键结构受保护";
         boolean door = state.getBlock() instanceof SmallDoorBlock;
@@ -95,7 +97,7 @@ final class TrainDamage {
             if (data == null) return "无法保存房门";
         }
         if (h.installed()) {
-            AABB support = new AABB(h.world(base).above(old.length)).deflate(.01);
+            AABB support = h.physical(base.above(old.length)).deflate(.01);
             if (!level.getEntities((Entity) null, support, e -> e.isAlive() && !e.isSpectator()).isEmpty()) return "上方有人或物品";
         }
         run.damage.holes.put(target, new DamageBook.Loss(target, h.car().version(), old, data));
@@ -135,8 +137,8 @@ final class TrainDamage {
         BlockState[] states = loss.original();
         for (int i = 0; i < states.length; i++) {
             BlockPos pos = h.world(base.above(i));
-            if (!h.car().box().contains(pos) || h.installed() && (!level.isEmptyBlock(pos) || level.getBlockEntity(pos) != null
-                    || !level.getEntities((Entity) null, new AABB(pos), Entity::isAlive).isEmpty())) {
+            if (!h.car().box().contains(h.car().box().world(base.above(i))) || h.installed() && (!level.isEmptyBlock(pos) || level.getBlockEntity(pos) != null
+                    || !level.getEntities((Entity) null, h.physical(base.above(i)), Entity::isAlive).isEmpty())) {
                 throw new IllegalStateException("修复位置已占用 @" + pos.toShortString());
             }
         }

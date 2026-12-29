@@ -28,6 +28,7 @@ public final class TrainService {
     private final TrainData data;
     final TrainNetwork network = new TrainNetwork();
     final SideService side;
+    final AirService air = new AirService();
     private final StationService stations = new StationService();
     private @Nullable ChunkLease powered;
     private @Nullable ChunkLease inspection;
@@ -229,6 +230,7 @@ public final class TrainService {
             run.grid.requested = 0;
         }
         side.tick(level, run);
+        air.tick(level, run, data);
         TrainCombat.tick(level, run);
         if (old > 0 || changed || before != run.platform.size()) data.setDirty();
         if (changed || old != run.journey.speed() || before == 0 && run.platform.size() > 0 || level.getGameTime() % 20 == 0) {
@@ -291,6 +293,7 @@ public final class TrainService {
             for (CarInstance car : run.cars) inspection.include(car.box(), car.template());
             if (run.stationBox != null) inspection.include(run.stationBox, run.stationId);
             side.loaded(inspection, run.side);
+            AirService.loaded(inspection, run.air);
         }
         return inspection.ready();
     }
@@ -391,6 +394,7 @@ public final class TrainService {
     static void requireVacant(ServerLevel level, TrainRun run) {
         StationService.checkVacant(level, run);
         if (run.side != null) BoardingBridge.requireClear(level, run, run.side);
+        if (run.air != null) AirService.requireClear(level, run, run.air);
         for (ServerPlayer player : level.players()) {
             if (run.intersects(player.getBoundingBox())) throw new IllegalStateException("车内仍有乘客 " + player.getName().getString());
         }
@@ -422,6 +426,8 @@ public final class TrainService {
             verified = true;
         }
         if (!side.cleanup(level, run)) { data.setDirty(); return; }
+        air.cleanup(level, run);
+        CreateDrive.remove(level, run);
         if (run.platform.size() > 0) {
             if (!run.platform.remove(level, Placement.BUDGET)) { data.setDirty(); return; }
         }
@@ -495,7 +501,10 @@ public final class TrainService {
         TrainData data = TrainData.get(player.serverLevel());
         data.service.network.forget(player.getUUID());
         data.service.side.forget(player.getUUID());
-        if (data.active != null && data.active.offline.remove(player.getUUID())) data.setDirty();
+        if (data.active != null && data.active.offline.remove(player.getUUID())) {
+            if (player.level().dimension() == Level.OVERWORLD) AirService.rejoin(player, data.active);
+            data.setDirty();
+        }
         if (player.level().dimension() != Level.OVERWORLD) return;
         var previous = data.pendingObservers.remove(player.getUUID());
         if (previous != null) {

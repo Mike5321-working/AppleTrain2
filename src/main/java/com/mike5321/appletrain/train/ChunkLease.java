@@ -42,6 +42,19 @@ final class ChunkLease implements AutoCloseable {
         return true;
     }
 
+    // A FULL chunk can still be invisible to ServerLevel#getEntity(UUID) while its entity
+    // section joins the world. Never move a persistent actor into it or spawn its replacement.
+    boolean entitiesReady() {
+        if (!ready()) return false;
+        for (ChunkPos pos : chunks) {
+            if (!level.areEntitiesLoaded(pos.toLong()) || !level.isPositionEntityTicking(pos.getMiddleBlockPosition(0))) {
+                if (++waited > TIMEOUT) throw new IllegalStateException("实体区域加载超时 " + pos);
+                return false;
+            }
+        }
+        return true;
+    }
+
     @Override public void close() {
         for (ChunkPos pos : chunks) level.getChunkSource().removeRegionTicket(TYPE, pos, 2, token);
         chunks.clear();

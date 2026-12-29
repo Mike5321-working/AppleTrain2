@@ -49,13 +49,17 @@ final class BoardingBridge {
         door(level, side.guest);
         for (int n = 1; n <= SideRun.GAP; n++) {
             BlockPos center = side.main.position().relative(side.main.facing(), n).below();
-            for (int dx = -1; dx <= 1; dx++) {
-                BlockPos p = center.offset(dx, 0, 0);
-                side.deck.write(level, p, (dx == 0 ? Blocks.STRIPPED_SPRUCE_LOG : Blocks.WAXED_CUT_COPPER).defaultBlockState(), null, 0);
-                if (dx != 0) side.deck.write(level, p.above(), Blocks.DARK_OAK_FENCE.defaultBlockState(), null, 0);
-            }
+            plank(level, side.deck, center);
         }
         verify(level, side);
+    }
+
+    static void plank(ServerLevel level, BlockJournal deck, BlockPos center) {
+        for (int dx = -1; dx <= 1; dx++) {
+            BlockPos p = center.offset(dx, 0, 0);
+            deck.write(level, p, (dx == 0 ? Blocks.STRIPPED_SPRUCE_LOG : Blocks.WAXED_CUT_COPPER).defaultBlockState(), null, 0);
+            if (dx != 0) deck.write(level, p.above(), Blocks.DARK_OAK_FENCE.defaultBlockState(), null, 0);
+        }
     }
 
     static void verify(ServerLevel level, SideRun side) {
@@ -102,10 +106,14 @@ final class BoardingBridge {
 
     static void requireClear(ServerLevel level, TrainRun run, SideRun side) {
         if (!side.physical()) return;
+        requireClear(level, run, side.envelope.bounds().minmax(side.bridge.bounds()), e -> obstructs(side, e));
+    }
+
+    static void requireClear(ServerLevel level, TrainRun run, AABB area, java.util.function.Predicate<Entity> obstructs) {
         if (!run.offline.isEmpty()) throw new IllegalStateException("有离线乘客未返回 " + run.offline);
-        for (Entity e : level.getEntities((Entity) null, side.envelope.bounds().minmax(side.bridge.bounds()).inflate(2, 3, 2),
+        for (Entity e : level.getEntities((Entity) null, area.inflate(2, 3, 2),
                 entity -> (entity instanceof Player || entity instanceof PlayerBodyEntity || entity instanceof ItemEntity)
-                        && entity.isAlive() && obstructs(side, entity))) {
+                        && entity.isAlive() && obstructs.test(entity))) {
             throw new IllegalStateException("暂缓撤桥 " + e.getName().getString() + " @" + e.blockPosition().toShortString());
         }
     }
