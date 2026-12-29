@@ -2,7 +2,6 @@ package com.mike5321.appletrain.train;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
@@ -29,12 +28,6 @@ public record TrainView(UUID run, UUID vehicle, Journey.Mode mode, Journey.Phase
         if (cars.isEmpty()) return false;
         return point.x >= origin.getX() - margin && point.x <= cars.getLast().box().max().getX() + margin + 1
                 && Math.abs(point.y - origin.getY()) < margin + 32 && Math.abs(point.z - origin.getZ()) < margin + 32;
-    }
-
-    /** Interpolate from the synchronized level clock. Never drift through a stop if a packet is late. */
-    public double distance(long gameTime, float partial) {
-        double delta = Mth.clamp((gameTime - tick) + (double) partial, 0.0, 40.0);
-        return Math.min((units + speed * delta) / 72.0, limit);
     }
 
     public CompoundTag save() {

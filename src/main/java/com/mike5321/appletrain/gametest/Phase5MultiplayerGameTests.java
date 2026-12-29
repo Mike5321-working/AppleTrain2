@@ -133,6 +133,7 @@ public final class Phase5MultiplayerGameTests {
         ChannelAttributes.setConnectionType(connection, ConnectionType.NEOFORGE);
         ChannelAttributes.getOrCreateAdHocChannels(connection).addAll(Set.of(
                 com.mike5321.appletrain.train.TrainNetwork.Update.TYPE.id(),
+                com.mike5321.appletrain.train.TrainNetwork.Progress.TYPE.id(),
                 SyncWorldStatePayload.TYPE.id(),
                 SyncPlayerStatePayload.TYPE.id(),
                 SyncPlayerSkinsPayload.TYPE.id(),

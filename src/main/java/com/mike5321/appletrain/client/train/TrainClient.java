@@ -2,6 +2,7 @@ package com.mike5321.appletrain.client.train;
 
 import com.mike5321.appletrain.client.state.ClientStateCache;
 import com.mike5321.appletrain.registry.ModItems;
+import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.train.Journey;
 import com.mike5321.appletrain.train.TrainBox;
 import com.mike5321.appletrain.train.TrainNetwork;
@@ -142,7 +143,7 @@ public final class TrainClient {
         if (view == null || !view.nearby(mc.player.position(), 8)) return;
         if (view.mode() != Journey.Mode.GAME) {
             String text = String.format(Locale.ROOT, "%s  %d km/h  %.1f m", view.route(), view.speed(),
-                    view.distance(mc.level.getGameTime(), mc.getTimer().getGameTimeDeltaPartialTick(true)));
+                    mc.level.getData(ModAttachments.TRAIN_STATE).displayDistance(mc.getTimer().getGameTimeDeltaPartialTick(true)));
             gui.drawString(mc.font, text, 6, 6, 0xffffff);
         }
         var diagnostic = scenery.diagnostic();

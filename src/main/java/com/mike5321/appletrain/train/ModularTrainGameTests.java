@@ -18,6 +18,7 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 @GameTestHolder(AppleTrainMod.MOD_ID)
@@ -175,7 +176,44 @@ public final class ModularTrainGameTests {
         test.assertTrue(view.cars().getFirst().rooms().isEmpty() && view.cars().getFirst().spawns().isEmpty()
                 && view.cars().getFirst().markers().isEmpty() && !view.save().toString().contains("private_room")
                 && !view.save().contains("Seed"), "Private data in passenger summary");
-        test.assertTrue(view.distance(view.tick() + 12, 0.5f) == 13.5, "Observed odometer interpolation");
+        test.assertTrue(view.units() == run.journey.units() && view.speed() == 72, "Public odometer mismatch");
+        test.succeed();
+    }
+
+    private static TrainView sampleView(UUID run, long tick, long units, int speed) {
+        return new TrainView(run, run, Journey.Mode.STANDALONE,
+                speed == 0 ? Journey.Phase.STOPPED : Journey.Phase.RUNNING,
+                ORIGIN, List.of(), tick, units, speed, Long.MAX_VALUE, "line", 1, 0, "", 0, null, Set.of(), 0);
+    }
+
+    @GameTest(template = "empty", batch = "phase7_to_13")
+    public static void confirmedPlaybackNeverRewinds(GameTestHelper test) {
+        UUID id = UUID.randomUUID(), other = UUID.randomUUID();
+        TrainPlayback clock = new TrainPlayback();
+        clock.sync(sampleView(id, 20, 720, 72), 93);
+        test.assertTrue(clock.distance(94, 0.5f) == 10, "First frame predicted unconfirmed travel");
+        clock.sample(id, 22, 864, 95);
+        test.assertTrue(clock.distance(96, 0.5f) == 11.5, "Missing sub-tick interpolation");
+        test.assertTrue(clock.distance(90, 0.1f) == 11.5, "World time correction reversed the train");
+        clock.sample(other, 23, 9999, 96);
+        clock.sample(id, 21, 500, 96);
+        clock.sample(id, 22, 864, 96);
+        test.assertTrue(clock.distance(200, 0.5f) == 12, "Late packet or network stall changed confirmed mileage");
+        clock.sync(sampleView(id, 24, 936, 36), 202);
+        test.assertTrue(clock.distance(203, 0) == 12.5, "Speed change rewrote prior distance");
+        clock.sync(sampleView(id, 25, 972, 0), 203);
+        clock.sample(id, 26, 1008, 204);
+        test.assertTrue(clock.distance(203, 0) == 13.5 && clock.distance(300, 0.7f) == 13.5, "Drifted at a stop");
+        clock.sync(sampleView(id, 125, 972, 36), 300);
+        clock.sample(id, 126, 1008, 301);
+        test.assertTrue(clock.distance(301, 0.5f) == 13.75, "Restart failed to interpolate");
+        clock.sample(id, 200, 3672, 375);
+        test.assertTrue(clock.distance(375, 0) == 51, "Re-entering range replayed the missed trip");
+        clock.sync(sampleView(other, 202, 0, 0), 377);
+        test.assertTrue(clock.distance(377, 0) == 0, "Trip distance leaked across runs");
+        clock.sync(null, 378);
+        clock.sample(other, 204, 90, 379);
+        test.assertTrue(clock.distance(379, 0) == 0, "Retired train accepted progress");
         test.succeed();
     }
 

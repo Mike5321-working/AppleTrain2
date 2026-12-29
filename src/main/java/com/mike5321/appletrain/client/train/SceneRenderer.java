@@ -2,6 +2,7 @@ package com.mike5321.appletrain.client.train;
 
 import com.mike5321.appletrain.AppleTrainMod;
 import com.mike5321.appletrain.compat.IrisHelper;
+import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.train.TrainNetwork;
 import com.mike5321.appletrain.train.TrainView;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -152,7 +153,7 @@ final class SceneRenderer {
         if (view.run().equals(run)) upload();
         long uploaded = STATS ? System.nanoTime() : 0;
         Vec3 camera = event.getCamera().getPosition();
-        double distance = view.distance(level.getGameTime(), event.getPartialTick().getGameTimeDeltaPartialTick(true));
+        double distance = level.getData(ModAttachments.TRAIN_STATE).displayDistance(event.getPartialTick().getGameTimeDeltaPartialTick(true));
         batches.values().forEach(List::clear);
         if (view.run().equals(run)) {
             for (SceneMesh mesh : meshes.values()) {

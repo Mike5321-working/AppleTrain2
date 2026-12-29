@@ -1,6 +1,7 @@
 package com.mike5321.appletrain.train;
 
 import com.mike5321.appletrain.AppleTrainMod;
+import com.mike5321.appletrain.state.ModAttachments;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.nbt.CompoundTag;
@@ -42,6 +43,15 @@ public final class TrainNetwork {
         @Override public Type<Update> type() { return TYPE; }
     }
 
+    /** Moving passengers only need the confirmed odometer between complete public summaries. */
+    public record Progress(UUID run, long tick, long units) implements CustomPacketPayload {
+        public static final Type<Progress> TYPE = new Type<>(AppleTrainMod.id("train_progress"));
+        static final StreamCodec<FriendlyByteBuf, Progress> CODEC = StreamCodec.composite(
+                UUIDUtil.STREAM_CODEC, Progress::run, ByteBufCodecs.VAR_LONG, Progress::tick,
+                ByteBufCodecs.VAR_LONG, Progress::units, Progress::new);
+        @Override public Type<Progress> type() { return TYPE; }
+    }
+
     public record Request(UUID run, String id, long version) implements CustomPacketPayload {
         static final Type<Request> TYPE = new Type<>(AppleTrainMod.id("train_request"));
         static final StreamCodec<FriendlyByteBuf, Request> CODEC = StreamCodec.composite(
@@ -55,6 +65,11 @@ public final class TrainNetwork {
     public static void register(PayloadRegistrar registrar) {
         registrar.playToClient(Update.TYPE, Update.CODEC, (packet, context) ->
                 context.enqueueWork(() -> receiver.accept(packet.tag())));
+        registrar.playToClient(Progress.TYPE, Progress.CODEC, (packet, context) -> context.enqueueWork(() -> {
+            Level level = context.player().level();
+            if (level.dimension() == Level.OVERWORLD) level.getData(ModAttachments.TRAIN_STATE)
+                    .receiveProgress(packet.run(), packet.tick(), packet.units());
+        }));
         registrar.playToServer(Request.TYPE, Request.CODEC, (request, context) -> context.enqueueWork(() -> {
             if (context.player() instanceof ServerPlayer player && player.level().dimension() == Level.OVERWORLD) {
                 TrainData data = TrainData.get(player.serverLevel());
@@ -99,8 +114,12 @@ public final class TrainNetwork {
     }
 
     void tick(ServerLevel level, TrainRun run) {
-        if (run.scenes.isEmpty() || !run.journey.accessible()) return;
+        if (!run.journey.accessible()) return;
         long tick = level.getGameTime();
+        TrainView summary = level.getData(ModAttachments.TRAIN_STATE).view();
+        Progress progress = run.journey.speed() > 0 && tick % TrainPlayback.INTERVAL == 0
+                && summary != null && summary.tick() != tick ? new Progress(run.id, tick, run.journey.units()) : null;
+        if (run.scenes.isEmpty() && progress == null) return;
         for (ServerPlayer player : level.players()) {
             int offset = (int) Math.floor(player.getX() - run.plan.origin().getX());
             if (offset < -96 || offset > run.length() + 96
@@ -109,6 +128,8 @@ public final class TrainNetwork {
                 if (viewers.remove(player.getUUID()) != null) sendManifest(player, run, Map.of());
                 continue;
             }
+            if (progress != null) PacketDistributor.sendToPlayer(player, progress);
+            if (run.scenes.isEmpty()) continue;
             Viewer viewer = viewers.computeIfAbsent(player.getUUID(), id -> new Viewer());
             if (viewer.lastManifest == Long.MIN_VALUE || tick - viewer.lastManifest >= 10) {
                 long center = run.journey.units() / 72 - offset;

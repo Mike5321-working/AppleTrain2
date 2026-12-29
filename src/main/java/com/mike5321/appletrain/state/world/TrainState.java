@@ -1,6 +1,7 @@
 package com.mike5321.appletrain.state.world;
 
 import com.mike5321.appletrain.train.Journey;
+import com.mike5321.appletrain.train.TrainPlayback;
 import com.mike5321.appletrain.train.TrainView;
 import com.mike5321.appletrain.game.mapeffect.HarpyExpressTrainMapEffect;
 import com.mike5321.appletrain.state.ModAttachments;
@@ -16,6 +17,8 @@ import net.neoforged.neoforge.common.util.INBTSerializable;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.UUID;
+
 /**
  * Replaces Wathe's TrainWorldComponent.
  * Tracks train speed, scenery scroll clock, snow/fog/hud flags, and locked time of day.
@@ -24,6 +27,15 @@ public class TrainState implements INBTSerializable<CompoundTag> {
     private final Level level;
     // Transient mirror only. TrainData owns the complete, private run and its recovery record.
     private @Nullable TrainView view;
+    private final TrainPlayback playback = new TrainPlayback();
+
+    public void receiveProgress(UUID run, long tick, long units) {
+        playback.sample(run, tick, units, level.getGameTime());
+    }
+
+    public double displayDistance(float partialTick) {
+        return playback.distance(level.getGameTime(), partialTick);
+    }
 
     public @Nullable TrainView view() { return view; }
     public boolean modular() { return view != null; }
@@ -163,6 +175,7 @@ public class TrainState implements INBTSerializable<CompoundTag> {
     @Override
     public void deserializeNBT(HolderLookup.@NotNull Provider provider, @NotNull CompoundTag tag) {
         this.view = tag.contains("Scene") ? TrainView.load(tag.getCompound("Scene")) : null;
+        if (level.isClientSide()) playback.sync(view, level.getGameTime());
         if (tag.contains("Speed")) {
             this.speed = tag.getInt("Speed");
         }

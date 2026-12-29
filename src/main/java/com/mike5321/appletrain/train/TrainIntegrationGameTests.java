@@ -498,7 +498,13 @@ public final class TrainIntegrationGameTests {
                         test.assertTrue(run != null && run.game != null && run.players.size() == count && !game.isMapResetPending(),
                                 "Hot reset queued or missing players");
                         test.assertTrue(game.getGameMode() == mode && game.getRoles().size() == count, "Invalid role count");
-                        test.assertTrue(run.distance() > 0 && Math.abs(level.getDayTime() - daytime) < 500, "World clock changed");
+                        test.assertTrue(run.phase() == Journey.Phase.RUNNING && run.distance() > 0,
+                                "Train failed during play: " + run.problem);
+                        test.assertTrue(Math.abs(level.getDayTime() - daytime) < 500, "World clock changed");
+                        test.assertTrue(clients.getFirst().drainPayloads().stream().anyMatch(packet ->
+                                        packet instanceof TrainNetwork.Progress p && p.run().equals(run.id)
+                                                && p.units() > 0 && p.units() <= run.journey.units()),
+                                "Passenger did not receive an intermediate odometer sample");
                         test.assertTrue(!run.id.equals(previousRun) && level.getBlockState(head).is(Blocks.STRIPPED_SPRUCE_LOG),
                                 "Old reset overwrote new train");
                         previousRun = run.id;

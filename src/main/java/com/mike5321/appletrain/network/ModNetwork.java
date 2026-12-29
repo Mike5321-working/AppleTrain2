@@ -10,10 +10,7 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
-/**
- * Registers all 11 original gameplay payloads plus the 5 state/config/skin synchronization payloads
- * via NeoForge {@link RegisterPayloadHandlersEvent}.
- */
+/** Registers gameplay, train and state synchronization payloads on the same required protocol. */
 public final class ModNetwork {
     public static final String PROTOCOL_VERSION = "2";
 
