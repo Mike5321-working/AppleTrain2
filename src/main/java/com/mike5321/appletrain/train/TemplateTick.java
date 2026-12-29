@@ -20,7 +20,10 @@ import java.util.Set;
 /** Pending updates belong to the frozen physical copy. A platform can be placed long after dispatch. */
 record TemplateTick(int index, boolean fluid, int delay, TickPriority priority) {
     static List<TemplateTick> capture(ServerLevel source, TemplateSnapshot snapshot) {
-        TrainBox box = snapshot.template.box();
+        return capture(source, snapshot, snapshot.template.box());
+    }
+
+    static List<TemplateTick> capture(ServerLevel source, TemplateSnapshot snapshot, TrainBox box) {
         List<ScheduledTick<?>> queued = new ArrayList<>();
         for (int x = box.min().getX() >> 4; x <= box.max().getX() >> 4; x++) {
             for (int z = box.min().getZ() >> 4; z <= box.max().getZ() >> 4; z++) {

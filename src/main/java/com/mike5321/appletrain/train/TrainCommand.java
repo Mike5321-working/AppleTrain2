@@ -119,6 +119,7 @@ public final class TrainCommand {
         var root = literal("appletrain:train").requires(source -> source.hasPermission(2));
         root.executes(action(TrainCommand::status));
         root.then(literal("status").executes(action(TrainCommand::status)));
+        root.then(side());
         root.then(literal("editor").executes(action(i -> i.data.editor.open(i.player()))));
         root.then(literal("workshop")
                 .then(literal("enter").executes(action(i -> Workshop.enter(i.player()))))
@@ -133,6 +134,9 @@ public final class TrainCommand {
             i.say("控制器右键选择两角，潜行右键取消");
         })));
         root.then(literal("demo")
+                .then(literal("expand").then(argument("site", BlockPosArgument.blockPos()).then(
+                        argument("origin", BlockPosArgument.blockPos()).executes(action(i ->
+                                i.data.service.createDemo(i.world, i.pos("site"), i.pos("origin"), i::say, true))))))
                 .then(literal("rollback").executes(action(i -> i.data.service.retryDemoRollback(i::say))))
                 .then(literal("create").then(argument("site", BlockPosArgument.blockPos())
                 .then(argument("origin", BlockPosArgument.blockPos()).executes(action(i -> {
@@ -169,6 +173,36 @@ public final class TrainCommand {
                 .executes(action(i -> board(i, i.number("car"))))));
         root.then(literal("leave").executes(action(i -> Workshop.leaveTrain(i.player()))));
         dispatcher.register(root);
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> side() {
+        var root = literal("side");
+        root.then(literal("status").executes(action(i -> {
+            TrainRun run = SideService.live(i.data);
+            i.say(run.side == null ? "没有副车" : run.side.status());
+        })));
+        root.then(literal("start").executes(action(i -> requestGuest(i, true, 0)))
+                .then(argument("error", IntegerArgumentType.integer(-8, 8))
+                        .executes(action(i -> requestGuest(i, true, i.number("error"))))));
+        var hatch = argument("hatch", StringArgumentType.word())
+                .executes(action(i -> requestGuest(i, false, 0)))
+                .then(argument("error", IntegerArgumentType.integer(-8, 8))
+                        .executes(action(i -> requestGuest(i, false, i.number("error")))));
+        root.then(literal("approach").then(id(Kind.PLAN).then(argument("car", IntegerArgumentType.integer(1, 32))
+                .then(argument("door", StringArgumentType.word()).then(argument("guest", IntegerArgumentType.integer(1, 8)).then(hatch))))));
+        for (String action : List.of("align", "dock", "leave", "cancel", "return")) {
+            root.then(literal(action).executes(action(i -> {
+                i.data.service.side.command(i.world, action);
+                i.say("接驳请求 " + action);
+            })));
+        }
+        return root;
+    }
+
+    private static void requestGuest(Input i, boolean demo, int error) {
+        i.data.service.side.prepare(i.world, demo ? "freight" : i.id(), demo ? 3 : i.number("car"),
+                demo ? "right" : i.text("door"), demo ? 2 : i.number("guest"), demo ? "left" : i.text("hatch"), error);
+        i.say("预检副线和副车");
     }
 
     private static void dispatch(Input i, String name, long seed) {

@@ -31,6 +31,7 @@ public final class TrainRun {
     final Map<String, TemplateSnapshot> scenes;
     final VehicleState vehicle;
     final Journey journey;
+    @Nullable SideRun side;
     final Set<UUID> players = new LinkedHashSet<>();
     final Map<UUID, GameType> spectators = new LinkedHashMap<>();
     final Set<UUID> offline = new LinkedHashSet<>();
@@ -82,7 +83,8 @@ public final class TrainRun {
     public VehicleState.Pose pose() { return VehicleState.Pose.train(journey); }
     public String stationId() { return stationId; }
     public boolean mayExitAt(BlockPos lowerDoor) {
-        return journey.accessible() && station == Station.OPEN && doors.contains(lowerDoor);
+        return journey.accessible() && (station == Station.OPEN && doors.contains(lowerDoor)
+                || side != null && side.open() && side.isPort(lowerDoor));
     }
     public Station station() { return station; }
     public boolean observer(UUID player) { return spectators.containsKey(player); }
@@ -96,13 +98,13 @@ public final class TrainRun {
     }
 
     public boolean contains(BlockPos pos) {
-        return carAt(pos) != null || stationBox != null && stationBox.contains(pos);
+        return carAt(pos) != null || stationBox != null && stationBox.contains(pos) || side != null && side.contains(pos);
     }
 
     /** Include the top of a normal jump above the roof when reserving support for a passenger. */
     boolean intersects(AABB area) {
         for (CarInstance car : cars) if (car.box().bounds().inflate(0, 2, 0).intersects(area)) return true;
-        return stationBox != null && stationBox.bounds().inflate(0, 2, 0).intersects(area);
+        return stationBox != null && stationBox.bounds().inflate(0, 2, 0).intersects(area) || side != null && side.overlaps(area);
     }
 
     /** A player may break a copy. A later replacement at the same coordinate belongs to the builder. */
@@ -124,9 +126,15 @@ public final class TrainRun {
         long lap = route.lap(distance);
         int segment = route.segmentAt(distance);
         boolean real = platform.size() > 0;
+        Set<BlockPos> gates = new LinkedHashSet<>();
+        if (station == Station.OPEN) gates.addAll(doors);
+        if (side != null && side.open()) {
+            gates.add(side.main.position());
+            gates.add(side.guest.position());
+        }
         return new TrainView(id, vehicle.id(), mode, journey.phase(), plan.origin(), cars, level.getGameTime(),
                 journey.units(), journey.speed(), limit(), route.name(), segment, lap, stationId, stationEnd,
-                real ? stationBox : null, station == Station.OPEN ? doors : Set.of(), vehicle.sequence());
+                real ? stationBox : null, gates, vehicle.sequence());
     }
 
     VehicleState.Event event(VehicleState.Change change) {
@@ -143,6 +151,7 @@ public final class TrainRun {
         tag.putLong("Seed", seed);
         tag.put("Journey", journey.save());
         tag.put("Vehicle", vehicle.save());
+        if (side != null) tag.put("Side", side.save());
         tag.put("Route", route.save());
         tag.put("Scenery", TrainTags.write(scenes.values(), TemplateSnapshot::save));
         tag.put("Body", body.save());
@@ -177,6 +186,10 @@ public final class TrainRun {
                 tag.getLong("Seed"), Journey.load(tag.getCompound("Journey")), vehicle, new ArrayList<>(vehicle.cars()),
                 Itinerary.load(tag.getCompound("Route")), scenes);
         result.body = BlockJournal.load(tag.getCompound("Body"));
+        if (tag.contains("Side")) {
+            result.side = SideRun.load(tag.getCompound("Side"));
+            if (!result.side.vehicle.run().equals(result.id)) throw new IllegalArgumentException("副车不属于此行程");
+        }
         result.platform = BlockJournal.load(tag.getCompound("Platform"));
         result.station = Station.valueOf(tag.getString("Station"));
         result.stationId = tag.getString("StationId");

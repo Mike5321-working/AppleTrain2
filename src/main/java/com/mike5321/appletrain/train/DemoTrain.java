@@ -32,8 +32,9 @@ final class DemoTrain implements AutoCloseable {
     private final Map<BlockPos, CompoundTag> entities = new LinkedHashMap<>();
     private final ServerLevel workshop;
     private final TrainData data;
-    private final TrainPlan plan;
-    private final RoutePlan route;
+    private TrainPlan plan;
+    private RoutePlan route;
+    private TrainPlan freight;
     private final ChunkLease lease;
     private final Placement placement = new Placement();
     private final BlockJournal journal = new BlockJournal();
@@ -41,8 +42,37 @@ final class DemoTrain implements AutoCloseable {
     private boolean checked;
 
     DemoTrain(ServerLevel workshop, TrainData data, BlockPos site, BlockPos origin) {
+        this(workshop, data, site, origin, false);
+    }
+
+    DemoTrain(ServerLevel workshop, TrainData data, BlockPos site, BlockPos origin, boolean expand) {
         this.workshop = workshop;
         this.data = data;
+        if (expand) {
+            for (String name : List.of("engine", "coach", "dining")) data.template(name, true);
+            this.plan = new TrainPlan("express", 1, origin,
+                    List.of(slot("engine"), slot("coach"), slot("dining"), slot("coach")), "parallel");
+            this.route = new RoutePlan("parallel", RoutePlan.Mode.INFINITE, List.of("double_track"));
+            freight = new TrainPlan("freight", 1, origin,
+                    List.of(slot("engine"), slot("cargo"), slot("cargo")), "");
+            cargo(site);
+            parallel(site.offset(0, 0, 12));
+        } else {
+            original(site, origin);
+        }
+        checkNames();
+        route.resolve(templates, 0);
+        lease = new ChunkLease(workshop);
+        try {
+            for (TrainTemplate t : templates.values()) siteCheck.add(t.box(), t.name(), lease);
+        } catch (RuntimeException ex) {
+            close();
+            throw ex;
+        }
+        blocks.forEach((p, state) -> placement.add(p, state, entities.get(p)));
+    }
+
+    private void original(BlockPos site, BlockPos origin) {
         this.plan = new TrainPlan(NAME, 1, origin, List.of(slot("engine"), slot("coach"), slot("dining"), slot("coach")), LINE);
         this.route = new RoutePlan(LINE, RoutePlan.Mode.FIXED, List.of(
                 "snow+signs", "snow+signs", "snow+signs", "snow+signs", "tunnel_in", "tunnel", "tunnel",
@@ -58,22 +88,15 @@ final class DemoTrain implements AutoCloseable {
         tunnel(site.offset(104, 0, 64), "tunnel_out", 32, "bore", "open");
         station(site.offset(0, 0, 108));
         landscape(site.offset(0, 0, 118), "station_track", 112, false);
-        checkNames();
-        route.resolve(templates, 0);
-        lease = new ChunkLease(workshop);
-        try {
-            for (TrainTemplate t : templates.values()) siteCheck.add(t.box(), t.name(), lease);
-        } catch (RuntimeException ex) {
-            close();
-            throw ex;
-        }
-        blocks.forEach((p, state) -> placement.add(p, state, entities.get(p)));
     }
 
     private static TrainPlan.Slot slot(String name) { return new TrainPlan.Slot(List.of(name)); }
 
     private void checkNames() {
-        if (data.plans.containsKey(NAME) || data.routes.containsKey(LINE)) throw new IllegalArgumentException("demo 或 snow_line 已存在");
+        if (data.plans.containsKey(plan.name()) || data.routes.containsKey(route.name())
+                || freight != null && data.plans.containsKey(freight.name())) {
+            throw new IllegalArgumentException(plan.name() + " 或关联方案、线路已存在");
+        }
         for (TrainTemplate t : templates.values()) {
             if (data.templates.containsKey(t.name())) throw new IllegalArgumentException("模板已存在 " + t.name());
             for (TrainTemplate other : data.templates.values()) {
@@ -96,8 +119,9 @@ final class DemoTrain implements AutoCloseable {
         checkNames();
         journal.verify(workshop, false);
         data.templates.putAll(templates);
-        data.plans.put(NAME, plan);
-        data.routes.put(LINE, route);
+        data.plans.put(plan.name(), plan);
+        if (freight != null) data.plans.put(freight.name(), freight);
+        data.routes.put(route.name(), route);
         data.unfinishedDemo = null;
         data.setDirty();
         return true;
@@ -150,6 +174,7 @@ final class DemoTrain implements AutoCloseable {
             for (int x : new int[]{4, 10, 16}) {
                 table(base.offset(x, 3, 6));
                 table(base.offset(x, 3, 2));
+                if (x == 4) blocks.remove(base.offset(5, 3, 2)); // straight approach to the side door
             }
         }
         List<TrainTemplate.Marker> markers = new ArrayList<>();
@@ -163,6 +188,59 @@ final class DemoTrain implements AutoCloseable {
                 List.of(new TrainTemplate.Spawn(new BlockPos(3, 3, 4), 90),
                         new TrainTemplate.Spawn(new BlockPos(length - 4, 3, 4), -90)),
                 markers, null));
+    }
+
+    String completion() {
+        return freight == null ? "已创建 demo、engine、coach、dining 与 snow_line，请执行 /appletrain:train check demo"
+                : "已创建双线 parallel、主车 express 与副车 freight，请执行 /appletrain:train run express 42";
+    }
+
+    private void cargo(BlockPos base) {
+        car(base, "cargo", 24, Blocks.ORANGE_TERRACOTTA);
+        TrainTemplate t = templates.get("cargo");
+        // The aisle and the south-facing hatch have a clear landing on both sides.
+        for (int x = 1; x <= 22; x++) {
+            for (int z : new int[]{2, 6}) {
+                for (int y = 3; y <= 4; y++) {
+                    BlockPos pos = base.offset(x, y, z);
+                    blocks.remove(pos);
+                    entities.remove(pos);
+                }
+            }
+            if (x % 6 <= 1 && x > 7) put(base, x, 3, 1, Blocks.SPRUCE_PLANKS);
+        }
+        BlockPos hatch = base.offset(5, 3, 8);
+        door(hatch, ModBlocks.NAVY_STEEL_DOOR.get(), "");
+        for (BlockPos p : List.of(hatch, hatch.above())) blocks.put(p, blocks.get(p).setValue(SmallDoorBlock.FACING, Direction.SOUTH));
+        BlockPos barrelPos = base.offset(8, 3, 7);
+        BlockState barrel = Blocks.BARREL.defaultBlockState().setValue(BlockStateProperties.FACING, Direction.NORTH);
+        blocks.put(barrelPos, barrel);
+        BarrelBlockEntity container = new BarrelBlockEntity(barrelPos, barrel);
+        container.setItem(0, new ItemStack(Items.COPPER_INGOT, 3));
+        entities.put(barrelPos, container.saveWithoutMetadata(workshop.registryAccess()));
+        List<TrainTemplate.Marker> markers = new ArrayList<>(t.markers());
+        markers.add(new TrainTemplate.Marker("left", TrainTemplate.Purpose.SIDE, new BlockPos(5, 3, 8), Direction.SOUTH, 1, 2, 3));
+        markers.add(new TrainTemplate.Marker("manifest", TrainTemplate.Purpose.DEVICE, new BlockPos(8, 3, 7), Direction.NORTH, 1, 1, 0));
+        markers.add(new TrainTemplate.Marker("porthole", TrainTemplate.Purpose.WINDOW, new BlockPos(12, 4, 8), Direction.SOUTH, 1, 1, 0));
+        templates.put("cargo", t.edit(t.anchor(), t.spawns(), markers));
+    }
+
+    private void parallel(BlockPos base) {
+        scene("double_track", base, 64, 19, 49,
+                new TrainTemplate.Scenery(TrainTemplate.Layer.TRACK, 4, 24, "open", "open", 0, null));
+        for (int x = 0; x < 64; x++) {
+            for (int z = 0; z <= 48; z++) {
+                int gauge = Math.min(Math.abs(z - 24), Math.abs(z - 12));
+                put(base, x, 0, z, gauge > 4 ? Blocks.SNOW_BLOCK : x % 2 == 0 ? Blocks.SPRUCE_PLANKS : Blocks.ANDESITE);
+                if (gauge == 3) put(base, x, 1, z, Blocks.POLISHED_ANDESITE);
+                int height = Math.max(0, Math.max(5 - z, z - 37));
+                for (int y = 1; y <= height; y++) put(base, x, y, z, y == height ? Blocks.SNOW_BLOCK : Blocks.STONE);
+            }
+            if (x % 9 == 4) {
+                tree(base, x, 3, 2, 9 + x % 4);
+                tree(base, x, 35, 1, 9 + x % 3);
+            }
+        }
     }
 
     private void door(BlockPos pos, Block block, String key) {
@@ -227,7 +305,10 @@ final class DemoTrain implements AutoCloseable {
     }
 
     private void tree(BlockPos base, int x, int z, int height) {
-        int ground = ridge(x, z);
+        tree(base, x, z, ridge(x, z), height);
+    }
+
+    private void tree(BlockPos base, int x, int z, int ground, int height) {
         int tip = Math.min(18, ground + height);
         for (int y = ground + 1; y <= tip; y++) {
             put(base, x, y, z, Blocks.SPRUCE_LOG);

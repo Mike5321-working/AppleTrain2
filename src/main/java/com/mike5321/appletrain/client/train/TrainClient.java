@@ -45,6 +45,7 @@ public final class TrainClient {
     private static final KeyMapping EDIT_KEY = new KeyMapping("key.appletrain.editor", InputConstants.Type.KEYSYM,
             GLFW.GLFW_KEY_K, "category.appletrain.keybinds");
     private @Nullable TrainTemplate marked;
+    private final SideRenderer side = new SideRenderer();
     private final SceneRenderer scenery = new SceneRenderer();
     private BlockPos first, second;
     private String mode = "SELECT";
@@ -56,7 +57,7 @@ public final class TrainClient {
         modBus.addListener((RegisterKeyMappingsEvent event) -> event.register(EDIT_KEY));
         TrainNetwork.installClient(client::receive);
         modBus.addListener((RegisterClientReloadListenersEvent event) -> event.registerReloadListener(
-                (ResourceManagerReloadListener) manager -> client.scenery.clear()));
+                (ResourceManagerReloadListener) manager -> { client.scenery.clear(); client.side.release(); }));
         NeoForge.EVENT_BUS.addListener(client::render);
         NeoForge.EVENT_BUS.addListener(client::hud);
         NeoForge.EVENT_BUS.addListener(client::tick);
@@ -71,6 +72,7 @@ public final class TrainClient {
         marked = null;
         mode = "SELECT";
         scenery.clear();
+        side.clear();
     }
 
     private static @Nullable TrainView view() {
@@ -101,7 +103,9 @@ public final class TrainClient {
         TrainView view = view();
         if (level.dimension() != Level.OVERWORLD || view == null || !packet.hasUUID("Run")
                 || !view.run().equals(packet.getUUID("Run"))) return;
-        if (packet.getString("Kind").equals("Manifest")) {
+        if (packet.getString("Kind").equals("Side")) {
+            side.accept(level, view, packet);
+        } else if (packet.getString("Kind").equals("Manifest")) {
             scenery.manifest(level, view, packet);
             if (!packet.contains("Landing") || view.platform() == null || view.stationEnd() != packet.getLong("StationEnd")) return;
             BlockPos feet = BlockPos.of(packet.getLong("Landing"));
@@ -122,6 +126,7 @@ public final class TrainClient {
             if (mc.screen == null && mc.player != null) TrainControl.send("editor", 0);
         }
         scenery.tick(view());
+        side.update(mc.level, view());
     }
 
     private static boolean editing(Minecraft mc) {
@@ -152,7 +157,7 @@ public final class TrainClient {
             buffers.endBatch(RenderType.lines());
         } else if (mc.level != null && mc.level.dimension() == Level.OVERWORLD) {
             TrainView view = view();
-            if (view != null && view.nearby(event.getCamera().getPosition(), 96)) scenery.render(event, mc.level, view);
+            if (view != null && view.nearby(event.getCamera().getPosition(), 96)) scenery.render(event, mc.level, view, side);
         }
     }
 
@@ -212,6 +217,7 @@ public final class TrainClient {
             gui.drawString(mc.font, text, 6, 6, 0xffffff);
         }
         var diagnostic = scenery.diagnostic();
+        if (!side.status().isEmpty()) gui.drawString(mc.font, side.status(), 6, diagnostic != null ? 31 : 19, 0xffdd88);
         if (diagnostic != null) gui.drawString(mc.font, diagnostic, 6, 19, 0xffdd88);
     }
 }

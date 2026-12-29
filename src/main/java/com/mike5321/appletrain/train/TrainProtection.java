@@ -8,6 +8,7 @@ import net.neoforged.bus.api.EventPriority;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.util.BlockSnapshot;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.event.level.ExplosionEvent;
 
@@ -21,6 +22,15 @@ final class TrainProtection {
         NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, TrainProtection::breakBlock);
         NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, TrainProtection::placeBlock);
         NeoForge.EVENT_BUS.addListener(TrainProtection::interact);
+        NeoForge.EVENT_BUS.addListener((PlayerInteractEvent.EntityInteract event) -> {
+            if (event.getTarget().getPersistentData().hasUUID(SideService.CREW)) event.setCanceled(true);
+        });
+        NeoForge.EVENT_BUS.addListener((PlayerInteractEvent.EntityInteractSpecific event) -> {
+            if (event.getTarget().getPersistentData().hasUUID(SideService.CREW)) event.setCanceled(true);
+        });
+        NeoForge.EVENT_BUS.addListener((AttackEntityEvent event) -> {
+            if (event.getTarget().getPersistentData().hasUUID(SideService.CREW)) event.setCanceled(true);
+        });
         NeoForge.EVENT_BUS.addListener(TrainProtection::explosion);
     }
 
@@ -32,13 +42,15 @@ final class TrainProtection {
         TrainRun run = TrainService.active(level);
         return run != null && run.contains(pos) && run.journey.phase() != Journey.Phase.RECOVERY
                 && (!run.journey.accessible() || TrainService.restoring(level)
-                || run.stationBox != null && run.stationBox.contains(pos) && run.station != TrainRun.Station.OPEN);
+                || run.stationBox != null && run.stationBox.contains(pos) && run.station != TrainRun.Station.OPEN
+                || run.side != null && run.side.contains(pos) && !run.side.open());
     }
 
     static boolean protectedBlock(ServerLevel level, BlockPos pos) {
         if (building(level, pos)) return true;
         TrainRun run = TrainService.active(level);
         if (run == null || !run.journey.accessible() || !run.contains(pos)) return false;
+        if (run.side != null && run.side.contains(pos)) return true;
         if (run.stationBox != null && run.stationBox.contains(pos)) return run.platform.owns(pos);
         return level.getBlockState(pos).getBlock() instanceof TrainDoorBlock
                 || level.getBlockState(pos.above()).getBlock() instanceof TrainDoorBlock;
@@ -75,7 +87,8 @@ final class TrainProtection {
         TrainRun run = TrainService.active(level);
         for (var snapshot : snapshots) {
             BlockPos pos = snapshot.getPos();
-            if (unauthorized(p) || building(level, pos) || run != null && run.stationBox != null && run.stationBox.contains(pos)) {
+            if (unauthorized(p) || building(level, pos) || run != null && (run.stationBox != null && run.stationBox.contains(pos)
+                    || run.side != null && run.side.contains(pos))) {
                 event.setCanceled(true);
                 return;
             }

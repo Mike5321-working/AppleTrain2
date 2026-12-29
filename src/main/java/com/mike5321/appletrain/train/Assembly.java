@@ -297,6 +297,20 @@ final class Assembly implements AutoCloseable {
         return snapshot.template.box().at(origin.offset(-scene.stopLine(), 0, 0), scene.baseY(), scene.centerZ());
     }
 
+    /** Side trains own independent mutable copies even for consecutive slots using the same source. */
+    List<TemplateSnapshot> vehicleCopies() {
+        if (!prepared) throw new IllegalStateException("副车尚未就绪");
+        List<TemplateSnapshot> copies = new ArrayList<>();
+        for (CarInstance car : cars) {
+            TemplateSnapshot copy = TemplateSnapshot.load(snapshots.get(car.template()).save().copy());
+            for (BlockPos pane : endWindows) {
+                if (car.box().contains(pane)) copy.states[copy.index(car.box().local(pane))] = Blocks.GLASS.defaultBlockState();
+            }
+            copies.add(copy);
+        }
+        return copies;
+    }
+
     TrainRun begin() {
         if (!prepared) throw new IllegalStateException("列车尚未通过预检");
         return new TrainRun(mode, plan, seed, cars, route, scenery);

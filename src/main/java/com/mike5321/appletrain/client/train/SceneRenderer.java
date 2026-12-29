@@ -148,11 +148,22 @@ final class SceneRenderer {
         }
     }
 
-    void render(RenderLevelStageEvent event, ClientLevel level, TrainView view) {
+    private void submit(RenderLevelStageEvent event, SceneMesh mesh, Vec3 base) {
+        Vec3 eye = event.getCamera().getPosition().subtract(base);
+        boolean visible = false;
+        for (SceneMesh.Part part : mesh.parts) {
+            if (!event.getFrustum().isVisible(part.bounds().move(base))) continue;
+            visible = true;
+            batches.computeIfAbsent(part.type(), k -> new ArrayList<>())
+                    .add(new Draw(part, eye, part.bounds().getCenter().distanceToSqr(eye)));
+        }
+        if (STATS && visible) visibleCopies++;
+    }
+
+    void render(RenderLevelStageEvent event, ClientLevel level, TrainView view, SideRenderer side) {
         long start = STATS ? System.nanoTime() : 0;
         if (view.run().equals(run)) upload();
         long uploaded = STATS ? System.nanoTime() : 0;
-        Vec3 camera = event.getCamera().getPosition();
         double distance = level.getData(ModAttachments.TRAIN_STATE).displayDistance(event.getPartialTick().getGameTimeDeltaPartialTick(true));
         batches.values().forEach(List::clear);
         if (view.run().equals(run)) {
@@ -164,18 +175,11 @@ final class SceneRenderer {
                     double x = view.origin().getX() + (distance - end);
                     double y = view.origin().getY() - mesh.base;
                     double z = view.origin().getZ() - mesh.center;
-                    Vec3 eye = camera.subtract(x, y, z);
-                    boolean visible = false;
-                    for (SceneMesh.Part part : mesh.parts) {
-                        if (!event.getFrustum().isVisible(part.bounds().move(x, y, z))) continue;
-                        visible = true;
-                        batches.computeIfAbsent(part.type(), k -> new ArrayList<>())
-                                .add(new Draw(part, eye, part.bounds().getCenter().distanceToSqr(eye)));
-                    }
-                    if (STATS && visible) visibleCopies++;
+                    submit(event, mesh, new Vec3(x, y, z));
                 }
             }
         }
+        side.render(level, view, event.getPartialTick().getGameTimeDeltaPartialTick(true), (mesh, base) -> submit(event, mesh, base));
         for (RenderType layer : RenderType.chunkBufferLayers()) {
             List<Draw> batch = batches.get(layer);
             if (batch == null || batch.isEmpty()) continue;
