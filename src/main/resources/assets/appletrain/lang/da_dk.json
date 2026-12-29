@@ -267,7 +267,7 @@
   "game.psycho_mode.text": "Dræb dem alle!",
   "game.psycho_mode.time": "Psycho Tilstand: %s",
   "game.start_error.game_running": "Spillet kan ikke starte: et spil er allerede igang. Prøv venligst igen fra lobbyen.",
-  "game.start_error.not_enough_players": "Spillet kan ikke starte: minimum 6 spillere er påkrævet.",
+  "game.start_error.not_enough_players": "Spillet kan ikke starte: minimum %s spillere er påkrævet.",
   "game.tip.cohort": "Morder Medhjælper",
   "game.win.killers": "Morderne nåede deres drabs mål, de vinder!",
   "game.win.loose_end": "De har ikke flere løse ender!",

@@ -29,7 +29,8 @@ public abstract class PlayerMixin extends LivingEntity {
 
     @ModifyReturnValue(method = "getSpeed", at = @At("RETURN"))
     private float appletrain$overrideMovementSpeed(float original) {
-        if (GameFunctions.isPlayerAliveAndSurvival((Player) (Object) this)) {
+        Player self = (Player) (Object) this;
+        if (GameFunctions.isPlayerAliveAndSurvival(self) && !com.mike5321.appletrain.train.TrainService.relaxed(self)) {
             return this.isSprinting() ? 0.1f : 0.07f;
         }
         return original;
@@ -62,7 +63,7 @@ public abstract class PlayerMixin extends LivingEntity {
 
     @Inject(method = "canEat", at = @At("HEAD"), cancellable = true)
     private void appletrain$allowEatingRegardlessOfHunger(boolean canAlwaysEat, CallbackInfoReturnable<Boolean> cir) {
-        cir.setReturnValue(true);
+        if (!com.mike5321.appletrain.train.TrainService.relaxed((Player) (Object) this)) cir.setReturnValue(true);
     }
 
     @Inject(method = "addAdditionalSaveData", at = @At("TAIL"))

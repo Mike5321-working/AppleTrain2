@@ -29,6 +29,7 @@
     "client.restrictions.SleepingChatScreenMixin",
     "client.scenery.CameraShakeMixin",
     "client.scenery.ClientLevelMarkerMixin",
+    "client.scenery.TrainTimeMixin",
     "client.scenery.LevelRendererEffectsMixin",
     "client.scenery.SceneryLevelRendererMixin",
     "compat.sodium.DefaultChunkRendererMixin",

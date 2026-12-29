@@ -21,7 +21,7 @@ public class AlwaysVisibleFrustum extends Frustum {
 
     @Override
     public boolean isVisible(AABB box) {
-        if (ClientStateCache.isTrainMoving()) {
+        if (ClientStateCache.usesLegacyScrolling()) {
             double centerY = box.getCenter().y();
             if (ClientConfig.isUltraPerfMode()) {
                 return super.isVisible(box) && centerY < 148.0 && centerY > 112.0;

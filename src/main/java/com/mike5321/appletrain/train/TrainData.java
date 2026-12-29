@@ -1,0 +1,149 @@
+package com.mike5321.appletrain.train;
+
+import com.mike5321.appletrain.AppleTrainMod;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtUtils;
+import net.minecraft.nbt.Tag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.saveddata.SavedData;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+
+/** One authoritative catalogue per save. Never put controller selections in shared template data. */
+public final class TrainData extends SavedData {
+    static final String STORAGE = "appletrain_trains";
+    private static final int VERSION = 1;
+    private static final Factory<TrainData> FACTORY = new Factory<>(TrainData::new, TrainData::load);
+
+    final Map<String, TrainTemplate> templates = new LinkedHashMap<>();
+    final Map<String, TrainPlan> plans = new LinkedHashMap<>();
+    final Map<String, RoutePlan> routes = new LinkedHashMap<>();
+    final Map<UUID, Workshop.ReturnPoint> boarding = new HashMap<>();
+    final Map<UUID, Workshop.ReturnPoint> returns = new HashMap<>();
+    final Set<UUID> pendingLobby = new LinkedHashSet<>();
+    final Map<UUID, GameType> pendingObservers = new LinkedHashMap<>();
+    String selected = "";
+    @Nullable TrainRun active;
+    @Nullable BlockJournal unfinishedDemo;
+
+    // Transient resources have the same lifetime as this server, never the lifetime of the JVM.
+    final Map<UUID, Workshop.Selection> selections = new HashMap<>();
+    final TrainService service;
+    private @Nullable CompoundTag unreadable;
+
+    TrainData() { this(Workshop::level); }
+
+    TrainData(Function<ServerLevel, ServerLevel> source) {
+        service = new TrainService(this, source);
+    }
+
+    public static TrainData get(ServerLevel level) {
+        return level.getServer().overworld().getDataStorage().computeIfAbsent(FACTORY, STORAGE);
+    }
+
+    public boolean available() { return unreadable == null; }
+    public @Nullable TrainRun active() { return active; }
+    public String selected() { return selected; }
+
+    TrainTemplate template(String id, boolean car) {
+        TrainTemplate t = templates.get(id);
+        if (t == null || t.isCar() != car) throw new IllegalArgumentException((car ? "车厢" : "景物") + "不存在 " + id);
+        return t;
+    }
+
+    TrainPlan plan(String id) {
+        TrainPlan p = plans.get(id);
+        if (p == null) throw new IllegalArgumentException("方案不存在 " + id);
+        return p;
+    }
+
+    RoutePlan route(String id) {
+        RoutePlan r = routes.get(id);
+        if (r == null) throw new IllegalArgumentException("线路不存在 " + id);
+        return r;
+    }
+
+    List<String> references(String id) {
+        List<String> refs = new ArrayList<>();
+        for (TrainPlan p : plans.values()) {
+            for (int i = 0; i < p.slots().size(); i++) {
+                if (p.slots().get(i).candidates().contains(id)) refs.add(p.name() + " #" + (i + 1));
+            }
+        }
+        for (RoutePlan route : routes.values()) if (route.references().contains(id)) refs.add("线路 " + route.name());
+        return refs;
+    }
+
+    @Override public CompoundTag save(CompoundTag tag, HolderLookup.Provider provider) {
+        if (unreadable != null) return unreadable.copy();
+        tag.putInt("Version", VERSION);
+        tag.putString("Workshop", Workshop.KEY.location().toString());
+        tag.put("Templates", TrainTags.write(templates.values(), TrainTemplate::save));
+        tag.put("Plans", TrainTags.write(plans.values(), TrainPlan::save));
+        tag.put("Routes", TrainTags.write(routes.values(), RoutePlan::save));
+        tag.putString("Selected", selected);
+        if (active != null) tag.put("Active", active.save());
+        if (unfinishedDemo != null) tag.put("UnfinishedDemo", unfinishedDemo.save());
+        tag.put("Returns", TrainTags.write(returns.entrySet(), e -> {
+            CompoundTag point = e.getValue().save();
+            point.putUUID("Player", e.getKey());
+            return point;
+        }));
+        tag.put("Boarding", TrainTags.write(boarding.entrySet(), e -> {
+            CompoundTag point = e.getValue().save();
+            point.putUUID("Player", e.getKey());
+            return point;
+        }));
+        tag.put("PendingLobby", TrainTags.write(pendingLobby, NbtUtils::createUUID));
+        tag.put("PendingObservers", TrainTags.modes(pendingObservers));
+        return tag;
+    }
+
+    static TrainData load(CompoundTag tag, HolderLookup.Provider provider) {
+        return read(tag, Workshop::level);
+    }
+
+    static TrainData read(CompoundTag tag, Function<ServerLevel, ServerLevel> workshop) {
+        TrainData result = new TrainData(workshop);
+        try {
+            if (tag.getInt("Version") != VERSION || !Workshop.KEY.location().toString().equals(tag.getString("Workshop"))) {
+                throw new IllegalArgumentException("未知存档版本或建造维度");
+            }
+            for (TrainTemplate t : TrainTags.read(tag, "Templates", TrainTemplate::load)) result.templates.put(t.name(), t);
+            for (TrainPlan p : TrainTags.read(tag, "Plans", TrainPlan::load)) result.plans.put(p.name(), p);
+            for (RoutePlan r : TrainTags.read(tag, "Routes", RoutePlan::load)) result.routes.put(r.name(), r);
+            result.selected = tag.getString("Selected");
+            for (CompoundTag p : TrainTags.read(tag, "Returns", t -> t)) result.returns.put(p.getUUID("Player"), Workshop.ReturnPoint.load(p));
+            for (CompoundTag p : TrainTags.read(tag, "Boarding", t -> t)) result.boarding.put(p.getUUID("Player"), Workshop.ReturnPoint.load(p));
+            for (Tag p : tag.getList("PendingLobby", Tag.TAG_INT_ARRAY)) result.pendingLobby.add(NbtUtils.loadUUID(p));
+            TrainTags.readModes(tag.getCompound("PendingObservers"), result.pendingObservers);
+            if (tag.contains("UnfinishedDemo")) {
+                result.unfinishedDemo = BlockJournal.load(tag.getCompound("UnfinishedDemo"));
+                result.service.restoring = true;
+            }
+            if (tag.contains("Active")) {
+                if (result.unfinishedDemo != null) throw new IllegalArgumentException("演示施工与运行记录冲突");
+                result.active = TrainRun.load(tag.getCompound("Active"));
+                result.active.vehicle.onChange(result::setDirty);
+                result.service.restoring = true;
+            }
+            return result;
+        } catch (RuntimeException ex) {
+            AppleTrainMod.LOGGER.error("Cannot read appletrain_trains. Preserving original data and disabling dispatch.", ex);
+            TrainData locked = new TrainData();
+            locked.unreadable = tag.copy();
+            return locked;
+        }
+    }
+}

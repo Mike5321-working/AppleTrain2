@@ -31,6 +31,6 @@ public class OcclusionCullerMixin {
             float sz,
             Operation<Boolean> original
     ) {
-        return original.call(viewport, cx, cy, cz, sx, sy, sz) || ClientStateCache.isTrainMoving();
+        return original.call(viewport, cx, cy, cz, sx, sy, sz) || ClientStateCache.usesLegacyScrolling();
     }
 }

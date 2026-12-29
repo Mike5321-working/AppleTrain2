@@ -4,6 +4,9 @@ import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.registry.ModProperties;
 import com.mike5321.appletrain.registry.ModSounds;
 import com.mike5321.appletrain.state.ModAttachments;
+import com.mike5321.appletrain.train.TrainRun;
+import com.mike5321.appletrain.train.TrainService;
+import com.mike5321.appletrain.train.Workshop;
 import com.mike5321.appletrain.state.sync.StateSyncManager;
 import com.mike5321.appletrain.state.sync.WorldStateKind;
 import net.minecraft.core.BlockPos;
@@ -87,34 +90,22 @@ public class BlackoutState implements INBTSerializable<CompoundTag> {
     }
 
     public boolean triggerBlackout() {
-        if (this.ticks > 0) {
-            return false;
-        }
-        MapVariablesState areas = this.level.getData(ModAttachments.MAP_VARIABLES);
-        AABB area = areas.getPlayArea();
+        if (Workshop.is(level) || this.ticks > 0) return false;
         int range = Math.max(1, GameConstants.BLACKOUT_MAX_DURATION - GameConstants.BLACKOUT_MIN_DURATION);
-
-        for (int x = (int) area.minX; x <= (int) area.maxX; x++) {
-            for (int y = (int) area.minY; y <= (int) area.maxY; y++) {
-                for (int z = (int) area.minZ; z <= (int) area.maxZ; z++) {
-                    BlockPos pos = new BlockPos(x, y, z);
-                    BlockState state = this.level.getBlockState(pos);
-                    if (!state.hasProperty(BlockStateProperties.LIT) || !state.hasProperty(ModProperties.ACTIVE)) {
-                        continue;
-                    }
-                    int duration = GameConstants.BLACKOUT_MIN_DURATION + this.level.random.nextInt(range);
-                    if (duration > this.ticks) {
-                        this.ticks = duration;
-                    }
-                    BlackoutDetails detail = new BlackoutDetails(pos, duration, state.getValue(BlockStateProperties.LIT));
-                    detail.init(this.level);
-                    this.blackouts.add(detail);
-                }
+        TrainRun run = level instanceof ServerLevel world ? TrainService.active(world) : null;
+        if (run != null) {
+            if (run.game() == null || !level.getData(ModAttachments.GAME_STATE).isRunning()) return false;
+            run.forEachBodyBlock(pos -> blackout(pos, range));
+        } else {
+            AABB area = this.level.getData(ModAttachments.MAP_VARIABLES).getPlayArea();
+            for (BlockPos pos : BlockPos.betweenClosed((int) area.minX, (int) area.minY, (int) area.minZ,
+                    (int) area.maxX, (int) area.maxY, (int) area.maxZ)) {
+                blackout(pos, range);
             }
         }
-
         if (this.level instanceof ServerLevel serverLevel) {
             for (ServerPlayer player : serverLevel.players()) {
+                if (run != null && !run.participant(player.getUUID())) continue;
                 player.connection.send(new ClientboundSoundPacket(
                         ModSounds.AMBIENT_BLACKOUT,
                         SoundSource.PLAYERS,
@@ -126,6 +117,16 @@ public class BlackoutState implements INBTSerializable<CompoundTag> {
         }
         this.sync();
         return true;
+    }
+
+    private void blackout(BlockPos pos, int range) {
+        BlockState state = this.level.getBlockState(pos);
+        if (!state.hasProperty(BlockStateProperties.LIT) || !state.hasProperty(ModProperties.ACTIVE)) return;
+        int duration = GameConstants.BLACKOUT_MIN_DURATION + this.level.random.nextInt(range);
+        this.ticks = Math.max(this.ticks, duration);
+        BlackoutDetails detail = new BlackoutDetails(pos.immutable(), duration, state.getValue(BlockStateProperties.LIT));
+        detail.init(this.level);
+        this.blackouts.add(detail);
     }
 
     public CompoundTag writeSyncTag() {

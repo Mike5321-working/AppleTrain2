@@ -1,10 +1,8 @@
 package com.mike5321.appletrain.blockentity;
 
-import com.mike5321.appletrain.block.DoorPartBlock;
 import com.mike5321.appletrain.block.SmallDoorBlock;
 import com.mike5321.appletrain.registry.ModBlockEntities;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
@@ -41,13 +39,7 @@ public class SmallDoorBlockEntity extends DoorBlockEntity {
         if (this.level == null) {
             return;
         }
-        Direction facing = this.getFacing();
-        BlockPos neighborPos = this.getBlockPos().relative(facing.getCounterClockWise());
-        BlockState neighborState = this.level.getBlockState(neighborPos);
-        if (neighborState.is(this.getBlockState().getBlock())
-                && neighborState.getValue(DoorPartBlock.FACING).getOpposite() == facing
-                && this.level.getBlockEntity(neighborPos) instanceof SmallDoorBlockEntity neighborEntity) {
-            neighborEntity.toggle(true);
-        }
+        SmallDoorBlockEntity neighbor = SmallDoorBlock.getNeighborDoorEntity(getBlockState(), this.level, getBlockPos());
+        if (neighbor != null && neighbor.isOpen() != isOpen()) neighbor.toggle(true);
     }
 }

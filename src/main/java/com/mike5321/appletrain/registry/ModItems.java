@@ -34,6 +34,8 @@ public final class ModItems {
     public static final List<Supplier<? extends Item>> EQUIPMENT_TAB_ITEMS = new ArrayList<>();
     public static final List<Supplier<? extends Item>> OPERATOR_TAB_ITEMS = new ArrayList<>();
 
+    public static final DeferredItem<Item> TRAIN_CONTROLLER = ITEMS.register("train_controller",
+            () -> new Item(new Item.Properties().stacksTo(1)));
     public static final DeferredItem<Item> KEY = registerEquipment("key", () -> new KeyItem(new Item.Properties().stacksTo(1)));
     public static final DeferredItem<Item> LOCKPICK = registerEquipment("lockpick", () -> new LockpickItem(new Item.Properties().stacksTo(1)));
     public static final DeferredItem<Item> KNIFE = registerEquipment(KnifeItem.ITEM_ID.getPath(), () -> new KnifeItem(new Item.Properties().stacksTo(1)));

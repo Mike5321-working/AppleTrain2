@@ -71,7 +71,8 @@ public final class ClientOptionLocker {
 
     public static void applyOrRestoreImmediately(@NotNull Minecraft minecraft) {
         Options options = minecraft.options;
-        if (ClientConfig.isClientOptionLocksEnabled()) {
+        if (ClientConfig.isClientOptionLocksEnabled() && minecraft.player != null
+                && com.mike5321.appletrain.train.TrainService.inRound(minecraft.player)) {
             if (!locksCurrentlyApplied) {
                 captureOriginalOptions(options);
                 locksCurrentlyApplied = true;

@@ -6,6 +6,7 @@ import com.mike5321.appletrain.api.RoleAnnouncementTexts;
 import com.mike5321.appletrain.api.WinStatus;
 import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.game.GameFunctions;
+import com.mike5321.appletrain.train.TrainGame;
 import com.mike5321.appletrain.network.AnnounceWelcomePayload;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.world.GameState;
@@ -87,7 +88,7 @@ public class SecretMurderGameMode extends GameMode {
 
         int playersLeft = 0;
         Player lastPlayer = null;
-        for (ServerPlayer player : serverLevel.players()) {
+        for (ServerPlayer player : TrainGame.participants(serverLevel)) {
             if (GameFunctions.isPlayerAliveAndSurvival(player)) {
                 playersLeft++;
                 lastPlayer = player;
@@ -105,7 +106,7 @@ public class SecretMurderGameMode extends GameMode {
         }
 
         if (winStatus != WinStatus.NONE && gameState.getGameStatus() == GameState.GameStatus.ACTIVE) {
-            serverLevel.getData(ModAttachments.ROUND_END).setRoundEndData(serverLevel.players(), winStatus);
+            serverLevel.getData(ModAttachments.ROUND_END).setRoundEndData(TrainGame.participants(serverLevel), winStatus);
             GameFunctions.stopGame(serverLevel);
         }
     }

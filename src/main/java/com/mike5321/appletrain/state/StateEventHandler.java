@@ -14,6 +14,10 @@ import com.mike5321.appletrain.state.saved.LegacyCcaImporter;
 import com.mike5321.appletrain.state.sync.StateSyncManager;
 import com.mike5321.appletrain.state.world.GameState;
 import com.mike5321.appletrain.util.ClientHooks;
+import com.mike5321.appletrain.train.TrainGame;
+import com.mike5321.appletrain.train.TrainRun;
+import com.mike5321.appletrain.train.TrainService;
+import com.mike5321.appletrain.train.Workshop;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -49,6 +53,8 @@ public final class StateEventHandler {
 
     public static void register(IEventBus modEventBus) {
         GameplayHooks.setHandler(new GameplayHandler());
+        Workshop.register();
+        NeoForge.EVENT_BUS.addListener(TrainService::onEntityJoin);
 
         modEventBus.addListener(StateEventHandler::onConfigLoading);
         modEventBus.addListener(StateEventHandler::onConfigReloading);
@@ -59,6 +65,9 @@ public final class StateEventHandler {
         NeoForge.EVENT_BUS.addListener(StateEventHandler::onPlayerTickPost);
         NeoForge.EVENT_BUS.addListener(StateEventHandler::onPlayerLoggedIn);
         NeoForge.EVENT_BUS.addListener(StateEventHandler::onPlayerLoggedOut);
+        NeoForge.EVENT_BUS.addListener((PlayerEvent.SaveToFile event) -> {
+            if (event.getEntity() instanceof ServerPlayer player) TrainService.recordPlayerSave(player);
+        });
         NeoForge.EVENT_BUS.addListener(StateEventHandler::onPlayerChangedDimension);
         NeoForge.EVENT_BUS.addListener(StateEventHandler::onPlayerRespawn);
         NeoForge.EVENT_BUS.addListener(StateEventHandler::onStartTracking);
@@ -99,23 +108,32 @@ public final class StateEventHandler {
     }
 
     private static void onLevelLoad(final LevelEvent.Load event) {
-        if (event.getLevel() instanceof ServerLevel serverLevel) {
+        if (event.getLevel() instanceof ServerLevel serverLevel && !Workshop.is(serverLevel)) {
             LegacyCcaImporter.tryImportOnLevelLoad(serverLevel);
         }
     }
 
     private static void onLevelTickPost(final LevelTickEvent.Post event) {
         if (event.getLevel() instanceof ServerLevel serverLevel) {
+            // LevelTickEvent.Post also fires during /tick freeze. Advance only on actual world ticks.
+            if (Workshop.is(serverLevel) || !serverLevel.tickRateManager().runsNormally()) return;
+            TrainService.tick(serverLevel);
+            if (TrainService.restoring(serverLevel)) return;
             serverLevel.getData(ModAttachments.GAME_STATE).serverTick();
             serverLevel.getData(ModAttachments.TRAIN_STATE).serverTick();
             serverLevel.getData(ModAttachments.BLACKOUT_STATE).serverTick();
             serverLevel.getData(ModAttachments.GAME_TIME).tick();
-            serverLevel.getData(ModAttachments.AUTO_START).tick();
+            if (!TrainService.occupied(serverLevel)) serverLevel.getData(ModAttachments.AUTO_START).tick();
         }
     }
 
     private static void onPlayerTickPost(final PlayerTickEvent.Post event) {
         Player player = event.getEntity();
+        if (Workshop.is(player.level())) {
+            if (player instanceof ServerPlayer serverPlayer) Workshop.enforce(serverPlayer);
+            return;
+        }
+        if (TrainService.relaxed(player) || !player.level().tickRateManager().runsNormally()) return;
         if (player.level().isClientSide) {
             player.getData(ModAttachments.PLAYER_MOOD).clientTick();
             player.getData(ModAttachments.PLAYER_POISON).clientTick();
@@ -129,7 +147,17 @@ public final class StateEventHandler {
 
     private static void onPlayerLoggedIn(final PlayerEvent.PlayerLoggedInEvent event) {
         if (event.getEntity() instanceof ServerPlayer serverPlayer) {
+            Workshop.enforce(serverPlayer);
+            TrainService.join(serverPlayer);
             ServerLevel serverLevel = serverPlayer.serverLevel();
+            TrainRun run = TrainService.active(serverLevel);
+            if (Workshop.is(serverLevel) || run != null && (!run.participant(serverPlayer.getUUID()) || run.observer(serverPlayer.getUUID()))) {
+                if (run != null && serverLevel.getData(ModAttachments.GAME_STATE).isRunning()) {
+                    TrainGame.spectateIfNeeded(serverPlayer, run);
+                }
+                StateSyncManager.syncAllToPlayerOnJoin(serverPlayer);
+                return;
+            }
             GameState gameState = serverLevel.getData(ModAttachments.GAME_STATE);
             PlayerPsychoState psycho = serverPlayer.getData(ModAttachments.PLAYER_PSYCHO);
 
@@ -178,6 +206,7 @@ public final class StateEventHandler {
 
     private static void onPlayerLoggedOut(final PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer serverPlayer) {
+            TrainService.disconnect(serverPlayer);
             PlayerPsychoState psycho = serverPlayer.getData(ModAttachments.PLAYER_PSYCHO);
             if (psycho.getPsychoTicks() > 0) {
                 GameState gameState = serverPlayer.serverLevel().getData(ModAttachments.GAME_STATE);
@@ -188,6 +217,8 @@ public final class StateEventHandler {
 
     private static void onPlayerChangedDimension(final PlayerEvent.PlayerChangedDimensionEvent event) {
         if (event.getEntity() instanceof ServerPlayer serverPlayer) {
+            Workshop.enforce(serverPlayer);
+            TrainService.join(serverPlayer);
             StateSyncManager.syncAllWorldStatesToPlayer(serverPlayer);
             StateSyncManager.syncAllSelfStates(serverPlayer);
             for (ServerPlayer other : serverPlayer.serverLevel().players()) {
@@ -293,12 +324,11 @@ public final class StateEventHandler {
         @Override
         public boolean tryStartGameFromHorn(@NotNull ServerLevel level, @NotNull Player player) {
             GameState gameState = level.getData(ModAttachments.GAME_STATE);
-            if (gameState.isRunning()) {
+            if (gameState.getGameStatus() != GameState.GameStatus.INACTIVE || TrainService.occupied(level)) {
                 return false;
             }
             GameMode mode = gameState.getGameMode();
-            GameFunctions.startGame(level, mode, gameState.getMapEffect(), GameConstants.getInTicks(mode.defaultStartTime, 0));
-            return true;
+            return GameFunctions.startGame(level, mode, gameState.getMapEffect(), GameConstants.getInTicks(mode.defaultStartTime, 0));
         }
 
         @Override

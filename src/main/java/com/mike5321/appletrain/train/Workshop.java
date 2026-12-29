@@ -1,0 +1,271 @@
+package com.mike5321.appletrain.train;
+
+import com.mike5321.appletrain.AppleTrainMod;
+import com.mike5321.appletrain.registry.ModItems;
+import com.mike5321.appletrain.state.ModAttachments;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.EntityTravelToDimensionEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** OP-only void worksite. No player data, selectors or chunk references are shared across servers. */
+public final class Workshop {
+    public static final ResourceKey<Level> KEY = ResourceKey.create(Registries.DIMENSION, AppleTrainMod.id("workshop"));
+    private static final BlockPos LANDING = new BlockPos(-8, 81, -8);
+
+    private Workshop() {}
+
+    public static boolean is(Level level) { return level.dimension().equals(KEY); }
+    public static boolean allowed(ServerPlayer player) { return player.hasPermissions(2); }
+
+    public static ServerLevel level(ServerLevel source) {
+        ServerLevel level = source.getServer().getLevel(KEY);
+        if (level == null) throw new IllegalStateException("建造维度 appletrain:workshop 未加载，请检查数据包");
+        return level;
+    }
+
+    public static void register() {
+        NeoForge.EVENT_BUS.addListener(Workshop::travel);
+        NeoForge.EVENT_BUS.addListener(Workshop::click);
+        NeoForge.EVENT_BUS.addListener(Workshop::cancelInAir);
+        TrainProtection.register();
+    }
+
+    private static void travel(EntityTravelToDimensionEvent event) {
+        if (event.getDimension().equals(KEY) && (!(event.getEntity() instanceof ServerPlayer p) || !allowed(p))) {
+            event.setCanceled(true);
+        }
+    }
+
+    public record ReturnPoint(ResourceKey<Level> dimension, Vec3 pos, float yaw, float pitch) {
+        CompoundTag save() {
+            CompoundTag tag = new CompoundTag();
+            tag.putString("Dimension", dimension.location().toString());
+            tag.putDouble("X", pos.x);
+            tag.putDouble("Y", pos.y);
+            tag.putDouble("Z", pos.z);
+            tag.putFloat("Yaw", yaw);
+            tag.putFloat("Pitch", pitch);
+            return tag;
+        }
+
+        static ReturnPoint load(CompoundTag tag) {
+            return new ReturnPoint(ResourceKey.create(Registries.DIMENSION, ResourceLocation.parse(tag.getString("Dimension"))),
+                    new Vec3(tag.getDouble("X"), tag.getDouble("Y"), tag.getDouble("Z")), tag.getFloat("Yaw"), tag.getFloat("Pitch"));
+        }
+    }
+
+    static void enter(ServerPlayer player) {
+        if (!allowed(player) || is(player.level())) throw new IllegalArgumentException("需要 OP 2 权限，且须从工地外进入");
+        TrainData data = TrainData.get(player.serverLevel());
+        if (TrainService.inRound(player)) throw new IllegalStateException("请在对局结束后进入工地");
+        ServerLevel destination = level(player.serverLevel());
+        for (BlockPos floor : BlockPos.betweenClosed(LANDING.offset(-2, -1, -2), LANDING.offset(2, -1, 2))) {
+            if (destination.getBlockState(floor).isAir()) destination.setBlock(floor, Blocks.SMOOTH_STONE.defaultBlockState(), BlockJournal.FLAGS);
+        }
+        BlockPos safe = nearby(destination, LANDING, 4);
+        if (safe == null) throw new IllegalStateException("工地入口被占用 " + LANDING.toShortString());
+        data.returns.put(player.getUUID(), new ReturnPoint(player.level().dimension(), player.position(), player.getYRot(), player.getXRot()));
+        data.setDirty();
+        teleport(player, destination, Vec3.atBottomCenterOf(safe), -45, 10);
+    }
+
+    public static void leave(ServerPlayer player) {
+        if (!is(player.level())) throw new IllegalArgumentException("当前不在工地");
+        returnToSafety(player, TrainData.get(player.serverLevel()).returns);
+    }
+
+    static void board(ServerPlayer player, BlockPos feet, float yaw) {
+        TrainData data = TrainData.get(player.serverLevel());
+        data.boarding.putIfAbsent(player.getUUID(), new ReturnPoint(player.level().dimension(), player.position(), player.getYRot(), player.getXRot()));
+        data.setDirty();
+        teleport(player, player.serverLevel(), Vec3.atBottomCenterOf(feet), yaw, 0);
+    }
+
+    static void leaveTrain(ServerPlayer player) {
+        TrainData data = TrainData.get(player.serverLevel());
+        if (is(player.level()) || TrainService.inRound(player) || !data.boarding.containsKey(player.getUUID())) {
+            throw new IllegalStateException("请在独立运行或预览中使用 board 后离车");
+        }
+        returnToSafety(player, data.boarding);
+    }
+
+    private static void returnToSafety(ServerPlayer player, java.util.Map<java.util.UUID, ReturnPoint> returns) {
+        TrainData data = TrainData.get(player.serverLevel());
+        ReturnPoint point = returns.get(player.getUUID());
+        ServerLevel target = point == null ? null : player.server.getLevel(point.dimension);
+        Vec3 pos = null;
+        float yaw = point != null ? point.yaw : 0;
+        float pitch = point != null ? point.pitch : 0;
+        if (target != null && !is(target)) {
+            BlockPos safe = nearby(target, BlockPos.containing(point.pos), 3);
+            if (safe != null) {
+                pos = safe.equals(BlockPos.containing(point.pos))
+                        && target.noCollision(player, player.getBoundingBox().move(point.pos.subtract(player.position())))
+                        ? point.pos : Vec3.atBottomCenterOf(safe);
+            }
+        }
+        if (pos == null) {
+            target = player.server.overworld();
+            var lobby = target.getData(ModAttachments.MAP_VARIABLES).getSpawnPos();
+            BlockPos safe = nearby(target, BlockPos.containing(lobby.pos), 2);
+            if (safe == null) {
+                BlockPos spawn = target.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, target.getSharedSpawnPos());
+                safe = nearby(target, spawn, 6);
+                if (safe == null) safe = emergencyLanding(target, spawn);
+            }
+            pos = Vec3.atBottomCenterOf(safe);
+        }
+        teleport(player, target, pos, yaw, pitch);
+        if (!is(player.level())) {
+            returns.remove(player.getUUID());
+            data.selections.remove(player.getUUID());
+            data.setDirty();
+        }
+    }
+
+    private static BlockPos emergencyLanding(ServerLevel target, BlockPos spawn) {
+        for (int y = Math.max(80, spawn.getY() + 2); y < target.getMaxBuildHeight() - 1; y++) {
+            BlockPos p = new BlockPos(spawn.getX(), y, spawn.getZ());
+            if (target.isEmptyBlock(p) && target.isEmptyBlock(p.above()) && target.isEmptyBlock(p.below())) {
+                target.setBlock(p.below(), Blocks.SMOOTH_STONE.defaultBlockState(), BlockJournal.FLAGS);
+                return p;
+            }
+        }
+        return target.getSharedSpawnPos();
+    }
+
+    private static @Nullable BlockPos nearby(ServerLevel level, BlockPos center, int radius) {
+        for (BlockPos p : BlockPos.withinManhattan(center, radius, radius, radius)) {
+            if (level.isInWorldBounds(p) && level.getWorldBorder().isWithinBounds(p) && TemplateSnapshot.safe(level, p)) return p.immutable();
+        }
+        return null;
+    }
+
+    static void teleport(ServerPlayer player, ServerLevel level, Vec3 pos, float yaw, float pitch) {
+        player.stopRiding();
+        player.setDeltaMovement(Vec3.ZERO);
+        player.fallDistance = 0;
+        player.teleportTo(level, pos.x, pos.y, pos.z, yaw, pitch);
+        player.connection.resetPosition();
+    }
+
+    public static void enforce(ServerPlayer player) {
+        if (is(player.level()) && !allowed(player)) leave(player);
+    }
+
+    enum ToolMode { SELECT, ANCHOR, SPAWN, MARKER }
+    record Selection(@Nullable BlockPos first, @Nullable BlockPos second, ToolMode mode, String template,
+                     int revision, @Nullable TrainTemplate.Marker marker) {
+        static Selection empty() { return new Selection(null, null, ToolMode.SELECT, "", 0, null); }
+
+        TrainBox box() {
+            if (first == null || second == null) throw new IllegalArgumentException("请先用控制器选中两个角");
+            TrainBox box = new TrainBox(first, second);
+            box.checkSize();
+            return box;
+        }
+    }
+
+    static Selection selection(ServerPlayer player) {
+        if (!is(player.level()) || !allowed(player)) throw new IllegalStateException("请由 OP 在建造维度操作");
+        return TrainData.get(player.serverLevel()).selections.getOrDefault(player.getUUID(), Selection.empty());
+    }
+
+    static void select(ServerPlayer player, Selection selection) {
+        if (!is(player.level()) || !allowed(player)) throw new IllegalStateException("请由 OP 在建造维度操作");
+        TrainData.get(player.serverLevel()).selections.put(player.getUUID(), selection);
+        TrainNetwork.selection(player, selection);
+    }
+
+    static void mark(ServerPlayer player, TrainTemplate template, ToolMode mode, @Nullable TrainTemplate.Marker marker) {
+        select(player, new Selection(template.box().min(), template.box().max(), mode, template.name(), template.revision(), marker));
+    }
+
+    private static void cancelInAir(PlayerInteractEvent.RightClickItem event) {
+        if (is(event.getLevel()) && event.getItemStack().is(ModItems.TRAIN_CONTROLLER) && event.getEntity().isShiftKeyDown()) {
+            event.setCanceled(true);
+            event.setCancellationResult(InteractionResult.SUCCESS);
+            if (event.getEntity() instanceof ServerPlayer p && allowed(p)) select(p, Selection.empty());
+        }
+    }
+
+    private static void click(PlayerInteractEvent.RightClickBlock event) {
+        if (!is(event.getLevel())) return;
+        if (event.getEntity() instanceof ServerPlayer p && !allowed(p)) {
+            event.setCanceled(true);
+            return;
+        }
+        if (!event.getItemStack().is(ModItems.TRAIN_CONTROLLER)) return;
+        event.setCanceled(true);
+        event.setCancellationResult(InteractionResult.SUCCESS);
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        try {
+            player.displayClientMessage(Component.literal(use(player, event.getPos().immutable())), true);
+        } catch (IllegalArgumentException | IllegalStateException error) {
+            player.sendSystemMessage(Component.literal("§c" + error.getMessage()));
+        }
+    }
+
+    static String use(ServerPlayer player, BlockPos pos) {
+        Selection selection = selection(player);
+        TrainData data = TrainData.get(player.serverLevel());
+        if (!data.available()) throw new IllegalStateException("列车存档处于只读保护状态");
+        if (player.isShiftKeyDown()) {
+            select(player, Selection.empty());
+            return "已取消选择";
+        }
+        if (selection.mode == ToolMode.SELECT) {
+            if (selection.first == null || selection.second != null) {
+                select(player, new Selection(pos, null, ToolMode.SELECT, "", 0, null));
+                return "第一角 " + pos.toShortString();
+            }
+            Selection locked = new Selection(selection.first, pos, ToolMode.SELECT, "", 0, null);
+            TrainBox box = locked.box();
+            select(player, locked);
+            return "已选 " + box.dimensions();
+        }
+        TrainTemplate template = data.templates.get(selection.template);
+        if (template == null || selection.revision != template.revision()) throw new IllegalArgumentException("模板已被修改，请重新选择标记模式");
+        if (!template.box().contains(pos)) throw new IllegalArgumentException("标记越界 " + pos.toShortString());
+        BlockPos local = template.box().local(pos);
+        TrainTemplate changed;
+        if (selection.mode == ToolMode.SPAWN) {
+            if (!template.box().contains(pos.above(2)) || !TemplateSnapshot.safe(player.serverLevel(), pos.above())) {
+                throw new IllegalArgumentException("出生点不安全 " + pos.above().toShortString());
+            }
+            List<TrainTemplate.Spawn> spawns = new ArrayList<>(template.spawns());
+            spawns.removeIf(s -> s.feet().equals(local.above()));
+            spawns.add(new TrainTemplate.Spawn(local.above(), player.getYRot()));
+            changed = template.edit(template.anchor(), spawns, template.markers());
+        } else if (selection.mode == ToolMode.MARKER && selection.marker != null) {
+            List<TrainTemplate.Marker> markers = new ArrayList<>(template.markers());
+            markers.removeIf(m -> m.name().equals(selection.marker.name()));
+            markers.add(selection.marker.shift(local));
+            changed = template.edit(template.anchor(), template.spawns(), markers);
+        } else {
+            changed = template.edit(local, template.spawns(), template.markers());
+        }
+        data.templates.put(template.name(), changed);
+        data.setDirty();
+        if (selection.mode == ToolMode.SPAWN) mark(player, changed, ToolMode.SPAWN, null);
+        else select(player, Selection.empty());
+        return template.name() + " " + selection.mode + " @" + local.toShortString() + " · 出生点 " + changed.spawns().size();
+    }
+}

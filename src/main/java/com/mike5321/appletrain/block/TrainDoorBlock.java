@@ -25,6 +25,10 @@ public class TrainDoorBlock extends SmallDoorBlock {
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
         BlockPos lowerPos = state.getValue(HALF) == DoubleBlockHalf.LOWER ? pos : pos.below();
+        if (com.mike5321.appletrain.train.TrainService.controlled(level, lowerPos)) {
+            if (!level.isClientSide && !state.getValue(OPEN)) player.displayClientMessage(Component.literal("站台未开放"), true);
+            return InteractionResult.sidedSuccess(level.isClientSide);
+        }
         if (level.getBlockEntity(lowerPos) instanceof SmallDoorBlockEntity entity) {
             if (entity.isBlasted()) {
                 return InteractionResult.PASS;

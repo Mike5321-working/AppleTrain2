@@ -61,7 +61,7 @@ public abstract class DefaultChunkRendererMixin {
             )
     )
     private boolean appletrain$disableBlockFaceCullingWhileMoving(boolean original) {
-        return !ClientStateCache.isTrainMoving() && original;
+        return !ClientStateCache.usesLegacyScrolling() && original;
     }
 
     @Inject(
@@ -154,7 +154,7 @@ public abstract class DefaultChunkRendererMixin {
 
         ByteBuffer buffer = appletrain$ensureOffsetBuffer();
         TrainState trainState = ClientStateCache.getTrainState();
-        boolean trainMoving = trainState != null && trainState.getSpeed() > 0;
+        boolean trainMoving = trainState != null && trainState.legacyScrolling();
         float trainSpeed = trainMoving ? trainState.getSpeed() : 0f;
         float time = 0f;
         if (trainMoving) {

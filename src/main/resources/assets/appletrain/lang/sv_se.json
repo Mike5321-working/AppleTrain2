@@ -267,7 +267,7 @@
   "game.psycho_mode.text": "Tillintetgör dem!",
   "game.psycho_mode.time": "Psykopatläge: %s",
   "game.start_error.game_running": "Spel kan inte starta: ett spel är redan igång. Försök igen i lobbyn.",
-  "game.start_error.not_enough_players": "Spel kan inte starta: minst 6 spelare krävs.",
+  "game.start_error.not_enough_players": "Spel kan inte starta: minst %s spelare krävs.",
   "game.tip.cohort": "En skara mördare",
   "game.win.killers": "Mördarna har dödat alla: mördarna vann!",
   "game.win.loose_end": "Där blev säcken knuten!",

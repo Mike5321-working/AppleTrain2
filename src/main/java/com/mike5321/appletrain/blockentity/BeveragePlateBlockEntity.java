@@ -105,7 +105,13 @@ public class BeveragePlateBlockEntity extends BlockEntity {
 
     @Override
     public @NotNull CompoundTag getUpdateTag(HolderLookup.Provider registries) {
-        return this.saveWithoutMetadata(registries);
+        CompoundTag tag = this.saveWithoutMetadata(registries);
+        tag.remove("poisoner");
+        if (level != null && !level.isClientSide && poisoner != null) {
+            var game = level.getData(com.mike5321.appletrain.state.ModAttachments.GAME_STATE);
+            tag.putString("poisoner", game.poisonMarker(poisoner).toString());
+        }
+        return tag;
     }
 
     @Override

@@ -4,6 +4,9 @@ import com.mike5321.appletrain.config.ServerConfig;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.player.PlayerMoodState;
 import com.mike5321.appletrain.state.player.PlayerSkinState;
+import com.mike5321.appletrain.state.world.GameState;
+import com.mike5321.appletrain.train.TrainRun;
+import com.mike5321.appletrain.train.TrainService;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -26,13 +29,39 @@ public final class StateSyncManager {
         if (!(level instanceof ServerLevel serverLevel) || serverLevel.players().isEmpty()) {
             return;
         }
+        if (kind == WorldStateKind.GAME) {
+            for (ServerPlayer viewer : serverLevel.players()) sendGame(viewer);
+            return;
+        }
         CompoundTag tag = serializeWorldStateForSync(serverLevel, kind);
         PacketDistributor.sendToPlayersInDimension(serverLevel, new SyncWorldStatePayload(kind, tag));
+    }
+
+    private static void sendGame(ServerPlayer viewer) {
+        var game = viewer.serverLevel().getData(ModAttachments.GAME_STATE);
+        CompoundTag tag = game.writeSyncTag(viewer.getUUID());
+        TrainRun run = TrainService.active(viewer.serverLevel());
+        if (run != null && run.game() != null && !run.participant(viewer.getUUID())) {
+            var map = viewer.serverLevel().getData(ModAttachments.MAP_VARIABLES);
+            boolean boarding = game.getGameStatus() == GameState.GameStatus.STARTING && map.getReadyArea().contains(viewer.position());
+            if (!boarding) {
+                // Do not fade the screen, mute audio or switch hotbar slots for an unrelated player.
+                tag.putString("GameStatus", GameState.GameStatus.INACTIVE.name());
+                tag.putInt("Fade", 0);
+                tag.putInt("PsychosActive", 0);
+                tag.remove("LooseEndWinner");
+            }
+        }
+        PacketDistributor.sendToPlayer(viewer, new SyncWorldStatePayload(WorldStateKind.GAME, tag));
     }
 
     public static void syncAllWorldStatesToPlayer(@NotNull ServerPlayer player) {
         ServerLevel serverLevel = player.serverLevel();
         for (WorldStateKind kind : WorldStateKind.values()) {
+            if (kind == WorldStateKind.GAME) {
+                sendGame(player);
+                continue;
+            }
             CompoundTag tag = serializeWorldStateForSync(serverLevel, kind);
             PacketDistributor.sendToPlayer(player, new SyncWorldStatePayload(kind, tag));
         }
@@ -137,8 +166,8 @@ public final class StateSyncManager {
     public static CompoundTag serializeWorldStateForSync(@NotNull ServerLevel level, @NotNull WorldStateKind kind) {
         var provider = level.registryAccess();
         return switch (kind) {
-            case GAME -> level.getData(ModAttachments.GAME_STATE).serializeNBT(provider);
-            case TRAIN -> level.getData(ModAttachments.TRAIN_STATE).serializeNBT(provider);
+            case GAME -> level.getData(ModAttachments.GAME_STATE).writeSyncTag(null);
+            case TRAIN -> level.getData(ModAttachments.TRAIN_STATE).writeSyncTag(provider);
             case MAP_VARIABLES -> level.getData(ModAttachments.MAP_VARIABLES).serializeNBT(provider);
             case BLACKOUT -> level.getData(ModAttachments.BLACKOUT_STATE).writeSyncTag();
             case GAME_TIME -> level.getData(ModAttachments.GAME_TIME).serializeNBT(provider);

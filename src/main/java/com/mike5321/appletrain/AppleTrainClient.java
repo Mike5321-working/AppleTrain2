@@ -19,6 +19,7 @@ import com.mike5321.appletrain.client.render.entity.NoteEntityRenderer;
 import com.mike5321.appletrain.client.render.entity.PlayerBodyEntityRenderer;
 import com.mike5321.appletrain.client.screen.NoteScreen;
 import com.mike5321.appletrain.client.state.ClientStateCache;
+import com.mike5321.appletrain.client.train.TrainClient;
 import com.mike5321.appletrain.client.util.BackgroundAmbienceManager;
 import com.mike5321.appletrain.client.util.ClientOptionLocker;
 import com.mike5321.appletrain.config.ClientConfig;
@@ -61,6 +62,7 @@ public class AppleTrainClient {
     public AppleTrainClient(IEventBus modEventBus, ModContainer modContainer) {
         modContainer.registerExtensionPoint(IConfigScreenFactory.class, ConfigurationScreen::new);
         ClientStateCache.installClientHandlers();
+        TrainClient.register(modEventBus);
         ClientStateCache.setUiCallbacks(
                 () -> MoodRenderer.arrowProgress = 1f,
                 (roleIndex, killers, targets) -> {

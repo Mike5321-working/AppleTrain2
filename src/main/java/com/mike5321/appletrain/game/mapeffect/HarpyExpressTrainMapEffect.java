@@ -33,49 +33,54 @@ public abstract class HarpyExpressTrainMapEffect extends MapEffect {
         trainState.setHud(true);
         trainState.setSpeed(130);
         trainState.setTime(0);
+    }
 
-        // Select rooms (copy list so caller's list is never mutated unexpectedly)
+    /** Called once after the mode has issued its loadout, never by /setVisual. */
+    public static void distributeLegacyRooms(List<ServerPlayer> players) {
         List<ServerPlayer> shuffled = new ArrayList<>(players);
         Collections.shuffle(shuffled);
         int roomNumber = 0;
         for (ServerPlayer player : shuffled) {
-            ItemStack keyStack = new ItemStack(ModItems.KEY.get());
             roomNumber = roomNumber % 7 + 1;
-            int finalRoomNumber = roomNumber;
-            keyStack.update(DataComponents.LORE, ItemLore.EMPTY,
-                    lore -> new ItemLore(List.of(Component.literal("Room " + finalRoomNumber)
-                            .withStyle(Style.EMPTY.withItalic(false).withColor(0xFF8C00)))));
-            player.addItem(keyStack);
-
-            ItemStack letter = new ItemStack(ModItems.LETTER.get());
-            letter.set(DataComponents.ITEM_NAME, Component.translatable(letter.getDescriptionId()));
-            int letterColor = 0xC5AE8B;
-            String tipString = "tip.letter.";
-            letter.update(DataComponents.LORE, ItemLore.EMPTY, lore -> {
-                List<Component> lines = new ArrayList<>();
-                UnaryOperator<Style> stylizer = style -> style.withItalic(false).withColor(letterColor);
-
-                Component displayName = player.getDisplayName();
-                String nameStr = displayName != null ? displayName.getString() : player.getName().getString();
-                if (!nameStr.isEmpty() && nameStr.charAt(nameStr.length() - 1) == '\uE780') {
-                    nameStr = nameStr.substring(0, nameStr.length() - 1);
-                }
-
-                lines.add(Component.translatable(tipString + "name", nameStr)
-                        .withStyle(style -> style.withItalic(false).withColor(0xFFFFFF)));
-                lines.add(Component.translatable(tipString + "room").withStyle(stylizer));
-                lines.add(Component.translatable(tipString + "tooltip1",
-                        Component.translatable(tipString + "room." + switch (finalRoomNumber) {
-                            case 1 -> "grand_suite";
-                            case 2, 3 -> "cabin_suite";
-                            default -> "twin_cabin";
-                        }).getString()).withStyle(stylizer));
-                lines.add(Component.translatable(tipString + "tooltip2").withStyle(stylizer));
-
-                return new ItemLore(lines);
-            });
-            player.addItem(letter);
+            giveRoom(player, "Room " + roomNumber, roomNumber);
         }
+    }
+
+    public static void giveRoom(ServerPlayer player, String room, int legacyNumber) {
+        ItemStack keyStack = new ItemStack(ModItems.KEY.get());
+        keyStack.update(DataComponents.LORE, ItemLore.EMPTY,
+                lore -> new ItemLore(List.of(Component.literal(room)
+                        .withStyle(Style.EMPTY.withItalic(false).withColor(0xFF8C00)))));
+        player.addItem(keyStack);
+
+        ItemStack letter = new ItemStack(ModItems.LETTER.get());
+        letter.set(DataComponents.ITEM_NAME, Component.translatable(letter.getDescriptionId()));
+        int letterColor = 0xC5AE8B;
+        String tipString = "tip.letter.";
+        letter.update(DataComponents.LORE, ItemLore.EMPTY, lore -> {
+            List<Component> lines = new ArrayList<>();
+            UnaryOperator<Style> stylizer = style -> style.withItalic(false).withColor(letterColor);
+
+            Component displayName = player.getDisplayName();
+            String nameStr = displayName != null ? displayName.getString() : player.getName().getString();
+            if (!nameStr.isEmpty() && nameStr.charAt(nameStr.length() - 1) == '\uE780') {
+                nameStr = nameStr.substring(0, nameStr.length() - 1);
+            }
+
+            lines.add(Component.translatable(tipString + "name", nameStr)
+                    .withStyle(style -> style.withItalic(false).withColor(0xFFFFFF)));
+            lines.add(Component.translatable(tipString + "room").withStyle(stylizer));
+            lines.add(Component.translatable(tipString + "tooltip1",
+                    legacyNumber == 0 ? Component.literal(room) : Component.translatable(tipString + "room." + switch (legacyNumber) {
+                        case 1 -> "grand_suite";
+                        case 2, 3 -> "cabin_suite";
+                        default -> "twin_cabin";
+                    })).withStyle(stylizer));
+            lines.add(Component.translatable(tipString + "tooltip2").withStyle(stylizer));
+
+            return new ItemLore(lines);
+        });
+        player.addItem(letter);
     }
 
     @Override

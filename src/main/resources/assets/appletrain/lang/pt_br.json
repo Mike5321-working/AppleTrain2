@@ -266,7 +266,7 @@
   "game.psycho_mode.text": "Mate todos eles!",
   "game.psycho_mode.time": "Modo Psicopata: %s",
   "game.start_error.game_running": "O jogo não pode começar: já há uma partida em andamento. Tente novamente a partir do lobby.",
-  "game.start_error.not_enough_players": "O jogo não pode começar: são necessários no mínimo 6 jogadores.",
+  "game.start_error.not_enough_players": "O jogo não pode começar: são necessários no mínimo %s jogadores.",
   "game.tip.cohort": "Cúmplice Assassino",
   "game.win.killers": "Os assassinos mataram a maioria: eles vencem!",
   "game.win.loose_end": "Todas as pontas soltas foram amarradas!",

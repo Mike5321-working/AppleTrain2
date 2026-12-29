@@ -273,7 +273,7 @@ public final class ClientEventHandler {
 
     private static void onComputeFogColor(ViewportEvent.ComputeFogColor event) {
         ClientLevel level = ClientStateCache.getClientLevel();
-        if (level != null && ClientStateCache.isTrainMoving() && (level.getDayTime() % 24000L == 18000L)) {
+        if (level != null && ClientStateCache.isTrainMoving() && (level.dayTime() % 24000L == 18000L)) {
             event.setRed(6f / 255f);
             event.setGreen(6f / 255f);
             event.setBlue(11f / 255f);

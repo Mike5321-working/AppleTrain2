@@ -267,7 +267,7 @@
   "game.psycho_mode.text": "Zabij ich wszystkich!",
   "game.psycho_mode.time": "Tryb Psychopaty: %s",
   "game.start_error.game_running": "Nie można rozpocząć gry: gra już trwa. Spróbuj ponownie z lobby.",
-  "game.start_error.not_enough_players": "Nie można rozpocząć gry: wymagane minimum 6 graczy.",
+  "game.start_error.not_enough_players": "Nie można rozpocząć gry: wymagane minimum %s graczy.",
   "game.tip.cohort": "Wspólnik zabójcy",
   "game.win.killers": "Zabójcy osiągnęli swój cel ofiar, wygrywają!",
   "game.win.loose_end": "Pozbyli się wszystkich Niedobitków!",

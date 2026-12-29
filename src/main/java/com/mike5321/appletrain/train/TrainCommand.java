@@ -1,0 +1,424 @@
+package com.mike5321.appletrain.train;
+
+import com.mike5321.appletrain.registry.ModItems;
+import com.mike5321.appletrain.state.ModAttachments;
+import com.mike5321.appletrain.state.world.GameState;
+import com.mojang.brigadier.Command;
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.LongArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.builder.RequiredArgumentBuilder;
+import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.stream.IntStream;
+
+import static net.minecraft.commands.Commands.argument;
+import static net.minecraft.commands.Commands.literal;
+
+/** OP-only authoring and dispatch. The draft, selected plan and running copy have separate lifetimes. */
+public final class TrainCommand {
+    private TrainCommand() {}
+
+    private enum Kind { CAR, SCENERY, PLAN, ROUTE, NAME }
+
+    private record Input(CommandContext<CommandSourceStack> context, TrainData data, ServerLevel world) {
+        CommandSourceStack source() { return context.getSource(); }
+        ServerPlayer player() throws CommandSyntaxException { return source().getPlayerOrException(); }
+        String text(String key) { return StringArgumentType.getString(context, key); }
+        String id() { return TrainTemplate.id(text("id")); }
+        int number(String key) { return IntegerArgumentType.getInteger(context, key); }
+        BlockPos pos(String key) { return BlockPosArgument.getBlockPos(context, key); }
+        void say(String message) { source().sendSuccess(() -> Component.literal(message), false); }
+        void changed(String message) { data.setDirty(); say(message); }
+        void plan(TrainPlan plan) {
+            data.plans.put(plan.name(), plan);
+            changed(plan.name() + " v" + plan.revision() + " " + plan.origin().toShortString() + " " + plan.slots() + " 线路 " + plan.route());
+        }
+        void template(TrainTemplate t) {
+            data.templates.put(t.name(), t);
+            changed(t.name() + " v" + t.revision() + " " + t.box() + " " + t.box().dimensions());
+        }
+        void route(RoutePlan r) {
+            data.routes.put(r.name(), r);
+            changed(r.name() + " " + r.mode() + " " + r.steps());
+        }
+    }
+
+    @FunctionalInterface private interface Action { void execute(Input in) throws CommandSyntaxException; }
+
+    private static Command<CommandSourceStack> action(Action handler) {
+        return context -> {
+            CommandSourceStack source = context.getSource();
+            if (!source.hasPermission(2)) return 0;
+            ServerLevel world = source.getServer().overworld();
+            TrainData data = TrainData.get(world);
+            try {
+                if (!data.available()) throw new IllegalStateException("存档保护中，请检查服务器日志");
+                handler.execute(new Input(context, data, world));
+                return 1;
+            } catch (IllegalArgumentException | IllegalStateException error) {
+                source.sendFailure(Component.literal(error.getMessage()));
+                return 0;
+            }
+        };
+    }
+
+    private static List<String> names(CommandContext<CommandSourceStack> context, Kind kind) {
+        TrainData data = TrainData.get(context.getSource().getLevel());
+        return switch (kind) {
+            case PLAN -> List.copyOf(data.plans.keySet());
+            case ROUTE -> List.copyOf(data.routes.keySet());
+            case CAR, SCENERY -> data.templates.values().stream().filter(t -> t.isCar() == (kind == Kind.CAR))
+                    .map(TrainTemplate::name).toList();
+            case NAME -> List.of();
+        };
+    }
+
+    private static RequiredArgumentBuilder<CommandSourceStack, String> id(Kind kind) {
+        return argument("id", StringArgumentType.word()).suggests((c, b) -> SharedSuggestionProvider.suggest(names(c, kind), b));
+    }
+
+    private static RequiredArgumentBuilder<CommandSourceStack, String> words(Kind kind) {
+        return argument("values", StringArgumentType.greedyString()).suggests((c, b) -> {
+            int start = b.getStart();
+            String part = b.getRemaining();
+            for (char split : new char[]{' ', '|', '+'}) start = Math.max(start, b.getStart() + part.lastIndexOf(split) + 1);
+            return SharedSuggestionProvider.suggest(names(c, kind), b.createOffset(start));
+        });
+    }
+
+    private static RequiredArgumentBuilder<CommandSourceStack, String> choice(String key, String... options) {
+        return argument(key, StringArgumentType.word()).suggests((c, b) -> SharedSuggestionProvider.suggest(options, b));
+    }
+
+    private static RequiredArgumentBuilder<CommandSourceStack, Integer> position(boolean add) {
+        return argument("position", IntegerArgumentType.integer(1, 32)).suggests((c, b) -> {
+            TrainPlan p = TrainData.get(c.getSource().getLevel()).plans.get(StringArgumentType.getString(c, "id"));
+            int count = p == null ? 0 : Math.min(32, p.slots().size() + (add ? 1 : 0));
+            return SharedSuggestionProvider.suggest(IntStream.rangeClosed(1, count).mapToObj(String::valueOf), b);
+        });
+    }
+
+    public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
+        var root = literal("appletrain:train").requires(source -> source.hasPermission(2));
+        root.executes(action(TrainCommand::status));
+        root.then(literal("status").executes(action(TrainCommand::status)));
+        root.then(literal("workshop")
+                .then(literal("enter").executes(action(i -> Workshop.enter(i.player()))))
+                .then(literal("leave").executes(action(i -> Workshop.leave(i.player())))));
+        root.then(literal("tool").executes(action(i -> {
+            ServerPlayer p = i.player();
+            Workshop.selection(p);
+            if (!p.getInventory().contains(s -> s.is(ModItems.TRAIN_CONTROLLER)) && !p.addItem(new ItemStack(ModItems.TRAIN_CONTROLLER.get()))) {
+                throw new IllegalStateException("背包已满");
+            }
+            Workshop.select(p, Workshop.Selection.empty());
+            i.say("控制器右键选择两角，潜行右键取消");
+        })));
+        root.then(literal("demo")
+                .then(literal("rollback").executes(action(i -> i.data.service.retryDemoRollback(i::say))))
+                .then(literal("create").then(argument("site", BlockPosArgument.blockPos())
+                .then(argument("origin", BlockPosArgument.blockPos()).executes(action(i -> {
+                    i.data.service.createDemo(i.world, i.pos("site"), i.pos("origin"), i::say);
+                    i.say("正在检查演示工地，完成后可运行 check demo");
+                }))))));
+        root.then(templates(true));
+        root.then(templates(false));
+        root.then(plans());
+        root.then(slots());
+        root.then(routes());
+        root.then(literal("select").then(id(Kind.PLAN).executes(action(i -> {
+            i.data.selected = i.data.plan(i.id()).name();
+            i.changed("下次推理局使用 " + i.id());
+        }))));
+        root.then(literal("unselect").executes(action(i -> {
+            i.data.selected = "";
+            i.changed("下次推理局使用旧地图");
+        })));
+        for (String name : List.of("check", "preview", "run")) {
+            root.then(literal(name).then(id(Kind.PLAN)
+                    .executes(action(i -> dispatch(i, name, i.world.random.nextLong())))
+                    .then(argument("seed", LongArgumentType.longArg()).executes(action(i ->
+                            dispatch(i, name, LongArgumentType.getLong(i.context, "seed")))))));
+        }
+        root.then(literal("speed").then(argument("speed", IntegerArgumentType.integer(0, Journey.MAX_SPEED))
+                .executes(action(i -> {
+                    i.data.service.speed(i.world, i.number("speed"));
+                    status(i);
+                }))));
+        root.then(literal("retract").executes(action(i -> end(i, Journey.Mode.PREVIEW))));
+        root.then(literal("end").executes(action(i -> end(i, Journey.Mode.STANDALONE))));
+        root.then(literal("board").executes(action(i -> board(i, 0))).then(argument("car", IntegerArgumentType.integer(1, 32))
+                .executes(action(i -> board(i, i.number("car"))))));
+        root.then(literal("leave").executes(action(i -> Workshop.leaveTrain(i.player()))));
+        dispatcher.register(root);
+    }
+
+    private static void dispatch(Input i, String name, long seed) {
+        i.data.service.prepare(i.world, i.id(), name.equals("preview") ? Journey.Mode.PREVIEW : Journey.Mode.STANDALONE,
+                name.equals("check"), seed, i::say);
+    }
+
+    private static void end(Input i, Journey.Mode mode) {
+        TrainRun active = i.data.active;
+        if (mode == Journey.Mode.STANDALONE && active != null && active.mode == Journey.Mode.GAME
+                && active.journey.phase() == Journey.Phase.RECOVERY
+                && i.world.getData(ModAttachments.GAME_STATE).getGameStatus() == GameState.GameStatus.INACTIVE) {
+            mode = Journey.Mode.GAME;
+        }
+        i.data.service.end(i.world, mode);
+        i.say("已请求回收，运行区清空后可再次发车");
+    }
+
+    private static void board(Input i, int number) throws CommandSyntaxException {
+        ServerPlayer player = i.player();
+        TrainRun run = i.data.active;
+        if (player.level().dimension() != Level.OVERWORLD || run == null || run.game != null || !run.journey.accessible()) {
+            throw new IllegalStateException("请在主世界预览或独立运行时上车");
+        }
+        for (CarInstance car : run.cars) {
+            if (number != 0 && car.number() != number) continue;
+            for (TrainTemplate.Spawn spawn : car.spawns()) {
+                BlockPos feet = car.box().world(spawn.feet());
+                if (TemplateSnapshot.safe(i.world, feet) && i.world.players().stream().noneMatch(p -> p != player && p.blockPosition().equals(feet))) {
+                    Workshop.board(player, feet, spawn.yaw());
+                    return;
+                }
+            }
+        }
+        throw new IllegalStateException("没有可用出生点");
+    }
+
+    private static void status(Input i) {
+        TrainRun run = i.data.active;
+        i.say("选中 " + (i.data.selected.isEmpty() ? "旧地图" : i.data.selected) + " · 方案 " + i.data.plans.keySet()
+                + " · 线路 " + i.data.routes.keySet());
+        if (run == null) {
+            if (i.data.unfinishedDemo != null) {
+                i.say("演示工地已登记 " + i.data.unfinishedDemo.size() + " 个方块，若回收中断请检查日志，使用 demo rollback 重试");
+            } else i.say(TrainService.occupied(i.world) ? "正在准备" : "运行区空闲");
+            return;
+        }
+        TrainView view = run.view(i.world);
+        i.say(String.format(Locale.ROOT, "%s v%d %s %s · %d km/h · %.2f m · %s #%d 圈 %d · %s %s",
+                run.plan.name(), run.plan.revision(), run.mode, view.phase(), view.speed(), run.distance(),
+                view.route(), view.segment(), view.lap(), run.station, run.stationId));
+        i.say("运行 " + run.id + " · 种子 " + run.seed + " · 事件 " + run.vehicle.sequence()
+                + " · 编组 " + run.cars.stream().map(c -> c.number() + " " + c.template() + " " + c.box()).toList());
+        if (view.segment() > 0) {
+            List<Itinerary.Segment> order = run.route.segments();
+            int next = view.segment();
+            if (next == order.size() && run.route.loops()) next = 0;
+            i.say("当前段 " + order.get(view.segment() - 1).layers() + " · 下一段 "
+                    + (next == order.size() ? "终点" : order.get(next).layers()));
+        }
+        if (!run.offline.isEmpty()) i.say("等待离线乘客返回 " + run.offline);
+        if (!run.problem.isEmpty()) i.say(run.problem);
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> templates(boolean car) {
+        Kind kind = car ? Kind.CAR : Kind.SCENERY;
+        var root = literal(car ? "car" : "scenery");
+        root.then(literal("list").executes(action(i -> i.say(names(i.context, kind).toString()))));
+        var save = id(Kind.NAME);
+        if (car) save.executes(action(i -> save(i, true, "")));
+        else save.then(choice("format", "layers", "slice").executes(action(i -> save(i, false, i.text("format")))));
+        root.then(literal("save").then(save));
+        root.then(literal("update").then(id(kind).executes(action(i -> i.template(i.data.template(i.id(), car)
+                .reselect(Workshop.selection(i.player()).box()))))));
+        root.then(literal("info").then(id(kind).executes(action(i -> {
+            TrainTemplate t = i.data.template(i.id(), car);
+            i.say(t.name() + " v" + t.revision() + " " + t.box() + " " + t.box().dimensions()
+                    + " · 引用 " + i.data.references(i.id()));
+            if (car) i.say("基准 " + (t.anchor() == null ? "最低点" : t.anchor()) + " · 出生 " + t.spawns());
+            else i.say(t.scenery().toString());
+            if (!t.markers().isEmpty()) i.say(t.markers().toString());
+        }))));
+        root.then(literal("refs").then(id(kind).executes(action(i -> i.say(i.data.references(i.id()).toString())))));
+        root.then(literal("delete").then(id(kind).executes(action(i -> {
+            i.data.template(i.id(), car);
+            List<String> refs = i.data.references(i.id());
+            if (!refs.isEmpty()) throw new IllegalStateException("仍被引用 " + refs);
+            i.data.templates.remove(i.id());
+            i.changed("已删除登记，工地建筑保留 " + i.id());
+        }))));
+        root.then(literal("mark").then(id(kind).then(argument("name", StringArgumentType.word())
+                .then(choice("purpose", "front", "rear", "side", "roof", "device", "decoration", "window", "end_window")
+                        .then(choice("face", "north", "south", "west", "east", "up", "down")
+                                .then(argument("width", IntegerArgumentType.integer(1, 32))
+                                        .then(argument("height", IntegerArgumentType.integer(1, 32))
+                                                .then(argument("clearance", IntegerArgumentType.integer(0, 32))
+                                                        .executes(action(i -> marker(i, car)))))))))));
+        root.then(literal("unmark").then(id(kind).then(argument("name", StringArgumentType.word()).executes(action(i -> {
+            TrainTemplate t = i.data.template(i.id(), car);
+            var markers = t.markers().stream().filter(m -> !m.name().equals(i.text("name"))).toList();
+            if (markers.size() == t.markers().size()) throw new IllegalArgumentException("没有这个标记");
+            i.template(t.edit(t.anchor(), t.spawns(), markers));
+        })))));
+        if (car) {
+            root.then(literal("anchor").then(id(kind).executes(action(i -> {
+                Workshop.mark(i.player(), i.data.template(i.id(), true), Workshop.ToolMode.ANCHOR, null);
+                i.say("请点选基准方块");
+            }))));
+            root.then(literal("spawn").then(id(kind).executes(action(i -> {
+                Workshop.mark(i.player(), i.data.template(i.id(), true), Workshop.ToolMode.SPAWN, null);
+                i.say("请点选站立处的地板，潜行右键结束");
+            }))));
+            root.then(literal("clearAnchor").then(id(kind).executes(action(i -> {
+                TrainTemplate t = i.data.template(i.id(), true);
+                i.template(t.edit(null, t.spawns(), t.markers()));
+            }))));
+            root.then(literal("removeSpawn").then(id(kind).then(argument("index", IntegerArgumentType.integer(1))
+                    .executes(action(i -> {
+                        TrainTemplate t = i.data.template(i.id(), true);
+                        var starts = new ArrayList<>(t.spawns());
+                        if (i.number("index") > starts.size()) throw new IllegalArgumentException("出生点编号越界");
+                        starts.remove(i.number("index") - 1);
+                        i.template(t.edit(t.anchor(), starts, t.markers()));
+                    })))));
+        } else {
+            root.then(literal("configure").then(id(kind)
+                    .then(choice("layer", "track", "left", "right", "far_left", "far_right", "slice")
+                            .then(argument("base", IntegerArgumentType.integer(-256, 256))
+                                    .then(argument("center", IntegerArgumentType.integer(-512, 512))
+                                            .then(argument("entry", StringArgumentType.word())
+                                                    .then(argument("exit", StringArgumentType.word()).executes(action(i -> {
+                                                        TrainTemplate t = i.data.template(i.id(), false);
+                                                        var layer = TrainTemplate.Layer.valueOf(i.text("layer").toUpperCase(Locale.ROOT));
+                                                        i.template(t.scene(new TrainTemplate.Scenery(layer, i.number("base"), i.number("center"),
+                                                                i.text("entry"), i.text("exit"), 0, null)));
+                                                    })))))))));
+            root.then(literal("station").then(id(kind).then(argument("line", IntegerArgumentType.integer(0, 255))
+                    .then(choice("side", "north", "south").executes(action(i -> {
+                        TrainTemplate t = i.data.template(i.id(), false);
+                        var s = t.scenery();
+                        i.template(t.scene(new TrainTemplate.Scenery(s.layer(), s.baseY(), s.centerZ(),
+                                s.entry(), s.exit(), i.number("line"), Direction.valueOf(i.text("side").toUpperCase(Locale.ROOT)))));
+                    }))))));
+        }
+        return root;
+    }
+
+    private static void save(Input i, boolean car, String format) throws CommandSyntaxException {
+        if (i.data.templates.containsKey(i.id())) throw new IllegalArgumentException("模板已存在 " + i.id());
+        TrainBox box = Workshop.selection(i.player()).box();
+        TrainTemplate.Scenery scene = null;
+        if (!car) {
+            if (!format.equals("layers") && !format.equals("slice")) throw new IllegalArgumentException("需要 layers 或 slice");
+            scene = new TrainTemplate.Scenery(format.equals("layers") ? TrainTemplate.Layer.TRACK : TrainTemplate.Layer.SLICE,
+                    0, box.width() / 2, "open", "open", 0, null);
+        }
+        i.template(new TrainTemplate(i.id(), 1, box, null, List.of(), List.of(), scene));
+    }
+
+    private static void marker(Input i, boolean car) throws CommandSyntaxException {
+        TrainTemplate t = i.data.template(i.id(), car);
+        var marker = new TrainTemplate.Marker(i.text("name"), TrainTemplate.Purpose.valueOf(i.text("purpose").toUpperCase(Locale.ROOT)),
+                BlockPos.ZERO, Direction.valueOf(i.text("face").toUpperCase(Locale.ROOT)),
+                i.number("width"), i.number("height"), i.number("clearance"));
+        if (!car && marker.purpose() == TrainTemplate.Purpose.END_WINDOW) throw new IllegalArgumentException("端窗只用于车厢");
+        Workshop.mark(i.player(), t, Workshop.ToolMode.MARKER, marker);
+        i.say("请点选标记 " + marker.name());
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> plans() {
+        var root = literal("plan");
+        root.then(literal("list").executes(action(i -> i.say(i.data.plans.keySet().toString()))));
+        root.then(literal("create").then(id(Kind.NAME).then(argument("origin", BlockPosArgument.blockPos()).executes(action(i -> {
+            if (i.data.plans.containsKey(i.id())) throw new IllegalArgumentException("方案已存在");
+            i.plan(new TrainPlan(i.id(), 1, i.pos("origin"), List.of(), ""));
+        })))));
+        root.then(literal("info").then(id(Kind.PLAN).executes(action(i -> i.say(i.data.plan(i.id()).toString())))));
+        root.then(literal("copy").then(id(Kind.PLAN).then(argument("name", StringArgumentType.word()).executes(action(i -> {
+            TrainPlan p = i.data.plan(i.id());
+            if (i.data.plans.containsKey(i.text("name"))) throw new IllegalArgumentException("方案已存在");
+            i.plan(new TrainPlan(i.text("name"), 1, p.origin(), p.slots(), p.route()));
+        })))));
+        root.then(literal("origin").then(id(Kind.PLAN).then(argument("origin", BlockPosArgument.blockPos()).executes(action(i -> {
+            TrainPlan p = i.data.plan(i.id());
+            i.plan(new TrainPlan(p.name(), p.revision() + 1, i.pos("origin"), p.slots(), p.route()));
+        })))));
+        root.then(literal("route").then(id(Kind.PLAN).then(argument("route", StringArgumentType.word())
+                .suggests((c, b) -> SharedSuggestionProvider.suggest(names(c, Kind.ROUTE), b))
+                .executes(action(i -> {
+                    TrainPlan p = i.data.plan(i.id());
+                    i.plan(new TrainPlan(p.name(), p.revision() + 1, p.origin(), p.slots(), i.data.route(i.text("route")).name()));
+                })))));
+        root.then(literal("clearRoute").then(id(Kind.PLAN).executes(action(i -> {
+            TrainPlan p = i.data.plan(i.id());
+            i.plan(new TrainPlan(p.name(), p.revision() + 1, p.origin(), p.slots(), ""));
+        }))));
+        root.then(literal("delete").then(id(Kind.PLAN).executes(action(i -> {
+            if (i.id().equals(i.data.selected)) throw new IllegalStateException("请先 unselect");
+            if (i.data.plans.remove(i.id()) == null) throw new IllegalArgumentException("方案不存在");
+            i.changed("已删除方案 " + i.id());
+        }))));
+        return root;
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> slots() {
+        return literal("slot")
+                .then(literal("set").then(id(Kind.PLAN).then(position(true)
+                        .then(literal("fixed").then(argument("car", StringArgumentType.word())
+                                .suggests((c, b) -> SharedSuggestionProvider.suggest(names(c, Kind.CAR), b))
+                                .executes(action(i -> i.plan(i.data.plan(i.id()).set(i.number("position"),
+                                        List.of(i.data.template(i.text("car"), true).name())))))))
+                        .then(literal("pool").then(words(Kind.CAR).executes(action(i -> {
+                            List<String> candidates = List.of(i.text("values").trim().split("\\s+"));
+                            candidates.forEach(id -> i.data.template(id, true));
+                            i.plan(i.data.plan(i.id()).set(i.number("position"), candidates));
+                        })))))))
+                .then(literal("remove").then(id(Kind.PLAN).then(position(false).executes(action(i ->
+                        i.plan(i.data.plan(i.id()).move(i.number("position"), 0)))))))
+                .then(literal("move").then(id(Kind.PLAN).then(position(false).then(argument("to", IntegerArgumentType.integer(1, 32))
+                        .executes(action(i -> i.plan(i.data.plan(i.id()).move(i.number("position"), i.number("to")))))))));
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> routes() {
+        var root = literal("route");
+        root.then(literal("list").executes(action(i -> i.say(i.data.routes.keySet().toString()))));
+        root.then(literal("create").then(id(Kind.NAME).then(choice("mode", "fixed", "infinite", "random")
+                .executes(action(i -> {
+                    if (i.data.routes.containsKey(i.id())) throw new IllegalArgumentException("线路已存在");
+                    i.route(new RoutePlan(i.id(), RoutePlan.Mode.valueOf(i.text("mode").toUpperCase(Locale.ROOT)), List.of()));
+                })))));
+        root.then(literal("append").then(id(Kind.ROUTE).then(words(Kind.SCENERY).executes(action(i -> {
+            RoutePlan route = i.data.route(i.id());
+            var steps = new ArrayList<>(route.steps());
+            steps.addAll(List.of(i.text("values").trim().split("\\s+")));
+            RoutePlan changed = new RoutePlan(route.name(), route.mode(), steps);
+            changed.references().forEach(id -> i.data.template(id, false));
+            i.route(changed);
+        })))));
+        root.then(literal("clear").then(id(Kind.ROUTE).executes(action(i ->
+                i.route(new RoutePlan(i.id(), i.data.route(i.id()).mode(), List.of()))))));
+        root.then(literal("check").then(id(Kind.ROUTE).executes(action(i -> {
+            Itinerary order = i.data.route(i.id()).resolve(i.data.templates, 0);
+            i.say("线路接缝检查通过，样例长度 " + order.length() + "，请用 check <方案> 检查实际净空与站台");
+        }))));
+        root.then(literal("info").then(id(Kind.ROUTE).executes(action(i -> i.say(i.data.route(i.id()).toString())))));
+        root.then(literal("delete").then(id(Kind.ROUTE).executes(action(i -> {
+            List<String> refs = i.data.plans.values().stream().filter(p -> p.route().equals(i.id())).map(TrainPlan::name).toList();
+            if (!refs.isEmpty()) throw new IllegalStateException("仍被引用 " + refs);
+            if (i.data.routes.remove(i.id()) == null) throw new IllegalArgumentException("线路不存在");
+            i.changed("已删除线路 " + i.id());
+        }))));
+        return root;
+    }
+}

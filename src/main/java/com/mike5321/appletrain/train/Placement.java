@@ -1,0 +1,48 @@
+package com.mike5321.appletrain.train;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.state.BlockState;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** Three ordered passes and a per-tick write budget, shared by cars, platforms and the sample buildings. */
+final class Placement {
+    static final int BUDGET = 1024;
+    private record Entry(BlockPos pos, BlockState state, CompoundTag data, int slot) {}
+    private final List<List<Entry>> passes = List.of(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+    private int pass;
+    private int index;
+
+    void add(TemplateSnapshot snapshot, TrainBox destination, int slot) {
+        for (int i = 0; i < snapshot.states.length; i++) {
+            BlockState state = snapshot.states[i];
+            if (state.isAir()) continue;
+            BlockPos local = snapshot.local(i);
+            int phase = snapshot.entities.containsKey(i) ? 1 : state.isCollisionShapeFullBlock(snapshot, local) ? 0 : 2;
+            passes.get(phase).add(new Entry(destination.world(local), state, snapshot.entities.get(i), slot));
+        }
+    }
+
+    void add(BlockPos pos, BlockState state, CompoundTag data) {
+        int phase = data != null ? 1 : state.hasBlockEntity() ? 2 : 0;
+        passes.get(phase).add(new Entry(pos, state, data, 0));
+    }
+
+    boolean tick(ServerLevel target, BlockJournal journal) {
+        int budget = BUDGET;
+        while (pass < passes.size()) {
+            List<Entry> entries = passes.get(pass);
+            while (index < entries.size()) {
+                if (budget-- == 0) return false;
+                Entry e = entries.get(index++);
+                journal.write(target, e.pos, e.state, e.data, e.slot);
+            }
+            pass++;
+            index = 0;
+        }
+        return true;
+    }
+}

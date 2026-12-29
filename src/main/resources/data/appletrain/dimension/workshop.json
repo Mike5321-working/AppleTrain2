@@ -1,0 +1,13 @@
+{
+  "type": "appletrain:workshop",
+  "generator": {
+    "type": "minecraft:flat",
+    "settings": {
+      "biome": "minecraft:the_void",
+      "features": false,
+      "lakes": false,
+      "structure_overrides": [],
+      "layers": [{ "height": 1, "block": "minecraft:air" }]
+    }
+  }
+}

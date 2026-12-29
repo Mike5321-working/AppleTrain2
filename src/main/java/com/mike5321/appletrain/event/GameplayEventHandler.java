@@ -72,6 +72,7 @@ public final class GameplayEventHandler {
      */
     private static void onAttackEntity(final AttackEntityEvent event) {
         Player attacker = event.getEntity();
+        if (com.mike5321.appletrain.train.TrainService.relaxed(attacker)) return;
         Entity target = event.getTarget();
 
         if (attacker.getMainHandItem().is(ModItems.BAT.get())
@@ -136,6 +137,7 @@ public final class GameplayEventHandler {
     private static void onItemEntityPickupPre(final ItemEntityPickupEvent.Pre event) {
         Player player = event.getPlayer();
         ItemEntity itemEntity = event.getItemEntity();
+        if (com.mike5321.appletrain.train.TrainService.relaxed(player)) return;
         if (player.isCreative() || !itemEntity.getItem().is(ModItemTags.GUNS)) {
             return;
         }

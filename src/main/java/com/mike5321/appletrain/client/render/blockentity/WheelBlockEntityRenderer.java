@@ -85,8 +85,16 @@ public class WheelBlockEntityRenderer extends AnimatableBlockEntityRenderer<Whee
         poseStack.pushPose();
         poseStack.translate(0.0f, 0.3f, 0.5f);
         TrainState train = ClientStateCache.getTrainState();
-        float time = (train != null ? train.getTime() : 0) + partialTick;
-        poseStack.mulPose(Axis.ZP.rotationDegrees(time * (ClientStateCache.getTrainSpeed() * 0.9f)));
+        float degrees = 0;
+        if (train != null && train.view() != null && entity.getLevel() != null) {
+            if (train.view().contains(entity.getBlockPos())) {
+                double distance = train.view().distance(entity.getLevel().getGameTime(), partialTick);
+                degrees = (float) ((distance * 64.8) % 360.0);
+            }
+        } else if (train != null && train.legacyScrolling()) {
+            degrees = (train.getTime() + partialTick) * train.getSpeed() * 0.9f;
+        }
+        poseStack.mulPose(Axis.ZP.rotationDegrees(degrees));
         super.render(entity, partialTick, poseStack, bufferSource, packedLight, packedOverlay);
         poseStack.popPose();
     }

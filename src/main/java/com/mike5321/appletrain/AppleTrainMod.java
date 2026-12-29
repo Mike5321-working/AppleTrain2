@@ -73,6 +73,10 @@ public class AppleTrainMod {
         event.register(Phase3GameplayGameTests.class);
         event.register(com.mike5321.appletrain.gametest.Phase5MultiplayerGameTests.class);
         event.register(com.mike5321.appletrain.gametest.Phase6CompatGameTests.class);
+        event.register(com.mike5321.appletrain.train.ModularTrainGameTests.class);
+        if (net.neoforged.neoforge.gametest.GameTestHooks.isGametestServer()) {
+            event.register(com.mike5321.appletrain.train.TrainIntegrationGameTests.class);
+        }
     }
 
     public static @NotNull ResourceLocation id(String path) {

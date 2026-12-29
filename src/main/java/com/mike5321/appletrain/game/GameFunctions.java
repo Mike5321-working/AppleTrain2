@@ -19,6 +19,11 @@ import com.mike5321.appletrain.registry.ModEntities;
 import com.mike5321.appletrain.registry.ModItems;
 import com.mike5321.appletrain.registry.ModSounds;
 import com.mike5321.appletrain.state.ModAttachments;
+import com.mike5321.appletrain.train.TrainGame;
+import com.mike5321.appletrain.train.TrainRun;
+import com.mike5321.appletrain.train.TrainService;
+import com.mike5321.appletrain.train.Workshop;
+import com.mike5321.appletrain.game.mapeffect.HarpyExpressTrainMapEffect;
 import com.mike5321.appletrain.state.player.PlayerPsychoState;
 import com.mike5321.appletrain.state.world.GameState;
 import com.mike5321.appletrain.state.world.MapVariablesState;
@@ -76,38 +81,77 @@ public final class GameFunctions {
         }
     }
 
-    public static void startGame(@NotNull ServerLevel level, @NotNull GameMode gameMode, @NotNull MapEffect mapEffect, int timeTicks) {
+    public static boolean startGame(@NotNull ServerLevel level, @NotNull GameMode gameMode, @NotNull MapEffect mapEffect, int timeTicks) {
         GameState game = level.getData(ModAttachments.GAME_STATE);
-
-        if (gameMode == ModGameModes.MURDER && level.random.nextFloat() <= game.getSecretMurderRoundChance()) {
+        if (game.getGameStatus() != GameState.GameStatus.INACTIVE || TrainService.occupied(level)) return false;
+        if (gameMode == ModGameModes.MURDER && level.random.nextFloat() < game.getSecretMurderRoundChance()) {
             gameMode = ModGameModes.SECRET_MURDER;
         }
-
-        int playerCount = getReadyPlayerCount(level);
-        game.setGameMode(gameMode);
-        game.setMapEffect(mapEffect);
-        level.getData(ModAttachments.GAME_TIME).setResetTime(timeTicks);
-
-        if (playerCount >= gameMode.minPlayerCount) {
-            game.setGameStatus(GameState.GameStatus.STARTING);
-        } else {
+        if (getReadyPlayerCount(level) < gameMode.minPlayerCount) {
             for (ServerPlayer player : level.players()) {
                 player.displayClientMessage(Component.translatable("game.start_error.not_enough_players", gameMode.minPlayerCount), true);
             }
+            return false;
         }
+        boolean modular = TrainGame.selected(level);
+        if (modular) {
+            try {
+                TrainService.get(level).prepareGame(level);
+            } catch (IllegalArgumentException | IllegalStateException error) {
+                AppleTrainMod.LOGGER.warn("Cannot prepare selected train: {}", error.getMessage());
+                for (ServerPlayer p : level.players()) {
+                    if (p.hasPermissions(2)) p.sendSystemMessage(Component.literal(error.getMessage()));
+                }
+                level.getData(ModAttachments.AUTO_START).reset();
+                return false;
+            }
+        }
+        game.setGameMode(gameMode);
+        game.setMapEffect(mapEffect);
+        level.getData(ModAttachments.GAME_TIME).setResetTime(timeTicks);
+        if (!modular) game.setGameStatus(GameState.GameStatus.STARTING);
+        return true;
     }
 
     public static void stopGame(@NotNull ServerLevel level) {
-        level.getData(ModAttachments.GAME_STATE).setGameStatus(GameState.GameStatus.STOPPING);
+        GameState game = level.getData(ModAttachments.GAME_STATE);
+        if (!game.isRunning()) {
+            cancelStart(level, game);
+            return;
+        }
+        game.setGameStatus(GameState.GameStatus.STOPPING);
+    }
+
+    private static void cancelStart(ServerLevel level, GameState game) {
+        if (level.dimension() != Level.OVERWORLD) return;
+        if (!TrainService.get(level).cancelGame(level) && game.getGameStatus() == GameState.GameStatus.STARTING) {
+            game.setGameStatus(GameState.GameStatus.INACTIVE);
+            game.cancelPendingMapReset();
+        }
     }
 
     public static void initializeGame(@NotNull ServerLevel serverLevel) {
         GameState gameState = serverLevel.getData(ModAttachments.GAME_STATE);
         List<ServerPlayer> readyPlayers = getReadyPlayerList(serverLevel);
 
+        if (Workshop.is(serverLevel)) return;
+        TrainRun run = TrainService.active(serverLevel);
+        if (run != null) {
+            if (!TrainGame.board(serverLevel, run, readyPlayers)) return;
+        } else if (TrainGame.selected(serverLevel) || TrainService.occupied(serverLevel)) {
+            // A failed or interrupted modular dispatch must never fall through to the old clone path.
+            gameState.setGameStatus(GameState.GameStatus.INACTIVE);
+            gameState.cancelPendingMapReset();
+            return;
+        }
         GameLifecycleEvent.fireStart(gameState.getGameMode());
         baseInitialize(serverLevel, gameState, readyPlayers);
         gameState.getGameMode().initializeGame(serverLevel, gameState, readyPlayers);
+        if (run != null) {
+            TrainGame.distribute(serverLevel, run, readyPlayers);
+        } else if (gameState.getMapEffect() instanceof HarpyExpressTrainMapEffect) {
+            HarpyExpressTrainMapEffect.distributeLegacyRooms(readyPlayers);
+        }
 
         gameState.sync();
 
@@ -120,37 +164,39 @@ public final class GameFunctions {
 
         serverLevel.getData(ModAttachments.BLACKOUT_STATE).reset();
 
-        GameRules rules = serverLevel.getGameRules();
-        rules.getRule(GameRules.RULE_KEEPINVENTORY).set(true, server);
-        rules.getRule(GameRules.RULE_WEATHER_CYCLE).set(false, server);
-        rules.getRule(GameRules.RULE_DAYLIGHT).set(false, server);
-        rules.getRule(GameRules.RULE_MOBGRIEFING).set(false, server);
-        rules.getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
-        rules.getRule(GameRules.RULE_ANNOUNCE_ADVANCEMENTS).set(false, server);
-        rules.getRule(GameRules.RULE_DO_TRADER_SPAWNING).set(false, server);
-        rules.getRule(GameRules.RULE_PLAYERS_SLEEPING_PERCENTAGE).set(9999, server);
-        server.setDifficulty(Difficulty.PEACEFUL, true);
+        if (TrainService.active(serverLevel) == null) {
+            GameRules rules = serverLevel.getGameRules();
+            rules.getRule(GameRules.RULE_KEEPINVENTORY).set(true, server);
+            rules.getRule(GameRules.RULE_WEATHER_CYCLE).set(false, server);
+            rules.getRule(GameRules.RULE_DAYLIGHT).set(false, server);
+            rules.getRule(GameRules.RULE_MOBGRIEFING).set(false, server);
+            rules.getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
+            rules.getRule(GameRules.RULE_ANNOUNCE_ADVANCEMENTS).set(false, server);
+            rules.getRule(GameRules.RULE_DO_TRADER_SPAWNING).set(false, server);
+            rules.getRule(GameRules.RULE_PLAYERS_SLEEPING_PERCENTAGE).set(9999, server);
+            server.setDifficulty(Difficulty.PEACEFUL, true);
 
-        // Dismount all players first to avoid stuck-vehicle issues
-        for (ServerPlayer player : serverLevel.players()) {
-            player.stopRiding();
-        }
+            // Dismount all players first to avoid stuck-vehicle issues
+            for (ServerPlayer player : serverLevel.players()) {
+                player.stopRiding();
+            }
 
-        // Teleport ready players into the play area
-        Vec3 playOffset = Vec3.atLowerCornerOf(areas.getPlayAreaOffset());
-        for (ServerPlayer player : players) {
-            player.setGameMode(GameType.ADVENTURE);
-            Vec3 pos = player.position().add(playOffset);
-            player.teleportTo(pos.x, pos.y + 1.0, pos.z);
-        }
+            // Teleport ready players into the play area
+            Vec3 playOffset = Vec3.atLowerCornerOf(areas.getPlayAreaOffset());
+            for (ServerPlayer player : players) {
+                player.setGameMode(GameType.ADVENTURE);
+                Vec3 pos = player.position().add(playOffset);
+                player.teleportTo(pos.x, pos.y + 1.0, pos.z);
+            }
 
-        // Teleport non-playing players to spectator spawn
-        MapVariablesState.PosWithOrientation spectatorSpawn = areas.getSpectatorSpawnPos();
-        for (ServerPlayer player : serverLevel.getPlayers(p -> !players.contains(p))) {
-            player.setGameMode(GameType.SPECTATOR);
-            player.teleportTo(serverLevel, spectatorSpawn.pos.x, spectatorSpawn.pos.y, spectatorSpawn.pos.z,
-                    spectatorSpawn.yaw, spectatorSpawn.pitch);
-            VoiceChatCompat.addPlayer(player.getUUID());
+            // Teleport non-playing players to spectator spawn
+            MapVariablesState.PosWithOrientation spectatorSpawn = areas.getSpectatorSpawnPos();
+            for (ServerPlayer player : serverLevel.getPlayers(p -> !players.contains(p))) {
+                player.setGameMode(GameType.SPECTATOR);
+                player.teleportTo(serverLevel, spectatorSpawn.pos.x, spectatorSpawn.pos.y, spectatorSpawn.pos.z,
+                        spectatorSpawn.yaw, spectatorSpawn.pitch);
+                VoiceChatCompat.addPlayer(player.getUUID());
+            }
         }
 
         // Clear items, reset player state attachments, voice chat group, and clear cooldowns
@@ -175,9 +221,10 @@ public final class GameFunctions {
         serverLevel.getData(ModAttachments.GAME_TIME).reset();
 
         // Queue hot train reset
-        gameState.queueMapReset();
+        if (TrainService.active(serverLevel) == null) gameState.queueMapReset();
+        else gameState.cancelPendingMapReset();
 
-        // Initialize map effects (speed, snow, fog, room keys & welcome letters)
+        // Visual effects never issue a loadout or reset modular mileage.
         gameState.getMapEffect().initializeMapEffects(serverLevel, players);
 
         gameState.setGameStatus(GameState.GameStatus.ACTIVE);
@@ -186,10 +233,13 @@ public final class GameFunctions {
 
     public static List<ServerPlayer> getReadyPlayerList(@NotNull ServerLevel serverLevel) {
         AABB readyArea = serverLevel.getData(ModAttachments.MAP_VARIABLES).getReadyArea();
-        return serverLevel.getPlayers(player -> readyArea.contains(player.position()));
+        return serverLevel.getPlayers(player -> readyArea.contains(player.position())
+                && (!TrainGame.selected(serverLevel) || !player.isSpectator()));
     }
 
     public static int getReadyPlayerCount(@NotNull Level level) {
+        if (Workshop.is(level)) return 0;
+        if (level instanceof ServerLevel serverLevel) return getReadyPlayerList(serverLevel).size();
         AABB readyArea = level.getData(ModAttachments.MAP_VARIABLES).getReadyArea();
         int count = 0;
         for (Player player : level.players()) {
@@ -202,6 +252,13 @@ public final class GameFunctions {
 
     public static void finalizeGame(@NotNull ServerLevel level) {
         GameState gameState = level.getData(ModAttachments.GAME_STATE);
+        if (!gameState.isRunning()) {
+            cancelStart(level, gameState);
+            return;
+        }
+        TrainRun run = TrainService.active(level);
+        if (Workshop.is(level) || run != null && run.game() == null) return;
+        gameState.cancelPendingMapReset();
         GameLifecycleEvent.fireStop(gameState.getGameMode());
         gameState.getGameMode().finalizeGame(level, gameState);
 
@@ -210,26 +267,30 @@ public final class GameFunctions {
         trainState.setSpeed(0);
         trainState.setTimeOfDay(TrainState.TimeOfDay.DAY);
 
-        // Reset all players back to lobby first (dismounts any seated players)
-        for (ServerPlayer player : level.players()) {
-            resetPlayer(player);
-        }
+        if (run != null) {
+            TrainGame.finish(level, run);
+        } else {
+            // Reset all players back to lobby first (dismounts any seated players)
+            for (ServerPlayer player : level.players()) {
+                resetPlayer(player);
+            }
 
-        // Discard round entities
-        for (PlayerBodyEntity body : level.getEntities(ModEntities.PLAYER_BODY.get(), e -> true)) {
-            body.discard();
-        }
-        for (FirecrackerEntity entity : level.getEntities(ModEntities.FIRECRACKER.get(), e -> true)) {
-            entity.discard();
-        }
-        for (NoteEntity entity : level.getEntities(ModEntities.NOTE.get(), e -> true)) {
-            entity.discard();
-        }
-        for (GrenadeEntity entity : level.getEntities(ModEntities.GRENADE.get(), e -> true)) {
-            entity.discard();
-        }
-        for (var seat : level.getEntities(ModEntities.SEAT.get(), e -> true)) {
-            seat.discard();
+            // Discard round entities
+            for (PlayerBodyEntity body : level.getEntities(ModEntities.PLAYER_BODY.get(), e -> true)) {
+                body.discard();
+            }
+            for (FirecrackerEntity entity : level.getEntities(ModEntities.FIRECRACKER.get(), e -> true)) {
+                entity.discard();
+            }
+            for (NoteEntity entity : level.getEntities(ModEntities.NOTE.get(), e -> true)) {
+                entity.discard();
+            }
+            for (GrenadeEntity entity : level.getEntities(ModEntities.GRENADE.get(), e -> true)) {
+                entity.discard();
+            }
+            for (var seat : level.getEntities(ModEntities.SEAT.get(), e -> true)) {
+                seat.discard();
+            }
         }
 
         // Reset world game state
@@ -264,6 +325,7 @@ public final class GameFunctions {
 
         MapVariablesState.PosWithOrientation spawnPos = player.level().getData(ModAttachments.MAP_VARIABLES).getSpawnPos();
         player.teleportTo(player.serverLevel(), spawnPos.pos.x, spawnPos.pos.y, spawnPos.pos.z, spawnPos.yaw, spawnPos.pitch);
+        player.connection.resetPosition();
     }
 
     public static boolean isPlayerEliminated(@Nullable Player player) {
@@ -388,7 +450,7 @@ public final class GameFunctions {
      *         {@code false} once the reset completes successfully.
      */
     public static boolean tryResetTrain(@NotNull ServerLevel serverLevel) {
-        if (!serverLevel.getServer().overworld().equals(serverLevel)) {
+        if (!serverLevel.getServer().overworld().equals(serverLevel) || TrainService.occupied(serverLevel) || TrainGame.selected(serverLevel)) {
             return false;
         }
 

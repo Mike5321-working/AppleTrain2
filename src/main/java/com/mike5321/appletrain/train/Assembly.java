@@ -1,0 +1,358 @@
+package com.mike5321.appletrain.train;
+
+import com.mike5321.appletrain.block.SmallDoorBlock;
+import com.mike5321.appletrain.block.TrainDoorBlock;
+import com.mike5321.appletrain.blockentity.SmallDoorBlockEntity;
+import com.mike5321.appletrain.state.ModAttachments;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.phys.AABB;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Consumer;
+
+/** A single dispatch transaction. Freeze definitions and the draw before requesting any chunks. */
+final class Assembly implements AutoCloseable {
+    private static final int MAX_LENGTH = 512;
+    private final TrainPlan plan;
+    private final Journey.Mode mode;
+    private final long seed;
+    private final List<String> chosen;
+    private final Itinerary route;
+    private final ServerLevel world;
+    private final ServerLevel source;
+    private final ChunkLease sources;
+    private final ChunkLease destinations;
+    private final Map<String, TrainTemplate> definitions = new LinkedHashMap<>();
+    private final Map<String, TemplateSnapshot> snapshots = new LinkedHashMap<>();
+    private final Map<String, TemplateSnapshot> scenery = new LinkedHashMap<>();
+    private final List<String> report = new ArrayList<>();
+    private final SiteCheck targets = new SiteCheck();
+    private final LayerCheck layers = new LayerCheck();
+    private TemplateSnapshot.Capture capture;
+    private final List<CarInstance> cars = new ArrayList<>();
+    private final Set<BlockPos> endWindows = new LinkedHashSet<>();
+    private final Placement placement = new Placement();
+    private int minLength;
+    private int maxLength;
+    private int minY = Integer.MAX_VALUE, maxY = Integer.MIN_VALUE;
+    private int minZ = Integer.MAX_VALUE, maxZ = Integer.MIN_VALUE;
+    private boolean prepared;
+    private int verifiedCars;
+    private int verifiedCells;
+
+    Assembly(ServerLevel world, ServerLevel source, TrainData data, TrainPlan plan, Journey.Mode mode, long seed) {
+        this.plan = plan;
+        this.mode = mode;
+        this.seed = seed;
+        this.world = world;
+        this.source = source;
+        this.chosen = plan.draw(seed);
+        for (TrainPlan.Slot slot : plan.slots()) {
+            for (String id : slot.candidates()) definitions.put(id, data.template(id, true));
+        }
+        if (!plan.route().isEmpty()) {
+            RoutePlan line = data.route(plan.route());
+            route = line.resolve(data.templates, seed);
+            for (String id : line.references()) definitions.put(id, data.template(id, false));
+            layers.include(line, definitions);
+        } else {
+            route = Itinerary.EMPTY;
+            report.add("未绑定线路，可静态检查车体");
+        }
+        if (definitions.size() > 64 || definitions.values().stream().mapToLong(t -> t.box().volume()).sum() > 1_048_576L) {
+            throw new IllegalArgumentException(plan.name() + " 超出 64 种模板或 1048576 格读取预算");
+        }
+        sources = new ChunkLease(source);
+        destinations = new ChunkLease(world);
+        try {
+            for (TrainTemplate t : definitions.values()) sources.include(t.box(), t.name());
+        } catch (RuntimeException e) {
+            close();
+            throw e;
+        }
+    }
+
+    /** Optional check-only calls never mutate the destination. */
+    boolean prepare(Consumer<String> output) {
+        if (prepared) return true;
+        if (!sources.ready()) return false;
+        if (snapshots.size() < definitions.size()) {
+            int budget = SiteCheck.READ_BUDGET;
+            for (TrainTemplate t : definitions.values()) {
+                if (snapshots.containsKey(t.name())) continue;
+                if (capture == null) capture = new TemplateSnapshot.Capture(source, t);
+                budget -= capture.read(source, budget, report);
+                if (!capture.done()) return false;
+                TemplateSnapshot snap = capture.finish();
+                capture = null;
+                snapshots.put(t.name(), snap);
+                if (!t.isCar()) scenery.put(t.name(), snap);
+                if (budget == 0) return false;
+            }
+        }
+        if (cars.isEmpty()) {
+            planLayout();
+            checkScenery();
+        }
+        if (!layers.tick(snapshots, report) || !destinations.ready() || !targets.tick(world)) return false;
+        report.forEach(output);
+        output.accept(plan.name() + " v" + plan.revision() + " 长度 " + minLength + "–" + maxLength
+                + "，最长车尾 X=" + (plan.origin().getX() + maxLength - 1)
+                + "，抽取 " + chosen + "，种子 " + seed);
+        prepared = true;
+        return true;
+    }
+
+    private void planLayout() {
+        int actual = 0;
+        long maxVolume = 0;
+        for (int index = 0; index < chosen.size(); index++) {
+            TrainPlan.Slot slot = plan.slots().get(index);
+            int shortest = Integer.MAX_VALUE, longest = 0;
+            long largest = 0;
+            int number = index + 1;
+            for (String candidate : slot.candidates()) {
+                TemplateSnapshot snap = snapshots.get(candidate);
+                TrainBox box = snap.template.box();
+                shortest = Math.min(shortest, box.length());
+                longest = Math.max(longest, box.length());
+                largest = Math.max(largest, box.volume());
+                TrainBox first = carAt(snap, minLength);
+                TrainBox last = carAt(snap, maxLength);
+                TrainBox envelope = new TrainBox(first.min(), last.max());
+                envelope.checkWorld(world, candidate);
+                if (mode == Journey.Mode.GAME) checkPlayArea(envelope, number, candidate);
+                targets.add(envelope, plan.name() + " #" + number + " " + candidate, destinations);
+                minY = Math.min(minY, first.min().getY() - plan.origin().getY());
+                maxY = Math.max(maxY, first.max().getY() - plan.origin().getY());
+                minZ = Math.min(minZ, first.min().getZ() - plan.origin().getZ());
+                maxZ = Math.max(maxZ, first.max().getZ() - plan.origin().getZ());
+                report.add("#" + number + " " + candidate + " " + box.dimensions() + " 基准 Y=" + (snap.baseline + box.min().getY())
+                        + " 出生 " + snap.template.spawns().size() + " 房间 " + snap.locks.size());
+                if (index > 0) {
+                    for (String previous : plan.slots().get(index - 1).candidates()) {
+                        checkJoin(snapshots.get(previous), snap, index);
+                    }
+                }
+            }
+            TemplateSnapshot snap = snapshots.get(chosen.get(index));
+            TrainBox dest = carAt(snap, actual);
+            if ((maxVolume += largest) > 524288L) throw new IllegalArgumentException(plan.name() + " 最大编组体积超过 524288 格");
+            CarInstance car = new CarInstance(UUID.randomUUID(), number, snap.template.name(), snap.version, dest,
+                    snap.template.spawns(), snap.locks.stream().map(s -> CarInstance.room(number, s)).toList(), snap.template.markers());
+            cars.add(car);
+            placement.add(snap, dest, number);
+            if (index == 0) sealEnd(snap, dest, Direction.WEST);
+            if (number == chosen.size()) sealEnd(snap, dest, Direction.EAST);
+            actual += dest.length();
+            minLength += shortest;
+            maxLength += longest;
+            if (maxLength > MAX_LENGTH) throw new IllegalArgumentException(plan.name() + " 最长编组超过 " + MAX_LENGTH + " 格");
+        }
+        if (mode == Journey.Mode.GAME && cars.stream().allMatch(car -> car.spawns().isEmpty())) {
+            throw new IllegalArgumentException(plan.name() + " 未登记安全出生点");
+        }
+    }
+
+    private void sealEnd(TemplateSnapshot snap, TrainBox box, Direction end) {
+        for (BlockPos local : snap.endWindows.getOrDefault(end, Set.of())) {
+            BlockPos pane = box.world(local);
+            endWindows.add(pane);
+            placement.add(pane, Blocks.GLASS.defaultBlockState(), null);
+        }
+    }
+
+    private void checkPlayArea(TrainBox box, int number, String name) {
+        AABB area = world.getData(ModAttachments.MAP_VARIABLES).getPlayArea();
+        if (!area.contains(box.min().getCenter()) || !area.contains(box.max().getCenter())) {
+            throw new IllegalArgumentException(plan.name() + " #" + number + " " + name + " 超出活动边界 " + box);
+        }
+    }
+
+    private TrainBox carAt(TemplateSnapshot snap, int x) {
+        TrainBox box = snap.template.box();
+        return box.at(plan.origin().offset(x, 0, 0), snap.baseline, box.width() / 2);
+    }
+
+    private void checkJoin(TemplateSnapshot before, TemplateSnapshot after, int number) {
+        Set<BlockPos> tail = before.openings(true);
+        Set<BlockPos> head = after.openings(false);
+        String label = plan.name() + " #" + number + " " + before.template.name() + " → #" + (number + 1) + " " + after.template.name();
+        if (Collections.disjoint(tail, head)) {
+            throw new IllegalArgumentException(label + " 端面通道不通，检查基准、偏心或多框的空气，尾端 " + before.template.box().max().toShortString()
+                    + " / 首端 " + after.template.box().min().toShortString());
+        }
+        if (tail.stream().noneMatch(p -> p.getZ() == 0 && head.contains(p))) report.add(label + " 通道偏心");
+    }
+
+    private void checkScenery() {
+        Set<String> used = new LinkedHashSet<>();
+        route.segments().forEach(s -> used.addAll(s.layers()));
+        for (TemplateSnapshot snap : scenery.values()) {
+            TrainTemplate.Scenery scene = snap.template.scenery();
+            for (int i = 0; i < snap.states.length; i++) {
+                if (snap.states[i].isAir()) continue;
+                BlockPos pos = snap.local(i);
+                int y = pos.getY() - scene.baseY(), z = pos.getZ() - scene.centerZ();
+                if (y >= minY && y <= maxY && z >= minZ && z <= maxZ) throw snap.error("侵入车体净空", pos);
+                if ((scene.layer() == TrainTemplate.Layer.LEFT || scene.layer() == TrainTemplate.Layer.FAR_LEFT) && z <= maxZ
+                        || (scene.layer() == TrainTemplate.Layer.RIGHT || scene.layer() == TrainTemplate.Layer.FAR_RIGHT) && z >= minZ) {
+                    throw snap.error("左右层位置与轨道中心不符", pos);
+                }
+            }
+            if (scene.station()) {
+                TrainBox box = platformAt(plan.origin(), snap);
+                if (box.length() - scene.stopLine() < maxLength) throw new IllegalArgumentException(snap.template.name() + " 站台短于最长编组 " + maxLength);
+                if (scene.side() == Direction.NORTH ? box.max().getZ() != plan.origin().getZ() + minZ - 1
+                        : box.min().getZ() != plan.origin().getZ() + maxZ + 1) {
+                    throw new IllegalArgumentException(snap.template.name() + " 站台边沿与开门侧未对齐 " + box);
+                }
+                checkStationDoors(snap, box, scene.side());
+                if (mode == Journey.Mode.GAME) checkPlayArea(box, 0, snap.template.name());
+                targets.add(box, plan.name() + " 站台 " + snap.template.name(), destinations);
+            }
+        }
+        scenery.keySet().retainAll(used);
+    }
+
+    private void checkStationDoors(TemplateSnapshot station, TrainBox platform, Direction side) {
+        // Require at least one usable door for every possible draw, including all attainable preceding lengths.
+        Set<Integer> withoutDoor = Set.of(0);
+        for (TrainPlan.Slot slot : plan.slots()) {
+            Set<Integer> next = new LinkedHashSet<>();
+            for (String candidate : slot.candidates()) {
+                TemplateSnapshot car = snapshots.get(candidate);
+                List<BlockPos> doors = exteriorDoors(car, side);
+                for (int x : withoutDoor) {
+                    TrainBox box = carAt(car, x);
+                    if (doors.stream().noneMatch(p -> station.safe(platform.local(box.world(p).relative(side))))) {
+                        next.add(x + box.length());
+                    }
+                }
+            }
+            withoutDoor = next;
+        }
+        if (!withoutDoor.isEmpty()) throw new IllegalArgumentException(station.template.name() + " 存在无安全侧门的编组，长度 " + withoutDoor.iterator().next());
+    }
+
+    private static List<BlockPos> exteriorDoors(TemplateSnapshot car, Direction side) {
+        List<BlockPos> doors = new ArrayList<>();
+        for (int i : car.entities.keySet()) {
+            BlockState state = car.states[i];
+            if (state.getBlock() instanceof TrainDoorBlock && state.getValue(SmallDoorBlock.HALF) == DoubleBlockHalf.LOWER
+                    && state.getValue(SmallDoorBlock.FACING) == side) {
+                BlockPos p = car.local(i);
+                int edge = side == Direction.NORTH ? 0 : car.template.box().width() - 1;
+                if (p.getZ() == edge && car.safe(p.relative(side.getOpposite()))) doors.add(p);
+            }
+        }
+        return doors;
+    }
+
+    static TrainBox platformAt(BlockPos origin, TemplateSnapshot snapshot) {
+        TrainTemplate.Scenery scene = snapshot.template.scenery();
+        return snapshot.template.box().at(origin.offset(-scene.stopLine(), 0, 0), scene.baseY(), scene.centerZ());
+    }
+
+    TrainRun begin() {
+        if (!prepared) throw new IllegalStateException("列车尚未通过预检");
+        return new TrainRun(mode, plan, seed, cars, route, scenery);
+    }
+
+    boolean place(TrainRun run) {
+        for (CarInstance car : cars) SiteCheck.checkPlayers(world, car.box(), plan.name() + " #" + car.number());
+        if (!placement.tick(world, run.body)) return false;
+        if (!verifyPlacement()) return false;
+        for (CarInstance car : cars) TemplateTick.apply(world, snapshots.get(car.template()), car.box());
+        return true;
+    }
+
+
+    /**
+     * Inspect the placed copy, including the spaces we never wrote. A late obstruction in a
+     * corridor must abort boarding, and must never be added to the rollback journal.
+     */
+    private boolean verifyPlacement() {
+        int remaining = SiteCheck.READ_BUDGET;
+        while (verifiedCars < cars.size()) {
+            CarInstance car = cars.get(verifiedCars);
+            TemplateSnapshot snap = snapshots.get(car.template());
+            while (verifiedCells < snap.states.length) {
+                if (remaining-- == 0) return false;
+                int index = verifiedCells++;
+                BlockPos local = snap.local(index);
+                BlockPos pos = car.box().world(local);
+                BlockState expected = endWindows.contains(pos) ? Blocks.GLASS.defaultBlockState() : snap.states[index];
+                BlockState actual = world.getBlockState(pos);
+                if (expected.isAir() ? !actual.isAir() : !actual.is(expected.getBlock())) {
+                    throw placementError(car, pos, "方块变化，预期 " + expected.getBlock() + " 实际 " + actual.getBlock());
+                }
+                if (expected.getBlock() instanceof SmallDoorBlock) {
+                    verifyDoor(car, pos, expected, actual, snap.entities.get(index));
+                }
+            }
+            for (TrainTemplate.Spawn spawn : car.spawns()) {
+                BlockPos feet = car.box().world(spawn.feet());
+                if (!TemplateSnapshot.safe(world, feet)) throw placementError(car, feet, "组装后出生点不安全");
+            }
+            if (verifiedCars > 0) verifyPassage(car);
+            verifiedCars++;
+            verifiedCells = 0;
+        }
+        return true;
+    }
+
+    private void verifyDoor(CarInstance car, BlockPos pos, BlockState expected, BlockState actual, @Nullable CompoundTag tag) {
+        if (expected.getValue(SmallDoorBlock.FACING) != actual.getValue(SmallDoorBlock.FACING)
+                || expected.getValue(SmallDoorBlock.HALF) != actual.getValue(SmallDoorBlock.HALF)) {
+            throw placementError(car, pos, "门的朝向或上下半部不符");
+        }
+        if (expected.getValue(SmallDoorBlock.HALF) == DoubleBlockHalf.UPPER) return;
+        if (tag == null || !(world.getBlockEntity(pos) instanceof SmallDoorBlockEntity door)) {
+            throw placementError(car, pos, "缺少门方块实体");
+        }
+        boolean exterior = expected.getBlock() instanceof TrainDoorBlock;
+        String lock = tag.getString("keyName");
+        String key = exterior ? "" : lock.isBlank() ? lock : CarInstance.room(car.number(), lock);
+        if (!key.equals(door.getKeyName())) throw placementError(car, pos, "门锁与车厢不符");
+        if (exterior && (door.isOpen() || door.isBlasted() || door.isJammed())) {
+            throw placementError(car, pos, "外门无法封闭");
+        }
+    }
+
+    private void verifyPassage(CarInstance car) {
+        CarInstance previous = cars.get(verifiedCars - 1);
+        Set<BlockPos> from = snapshots.get(previous.template()).openings(true);
+        Set<BlockPos> to = snapshots.get(car.template()).openings(false);
+        BlockPos end = new BlockPos(car.box().min().getX(), plan.origin().getY(), plan.origin().getZ());
+        for (BlockPos offset : to) {
+            BlockPos feet = end.offset(offset);
+            if (from.contains(offset) && TemplateSnapshot.safe(world, feet) && TemplateSnapshot.safe(world, feet.west())) return;
+        }
+        throw placementError(car, end, "与前一节的通道无法站立");
+    }
+
+    private IllegalStateException placementError(CarInstance car, BlockPos pos, String message) {
+        return new IllegalStateException(plan.name() + " #" + car.number() + " " + car.template()
+                + " " + message + " @" + pos.toShortString());
+    }
+
+    @Override public void close() {
+        sources.close();
+        destinations.close();
+    }
+}

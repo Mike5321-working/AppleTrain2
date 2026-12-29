@@ -19,6 +19,7 @@ public final class ModCommands {
 
     private static void onRegisterCommands(final RegisterCommandsEvent event) {
         CommandDispatcher<CommandSourceStack> dispatcher = event.getDispatcher();
+        com.mike5321.appletrain.train.TrainCommand.register(dispatcher);
         MapVariablesCommand.register(dispatcher);
         GameSettingsCommand.register(dispatcher);
         GiveRoomKeyCommand.register(dispatcher);

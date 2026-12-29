@@ -1,8 +1,6 @@
 package com.mike5321.appletrain.client.state;
 
 import com.mike5321.appletrain.AppleTrainMod;
-import com.mike5321.appletrain.api.ModGameModes;
-import com.mike5321.appletrain.api.ModRoles;
 import com.mike5321.appletrain.api.event.CanSeePoisonEvent;
 import com.mike5321.appletrain.client.particle.HandParticle;
 import com.mike5321.appletrain.client.render.HandParticleManager;
@@ -66,7 +64,6 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -82,7 +79,6 @@ public final class ClientStateCache {
     public static final ResourceLocation GUNSHOT_TEXTURE = AppleTrainMod.id("textures/particle/gunshot.png");
 
     public static final HandParticleManager HAND_PARTICLE_MANAGER = new HandParticleManager();
-    public static final List<UUID> SECRET_MURDER_FAKE_COHORTS = new ArrayList<>();
     public static final Map<UUID, PlayerInfo> PLAYER_ENTRIES_CACHE = new ConcurrentHashMap<>();
     private static final int MAX_PENDING_PLAYER_STATES = 64;
     private static final Map<Integer, Map<PlayerStateKind, CompoundTag>> PENDING_PLAYER_STATES = new ConcurrentHashMap<>();
@@ -99,7 +95,6 @@ public final class ClientStateCache {
 
     private static float masterSoundLevel = 1.0f;
     private static boolean prevGameRunning = false;
-    private static boolean secretMurderCohortsInitialized = false;
 
     private static final Map<UUID, Map<String, String>> PLAYER_SKINS_CACHE = new ConcurrentHashMap<>();
     private static volatile boolean enforceGameplayRestrictions = true;
@@ -134,8 +129,6 @@ public final class ClientStateCache {
         PLAYER_SKINS_CACHE.clear();
         PLAYER_ENTRIES_CACHE.clear();
         PENDING_PLAYER_STATES.clear();
-        SECRET_MURDER_FAKE_COHORTS.clear();
-        secretMurderCohortsInitialized = false;
         HAND_PARTICLE_MANAGER.clear();
         MatrixParticleManager.clear();
         prevInstinctLightLevel = -0.04f;
@@ -244,13 +237,21 @@ public final class ClientStateCache {
         return train != null ? train.getSpeed() : 0f;
     }
 
+    public static boolean usesLegacyScrolling() {
+        TrainState train = getTrainState();
+        return train != null && train.legacyScrolling();
+    }
+
     public static boolean isTrainMoving() {
         TrainState train = getTrainState();
-        return train != null && train.getSpeed() > 0;
+        return train != null && train.hasLocalEffects() && train.getSpeed() > 0 && (train.view() == null
+                || getLocalPlayer() != null && train.view().nearby(getLocalPlayer().position(), 20));
     }
 
     public static boolean isPlayerAliveAndInSurvival() {
-        return GameFunctions.isPlayerAliveAndSurvival(getLocalPlayer());
+        LocalPlayer player = getLocalPlayer();
+        return player != null && GameFunctions.isPlayerAliveAndSurvival(player)
+                && com.mike5321.appletrain.train.TrainService.inRound(player);
     }
 
     public static boolean isPlayerSpectatingOrCreative() {
@@ -268,7 +269,7 @@ public final class ClientStateCache {
     }
 
     public static boolean shouldDisableHudAndDebug() {
-        if (!enforceGameplayRestrictions) {
+        if (!shouldEnforceRestrictionsForLocalPlayer()) {
             return false;
         }
         Minecraft client = Minecraft.getInstance();
@@ -290,14 +291,7 @@ public final class ClientStateCache {
             if (game == null) {
                 return -1;
             }
-            if (game.isRole(player, ModRoles.SECRET_KILLER)) {
-                if (SECRET_MURDER_FAKE_COHORTS.contains(target.getUUID())) {
-                    return 0xDD0000;
-                } else {
-                    return 0x4EDD35;
-                }
-            }
-            if (game.isInnocent(player)) {
+            if (game.getRole(player) == null || game.isInnocent(player)) {
                 float mood = player.getData(ModAttachments.PLAYER_MOOD).getMood();
                 if (mood < GameConstants.DEPRESSIVE_MOOD_THRESHOLD) {
                     return 0x171DC6;
@@ -336,7 +330,7 @@ public final class ClientStateCache {
         trainState.clientTick();
         level.getData(ModAttachments.BLACKOUT_STATE).clientTick();
         level.getData(ModAttachments.GAME_TIME).tick();
-        level.getData(ModAttachments.AUTO_START).tick();
+        if (!trainState.modular()) level.getData(ModAttachments.AUTO_START).tick();
 
         // Smooth instinct night-vision light level transition
         prevInstinctLightLevel = instinctLightLevel;
@@ -374,26 +368,6 @@ public final class ClientStateCache {
         } else {
             minecraft.getSoundManager().updateSourceVolume(SoundSource.MASTER, masterSoundLevel);
             masterSoundLevel = minecraft.options.getSoundSourceVolume(SoundSource.MASTER);
-        }
-
-        // Populate fake killer cohort list once per Secret Murder round from synced SECRET_KILLER roles
-        if (gameState.getGameMode() == ModGameModes.SECRET_MURDER && gameState.isRunning() && localPlayer != null) {
-            if (!secretMurderCohortsInitialized) {
-                List<UUID> secretKillers = gameState.getAllWithRole(ModRoles.SECRET_KILLER);
-                if (!secretKillers.isEmpty()) {
-                    SECRET_MURDER_FAKE_COHORTS.clear();
-                    SECRET_MURDER_FAKE_COHORTS.addAll(computeSecretMurderFakeCohorts(
-                            secretKillers,
-                            localPlayer.getUUID(),
-                            gameState.getKillerDividend(),
-                            level.random
-                    ));
-                    secretMurderCohortsInitialized = true;
-                }
-            }
-        } else if (secretMurderCohortsInitialized || !SECRET_MURDER_FAKE_COHORTS.isEmpty()) {
-            SECRET_MURDER_FAKE_COHORTS.clear();
-            secretMurderCohortsInitialized = false;
         }
 
         // Spawn blizzard snowflake particles around player when train is moving and snowing
@@ -590,8 +564,7 @@ public final class ClientStateCache {
                 return;
             }
             GameState game = level.getData(ModAttachments.GAME_STATE);
-            if (game.getGameMode() == ModGameModes.SECRET_MURDER
-                    && !poisoner.equalsIgnoreCase(localPlayer.getStringUUID())) {
+            if (isKiller() && !game.visiblePoison(poisoner)) {
                 return;
             }
             if (Mth.nextInt(level.getRandom(), 0, 20) < 17) {
@@ -619,9 +592,7 @@ public final class ClientStateCache {
                 return;
             }
             GameState game = level.getData(ModAttachments.GAME_STATE);
-            if (game.getGameMode() == ModGameModes.SECRET_MURDER
-                    && poisoner != null
-                    && !poisoner.equals(localPlayer.getUUID())) {
+            if (isKiller() && poisoner != null && !game.visiblePoison(poisoner.toString())) {
                 return;
             }
             level.addParticle(

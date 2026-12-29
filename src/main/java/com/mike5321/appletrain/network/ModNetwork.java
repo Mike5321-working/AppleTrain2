@@ -1,6 +1,7 @@
 package com.mike5321.appletrain.network;
 
 import com.mike5321.appletrain.state.sync.SetWeaponSkinPayload;
+import com.mike5321.appletrain.train.TrainNetwork;
 import com.mike5321.appletrain.state.sync.SyncPlayerSkinsPayload;
 import com.mike5321.appletrain.state.sync.SyncPlayerStatePayload;
 import com.mike5321.appletrain.state.sync.SyncServerConfigPayload;
@@ -14,7 +15,7 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
  * via NeoForge {@link RegisterPayloadHandlersEvent}.
  */
 public final class ModNetwork {
-    public static final String PROTOCOL_VERSION = "1";
+    public static final String PROTOCOL_VERSION = "2";
 
     private ModNetwork() {
     }
@@ -25,6 +26,7 @@ public final class ModNetwork {
 
     private static void onRegisterPayloads(final RegisterPayloadHandlersEvent event) {
         final PayloadRegistrar registrar = event.registrar(PROTOCOL_VERSION);
+        TrainNetwork.register(registrar);
 
         // ---- State, Skin & Server Config Sync Payloads ----
         registrar.playToClient(

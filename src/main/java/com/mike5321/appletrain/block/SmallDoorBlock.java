@@ -211,10 +211,6 @@ public class SmallDoorBlock extends DoorPartBlock {
 
     public static void toggleDoor(BlockState state, Level level, SmallDoorBlockEntity entity, BlockPos lowerPos) {
         entity.toggle(false);
-        SmallDoorBlockEntity neighborDoorEntity = getNeighborDoorEntity(state, level, lowerPos);
-        if (neighborDoorEntity != null) {
-            neighborDoorEntity.toggle(true);
-        }
     }
 
     public static SmallDoorBlockEntity getNeighborDoorEntity(BlockState state, Level level, BlockPos lowerPos) {
@@ -223,7 +219,9 @@ public class SmallDoorBlock extends DoorPartBlock {
         BlockState neighborState = level.getBlockState(neighborPos);
         if (neighborState.is(state.getBlock())
                 && neighborState.getValue(FACING).getOpposite() == facing
-                && level.getBlockEntity(neighborPos) instanceof SmallDoorBlockEntity neighborEntity) {
+                && level.getBlockEntity(neighborPos) instanceof SmallDoorBlockEntity neighborEntity
+                && level.getBlockEntity(lowerPos) instanceof SmallDoorBlockEntity door
+                && door.getKeyName().equals(neighborEntity.getKeyName())) {
             return neighborEntity;
         }
         return null;

@@ -267,7 +267,7 @@
   "game.psycho_mode.text": "¡Mátalos a todos!",
   "game.psycho_mode.time": "Modo Psicópata: %s",
   "game.start_error.game_running": "El juego no puede iniciarse: ya hay una partida en curso. Porfavor intenta de nuevo desde el lobby.",
-  "game.start_error.not_enough_players": "El juego no puede iniciarse: se necesita un mínimo de 6 jugadores.",
+  "game.start_error.not_enough_players": "El juego no puede iniciarse: se necesita un mínimo de %s jugadores.",
   "game.tip.cohort": "Cohorte de Asesino",
   "game.win.killers": "¡Los asesinos alcanzaron su objetivo de muertes, ellos ganan!",
   "game.win.loose_end": "¡Ha atado todos sus cabos sueltos!",

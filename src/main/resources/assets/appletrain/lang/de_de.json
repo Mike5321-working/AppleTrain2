@@ -267,7 +267,7 @@
   "game.psycho_mode.text": "Töte sie alle!",
   "game.psycho_mode.time": "Psycho-Modus: %s",
   "game.start_error.game_running": "Spiel kann nicht gestartet werden: Ein Spiel läuft bereits. Bitte versuche es erneut aus der Lobby.",
-  "game.start_error.not_enough_players": "Spiel kann nicht gestartet werden: Es werden mindestens 6 Spieler benötigt.",
+  "game.start_error.not_enough_players": "Spiel kann nicht gestartet werden: Es werden mindestens %s Spieler benötigt.",
   "game.tip.cohort": "Mörder-Kohorte",
   "game.win.killers": "Die Mörder haben ihre Anzahl an Opfern erreicht, sie gewinnen!",
   "game.win.loose_end": "Sie haben alle ihre losen Enden beseitigt!",

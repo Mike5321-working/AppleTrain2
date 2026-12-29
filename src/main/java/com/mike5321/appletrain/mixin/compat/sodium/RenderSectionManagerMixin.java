@@ -21,7 +21,7 @@ public class RenderSectionManagerMixin {
             boolean spectator,
             CallbackInfoReturnable<Boolean> cir
     ) {
-        if (ClientStateCache.isTrainMoving()) {
+        if (ClientStateCache.usesLegacyScrolling()) {
             cir.setReturnValue(false);
         }
     }
@@ -34,6 +34,6 @@ public class RenderSectionManagerMixin {
             )
     )
     private boolean appletrain$disableFogOcclusionWhileMoving(boolean original) {
-        return !ClientStateCache.isTrainMoving() && original;
+        return !ClientStateCache.usesLegacyScrolling() && original;
     }
 }

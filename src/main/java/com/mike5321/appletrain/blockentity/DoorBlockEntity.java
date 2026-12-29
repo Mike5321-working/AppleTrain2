@@ -2,7 +2,9 @@ package com.mike5321.appletrain.blockentity;
 
 import com.mike5321.appletrain.block.DoorPartBlock;
 import com.mike5321.appletrain.block.SmallDoorBlock;
+import com.mike5321.appletrain.block.TrainDoorBlock;
 import com.mike5321.appletrain.game.GameplayHooks;
+import com.mike5321.appletrain.train.TrainService;
 import com.mike5321.appletrain.registry.ModSounds;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -38,6 +40,8 @@ public abstract class DoorBlockEntity extends SyncingBlockEntity {
     }
 
     public static <T extends DoorBlockEntity> void serverTick(Level level, BlockPos pos, BlockState state, T entity) {
+        if (state.getBlock() instanceof TrainDoorBlock
+                && TrainService.controlled(level, pos)) return;
         if (state.getValue(DoorPartBlock.OPEN) && !entity.isBlasted()) {
             entity.setCloseCountdown(entity.getCloseCountdown() - 1);
             if (entity.getCloseCountdown() <= 0 && entity instanceof SmallDoorBlockEntity smallDoor) {
@@ -53,7 +57,7 @@ public abstract class DoorBlockEntity extends SyncingBlockEntity {
     }
 
     public void toggle(boolean silent) {
-        if (this.level == null || this.level.getGameTime() == this.lastUpdate || this.isBlasted()) {
+        if (this.level == null || this.level.getGameTime() == this.lastUpdate || this.isBlasted() || stationControlled()) {
             return;
         }
         this.toggleOpen();
@@ -61,6 +65,18 @@ public abstract class DoorBlockEntity extends SyncingBlockEntity {
             this.playToggleSound();
         }
         this.toggleBlocks();
+    }
+
+    /** Called by the station interlock only. Bypass automatic pairing and the generic one-toggle-per-tick guard. */
+    public void setPlatformOpen(boolean desired) {
+        if (level == null || level.isClientSide || !stationControlled() || isBlasted() || open == desired) return;
+        lastUpdate = level.getGameTime();
+        open = desired;
+        closeCountdown = 0;
+        level.blockEvent(worldPosition, getBlockState().getBlock(), 1, desired ? 1 : 0);
+        toggleBlocks();
+        playToggleSound();
+        setChanged();
     }
 
     protected void toggleOpen() {
@@ -151,7 +167,13 @@ public abstract class DoorBlockEntity extends SyncingBlockEntity {
         this.jammedTime = time;
     }
 
+    private boolean stationControlled() {
+        return this.level != null && getBlockState().getBlock() instanceof TrainDoorBlock
+                && TrainService.controlled(this.level, getBlockPos());
+    }
+
     public void jam() {
+        if (stationControlled()) return;
         this.setJammed(GameplayHooks.getJammedDoorTicks());
         if (this.open) {
             this.toggle(false);
@@ -159,6 +181,7 @@ public abstract class DoorBlockEntity extends SyncingBlockEntity {
     }
 
     public void blast() {
+        if (stationControlled()) return;
         if (!this.open) {
             this.toggle(false);
         }

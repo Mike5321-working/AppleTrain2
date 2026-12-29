@@ -267,7 +267,7 @@
   "game.psycho_mode.text": "Vermoor ze allemaal!",
   "game.psycho_mode.time": "Psycho Modus: %s",
   "game.start_error.game_running": "Spel kan niet starten: er is al een spel aan de gang. Probeer opnieuw vanuit de lobby.",
-  "game.start_error.not_enough_players": "Spel kan niet starten: minimaal 6 spelers zijn vereist.",
+  "game.start_error.not_enough_players": "Spel kan niet starten: minimaal %s spelers zijn vereist.",
   "game.tip.cohort": "Moordenaarsbondgenoot",
   "game.win.killers": "De moordenaars hebben hun doel bereikt, zij winnen!",
   "game.win.loose_end": "Ze hebben al hun losse eindjes vastgebonden!",

@@ -26,7 +26,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class LevelRendererEffectsMixin {
     @Inject(method = "offsetFrustum", at = @At("RETURN"), cancellable = true)
     private static void appletrain$wrapAlwaysVisibleFrustum(Frustum frustum, CallbackInfoReturnable<Frustum> cir) {
-        cir.setReturnValue(new AlwaysVisibleFrustum(cir.getReturnValue()));
+        if (ClientStateCache.usesLegacyScrolling()) {
+            cir.setReturnValue(new AlwaysVisibleFrustum(cir.getReturnValue()));
+        }
     }
 
     @WrapOperation(
@@ -47,7 +49,7 @@ public abstract class LevelRendererEffectsMixin {
             Operation<Void> original
     ) {
         TrainState train = ClientStateCache.getTrainState();
-        if (!ClientStateCache.isTrainMoving() || (train != null && train.getTimeOfDay() == TrainState.TimeOfDay.SUNDOWN)) {
+        if (!ClientStateCache.usesLegacyScrolling() || (train != null && train.getTimeOfDay() == TrainState.TimeOfDay.SUNDOWN)) {
             original.call(instance, frustumMatrix, projectionMatrix, partialTick, camera, isFoggy, skyFogSetup);
         }
     }

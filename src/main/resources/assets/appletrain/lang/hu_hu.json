@@ -267,7 +267,7 @@
   "game.psycho_mode.text": "Ölj meg mindenkit!",
   "game.psycho_mode.time": "Őrült mód: %s",
   "game.start_error.game_running": "A játék nem indulhat el: a játék már megy.",
-  "game.start_error.not_enough_players": "A játék nem indulhat el: minimum 6 játékos kell.",
+  "game.start_error.not_enough_players": "A játék nem indulhat el: minimum %s játékos kell.",
   "game.tip.cohort": "Gyilkos Partner",
   "game.win.killers": "A gyilkosok meg öltek mindenkit, ők nyertek!",
   "game.win.loose_end": "Minden szálat összekötöttek!",

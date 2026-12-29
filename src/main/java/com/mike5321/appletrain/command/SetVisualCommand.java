@@ -68,7 +68,12 @@ public final class SetVisualCommand {
     }
 
     private static <T> int execute(CommandSourceStack source, String label, BiConsumer<TrainState, T> consumer, T value) {
-        consumer.accept(source.getLevel().getData(ModAttachments.TRAIN_STATE), value);
+        TrainState train = source.getLevel().getData(ModAttachments.TRAIN_STATE);
+        if (label.equals("trainSpeed") && train.modular()) {
+            source.sendFailure(Component.literal("请用 /appletrain:train speed <km/h> 调整模块化列车速度"));
+            return 0;
+        }
+        consumer.accept(train, value);
         source.sendSuccess(() -> Component.literal("Set visual " + label + " = " + value), true);
         return 1;
     }

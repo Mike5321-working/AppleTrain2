@@ -60,7 +60,7 @@ public abstract class SceneryLevelRendererMixin {
             @Local ShaderInstance shaderInstance
     ) {
         TrainState trainState = ClientStateCache.getTrainState();
-        if (trainState == null || trainState.getSpeed() <= 0 || this.minecraft.cameraEntity == null) {
+        if (trainState == null || !trainState.legacyScrolling() || this.minecraft.cameraEntity == null) {
             if (!this.minecraft.smartCull) {
                 this.minecraft.smartCull = true;
             }

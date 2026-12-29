@@ -6,6 +6,7 @@ import com.mike5321.appletrain.api.RoleAnnouncementTexts;
 import com.mike5321.appletrain.api.WinStatus;
 import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.game.GameFunctions;
+import com.mike5321.appletrain.train.TrainGame;
 import com.mike5321.appletrain.network.AnnounceWelcomePayload;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.saved.RoleWeightSavedData;
@@ -75,7 +76,7 @@ public class MurderGameMode extends GameMode {
         }
 
         boolean civilianAlive = false;
-        for (ServerPlayer player : serverLevel.players()) {
+        for (ServerPlayer player : TrainGame.participants(serverLevel)) {
             // Passive killer income
             if (gameState.canUseKillerFeatures(player)) {
                 Integer balanceToAdd = GameConstants.PASSIVE_MONEY_TICKER.apply(serverLevel.getGameTime());
@@ -108,7 +109,7 @@ public class MurderGameMode extends GameMode {
 
         // End round and snapshot scoreboard data
         if (winStatus != WinStatus.NONE && gameState.getGameStatus() == GameState.GameStatus.ACTIVE) {
-            serverLevel.getData(ModAttachments.ROUND_END).setRoundEndData(serverLevel.players(), winStatus);
+            serverLevel.getData(ModAttachments.ROUND_END).setRoundEndData(TrainGame.participants(serverLevel), winStatus);
             GameFunctions.stopGame(serverLevel);
         }
     }

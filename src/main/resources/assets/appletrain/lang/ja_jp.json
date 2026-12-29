@@ -267,7 +267,7 @@
   "game.psycho_mode.text": "ぶっ殺せ！",
   "game.psycho_mode.time": "サイコモード: %s",
   "game.start_error.game_running": "ゲームを開始できません: 既にゲームが開始されています。ロビーから再度試してください。",
-  "game.start_error.not_enough_players": "ゲームを開始できません: 最低6人プレイヤーが必要です。",
+  "game.start_error.not_enough_players": "ゲームを開始できません: 最低%s人プレイヤーが必要です。",
   "game.tip.cohort": "仲間のキラー",
   "game.win.killers": "キラーがキルカウントに達した。キラーの勝利！",
   "game.win.loose_end": "未解決事件は終わりを迎えた！",

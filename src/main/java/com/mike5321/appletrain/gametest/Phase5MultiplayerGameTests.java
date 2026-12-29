@@ -92,8 +92,8 @@ public final class Phase5MultiplayerGameTests {
     private Phase5MultiplayerGameTests() {
     }
 
-    private record TestClient(ServerPlayer player, EmbeddedChannel channel) {
-        List<CustomPacketPayload> drainPayloads() {
+    public record TestClient(ServerPlayer player, EmbeddedChannel channel) {
+        public List<CustomPacketPayload> drainPayloads() {
             List<CustomPacketPayload> result = new ArrayList<>();
             Object msg;
             while ((msg = this.channel.readOutbound()) != null) {
@@ -111,7 +111,15 @@ public final class Phase5MultiplayerGameTests {
         }
     }
 
-    private static TestClient connectTestClient(ServerLevel level, UUID uuid, String name, Vec3 pos, GameType mode) {
+    public static TestClient connectTestClient(ServerLevel level, UUID uuid, String name, Vec3 pos, GameType mode) {
+        TestClient client = reconnectTestClient(level, uuid, name);
+        client.player().setGameMode(mode);
+        client.player().teleportTo(pos.x, pos.y, pos.z);
+        return client;
+    }
+
+    /** Keep the position, inventory and game mode restored by PlayerList and login events. */
+    public static TestClient reconnectTestClient(ServerLevel level, UUID uuid, String name) {
         CommonListenerCookie cookie = new CommonListenerCookie(
                 new GameProfile(uuid, name),
                 0,
@@ -124,6 +132,7 @@ public final class Phase5MultiplayerGameTests {
         EmbeddedChannel channel = new EmbeddedChannel(connection);
         ChannelAttributes.setConnectionType(connection, ConnectionType.NEOFORGE);
         ChannelAttributes.getOrCreateAdHocChannels(connection).addAll(Set.of(
+                com.mike5321.appletrain.train.TrainNetwork.Update.TYPE.id(),
                 SyncWorldStatePayload.TYPE.id(),
                 SyncPlayerStatePayload.TYPE.id(),
                 SyncPlayerSkinsPayload.TYPE.id(),
@@ -136,8 +145,6 @@ public final class Phase5MultiplayerGameTests {
                 AnnounceEndingPayload.TYPE.id()
         ));
         level.getServer().getPlayerList().placeNewPlayer(connection, player, cookie);
-        player.setGameMode(mode);
-        player.teleportTo(pos.x, pos.y, pos.z);
         return new TestClient(player, channel);
     }
 
@@ -145,7 +152,7 @@ public final class Phase5MultiplayerGameTests {
         return connectTestClient(level, UUID.randomUUID(), name, pos, mode);
     }
 
-    private static void disconnectTestClients(ServerLevel level, List<TestClient> clients) {
+    public static void disconnectTestClients(ServerLevel level, List<TestClient> clients) {
         for (TestClient client : clients) {
             if (client != null && client.player() != null && !client.player().isRemoved()) {
                 level.getServer().getPlayerList().remove(client.player());

@@ -1,5 +1,7 @@
 package com.mike5321.appletrain.state.world;
 
+import com.mike5321.appletrain.train.Journey;
+import com.mike5321.appletrain.train.TrainView;
 import com.mike5321.appletrain.game.mapeffect.HarpyExpressTrainMapEffect;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.sync.StateSyncManager;
@@ -12,6 +14,7 @@ import net.minecraft.util.StringRepresentable;
 import net.minecraft.world.level.Level;
 import net.neoforged.neoforge.common.util.INBTSerializable;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Replaces Wathe's TrainWorldComponent.
@@ -19,6 +22,30 @@ import org.jetbrains.annotations.NotNull;
  */
 public class TrainState implements INBTSerializable<CompoundTag> {
     private final Level level;
+    // Transient mirror only. TrainData owns the complete, private run and its recovery record.
+    private @Nullable TrainView view;
+
+    public @Nullable TrainView view() { return view; }
+    public boolean modular() { return view != null; }
+    public boolean legacyScrolling() { return view == null && speed > 0; }
+
+    public void publish(@Nullable TrainView view) {
+        // Send one coherent transition. A standalone /setVisual override must not survive retirement.
+        if (view == null || view.phase() == Journey.Phase.PREPARING) {
+            speed = time = 0;
+            snow = fog = hud = false;
+            timeOfDay = TimeOfDay.DAY;
+        }
+        this.view = view;
+        sync();
+    }
+
+    public CompoundTag writeSyncTag(HolderLookup.Provider provider) {
+        CompoundTag result = serializeNBT(provider);
+        if (view != null) result.put("Scene", view.save());
+        return result;
+    }
+
     private int speed = 0; // km/h
     private int time = 0;
     private boolean snow = false;
@@ -35,10 +62,11 @@ public class TrainState implements INBTSerializable<CompoundTag> {
     }
 
     public int getSpeed() {
-        return this.speed;
+        return view != null ? view.speed() : this.speed;
     }
 
     public void setSpeed(int speed) {
+        if (modular()) return;
         this.speed = Math.max(0, speed);
         this.sync();
     }
@@ -48,12 +76,18 @@ public class TrainState implements INBTSerializable<CompoundTag> {
     }
 
     public void setTime(int time) {
+        if (modular()) return;
         this.time = time;
         this.sync();
     }
 
+    public boolean hasLocalEffects() {
+        return view == null || view.mode() != Journey.Mode.GAME
+                || !level.isClientSide || level.getData(ModAttachments.GAME_STATE).isRunning();
+    }
+
     public boolean isSnowing() {
-        return this.level.getData(ModAttachments.GAME_STATE).getMapEffect() instanceof HarpyExpressTrainMapEffect && this.snow;
+        return this.level.getData(ModAttachments.GAME_STATE).getMapEffect() instanceof HarpyExpressTrainMapEffect && this.snow && hasLocalEffects();
     }
 
     public boolean getSnowFlag() {
@@ -66,7 +100,7 @@ public class TrainState implements INBTSerializable<CompoundTag> {
     }
 
     public boolean isFoggy() {
-        return this.fog;
+        return this.fog && hasLocalEffects();
     }
 
     public void setFog(boolean fog) {
@@ -75,7 +109,7 @@ public class TrainState implements INBTSerializable<CompoundTag> {
     }
 
     public boolean hasHud() {
-        return this.hud;
+        return this.hud && hasLocalEffects();
     }
 
     public void setHud(boolean hud) {
@@ -93,6 +127,7 @@ public class TrainState implements INBTSerializable<CompoundTag> {
     }
 
     private void tickTime() {
+        if (modular()) return;
         if (this.speed > 0) {
             this.time++;
         } else {
@@ -106,7 +141,8 @@ public class TrainState implements INBTSerializable<CompoundTag> {
 
     public void serverTick() {
         this.tickTime();
-        if (this.level instanceof ServerLevel serverLevel
+        if (!modular() && this.level instanceof ServerLevel serverLevel
+                && (serverLevel.getData(ModAttachments.GAME_STATE).isRunning() || legacyScrolling())
                 && serverLevel.getData(ModAttachments.GAME_STATE).getMapEffect() instanceof HarpyExpressTrainMapEffect) {
             serverLevel.setDayTime(this.timeOfDay.getDayTime());
         }
@@ -126,6 +162,7 @@ public class TrainState implements INBTSerializable<CompoundTag> {
 
     @Override
     public void deserializeNBT(HolderLookup.@NotNull Provider provider, @NotNull CompoundTag tag) {
+        this.view = tag.contains("Scene") ? TrainView.load(tag.getCompound("Scene")) : null;
         if (tag.contains("Speed")) {
             this.speed = tag.getInt("Speed");
         }
