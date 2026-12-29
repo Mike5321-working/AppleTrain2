@@ -214,6 +214,26 @@ public final class ExpressJourneyGameTests {
             PowerGrid saved = TrainRun.load(run.save()).grid;
             test.assertTrue(saved.moved == g.moved && saved.revision == g.revision && saved.result.used() == 95
                     && saved.allocation[saved.index(2, "lamp")] == 0, "power save");
+            // Five points above generation: the last, indivisible 20-point load must not
+            // feed its idle share back into the battery and pulse the motor every few ticks.
+            saved.stored = 15;
+            saved.discharge = true;
+            int[] overload = PowerDispatch.preset(saved.devices, "unload");
+            overload[saved.index(1, "drive")] = 30;
+            int crane = saved.index(4, "tail_crane");
+            saved.submit(saved.revision, overload);
+            for (int tick = 0; tick < 123; tick++) {
+                saved.calculate();
+                test.assertTrue(saved.result.output()[crane] == (tick < 3 ? 20 : 0)
+                        && saved.result.used() == (tick < 3 ? 105 : 85), "motor oscillated at " + tick);
+                saved.tickBattery();
+                test.assertTrue(saved.stored == Math.max(0, 10 - tick * 5), "phantom battery charge at " + tick);
+            }
+            saved.submit(saved.revision, PowerDispatch.preset(saved.devices, "travel"));
+            saved.tickBattery();
+            test.assertTrue(saved.stored == 5, "true surplus did not charge the battery");
+            saved.submit(saved.revision, PowerDispatch.preset(saved.devices, "unload"));
+            test.assertTrue(saved.result.output()[crane] == 20, "motor did not resume with a balanced budget");
             var shorter = new PowerGrid(new VehicleState(run.id, UUID.randomUUID(), run.cars.subList(0, 3)), 0);
             test.assertTrue(shorter.result.demand() == 90 && shorter.capacity > 0, "removed load still billed");
         }

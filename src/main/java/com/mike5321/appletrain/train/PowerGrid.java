@@ -120,10 +120,19 @@ final class PowerGrid {
     void calculate() { result = solve(devices, allocation, stored, discharge); }
 
     void tickBattery() {
-        int charge = 0;
-        for (var d : devices) if (d.type() == Type.BATTERY && d.available()) charge += 10;
-        int delta = Math.min(charge, result.generation() - result.used());
-        stored = Math.clamp(stored + delta, 0, capacity);
+        if (capacity == 0) return;
+        int charge = 0, requestedByOnlineDevices = 0;
+        for (int i = 0; i < devices.size(); i++) {
+            var device = devices.get(i);
+            if (!device.available()) continue;
+            if (device.type() == Type.BATTERY) charge += 10;
+            requestedByOnlineDevices += allocation[i];
+        }
+        int surplus = result.generation() - result.used();
+        // A stalled indivisible load is not spare generation. Feeding its unused share back to
+        // the same battery would restart the motor for a few ticks, then stall it again.
+        if (surplus > 0 && discharge && requestedByOnlineDevices > result.generation()) return;
+        stored = Math.clamp(stored + Math.min(charge, surplus), 0, capacity);
     }
 
     void check(long expected) {
