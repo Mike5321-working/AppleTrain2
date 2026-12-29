@@ -23,6 +23,7 @@ final class SideService {
     private final TrainData data;
     private final SidePackets packets = new SidePackets();
     private Assembly preparation;
+    private SideRun staged;
     private Request request;
     private ChunkLease lease;
     private SiteCheck survey;
@@ -156,12 +157,20 @@ final class SideService {
         if (!run.id.equals(request.run)) { finishPreparation(); return; }
         if (!preparation.prepare(unused -> {})) return;
         free(run);
-        var cars = preparation.begin().cars;
-        SideRun s = new SideRun(request.name, run.id, cars, preparation.vehicleCopies(), request.port,
-                SideRun.Port.of(cars, request.car, request.hatch), request.error);
+        // Don't announce APPROACH with an uninitialized odometer while the NPC corridor is loading.
+        // Expose the encounter on the same tick that the first relative step can actually run.
+        if (staged == null) {
+            var cars = preparation.begin().cars;
+            staged = new SideRun(request.name, run.id, cars, preparation.vehicleCopies(), request.port,
+                    SideRun.Port.of(cars, request.car, request.hatch), request.error);
+            reserve(world, staged);
+        }
+        if (!lease.entitiesReady()) return;
+        SideRun s = staged;
         if (run.grid != null) PowerService.fitVisitor(s);
         checkTrack(run, s);
         BoardingBridge.survey(world, s);
+        staged = null;
         finishPreparation();
         run.side = s;
         data.setDirty();
@@ -169,6 +178,10 @@ final class SideService {
     }
 
     private void finishPreparation() {
+        if (staged != null) {
+            staged = null;
+            close();
+        }
         if (preparation != null) preparation.close();
         preparation = null;
         request = null;

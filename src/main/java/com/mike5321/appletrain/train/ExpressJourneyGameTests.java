@@ -6,6 +6,9 @@ import com.mike5321.appletrain.state.world.GameState;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.gametest.framework.GameTestInfo;
+import net.minecraft.gametest.framework.GameTestListener;
+import net.minecraft.gametest.framework.GameTestRunner;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.item.ItemEntity;
@@ -35,7 +38,7 @@ public final class ExpressJourneyGameTests {
         new Trip(test).start();
     }
 
-    private static final class Trip {
+    private static final class Trip implements GameTestListener {
         final GameTestHelper test;
         final ServerLevel level;
         final TrainData previous, data = new TrainData(world -> world);
@@ -69,6 +72,7 @@ public final class ExpressJourneyGameTests {
         }
 
         void start() {
+            test.testInfo.addListener(this);
             level.getDataStorage().set(TrainData.STORAGE, data);
             state.setGameStatus(GameState.GameStatus.INACTIVE);
             state.cancelPendingMapReset();
@@ -89,7 +93,7 @@ public final class ExpressJourneyGameTests {
                         service.side.prepare(level, "freight", 3, "right", 2, "left", 1);
                     })
                     .thenWaitUntil(() -> phase(Phase.APPROACH))
-                    .thenExecute(() -> test.assertTrue(side().speed == 160, "relative speed counted twice"))
+                    .thenExecute(() -> test.assertTrue(side().elapsed > 0 && side().speed == 160, "invalid first step " + side().status()))
                     .thenWaitUntil(() -> phase(Phase.MATCHED))
                     .thenExecute(this::miss)
                     .thenWaitUntil(() -> phase(Phase.MATCHED))
@@ -304,9 +308,22 @@ public final class ExpressJourneyGameTests {
         void finish() {
             test.assertTrue(level.getEntity(actor) == null && level.isEmptyBlock(head.offset(45, 1, -8))
                     && level.isEmptyBlock(head.offset(45, 0, -6)) && level.isEmptyBlock(head.offset(45, 1, -4)), "guest leaked");
+            restoreFixture();
+        }
+
+        void restoreFixture() {
             level.getDataStorage().set(TrainData.STORAGE, previous);
             state.deserializeNBT(level.registryAccess(), game);
+            previous.service.publish(level);
             hold.close();
+        }
+
+        @Override public void testStructureLoaded(GameTestInfo info) {}
+        @Override public void testPassed(GameTestInfo info, GameTestRunner runner) {}
+        @Override public void testAddedForRerun(GameTestInfo old, GameTestInfo next, GameTestRunner runner) {}
+        @Override public void testFailed(GameTestInfo info, GameTestRunner runner) {
+            // A failed encounter must not leave a modular view or game state in the next test batch.
+            restoreFixture();
         }
     }
 }

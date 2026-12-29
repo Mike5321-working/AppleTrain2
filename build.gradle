@@ -68,6 +68,8 @@ neoForge {
 
         gameTestServer {
             type = "gameTestServer"
+            // The test server saves to world/. Never share a development server or an interrupted fixture.
+            gameDirectory = layout.buildDirectory.dir("gameTestServer")
             systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
         }
 
@@ -88,6 +90,11 @@ neoForge {
         }
     }
 }
+
+def cleanGameTestWorld = tasks.register("cleanGameTestWorld", Delete) {
+    delete(layout.buildDirectory.dir("gameTestServer/world"))
+}
+tasks.named("runGameTestServer") { dependsOn(cleanGameTestWorld) }
 
 sourceSets.main.resources { srcDir 'src/generated/resources' }
 
