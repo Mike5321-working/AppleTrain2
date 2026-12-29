@@ -262,7 +262,7 @@ public final class Phase6CompatGameTests {
             VoicechatServerApi realApi = TrainVoicePlugin.SERVER_API;
             assertTrue(helper, realApi != null, "TrainVoicePlugin.SERVER_API must be populated");
 
-            // 2. Verify real Simple Voice Chat API builds the hidden persistent OPEN 'Train Spectators' group
+            // 2. Verify real Simple Voice Chat API builds the hidden persistent ISOLATED 'Train Spectators' group
             Group realGroup = TrainVoicePlugin.getOrCreateSpectatorGroup(realApi);
             assertTrue(helper, realGroup != null, "Spectator voice group must be created by real SVC API");
             assertTrue(helper, TrainVoicePlugin.SPECTATOR_GROUP_NAME.equals(realGroup.getName()),
@@ -271,13 +271,13 @@ public final class Phase6CompatGameTests {
                     "Spectator voice group ID must match TrainVoicePlugin.GROUP_ID");
             assertTrue(helper, realGroup.isHidden(), "Spectator voice group must be hidden");
             assertTrue(helper, realGroup.isPersistent(), "Spectator voice group must be persistent");
-            assertTrue(helper, realGroup.getType() == Group.Type.OPEN, "Spectator voice group must be OPEN");
+            assertTrue(helper, realGroup.getType() == Group.Type.ISOLATED, "Spectator voice group must be ISOLATED");
 
             // 3. Real end-to-end verification through GameFunctions (initializeGame -> killPlayer -> finalizeGame)
             //    inspecting Simple Voice Chat's live PlayerStateManager VoicechatConnection instances.
             GameState gameState = level.getData(ModAttachments.GAME_STATE);
             MapVariablesState mapVars = level.getData(ModAttachments.MAP_VARIABLES);
-            AABB oldReadyArea = mapVars.getReadyArea();
+            var savedMap = mapVars.serializeNBT(level.registryAccess());
             ServerPlayer readyA = null;
             ServerPlayer readyB = null;
             ServerPlayer nonReadySpectator = null;
@@ -300,10 +300,13 @@ public final class Phase6CompatGameTests {
                         "Precondition: readyA starts in spectator group");
 
                 // Initialize a round: ready players must be removed from spectator group; non-ready isolated
-                gameState.setGameMode(ModGameModes.DISCOVERY);
-                gameState.setMapEffect(ModMapEffects.HARPY_EXPRESS_DAY);
+                var template = helper.absolutePos(new net.minecraft.core.BlockPos(1, 1, 1));
+                mapVars.setResetTemplateArea(new AABB(template.getCenter(), template.getCenter()));
+                mapVars.setResetPasteOffset(new net.minecraft.core.Vec3i(2, 0, 0));
+                mapVars.setPlayArea(new AABB(template.east(2)));
+                GameFunctions.startGame(level, ModGameModes.DISCOVERY, ModMapEffects.HARPY_EXPRESS_DAY, 1200);
                 GameFunctions.initializeGame(level);
-                gameState.cancelPendingMapReset();
+                assertTrue(helper, gameState.isRunning(), "Voice test round must be active");
 
                 assertTrue(helper, realApi.getConnectionOf(readyA.getUUID()).getGroup() == null,
                         "Ready player A must be removed from spectator voice group on round start");
@@ -312,6 +315,7 @@ public final class Phase6CompatGameTests {
                 Group specGroupAfterInit = realApi.getConnectionOf(nonReadySpectator.getUUID()).getGroup();
                 assertTrue(helper, specGroupAfterInit != null
                                 && TrainVoicePlugin.GROUP_ID.equals(specGroupAfterInit.getId())
+                                && specGroupAfterInit.getType() == Group.Type.ISOLATED
                                 && TrainVoicePlugin.SPECTATOR_GROUP_NAME.equals(specGroupAfterInit.getName()),
                         "Non-ready spectator must be placed into 'Train Spectators' group on round start");
 
@@ -320,8 +324,16 @@ public final class Phase6CompatGameTests {
                 Group groupAAfterKill = realApi.getConnectionOf(readyA.getUUID()).getGroup();
                 assertTrue(helper, groupAAfterKill != null
                                 && TrainVoicePlugin.GROUP_ID.equals(groupAAfterKill.getId())
-                                && groupAAfterKill.isHidden(),
+                                && groupAAfterKill.isHidden()
+                                && groupAAfterKill.getType() == Group.Type.ISOLATED,
                         "Killed player must be placed into hidden 'Train Spectators' voice group");
+
+                realApi.getConnectionOf(readyA.getUUID()).setGroup(null);
+                assertTrue(helper, realApi.getConnectionOf(readyA.getUUID()).isInGroup(),
+                        "Spectators cannot leave the isolated group during play");
+                realApi.getConnectionOf(readyB.getUUID()).setGroup(realGroup);
+                assertTrue(helper, realApi.getConnectionOf(readyB.getUUID()).getGroup() == null,
+                        "A living player cannot join the spectators during play");
 
                 // Finalize round: all players must be removed from spectator voice group
                 GameFunctions.finalizeGame(level);
@@ -331,7 +343,7 @@ public final class Phase6CompatGameTests {
                         "Non-ready spectator must be removed from spectator voice group when round ends");
             } finally {
                 gameState.cancelPendingMapReset();
-                mapVars.setReadyArea(oldReadyArea);
+                mapVars.deserializeNBT(level.registryAccess(), savedMap);
                 if (readyA != null && !readyA.isRemoved()) {
                     level.getServer().getPlayerList().remove(readyA);
                 }

@@ -228,27 +228,27 @@ public final class ModularTrainGameTests {
         game.addRole(ally, ModRoles.KILLER);
         game.addRole(witness, ModRoles.VIGILANTE);
         GameState client = new GameState(level);
-        client.deserializeNBT(registries, game.writeSyncTag(witness));
+        client.deserializeNBT(registries, game.writeSyncTagForUuid(witness));
         test.assertTrue(client.getRoles().size() == 1 && client.getRole(witness) == ModRoles.VIGILANTE, "Leaked killer roster");
-        client.deserializeNBT(registries, game.writeSyncTag(killer));
+        client.deserializeNBT(registries, game.writeSyncTagForUuid(killer));
         test.assertTrue(client.getRoles().size() == 2 && client.getRole(ally) == ModRoles.KILLER
                 && client.getRole(witness) == null, "Expected only permitted allies");
-        client.deserializeNBT(registries, game.writeSyncTag(null));
+        client.deserializeNBT(registries, game.writeSyncTagForUuid(null));
         test.assertTrue(client.getRoles().isEmpty(), "Public packet contained roles");
         game.clearRoleMap();
         game.setGameMode(ModGameModes.SECRET_MURDER);
         game.setKillerDividend(3);
         game.addRole(killer, ModRoles.SECRET_KILLER);
         for (int i = 0; i < 5; i++) game.addRole(UUID.randomUUID(), ModRoles.SECRET_KILLER);
-        var filtered = game.writeSyncTag(killer);
+        var filtered = game.writeSyncTagForUuid(killer);
         client.deserializeNBT(registries, filtered);
-        test.assertTrue(!filtered.contains("RoundSeed") && client.getGameMode() == ModGameModes.MURDER
+        test.assertTrue(!filtered.contains("RoundSeed") && !filtered.contains("CohortSeed") && client.getGameMode() == ModGameModes.MURDER
                 && client.getRole(killer) == ModRoles.KILLER && client.getRoles().size() == 2, "Exposed Secret Murder roster");
         test.assertTrue(client.visiblePoison(game.poisonMarker(killer.toString()).toString())
                 && !client.visiblePoison(game.poisonMarker(ally.toString()).toString()), "Poison ownership leaked");
         GameState reload = new GameState(level);
         reload.deserializeNBT(registries, game.serializeNBT(registries));
-        test.assertTrue(reload.getRoles().size() == 6 && reload.writeSyncTag(killer).equals(filtered), "Changed decoys after save");
+        test.assertTrue(reload.getRoles().size() == 6 && reload.writeSyncTagForUuid(killer).equals(filtered), "Changed decoys after save");
         test.succeed();
     }
 

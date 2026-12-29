@@ -1,10 +1,15 @@
 package com.mike5321.appletrain.item;
 
 import com.mike5321.appletrain.AppleTrainMod;
-import com.mike5321.appletrain.game.GameplayHooks;
+import com.mike5321.appletrain.game.WeaponTargeting;
 import com.mike5321.appletrain.registry.ModCosmetics;
 import com.mike5321.appletrain.registry.ModSounds;
-import com.mike5321.appletrain.util.ClientHooks;
+import com.mike5321.appletrain.api.ModGameModes;
+import com.mike5321.appletrain.game.GameConstants;
+import com.mike5321.appletrain.game.GameplayHooks;
+import com.mike5321.appletrain.state.ModAttachments;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResultHolder;
@@ -15,7 +20,6 @@ import net.minecraft.world.entity.SlotAccess;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.entity.projectile.ProjectileUtil;
 import net.minecraft.world.inventory.ClickAction;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.Item;
@@ -60,28 +64,29 @@ public class KnifeItem extends Item implements SkinnedItem {
     }
 
     @Override
-    public void releaseUsing(ItemStack stack, Level level, LivingEntity livingEntity, int timeCharged) {
-        if (livingEntity.isSpectator()) {
+    public void releaseUsing(ItemStack stack, Level level, LivingEntity livingEntity, int remainingTicks) {
+        if (!(livingEntity instanceof ServerPlayer attacker) || !WeaponTargeting.canFight(attacker)
+                || !attacker.isUsingItem() || attacker.getUseItem() != stack
+                || attacker.getItemInHand(attacker.getUsedItemHand()) != stack
+                || remainingTicks != attacker.getUseItemRemainingTicks()
+                || getUseDuration(stack, attacker) - remainingTicks <= 10
+                || attacker.getCooldowns().isOnCooldown(this)) {
             return;
         }
-        if (timeCharged >= this.getUseDuration(stack, livingEntity) - 10
-                || !(livingEntity instanceof Player attacker)
-                || !level.isClientSide) {
-            return;
-        }
-        HitResult collision = getKnifeTarget(attacker);
-        if (collision instanceof EntityHitResult entityHitResult) {
-            Entity target = entityHitResult.getEntity();
-            ClientHooks.onKnifeStabClient(attacker, target);
+        if (getKnifeTarget(attacker) instanceof EntityHitResult hit && hit.getEntity() instanceof Player target
+                && WeaponTargeting.canFight(target)) {
+            GameplayHooks.killPlayer(target, true, attacker, GameConstants.DeathReasons.KNIFE);
+            level.playSound(null, target.getX(), target.getEyeY(), target.getZ(),
+                    ModSounds.ITEM_KNIFE_STAB.get(), SoundSource.PLAYERS, 1.0f, 1.0f);
+            attacker.swing(attacker.getUsedItemHand(), true);
+            if (level.getData(ModAttachments.GAME_STATE).getGameMode() != ModGameModes.LOOSE_ENDS) {
+                attacker.getCooldowns().addCooldown(this, GameConstants.ITEM_COOLDOWNS.getOrDefault(this, 0));
+            }
         }
     }
 
     public static HitResult getKnifeTarget(Player user) {
-        return ProjectileUtil.getHitResultOnViewVector(
-                user,
-                entity -> entity instanceof Player target && GameplayHooks.isPlayerAliveAndSurvival(target),
-                3f
-        );
+        return WeaponTargeting.trace(user, 3);
     }
 
     @Override

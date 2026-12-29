@@ -36,32 +36,23 @@ public class AutoStartState implements INBTSerializable<CompoundTag> {
 
     public void tick() {
         GameState gameState = this.level.getData(ModAttachments.GAME_STATE);
-        if (gameState.isRunning()) {
+        if (gameState.getGameStatus() != GameState.GameStatus.INACTIVE || !isAutoStartActive()) {
             return;
         }
-        if (this.startTime <= 0 && this.time <= 0) {
-            return;
-        }
-
         GameMode gameMode = gameState.getGameMode();
-        if (GameplayHooks.getReadyPlayerCount(this.level) >= gameMode.minPlayerCount) {
-            if (this.time-- <= 0 && this.level instanceof ServerLevel serverLevel) {
-                if (gameState.getGameStatus() == GameState.GameStatus.INACTIVE) {
-                    GameplayHooks.startGame(
-                            serverLevel,
-                            gameMode,
-                            gameState.getMapEffect(),
-                            GameConstants.getInTicks(gameMode.defaultStartTime, 0)
-                    );
-                    return;
-                }
+        if (GameplayHooks.getReadyPlayerCount(level) < gameMode.minPlayerCount) {
+            if (time != startTime && !level.isClientSide) {
+                reset();
             }
-            if (!this.level.isClientSide && this.time % 20 == 0) {
-                this.sync();
-            }
-        } else if (!this.level.isClientSide && this.level.getGameTime() % 20 == 0) {
-            if (this.time != this.startTime) {
-                this.setTime(this.startTime);
+            return;
+        }
+        time = Math.max(0, time - 1);
+        if (level instanceof ServerLevel serverLevel) {
+            if (time == 0) {
+                GameplayHooks.startGame(serverLevel, gameMode, gameState.getMapEffect(),
+                        GameConstants.getInTicks(gameMode.defaultStartTime, 0));
+            } else if (time % 20 == 0) {
+                sync();
             }
         }
     }
@@ -108,6 +99,6 @@ public class AutoStartState implements INBTSerializable<CompoundTag> {
     @Override
     public void deserializeNBT(HolderLookup.@NotNull Provider provider, @NotNull CompoundTag tag) {
         this.startTime = tag.getInt("startTime");
-        this.time = tag.getInt("time");
+        this.time = Math.max(0, tag.getInt("time"));
     }
 }

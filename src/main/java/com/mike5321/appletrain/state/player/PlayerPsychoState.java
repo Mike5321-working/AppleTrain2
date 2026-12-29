@@ -59,10 +59,11 @@ public class PlayerPsychoState implements INBTSerializable<CompoundTag> {
         if (this.psychoTicks <= 0) {
             return;
         }
-        if (--this.psychoTicks == 0) {
+        if (this.psychoTicks == 1) {
             this.stopPsycho();
             this.sync();
         } else {
+            this.psychoTicks--;
             if (GameplayHooks.isPlayerAliveAndSurvival(this.player) && !this.player.getMainHandItem().is(ModItems.BAT.get())) {
                 this.selectBatHotbarSlot();
             }

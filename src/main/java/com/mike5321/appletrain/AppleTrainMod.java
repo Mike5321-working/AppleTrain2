@@ -4,6 +4,7 @@ import com.mike5321.appletrain.block.DoorPartBlock;
 import com.mike5321.appletrain.command.ModCommands;
 import com.mike5321.appletrain.config.ClientConfig;
 import com.mike5321.appletrain.config.ServerConfig;
+import com.mike5321.appletrain.datagen.ModDataGenerators;
 import com.mike5321.appletrain.event.GameplayEventHandler;
 import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.gametest.Phase3GameplayGameTests;
@@ -67,6 +68,7 @@ public class AppleTrainMod {
 
         modEventBus.addListener(this::onCommonSetup);
         modEventBus.addListener(this::onRegisterGameTests);
+        modEventBus.addListener(ModDataGenerators::gatherData);
     }
 
     private void onRegisterGameTests(final RegisterGameTestsEvent event) {

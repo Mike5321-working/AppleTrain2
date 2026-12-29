@@ -8,7 +8,11 @@ import de.maxhenkel.voicechat.api.Group;
 import de.maxhenkel.voicechat.api.VoicechatConnection;
 import de.maxhenkel.voicechat.api.VoicechatPlugin;
 import de.maxhenkel.voicechat.api.VoicechatServerApi;
+import de.maxhenkel.voicechat.api.events.CreateGroupEvent;
 import de.maxhenkel.voicechat.api.events.EventRegistration;
+import de.maxhenkel.voicechat.api.events.GroupEvent;
+import de.maxhenkel.voicechat.api.events.JoinGroupEvent;
+import de.maxhenkel.voicechat.api.events.LeaveGroupEvent;
 import de.maxhenkel.voicechat.api.events.PlayerConnectedEvent;
 import de.maxhenkel.voicechat.api.events.VoicechatServerStartedEvent;
 import de.maxhenkel.voicechat.api.events.VoicechatServerStoppedEvent;
@@ -45,7 +49,7 @@ public class TrainVoicePlugin implements VoicechatPlugin {
                     .setId(GROUP_ID)
                     .setName(SPECTATOR_GROUP_NAME)
                     .setPersistent(true)
-                    .setType(Group.Type.OPEN)
+                    .setType(Group.Type.ISOLATED)
                     .build();
         }
         return GROUP;
@@ -88,6 +92,25 @@ public class TrainVoicePlugin implements VoicechatPlugin {
             GROUP = null;
         });
         registration.registerEvent(PlayerConnectedEvent.class, this::onVoicechatPlayerConnected);
+        registration.registerEvent(JoinGroupEvent.class, TrainVoicePlugin::guardGroupChange);
+        registration.registerEvent(CreateGroupEvent.class, TrainVoicePlugin::guardGroupChange);
+        registration.registerEvent(LeaveGroupEvent.class, TrainVoicePlugin::guardGroupChange);
+    }
+
+    // The voice chat UI allows leaving even a hidden group. Keep spectators isolated until reset.
+    private static void guardGroupChange(GroupEvent event) {
+        VoicechatConnection connection = event.getConnection();
+        if (connection == null || connection.getPlayer() == null
+                || !(connection.getPlayer().getPlayer() instanceof ServerPlayer player)
+                || !player.serverLevel().getData(ModAttachments.GAME_STATE).isRunning()) {
+            return;
+        }
+        Group group = event.getGroup();
+        boolean enteringSpectators = !(event instanceof LeaveGroupEvent)
+                && group != null && GROUP_ID.equals(group.getId());
+        if (player.isSpectator() != enteringSpectators) {
+            event.cancel();
+        }
     }
 
     private void onVoicechatPlayerConnected(@NotNull PlayerConnectedEvent event) {
@@ -105,7 +128,7 @@ public class TrainVoicePlugin implements VoicechatPlugin {
             if (group != null) {
                 connection.setGroup(group);
             }
-        } else if (!gameState.isRunning()) {
+        } else {
             Group currentGroup = connection.getGroup();
             if (currentGroup != null && GROUP_ID.equals(currentGroup.getId())) {
                 connection.setGroup(null);

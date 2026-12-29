@@ -107,14 +107,19 @@ public class PlayerPoisonState implements INBTSerializable<CompoundTag> {
         return this.initialPoisonTicks;
     }
 
+    public CompoundTag writeSyncTag() {
+        CompoundTag tag = new CompoundTag();
+        tag.putInt("poisonTicks", this.poisonTicks);
+        tag.putInt("initialPoisonTicks", this.initialPoisonTicks);
+        return tag;
+    }
+
     @Override
     public @NotNull CompoundTag serializeNBT(HolderLookup.@NotNull Provider provider) {
-        CompoundTag tag = new CompoundTag();
+        CompoundTag tag = writeSyncTag();
         if (this.poisoner != null) {
             tag.putUUID("poisoner", this.poisoner);
         }
-        tag.putInt("poisonTicks", this.poisonTicks);
-        tag.putInt("initialPoisonTicks", this.initialPoisonTicks);
         return tag;
     }
 

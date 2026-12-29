@@ -1,7 +1,7 @@
 package com.mike5321.appletrain.item;
 
 import com.mike5321.appletrain.AppleTrainMod;
-import com.mike5321.appletrain.game.GameplayHooks;
+import com.mike5321.appletrain.game.WeaponTargeting;
 import com.mike5321.appletrain.registry.ModDataComponents;
 import com.mike5321.appletrain.util.ClientHooks;
 import net.minecraft.core.BlockPos;
@@ -9,7 +9,6 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.entity.projectile.ProjectileUtil;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
@@ -51,11 +50,7 @@ public abstract class PistolItem extends Item implements AttackUseItem {
     }
 
     public static HitResult getGunTarget(Player user) {
-        return ProjectileUtil.getHitResultOnViewVector(
-                user,
-                entity -> entity instanceof Player target && GameplayHooks.isPlayerAliveAndSurvival(target),
-                15f
-        );
+        return WeaponTargeting.trace(user, 15);
     }
 
     @Override

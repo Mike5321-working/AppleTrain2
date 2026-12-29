@@ -1,6 +1,7 @@
 package com.mike5321.appletrain.blockentity;
 
 import com.mike5321.appletrain.registry.ModBlockEntities;
+import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.util.ClientHooks;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
@@ -19,6 +20,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.UUID;
 
 public class TrimmedBedBlockEntity extends BlockEntity {
+    private @Nullable UUID poisonMarker;
     private boolean hasScorpion = false;
     private UUID poisoner;
 
@@ -53,7 +55,7 @@ public class TrimmedBedBlockEntity extends BlockEntity {
 
     public static <T extends BlockEntity> void clientTick(Level level, BlockPos pos, BlockState state, T blockEntity) {
         if (blockEntity instanceof TrimmedBedBlockEntity entity) {
-            ClientHooks.onTrimmedBedClientTick(level, pos, state, entity.hasScorpion(), entity.getPoisoner());
+            ClientHooks.onTrimmedBedClientTick(level, pos, state, entity.hasScorpion(), entity.poisonMarker);
         }
     }
 
@@ -61,9 +63,9 @@ public class TrimmedBedBlockEntity extends BlockEntity {
     public @NotNull CompoundTag getUpdateTag(HolderLookup.Provider registries) {
         CompoundTag tag = this.saveWithoutMetadata(registries);
         tag.remove("poisoner");
-        if (level != null && !level.isClientSide && poisoner != null) {
-            var game = level.getData(com.mike5321.appletrain.state.ModAttachments.GAME_STATE);
-            tag.putUUID("poisoner", game.poisonMarker(poisoner.toString()));
+        if (this.poisoner != null && this.level != null && !this.level.isClientSide) {
+            tag.putUUID("PoisonMarker", this.level.getData(ModAttachments.GAME_STATE)
+                    .poisonMarkerFor(this.poisoner.toString()));
         }
         return tag;
     }
@@ -85,6 +87,7 @@ public class TrimmedBedBlockEntity extends BlockEntity {
     @Override
     protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.loadAdditional(tag, registries);
+        this.poisonMarker = tag.hasUUID("PoisonMarker") ? tag.getUUID("PoisonMarker") : null;
         this.hasScorpion = tag.getBoolean("hasScorpion");
         this.poisoner = tag.hasUUID("poisoner") ? tag.getUUID("poisoner") : null;
     }

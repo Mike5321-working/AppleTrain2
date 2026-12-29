@@ -12,7 +12,7 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
-import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import net.neoforged.neoforge.common.util.INBTSerializable;
 import org.jetbrains.annotations.NotNull;
@@ -38,20 +38,39 @@ public class RoundEndState implements INBTSerializable<CompoundTag> {
         StateSyncManager.syncWorldState(this.level, WorldStateKind.ROUND_END);
     }
 
-    public void setRoundEndData(@NotNull List<ServerPlayer> players, WinStatus winStatus) {
-        this.players.clear();
-        GameState game = this.level.getData(ModAttachments.GAME_STATE);
-        for (ServerPlayer player : players) {
+    public void clear() {
+        players.clear();
+        winStatus = WinStatus.NONE;
+        sync();
+    }
+
+    public void setRoundEndData(WinStatus winStatus) {
+        if (!(level instanceof ServerLevel serverLevel)) {
+            return;
+        }
+        players.clear();
+        GameState game = level.getData(ModAttachments.GAME_STATE);
+        // The role roster includes eliminated and disconnected participants, never lobby spectators.
+        game.getRoles().forEach((id, assigned) -> {
+            var player = serverLevel.getPlayerByUUID(id);
+            var cache = serverLevel.getServer().getProfileCache();
+            GameProfile profile = player != null ? player.getGameProfile()
+                    : cache != null ? cache.get(id).orElse(null) : null;
+            if (profile == null) {
+                profile = new GameProfile(id, id.toString());
+            }
             RoleAnnouncementTexts.RoleAnnouncementText role;
-            if (game.canUseKillerFeatures(player)) {
+            if (assigned.canUseKiller()) {
                 role = RoleAnnouncementTexts.KILLER;
-            } else if (game.isRole(player, ModRoles.VIGILANTE)) {
+            } else if (assigned == ModRoles.VIGILANTE) {
                 role = RoleAnnouncementTexts.VIGILANTE;
+            } else if (assigned == ModRoles.LOOSE_END) {
+                role = RoleAnnouncementTexts.LOOSE_END;
             } else {
                 role = RoleAnnouncementTexts.CIVILIAN;
             }
-            this.players.add(new RoundEndData(player.getGameProfile(), role, !GameplayHooks.isPlayerAliveAndSurvival(player)));
-        }
+            players.add(new RoundEndData(profile, role, GameplayHooks.isPlayerEliminated(player)));
+        });
         this.winStatus = winStatus != null ? winStatus : WinStatus.NONE;
         this.sync();
     }

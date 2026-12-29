@@ -205,7 +205,9 @@ public class PlayerMoodState implements INBTSerializable<CompoundTag> {
     public float getMood() {
         GameState gameState = this.player.level().getData(ModAttachments.GAME_STATE);
         Role role = gameState.getRole(this.player);
-        if (gameState.isRunning() && role != null && role.getMoodType() == Role.MoodType.REAL) {
+        // Remote mood is already filtered by the server. Their role is generally private.
+        if (gameState.isRunning() && ((this.player.level().isClientSide && !this.player.isLocalPlayer())
+                || (role != null && role.getMoodType() == Role.MoodType.REAL))) {
             return this.mood;
         }
         return 1f;

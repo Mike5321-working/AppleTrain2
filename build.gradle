@@ -96,7 +96,23 @@ def cleanGameTestWorld = tasks.register("cleanGameTestWorld", Delete) {
 }
 tasks.named("runGameTestServer") { dependsOn(cleanGameTestWorld) }
 
-sourceSets.main.resources { srcDir 'src/generated/resources' }
+// Minecraft can log a shutdown exception and still exit with status zero.
+if (providers.gradleProperty('verifyCompat').map(Boolean::parseBoolean).getOrElse(false)) {
+    tasks.named('runClient').configure {
+        doLast {
+            def log = file('run/logs/latest.log').getText('UTF-8')
+            if (!log.contains('[CompatVerify] PASSED all client compatibility checks') ||
+                    log.contains('[CompatVerify] FAILED') || log.contains('Shutdown failure!')) {
+                throw new GradleException('Client verification or shutdown failed. See run/logs/latest.log')
+            }
+        }
+    }
+}
+
+sourceSets.main.resources {
+    srcDir 'src/generated/resources'
+    exclude '.cache/**'
+}
 
 configurations {
     runtimeClasspath.extendsFrom localRuntime

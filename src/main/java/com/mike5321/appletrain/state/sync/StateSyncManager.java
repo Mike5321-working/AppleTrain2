@@ -30,7 +30,9 @@ public final class StateSyncManager {
             return;
         }
         if (kind == WorldStateKind.GAME) {
-            for (ServerPlayer viewer : serverLevel.players()) sendGame(viewer);
+            for (ServerPlayer viewer : serverLevel.players()) {
+                sendGame(viewer);
+            }
             return;
         }
         CompoundTag tag = serializeWorldStateForSync(serverLevel, kind);
@@ -39,7 +41,7 @@ public final class StateSyncManager {
 
     private static void sendGame(ServerPlayer viewer) {
         var game = viewer.serverLevel().getData(ModAttachments.GAME_STATE);
-        CompoundTag tag = game.writeSyncTag(viewer.getUUID());
+        CompoundTag tag = game.writeSyncTag(viewer);
         TrainRun run = TrainService.active(viewer.serverLevel());
         if (run != null && run.game() != null && !run.participant(viewer.getUUID())) {
             var map = viewer.serverLevel().getData(ModAttachments.MAP_VARIABLES);
@@ -181,7 +183,7 @@ public final class StateSyncManager {
         return switch (kind) {
             case MOOD -> player.getData(ModAttachments.PLAYER_MOOD).writeSyncTag(includePrivate);
             case SHOP -> player.getData(ModAttachments.PLAYER_SHOP).serializeNBT(provider);
-            case POISON -> player.getData(ModAttachments.PLAYER_POISON).serializeNBT(provider);
+            case POISON -> player.getData(ModAttachments.PLAYER_POISON).writeSyncTag();
             case PSYCHO -> player.getData(ModAttachments.PLAYER_PSYCHO).serializeNBT(provider);
             case NOTE -> player.getData(ModAttachments.PLAYER_NOTE).serializeNBT(provider);
             case PLAYER_VARS -> player.getData(ModAttachments.PLAYER_VARS).serializeNBT(provider);

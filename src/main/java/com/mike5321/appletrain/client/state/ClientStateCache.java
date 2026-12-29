@@ -13,7 +13,6 @@ import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.item.RevolverItem;
 import com.mike5321.appletrain.network.ClientNetworkHooks;
 import com.mike5321.appletrain.network.GunShootPayload;
-import com.mike5321.appletrain.network.KnifeStabPayload;
 import com.mike5321.appletrain.registry.ModCosmetics;
 import com.mike5321.appletrain.registry.ModDataComponents;
 import com.mike5321.appletrain.registry.ModItemTags;
@@ -64,7 +63,6 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -154,7 +152,9 @@ public final class ClientStateCache {
     }
 
     public static boolean shouldEnforceRestrictionsForLocalPlayer() {
-        return enforceGameplayRestrictions && isPlayerAliveAndInSurvival();
+        Minecraft client = Minecraft.getInstance();
+        return GameFunctions.shouldRestrictGameplay(enforceGameplayRestrictions, client.player,
+                client.gameMode != null ? client.gameMode.getPlayerMode() : null);
     }
 
     public static @Nullable ClientLevel getClientLevel() {
@@ -269,11 +269,7 @@ public final class ClientStateCache {
     }
 
     public static boolean shouldDisableHudAndDebug() {
-        if (!shouldEnforceRestrictionsForLocalPlayer()) {
-            return false;
-        }
-        Minecraft client = Minecraft.getInstance();
-        return client == null || (client.player != null && !client.player.isCreative() && !client.player.isSpectator());
+        return shouldEnforceRestrictionsForLocalPlayer();
     }
 
     public static int getInstinctHighlight(@Nullable Entity target) {
@@ -291,6 +287,7 @@ public final class ClientStateCache {
             if (game == null) {
                 return -1;
             }
+            // Unlisted players include both civilians and vigilantes. Never infer killer from absence.
             if (game.getRole(player) == null || game.isInnocent(player)) {
                 float mood = player.getData(ModAttachments.PLAYER_MOOD).getMood();
                 if (mood < GameConstants.DEPRESSIVE_MOOD_THRESHOLD) {
@@ -383,22 +380,6 @@ public final class ClientStateCache {
                 }
             }
         }
-    }
-
-    /**
-     * Selects fake killer cohorts for the local player in Secret Murder mode.
-     * Matches the server's total fake killer count {@code max(1, floor(totalSecretKillers / dividend))},
-     * yielding {@code fakeKillerCount - 1} distinct other players to highlight as fake teammates.
-     */
-    public static @NotNull List<UUID> computeSecretMurderFakeCohorts(
-            @NotNull List<UUID> secretKillers,
-            @NotNull UUID localPlayerId,
-            int killerDividend,
-            @NotNull RandomSource random
-    ) {
-        return com.mike5321.appletrain.game.gamemode.SecretMurderGameMode.computeFakeCohorts(
-                secretKillers, localPlayerId, killerDividend, random
-        );
     }
 
     /**
@@ -555,53 +536,31 @@ public final class ClientStateCache {
 
     private static final class ClientInteractionHandler implements ClientHooks.Handler {
         @Override
-        public void onBeveragePlateClientTick(@NotNull Level level, @NotNull BlockPos pos, @NotNull BlockState state, @Nullable String poisoner) {
-            LocalPlayer localPlayer = getLocalPlayer();
-            if (localPlayer == null || poisoner == null) {
-                return;
+        public void onBeveragePlateClientTick(@NotNull Level level, @NotNull BlockPos pos, @NotNull BlockState state, @Nullable UUID marker) {
+            if (marker != null) {
+                showPoisonParticle(level, pos, 0.0, marker);
             }
-            if (!isKiller() && !CanSeePoisonEvent.check(localPlayer)) {
-                return;
-            }
-            GameState game = level.getData(ModAttachments.GAME_STATE);
-            if (isKiller() && !game.visiblePoison(poisoner)) {
-                return;
-            }
-            if (Mth.nextInt(level.getRandom(), 0, 20) < 17) {
-                return;
-            }
-            level.addParticle(
-                    ModParticles.POISON.get(),
-                    pos.getX() + 0.5,
-                    pos.getY(),
-                    pos.getZ() + 0.5,
-                    0.0, 0.05, 0.0
-            );
         }
 
         @Override
-        public void onTrimmedBedClientTick(@NotNull Level level, @NotNull BlockPos pos, @NotNull BlockState state, boolean hasScorpion, @Nullable UUID poisoner) {
-            LocalPlayer localPlayer = getLocalPlayer();
-            if (localPlayer == null || !hasScorpion) {
+        public void onTrimmedBedClientTick(@NotNull Level level, @NotNull BlockPos pos, @NotNull BlockState state, boolean hasScorpion, @Nullable UUID marker) {
+            if (hasScorpion) {
+                showPoisonParticle(level, pos, 0.5, marker);
+            }
+        }
+
+        private void showPoisonParticle(Level level, BlockPos pos, double height, @Nullable UUID marker) {
+            LocalPlayer player = getLocalPlayer();
+            if (player == null || Mth.nextInt(level.getRandom(), 0, 20) < 17) {
                 return;
             }
-            if (!isKiller() && !CanSeePoisonEvent.check(localPlayer)) {
-                return;
+            boolean visible = isKiller()
+                    ? marker == null || level.getData(ModAttachments.GAME_STATE).matchesPoisonMarker(marker)
+                    : CanSeePoisonEvent.check(player);
+            if (visible) {
+                level.addParticle(ModParticles.POISON.get(), pos.getX() + 0.5, pos.getY() + height,
+                        pos.getZ() + 0.5, 0.0, 0.05, 0.0);
             }
-            if (Mth.nextInt(level.getRandom(), 0, 20) < 17) {
-                return;
-            }
-            GameState game = level.getData(ModAttachments.GAME_STATE);
-            if (isKiller() && poisoner != null && !game.visiblePoison(poisoner.toString())) {
-                return;
-            }
-            level.addParticle(
-                    ModParticles.POISON.get(),
-                    pos.getX() + 0.5,
-                    pos.getY() + 0.5,
-                    pos.getZ() + 0.5,
-                    0.0, 0.05, 0.0
-            );
         }
 
         @Override
@@ -634,11 +593,6 @@ public final class ClientStateCache {
                     .setYRot(player.getRandom().nextFloat() * 360f)
                     .setRenderType(ModRenderTypes::additive);
             HAND_PARTICLE_MANAGER.spawn(handParticle);
-        }
-
-        @Override
-        public void onKnifeStabClient(@NotNull Player player, @NotNull Entity target) {
-            PacketDistributor.sendToServer(new KnifeStabPayload(target.getId()));
         }
 
         @Override

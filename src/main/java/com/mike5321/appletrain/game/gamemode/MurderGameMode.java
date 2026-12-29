@@ -109,7 +109,7 @@ public class MurderGameMode extends GameMode {
 
         // End round and snapshot scoreboard data
         if (winStatus != WinStatus.NONE && gameState.getGameStatus() == GameState.GameStatus.ACTIVE) {
-            serverLevel.getData(ModAttachments.ROUND_END).setRoundEndData(TrainGame.participants(serverLevel), winStatus);
+            serverLevel.getData(ModAttachments.ROUND_END).setRoundEndData(winStatus);
             GameFunctions.stopGame(serverLevel);
         }
     }

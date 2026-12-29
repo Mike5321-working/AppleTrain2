@@ -161,7 +161,7 @@ public final class MapVariablesCommand {
 
     private static int setDefaultGameModeAndMapEffect(CommandSourceStack source, GameMode gameMode, MapEffect mapEffect) {
         GameState gameState = source.getLevel().getData(ModAttachments.GAME_STATE);
-        if (gameState.isRunning()) {
+        if (gameState.getGameStatus() != GameState.GameStatus.INACTIVE) {
             source.sendFailure(Component.translatable("game.start_error.game_running"));
             return 0;
         }

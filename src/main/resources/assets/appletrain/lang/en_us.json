@@ -275,6 +275,8 @@
   "game.psycho_mode.over": "Psycho Mode Over!",
   "game.psycho_mode.text": "Kill them all!",
   "game.psycho_mode.time": "Psycho Mode: %s",
+  "game.start_error.reset_failed": "Unable to reset the train. Round cancelled.",
+  "appletrain.configuration.refereeKillerNames": "Show killer names to non-playing referees",
   "game.start_error.game_running": "Game cannot start: a game is already running. Please try again from the lobby.",
   "game.start_error.train_busy": "Start a game from the overworld once the train area is free.",
   "game.start_error.train_check": "The selected train could not be prepared. Check it with /appletrain:train check.",

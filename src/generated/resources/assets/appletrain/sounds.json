@@ -1,0 +1,245 @@
+{
+  "ambient.blackout": {
+    "sounds": [
+      "appletrain:ambient/blackout"
+    ],
+    "subtitle": "subtitles.ambient.blackout"
+  },
+  "ambient.psycho_drone": {
+    "sounds": [
+      "appletrain:ambient/psycho_drone"
+    ],
+    "subtitle": "subtitles.ambient.psycho_drone"
+  },
+  "ambient.train.horn": {
+    "sounds": [
+      "appletrain:ambient/train_horn"
+    ],
+    "subtitle": "subtitles.ambient.train.horn"
+  },
+  "ambient.train.inside": {
+    "sounds": [
+      "appletrain:ambient/train_inside"
+    ],
+    "subtitle": "subtitles.ambient.train.inside"
+  },
+  "ambient.train.outside": {
+    "sounds": [
+      "appletrain:ambient/train_outside"
+    ],
+    "subtitle": "subtitles.ambient.train.outside"
+  },
+  "block.button.toggle_no_power": {
+    "sounds": [
+      "appletrain:block/toggle_no_power"
+    ],
+    "subtitle": "subtitles.block.button.toggle_no_power"
+  },
+  "block.cargo_box.close": {
+    "sounds": [
+      "appletrain:block/cargo_box/close"
+    ],
+    "subtitle": "subtitles.block.cargo_box.close"
+  },
+  "block.cargo_box.open": {
+    "sounds": [
+      "appletrain:block/cargo_box/open1"
+    ],
+    "subtitle": "subtitles.block.cargo_box.open"
+  },
+  "block.door.locked": {
+    "sounds": [
+      "appletrain:block/door_locked"
+    ],
+    "subtitle": "subtitles.block.door.locked"
+  },
+  "block.door.toggle": {
+    "sounds": [
+      "appletrain:block/toggle_door"
+    ],
+    "subtitle": "subtitles.block.door.toggle"
+  },
+  "block.light.toggle": {
+    "sounds": [
+      "appletrain:block/light_toggle"
+    ],
+    "subtitle": "subtitles.block.light.toggle"
+  },
+  "block.privacy_panel.toggle": {
+    "sounds": [
+      "appletrain:block/privacy_panel_toggle"
+    ],
+    "subtitle": "subtitles.block.privacy_panel.toggle"
+  },
+  "block.space_button.toggle": {
+    "sounds": [
+      "appletrain:block/space_button_toggle"
+    ],
+    "subtitle": "subtitles.block.space_button.toggle"
+  },
+  "block.sprinkler.run": {
+    "sounds": [
+      "appletrain:block/sprinkler_run"
+    ],
+    "subtitle": "subtitles.block.sprinkler.run"
+  },
+  "block.vent_shaft.break": {
+    "sounds": [
+      "appletrain:block/vent_shaft/break1",
+      "appletrain:block/vent_shaft/break2",
+      "appletrain:block/vent_shaft/break3",
+      "appletrain:block/vent_shaft/break4"
+    ],
+    "subtitle": "subtitles.block.generic.break"
+  },
+  "block.vent_shaft.fall": {
+    "sounds": [
+      "appletrain:block/vent_shaft/step1",
+      "appletrain:block/vent_shaft/step2",
+      "appletrain:block/vent_shaft/step3"
+    ],
+    "subtitle": "subtitles.block.vent_shaft.fall"
+  },
+  "block.vent_shaft.hit": {
+    "sounds": [
+      "appletrain:block/vent_shaft/step1",
+      "appletrain:block/vent_shaft/step2",
+      "appletrain:block/vent_shaft/step3"
+    ],
+    "subtitle": "subtitles.block.generic.hit"
+  },
+  "block.vent_shaft.place": {
+    "sounds": [
+      "appletrain:block/vent_shaft/break1",
+      "appletrain:block/vent_shaft/break2",
+      "appletrain:block/vent_shaft/break3",
+      "appletrain:block/vent_shaft/break4"
+    ],
+    "subtitle": "subtitles.block.generic.place"
+  },
+  "block.vent_shaft.step": {
+    "sounds": [
+      "appletrain:block/vent_shaft/step1",
+      "appletrain:block/vent_shaft/step2",
+      "appletrain:block/vent_shaft/step3"
+    ],
+    "subtitle": "subtitles.block.generic.footsteps"
+  },
+  "item.bat.hit": {
+    "sounds": [
+      "appletrain:item/bat_hit_1",
+      "appletrain:item/bat_hit_2",
+      "appletrain:item/bat_hit_3",
+      "appletrain:item/bat_hit_4"
+    ],
+    "subtitle": "subtitles.item.bat.hit"
+  },
+  "item.crowbar.pry": {
+    "sounds": [
+      "appletrain:item/crowbar_pry"
+    ],
+    "subtitle": "subtitles.item.crowbar.pry"
+  },
+  "item.derringer.reload": {
+    "sounds": [
+      "appletrain:item/derringer_reload"
+    ],
+    "subtitle": "subtitles.item.derringer.reload"
+  },
+  "item.grenade.explode": {
+    "sounds": [
+      "appletrain:item/grenade_explode"
+    ],
+    "subtitle": "subtitles.item.grenade.explode"
+  },
+  "item.grenade.throw": {
+    "sounds": [
+      "appletrain:item/grenade_throw"
+    ],
+    "subtitle": "subtitles.item.grenade.throw"
+  },
+  "item.key.door": {
+    "sounds": [
+      "appletrain:item/key_door"
+    ],
+    "subtitle": "subtitles.item.key.door"
+  },
+  "item.knife.prepare": {
+    "sounds": [
+      "appletrain:item/knife_prepare"
+    ],
+    "subtitle": "subtitles.item.knife.prepare"
+  },
+  "item.knife.stab": {
+    "sounds": [
+      "appletrain:item/knife_stab"
+    ],
+    "subtitle": "subtitles.item.knife.stab"
+  },
+  "item.lockpick.door": {
+    "sounds": [
+      "appletrain:item/lockpick_door"
+    ],
+    "subtitle": "subtitles.item.lockpick.door"
+  },
+  "item.psycho.armour": {
+    "sounds": [
+      "appletrain:item/psycho_armour"
+    ],
+    "subtitle": "subtitles.item.psycho.armour"
+  },
+  "item.revolver.click": {
+    "sounds": [
+      "appletrain:item/revolver_click"
+    ],
+    "subtitle": "subtitles.item.revolver.click"
+  },
+  "item.revolver.shoot": {
+    "sounds": [
+      "appletrain:item/revolver_shoot"
+    ],
+    "subtitle": "subtitles.item.revolver.shoot"
+  },
+  "ui.piano": {
+    "sounds": [
+      "appletrain:ui/piano"
+    ],
+    "subtitle": "subtitles.ui.piano"
+  },
+  "ui.piano_lose": {
+    "sounds": [
+      "appletrain:ui/piano_lose"
+    ],
+    "subtitle": "subtitles.ui.piano_lose"
+  },
+  "ui.piano_stinger": {
+    "sounds": [
+      "appletrain:ui/piano_stinger"
+    ],
+    "subtitle": "subtitles.ui.piano_stinger"
+  },
+  "ui.piano_win": {
+    "sounds": [
+      "appletrain:ui/piano_win"
+    ],
+    "subtitle": "subtitles.ui.piano_win"
+  },
+  "ui.riser": {
+    "sounds": [
+      "appletrain:ui/riser"
+    ],
+    "subtitle": "subtitles.ui.riser"
+  },
+  "ui.shop.buy": {
+    "sounds": [
+      "appletrain:ui/shop_buy"
+    ],
+    "subtitle": "subtitles.ui.shop.buy"
+  },
+  "ui.shop.buy_fail": {
+    "sounds": [
+      "appletrain:ui/shop_buy_fail"
+    ],
+    "subtitle": "subtitles.ui.shop.buy_fail"
+  }
+}

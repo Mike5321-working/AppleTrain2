@@ -13,7 +13,7 @@ import java.util.function.IntFunction;
 public enum PlayerStateKind {
     MOOD(0, false),        // Mood float is public (tracking+self); active tasks are private (self only)
     SHOP(1, true),         // Balance is private to owning player
-    POISON(2, false),      // Poison ticks/poisoner synced to tracking+self
+    POISON(2, false),      // Only poison timers are public
     PSYCHO(3, false),      // Psycho mode ticks/armour synced to tracking+self
     NOTE(4, true),         // Note draft lines are private to owning player
     PLAYER_VARS(5, true);  // Innocent kill count is private to owning player

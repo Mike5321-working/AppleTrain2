@@ -26,6 +26,7 @@ import com.mike5321.appletrain.game.GameplayHooks;
 import com.mike5321.appletrain.network.AnnounceEndingPayload;
 import com.mike5321.appletrain.network.AnnounceWelcomePayload;
 import com.mike5321.appletrain.network.GunDropPayload;
+import com.mike5321.appletrain.network.GunShootPayload;
 import com.mike5321.appletrain.network.PoisonOverlayPayload;
 import com.mike5321.appletrain.network.ShootMuzzleS2CPayload;
 import com.mike5321.appletrain.network.TaskCompletePayload;
@@ -49,6 +50,7 @@ import com.mike5321.appletrain.state.world.RoundEndState;
 import com.mike5321.appletrain.state.world.TrainState;
 import com.mike5321.appletrain.util.PoisonUtils;
 import com.mojang.authlib.GameProfile;
+import io.netty.buffer.Unpooled;
 import io.netty.channel.embedded.EmbeddedChannel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -56,6 +58,7 @@ import net.minecraft.core.Vec3i;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.Connection;
+import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
 import net.minecraft.server.level.ClientInformation;
@@ -391,12 +394,34 @@ public final class Phase3GameplayGameTests {
             mood.tasks.put(PlayerMoodState.Task.EAT, new PlayerMoodState.EatTask());
             ItemStack poisonedApple = new ItemStack(Items.APPLE);
             poisonedApple.set(ModDataComponents.POISONER.get(), killer.getStringUUID());
+            RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), level.registryAccess());
+            try {
+                ItemStack.STREAM_CODEC.encode(buffer, poisonedApple);
+                ItemStack received = ItemStack.STREAM_CODEC.decode(buffer);
+                helper.assertFalse(killer.getStringUUID().equals(received.get(ModDataComponents.POISONER.get())),
+                        "Poisoned food must not disclose the poisoner over the network");
+            } finally {
+                buffer.release();
+            }
+            BlockPos platePos = helper.absolutePos(new BlockPos(5, 2, 5));
+            level.setBlock(platePos, ModBlocks.FOOD_PLATTER.get().defaultBlockState(), Block.UPDATE_ALL);
+            BeveragePlateBlockEntity plate = (BeveragePlateBlockEntity) level.getBlockEntity(platePos);
+            helper.assertTrue(plate != null, "Expected a food platter");
+            plate.addItem(poisonedApple);
+            plate.setPoisoner(killer.getStringUUID());
+            var plateUpdate = plate.getUpdateTag(level.registryAccess());
+            helper.assertTrue(plateUpdate.hasUUID("PoisonMarker") && !plateUpdate.toString().contains(killer.getStringUUID())
+                            && killer.getStringUUID().equals(plate.getStoredItems().getFirst().get(ModDataComponents.POISONER.get())),
+                    "Platter and stored food must not transmit the poisoner or lose server credit");
             EventHooks.onItemUseFinish(victim, poisonedApple, 0, ItemStack.EMPTY);
 
             PlayerPoisonState poison = victim.getData(ModAttachments.PLAYER_POISON);
             helper.assertTrue(poison.poisonTicks >= PlayerPoisonState.CLAMP_MIN_TICKS
                     && poison.poisonTicks <= PlayerPoisonState.CLAMP_MAX_TICKS, "Eating poisoned food should set poisonTicks");
             helper.assertTrue(killer.getUUID().equals(poison.poisoner), "Poisoner UUID should be recorded");
+            helper.assertTrue(poison.serializeNBT(level.registryAccess()).hasUUID("poisoner")
+                            && !poison.writeSyncTag().contains("poisoner"),
+                    "Poison credit is server-only");
             helper.assertTrue(mood.tasks.get(PlayerMoodState.Task.EAT).isFulfilled(victim), "Eating apple should fulfill EatTask");
 
             // 3. Bed scorpion sting preserves killer UUID
@@ -404,6 +429,10 @@ public final class Phase3GameplayGameTests {
             TrimmedBedBlockEntity bedBe = (TrimmedBedBlockEntity) level.getBlockEntity(bedHead);
             helper.assertTrue(bedBe != null, "TrimmedBedBlockEntity should exist at bed head");
             bedBe.setHasScorpion(true, killer.getUUID());
+            var bedUpdate = bedBe.getUpdateTag(level.registryAccess());
+            helper.assertTrue(!bedUpdate.contains("poisoner") && bedUpdate.hasUUID("PoisonMarker")
+                            && !bedUpdate.getUUID("PoisonMarker").equals(killer.getUUID()),
+                    "Scorpion update must use an anonymous particle marker");
             victim.startSleepInBed(bedHead);
             PoisonUtils.bedPoison(victim);
             helper.assertFalse(bedBe.hasScorpion(), "Scorpion should be consumed after stinging sleeper");
@@ -694,6 +723,240 @@ public final class Phase3GameplayGameTests {
             mapVars.setPlayArea(origPlay);
             mapVars.setResetTemplateArea(origTemplate);
             mapVars.setResetPasteOffset(origPasteOffset);
+        }
+    }
+
+    @GameTest(template = "empty", batch = "server_ray")
+    public static void serverChecksGunRayAndRound(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        GameState game = level.getData(ModAttachments.GAME_STATE);
+        List<ServerPlayer> players = new ArrayList<>();
+        try {
+            Vec3 base = helper.absolutePos(new BlockPos(2, 3, 2)).getCenter();
+            ServerPlayer shooter = spawnRealTestPlayer(level, "Marksman", base, GameType.ADVENTURE);
+            ServerPlayer target = spawnRealTestPlayer(level, "Distant", base.add(0, 0, 16), GameType.ADVENTURE);
+            ServerPlayer front = spawnRealTestPlayer(level, "Nearest", base.add(3, 0, 2), GameType.ADVENTURE);
+            players.addAll(List.of(shooter, target, front));
+            game.setGameStatus(GameState.GameStatus.ACTIVE);
+            game.addRole(shooter, ModRoles.VIGILANTE);
+            game.addRole(target, ModRoles.KILLER);
+            game.addRole(front, ModRoles.KILLER);
+            shooter.setYRot(0);
+            shooter.setXRot(0);
+            shooter.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ModItems.REVOLVER.get()));
+            var shot = new GunShootPayload(target.getId());
+            shot.fire(shooter);
+            helper.assertFalse(target.isSpectator(), "Target beyond 15 blocks must not be hit");
+            helper.assertTrue(shooter.getCooldowns().isOnCooldown(ModItems.REVOLVER.get()), "Miss consumes cooldown");
+
+            target.teleportTo(base.x, base.y, base.z + 5);
+            shot.fire(shooter);
+            helper.assertFalse(target.isSpectator(), "Cannot refire on cooldown");
+            shooter.getCooldowns().removeCooldown(ModItems.REVOLVER.get());
+            shooter.setYRot(90);
+            shot.fire(shooter);
+            helper.assertFalse(target.isSpectator(), "Cannot hit an off-axis target");
+            shooter.setYRot(0);
+            BlockPos wall = BlockPos.containing(shooter.getEyePosition()).south(1);
+            level.setBlock(wall, Blocks.STONE.defaultBlockState(), Block.UPDATE_ALL);
+            shooter.getCooldowns().removeCooldown(ModItems.REVOLVER.get());
+            shot.fire(shooter);
+            helper.assertFalse(target.isSpectator(), "Solid block must stop a bullet");
+            level.setBlock(wall, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+            front.teleportTo(base.x, base.y, base.z + 2);
+            shooter.getCooldowns().removeCooldown(ModItems.REVOLVER.get());
+            shot.fire(shooter);
+            helper.assertTrue(!front.isSpectator() && !target.isSpectator(), "Cannot select a target behind a player");
+
+            shooter.getCooldowns().removeCooldown(ModItems.REVOLVER.get());
+            game.setGameStatus(GameState.GameStatus.STOPPING);
+            new GunShootPayload(front.getId()).fire(shooter);
+            helper.assertFalse(front.isSpectator(), "Cannot fire during settlement");
+            game.setGameStatus(GameState.GameStatus.ACTIVE);
+            shooter.setGameMode(GameType.SPECTATOR);
+            new GunShootPayload(front.getId()).fire(shooter);
+            helper.assertFalse(front.isSpectator(), "Spectators cannot shoot");
+            shooter.setGameMode(GameType.ADVENTURE);
+            new GunShootPayload(front.getId()).fire(shooter);
+            helper.assertTrue(front.isSpectator(), "First visible player should be hit");
+
+            ItemStack derringer = new ItemStack(ModItems.DERRINGER.get());
+            shooter.setItemInHand(InteractionHand.MAIN_HAND, derringer);
+            new GunShootPayload(-1).fire(shooter);
+            shot.fire(shooter);
+            helper.assertTrue(!target.isSpectator() && derringer.getOrDefault(ModDataComponents.USED.get(), false),
+                    "Derringer miss spends the round and prevents another shot");
+            derringer.set(ModDataComponents.USED.get(), false);
+            shot.fire(shooter);
+            helper.assertTrue(target.isSpectator() && !derringer.getOrDefault(ModDataComponents.USED.get(), false),
+                    "A confirmed derringer kill should reload it");
+            helper.succeed();
+        } finally {
+            removeTestPlayers(level, players);
+            resetWorldState(level);
+        }
+    }
+
+    @GameTest(template = "empty", batch = "revolver_penalties")
+    public static void revolverDropsAfterInnocentKillAndCanBackfire(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        GameState game = level.getData(ModAttachments.GAME_STATE);
+        var map = level.getData(ModAttachments.MAP_VARIABLES);
+        AABB originalArea = map.getPlayArea();
+        float chance = game.getBackfireChancePerInnocentKill();
+        List<ServerPlayer> players = new ArrayList<>();
+        Vec3 base = helper.absolutePos(new BlockPos(2, 3, 2)).getCenter();
+        map.setPlayArea(new AABB(base, base).inflate(8));
+        var shooter = spawnRealTestPlayer(level, "Deputy", base, GameType.ADVENTURE);
+        var first = spawnRealTestPlayer(level, "Passenger1", base.add(0, 0, 2), GameType.ADVENTURE);
+        var next = spawnRealTestPlayer(level, "Passenger2", base.add(0, 0, 4), GameType.ADVENTURE);
+        var killer = spawnRealTestPlayer(level, "HiddenKiller", base.add(2, 0, 0), GameType.ADVENTURE);
+        players.addAll(List.of(shooter, first, next, killer));
+        players.forEach(p -> p.setNoGravity(true));
+        game.setGameMode(ModGameModes.MURDER);
+        game.setGameStatus(GameState.GameStatus.ACTIVE);
+        game.setBackfireChancePerInnocentKill(1f);
+        level.getData(ModAttachments.GAME_TIME).setTime(1200);
+        game.addRole(shooter, ModRoles.VIGILANTE);
+        game.addRole(first, ModRoles.CIVILIAN);
+        game.addRole(next, ModRoles.CIVILIAN);
+        game.addRole(killer, ModRoles.KILLER);
+        shooter.setYRot(0);
+        shooter.setXRot(0);
+        var revolver = ModItems.REVOLVER.get();
+        shooter.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(revolver));
+        new GunShootPayload(first.getId()).fire(shooter);
+        helper.runAfterDelay(6, () -> {
+            try {
+                helper.assertTrue(first.isSpectator() && !shooter.isSpectator()
+                        && shooter.getData(ModAttachments.PLAYER_VARS).getInnocentKills() == 1,
+                        "First innocent kill must count without backfiring");
+                helper.assertTrue(shooter.getMainHandItem().isEmpty()
+                        && level.getEntitiesOfClass(ItemEntity.class, map.getPlayArea(),
+                        item -> item.getItem().is(revolver) && shooter.equals(item.getOwner())).size() == 1,
+                        "Innocent kill must drop exactly one revolver with its thrower");
+                shooter.getCooldowns().removeCooldown(revolver);
+                shooter.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(revolver));
+                new GunShootPayload(next.getId()).fire(shooter);
+                helper.assertTrue(shooter.isSpectator() && !next.isSpectator(),
+                        "Guaranteed backfire must eliminate only the shooter");
+                helper.succeed();
+            } finally {
+                game.setBackfireChancePerInnocentKill(chance);
+                map.setPlayArea(originalArea);
+                removeTestPlayers(level, players);
+                resetWorldState(level);
+            }
+        });
+    }
+
+    private static void releaseKnife(ServerPlayer player, int ticks) {
+        player.startUsingItem(InteractionHand.MAIN_HAND);
+        for (int i = 0; i < ticks; i++) player.doTick();
+        player.releaseUsingItem();
+    }
+
+    @GameTest(template = "empty", batch = "server_knife")
+    public static void knifeRequiresServerChargeAndSight(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        GameState game = level.getData(ModAttachments.GAME_STATE);
+        List<ServerPlayer> players = new ArrayList<>();
+        try {
+            Vec3 base = helper.absolutePos(new BlockPos(2, 3, 2)).getCenter();
+            ServerPlayer killer = spawnRealTestPlayer(level, "KnifeUser", base, GameType.ADVENTURE);
+            ServerPlayer victim = spawnRealTestPlayer(level, "KnifeTarget", base.add(0, 0, 2.5), GameType.ADVENTURE);
+            players.addAll(List.of(killer, victim));
+            game.setGameMode(ModGameModes.MURDER);
+            game.setGameStatus(GameState.GameStatus.ACTIVE);
+            game.addRole(killer, ModRoles.KILLER);
+            game.addRole(victim, ModRoles.CIVILIAN);
+            killer.setNoGravity(true);
+            killer.setYRot(0);
+            killer.setXRot(0);
+            killer.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ModItems.KNIFE.get()));
+            releaseKnife(killer, 10);
+            helper.assertFalse(victim.isSpectator(), "Early release must not stab");
+            BlockPos wall = BlockPos.containing(killer.getEyePosition()).south(1);
+            level.setBlock(wall, Blocks.STONE.defaultBlockState(), Block.UPDATE_ALL);
+            releaseKnife(killer, 12);
+            helper.assertFalse(victim.isSpectator(), "Knife cannot stab through a wall");
+            level.setBlock(wall, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+            victim.teleportTo(base.x, base.y, base.z + 4);
+            releaseKnife(killer, 12);
+            helper.assertFalse(victim.isSpectator(), "Knife cannot stab beyond three blocks");
+            victim.teleportTo(base.x, base.y, base.z + 2.5);
+            killer.getCooldowns().addCooldown(ModItems.KNIFE.get(), 60);
+            releaseKnife(killer, 12);
+            helper.assertFalse(victim.isSpectator(), "Knife cooldown must be enforced");
+            killer.getCooldowns().removeCooldown(ModItems.KNIFE.get());
+            game.setGameStatus(GameState.GameStatus.STOPPING);
+            releaseKnife(killer, 12);
+            helper.assertFalse(victim.isSpectator(), "Charged knife cannot kill during settlement");
+            game.setGameStatus(GameState.GameStatus.ACTIVE);
+            killer.setYRot(90);
+            releaseKnife(killer, 12);
+            helper.assertFalse(victim.isSpectator(), "A charged knife still requires aim");
+            killer.setYRot(0);
+            releaseKnife(killer, 11);
+            helper.assertTrue(victim.isSpectator() && killer.getCooldowns().isOnCooldown(ModItems.KNIFE.get()),
+                    "Charged server release must stab the visible victim and start cooldown");
+            helper.succeed();
+        } finally {
+            removeTestPlayers(level, players);
+            resetWorldState(level);
+        }
+    }
+
+    @GameTest(template = "empty", batch = "shop_and_psycho")
+    public static void failedPurchasesAndNaturalPsychoExpiry(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        GameState game = level.getData(ModAttachments.GAME_STATE);
+        List<ServerPlayer> players = new ArrayList<>();
+        try {
+            Vec3 base = helper.absolutePos(new BlockPos(2, 2, 2)).getCenter();
+            ServerPlayer first = spawnRealTestPlayer(level, "Buyer", base, GameType.ADVENTURE);
+            ServerPlayer second = spawnRealTestPlayer(level, "OtherBuyer", base, GameType.ADVENTURE);
+            players.addAll(List.of(first, second));
+            game.setGameStatus(GameState.GameStatus.ACTIVE);
+            game.addRole(first, ModRoles.KILLER);
+            game.addRole(second, ModRoles.KILLER);
+            var shop = first.getData(ModAttachments.PLAYER_SHOP);
+            shop.setBalance(99);
+            shop.tryBuy(0);
+            helper.assertTrue(shop.getBalance() == 99 && first.getInventory().isEmpty(), "No free dev balance");
+            shop.setBalance(100);
+            first.getCooldowns().addCooldown(ModItems.KNIFE.get(), 10);
+            shop.tryBuy(0);
+            helper.assertTrue(shop.getBalance() == 100 && first.getInventory().isEmpty(), "Failed cooldown purchase");
+            first.getCooldowns().removeCooldown(ModItems.KNIFE.get());
+            for (int i = 0; i < 9; i++) first.getInventory().setItem(i, new ItemStack(Items.APPLE));
+            shop.tryBuy(0);
+            helper.assertTrue(shop.getBalance() == 100, "Full hotbar must not cost money");
+            shop.setBalance(300);
+            shop.tryBuy(3);
+            helper.assertTrue(shop.getBalance() == 300 && !first.getCooldowns().isOnCooldown(ModItems.PSYCHO_MODE.get())
+                    && !game.isPsychoActive(), "Failed psycho purchase must not cost money or trigger cooldown");
+            first.getInventory().clearContent();
+
+            var a = first.getData(ModAttachments.PLAYER_PSYCHO);
+            var b = second.getData(ModAttachments.PLAYER_PSYCHO);
+            helper.assertTrue(a.startPsycho(), "First psycho");
+            a.serverTick();
+            helper.assertTrue(b.startPsycho() && game.getPsychosActive() == 2, "Two active psychos");
+            for (int t = 1; t < GameConstants.PSYCHO_TIMER; t++) {
+                a.serverTick();
+                b.serverTick();
+            }
+            helper.assertTrue(a.getPsychoTicks() == 0 && b.getPsychoTicks() == 1 && game.getPsychosActive() == 1,
+                    "Exactly one psycho left after first expiry");
+            a.stopPsycho();
+            helper.assertTrue(game.getPsychosActive() == 1, "Repeated stop cannot decrement again");
+            b.serverTick();
+            helper.assertTrue(!game.isPsychoActive() && second.getInventory().isEmpty(), "Last expiry clears drone and bat");
+            helper.succeed();
+        } finally {
+            removeTestPlayers(level, players);
+            resetWorldState(level);
         }
     }
 
