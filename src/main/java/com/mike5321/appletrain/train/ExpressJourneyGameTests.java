@@ -14,6 +14,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
@@ -45,6 +46,7 @@ public final class ExpressJourneyGameTests {
         final TrainService service = data.service;
         final ChunkLease hold;
         final BlockPos site, head;
+        final TrainBox track;
         final List<String> feedback = new ArrayList<>();
         final GameState state;
         final CompoundTag game;
@@ -61,13 +63,28 @@ public final class ExpressJourneyGameTests {
             BlockPos base = new BlockPos(origin.getX() & ~15, 0, origin.getZ() & ~15);
             site = base.offset(160, 216, 160);
             head = base.offset(-48, 210, -64);
+            track = new TrainBox(head.offset(-144, -4, -18), head.offset(144, 8, 14));
             hold = new ChunkLease(level);
         }
 
-        private void preload(TrainBox box) {
+        private void preload(TrainBox box, int margin) {
             hold.include(box, "express test");
-            for (int x = box.min().getX() >> 4; x <= box.max().getX() >> 4; x++) {
-                for (int z = box.min().getZ() >> 4; z <= box.max().getZ() >> 4; z++) level.getChunk(x, z);
+            for (int x = (box.min().getX() >> 4) - margin; x <= (box.max().getX() >> 4) + margin; x++) {
+                for (int z = (box.min().getZ() >> 4) - margin; z <= (box.max().getZ() >> 4) + margin; z++) {
+                    level.getChunk(x, z);
+                }
+            }
+        }
+
+        private void trackReady() {
+            // GameTestServer ticks much faster than a dedicated world. FULL alone neither loads
+            // the entity section nor guarantees the 5x5 neighborhood needed for entity ticks.
+            for (int x = track.min().getX() >> 4; x <= track.max().getX() >> 4; x++) {
+                for (int z = track.min().getZ() >> 4; z <= track.max().getZ() >> 4; z++) {
+                    ChunkPos chunk = new ChunkPos(x, z);
+                    test.assertTrue(level.areEntitiesLoaded(chunk.toLong()), "Track entities not loaded at " + chunk);
+                    test.assertTrue(level.isPositionEntityTicking(chunk.getMiddleBlockPosition(0)), "Track not ticking at " + chunk);
+                }
             }
         }
 
@@ -76,10 +93,11 @@ public final class ExpressJourneyGameTests {
             level.getDataStorage().set(TrainData.STORAGE, data);
             state.setGameStatus(GameState.GameStatus.INACTIVE);
             state.cancelPendingMapReset();
-            preload(new TrainBox(site, site.offset(136, 20, 230)));
-            preload(new TrainBox(head.offset(-144, -4, -18), head.offset(144, 8, 14)));
-            service.createDemo(level, site, head, feedback::add);
+            preload(new TrainBox(site, site.offset(136, 20, 230)), 0);
+            preload(track, 2);
             test.startSequence()
+                    .thenWaitUntil(this::trackReady)
+                    .thenExecute(() -> service.createDemo(level, site, head, feedback::add))
                     .thenWaitUntil(() -> test.assertTrue(hold.ready() && data.plans.containsKey("demo"), feedback.toString()))
                     .thenExecute(() -> service.createDemo(level, site.south(168), head, feedback::add, true))
                     .thenWaitUntil(() -> test.assertTrue(data.plans.containsKey("express"), feedback.toString()))
