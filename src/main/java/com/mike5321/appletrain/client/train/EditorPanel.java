@@ -41,7 +41,7 @@ final class EditorPanel extends ControlPanel {
     private String prompt;
 
     EditorPanel(ControlScreen screen, CompoundTag tag) {
-        super(screen, "edit", tag, "模板库", "标记", "编组", "线路", "发布");
+        super(screen, "edit", tag, "templates", "markers", "formation", "route", "review");
         receive(tag);
     }
 
@@ -94,7 +94,7 @@ final class EditorPanel extends ControlPanel {
     }
 
     @Override String subtitle() {
-        return plan == null ? "未选择地图" : plan.name() + (published == null ? "  ·  新草稿" : "  ·  v" + published.revision()
+        return plan == null ? "未打开方案" : plan.name() + (published == null ? "  ·  新草稿" : "  ·  v" + published.revision()
                 + (plan.equals(published) ? "" : "  + 草稿"));
     }
     private int pickerPage;
@@ -124,17 +124,17 @@ final class EditorPanel extends ControlPanel {
     }
 
     private void name(String title, String action) {
-        form(title, args -> send(action, args), new Field("名称 ID", ""));
+        form(title, args -> send(action, args), new Field("标识符 ID", ""));
     }
 
     private void position(boolean create) {
         var pos = create ? new BlockPos(0, 100, 64) : plan.origin();
         List<Field> fields = new ArrayList<>();
-        if (create) fields.add(new Field("地图 ID", "map1"));
+        if (create) fields.add(new Field("方案 ID", "map1"));
         fields.add(new Field("车头 X", pos.getX()));
         fields.add(new Field("地板 Y", pos.getY()));
         fields.add(new Field("轨道中心 Z", pos.getZ()));
-        form(create ? "新地图 · 主世界起点" : "调整主世界起点", args -> send(create ? "new" : "origin", args), fields.toArray(Field[]::new));
+        form(create ? "新方案 · 主世界起点" : "调整主世界起点", args -> send(create ? "new" : "origin", args), fields.toArray(Field[]::new));
     }
 
     @Override void body(GuiGraphics g) {
@@ -163,7 +163,7 @@ final class EditorPanel extends ControlPanel {
 
     private static String type(TrainTemplate t) {
         return t.isCar() ? "车厢" : t.scenery().station() ? "站台" : switch (t.scenery().layer()) {
-            case SLICE -> "切片";
+            case SLICE -> "整段景物";
             case TRACK -> "轨道";
             case LEFT -> "左侧";
             case RIGHT -> "右侧";
@@ -180,9 +180,13 @@ final class EditorPanel extends ControlPanel {
     private void library(GuiGraphics g) {
         boolean inside = data.getBoolean("Workshop");
         TrainBox box = data.contains("Box") ? TrainBox.load(data.getCompound("Box")) : null;
-        section(g, "工地", box == null ? "控制器右键选择两角" : box.dimensions() + "   @" + box.min().toShortString());
-        row(g, inside ? call("返回大厅", "return") : call("进入工地", "enter"), call("领取控制器", "tool"),
-                good("登记车厢", () -> name("将选区保存为车厢", "saveCar")), act("登记景物", () -> scenery(null)));
+        section(g, "建造区", box == null ? (inside ? "用控制器右键选区的两个对角" : "进入后可领取控制器，框选建筑") : box.dimensions() + "   @" + box.min().toShortString());
+        if (!inside) row(g, good("进入建造区", () -> send("enter")), act("前往列车编组", () -> change(2)));
+        else {
+            row(g, call("领取控制器", "tool"), call("离开建造区", "return"));
+            if (box != null) row(g, good("保存车厢模板", () -> name("将选区保存为车厢", "saveCar")),
+                    act("保存景物模板", () -> scenery(null)));
+        }
         if (focus != null) {
             String id = focus.name();
             section(g, type(focus) + "  " + id, "v" + focus.revision() + "    " + dims(focus) + "    @" + focus.box().min().toShortString());
@@ -205,16 +209,16 @@ final class EditorPanel extends ControlPanel {
                 paragraph(g, "只读副本   " + data.getString("Edition"), GOLD);
                 row(g, act("查看组件", () -> change(1)), call("刷新侧视", "focus", id));
             } else {
-                row(g, call("定位原作", "locate", id, "-1"), act("标记", () -> change(1)),
+                row(g, call("定位原建筑", "locate", id, "-1"), act("组件标记", () -> change(1)),
                         focus.isCar() ? call("刷新侧视", "focus", id) : act("环境参数", () -> scenery(focus)),
-                        act("复制登记", () -> form("复制引用 · 保留相同原作", a -> send("copyTemplate", id, a[0]), new Field("新 ID", ""))));
-                row(g, act("按现有选框更新", () -> confirm("更新共用模板", "将移动选框，标记保持原世界位置。请核对引用地图。", () -> send("reselect", id))),
-                        warn("删除登记", () -> confirm("删除 " + id, "有引用时拒绝删除。原建筑会保留。", () -> send("deleteTemplate", id))));
+                        act("复制模板", () -> form("复制引用 · 保留相同原建筑", a -> send("copyTemplate", id, a[0]), new Field("新 ID", ""))));
+                row(g, act("用选区更新模板", () -> confirm("更新共用模板", "将移动选框，标记保持原世界位置。请核对关联方案。", () -> send("reselect", id))),
+                        warn("删除模板", () -> confirm("删除 " + id, "有引用时拒绝删除。原建筑会保留。", () -> send("deleteTemplate", id))));
             }
         }
         section(g, "模板库", library.size() + " 项   ·   点击查看侧视、引用与位置");
-        row(g, filter, act("全部", () -> filter = 0), act("车厢", () -> filter = 1), act("分层", () -> filter = 2),
-                act("切片", () -> filter = 3), act("站台", () -> filter = 4));
+        row(g, filter, act("全部", () -> filter = 0), act("车厢", () -> filter = 1), act("分层景物", () -> filter = 2),
+                act("整段景物", () -> filter = 3), act("站台", () -> filter = 4));
         for (String id : library) {
             var t = index.get(id);
             if (filter != 0 && filter != (t.isCar() ? 1 : t.scenery().station() ? 4 :
@@ -232,11 +236,11 @@ final class EditorPanel extends ControlPanel {
         TrainTemplate.Scenery s = t == null ? null : t.scenery();
         form("景物 · 基准和停车线使用局部坐标", a -> send(t == null ? "saveScene" : "scene", a),
                 t == null ? new Field("景物 ID", "") : new Field("景物 ID", t.name(), List.of(t.name())),
-                new Field("图层", s == null ? "TRACK" : s.layer().name(), "TRACK", "LEFT", "RIGHT", "FAR_LEFT", "FAR_RIGHT", "SLICE"),
+                Field.options("图层", s == null ? "TRACK" : s.layer().name(), "TRACK", "LEFT", "RIGHT", "FAR_LEFT", "FAR_RIGHT", "SLICE"),
                 new Field("基准 Y", s == null ? 0 : s.baseY()), new Field("中心 Z", s == null ? 0 : s.centerZ()),
                 new Field("入口", s == null ? "open" : s.entry()), new Field("出口", s == null ? "open" : s.exit()),
                 new Field("停车线 X", s == null ? 0 : s.stopLine()),
-                new Field("开门侧", s == null || s.side() == null ? "" : s.side().name(), "", "NORTH", "SOUTH"));
+                Field.options("开门侧", s == null || s.side() == null ? "" : s.side().name(), "", "NORTH", "SOUTH"));
     }
 
     private void markers(GuiGraphics g) {
@@ -251,30 +255,35 @@ final class EditorPanel extends ControlPanel {
             paragraph(g, "只读副本   " + data.getString("Edition"), GOLD);
             for (var spawn : focus.spawns()) line(g, "出生点    " + spawn.feet().toShortString(), MINT);
             for (var m : focus.markers()) {
-                line(g, m.name() + "    " + m.purpose() + "    " + m.facing() + "    @" + m.pos().toShortString()
+                line(g, m.name() + "    " + option(m.purpose().name()) + "    " + option(m.facing().name()) + "    @" + m.pos().toShortString()
                         + "    " + m.width() + "×" + m.height() + "    净空 " + m.clearance(), TEXT);
             }
             row(g, act("返回模板库", () -> change(0)));
             return;
         }
-        line(g, "手持控制器选择模式后，在原作右键目标。潜行右键结束。", DIM);
+        if (!data.getBoolean("Workshop")) {
+            paragraph(g, "先前往原建筑，再手持控制器打开组件标记页。", DIM);
+            row(g, good("前往原建筑", () -> send("locate", id, "-1")), act("返回模板库", () -> change(0)));
+            return;
+        }
+        paragraph(g, "手持控制器选择标记类型，然后右键目标方块。潜行右键可取消。", DIM);
         if (focus.isCar()) row(g, call("点选基准", "anchor", id), call("自动基准", "clearAnchor", id), call("点选出生点", "spawn", id));
         row(g, call("查看标记", "locate", id, "-1"), good("新建标记", () -> form("组件标记 · 右键定位", a ->
                         send("marker", id, a[0], a[1], a[2], a[3], a[4], a[5]),
-                new Field("名称", "right"), new Field("用途", "SIDE", Arrays.stream(TrainTemplate.Purpose.values()).map(Enum::name).toList()),
-                new Field("朝向", "NORTH", "NORTH", "SOUTH", "UP", "DOWN", "WEST", "EAST"),
+                new Field("名称", "right"), new Field("用途", "SIDE", Arrays.stream(TrainTemplate.Purpose.values()).map(Enum::name).toList(), true),
+                Field.options("朝向", "NORTH", "NORTH", "SOUTH", "UP", "DOWN", "WEST", "EAST"),
                 new Field("宽度", 1), new Field("高度", 2), new Field("外侧净空", 3))));
         section(g, "出生点", "局部坐标 · 从选框最小角起算");
         for (int i = 0; i < focus.spawns().size(); i++) {
             String n = "" + i;
             item(g, "#" + (i + 1) + "    " + focus.spawns().get(i).feet().toShortString(), "移除", false,
-                    () -> confirm("移除出生点", "原作保持不变", () -> send("removeSpawn", id, n)));
+                    () -> confirm("移除出生点", "原建筑保持不变", () -> send("removeSpawn", id, n)));
         }
         section(g, "设备与端口", "仅登记位置，通行和供电须在运行中确认");
         for (int i = 0; i < focus.markers().size(); i++) {
             var m = focus.markers().get(i);
             String n = "" + i;
-            item(g, "#" + (i + 1) + "  " + m.name() + "     " + m.purpose(), m.facing() + "   " + m.pos().toShortString(),
+            item(g, "#" + (i + 1) + "  " + m.name() + "     " + option(m.purpose().name()), option(m.facing().name()) + "   " + m.pos().toShortString(),
                     false, () -> send("locate", id, n));
             row(g, call("定位  " + m.width() + "×" + m.height() + "    净空 " + m.clearance(), "locate", id, n),
                     warn("移除标记", () -> send("removePoint", id, n)));
@@ -282,11 +291,15 @@ final class EditorPanel extends ControlPanel {
     }
 
     private void plans(GuiGraphics g) {
-        section(g, "地图方案", "独立草稿 · 所有修改自动保存");
+        section(g, "列车方案", "独立草稿 · 所有修改自动保存");
         var ids = new LinkedHashSet<>(strings(data, "Drafts"));
         ids.addAll(strings(data, "Plans"));
-        row(g, good("新建", () -> position(true)), act("打开", () -> choose("已发布与私人草稿", List.copyOf(ids), id -> send("load", id))),
-                act("另存为", () -> name("保留原草稿并创建副本", "fork")), act("起点", () -> position(plan == null)));
+        Action create = good("新建方案", () -> position(true));
+        Action open = act("打开方案", () -> choose("已发布方案与个人草稿", List.copyOf(ids), id -> send("load", id)));
+        if (plan == null) {
+            if (ids.isEmpty()) row(g, create);
+            else row(g, create, open);
+        } else row(g, create, open, act("另存为", () -> name("保留原草稿并创建副本", "fork")), act("设置起点", () -> position(false)));
     }
 
     private String range(ToIntFunction<String> value) {
@@ -334,15 +347,15 @@ final class EditorPanel extends ControlPanel {
         row(g, good("+ 追加车厢", () -> chooseTemplate(plan.slots().size() + 1, "添加固定车厢", id -> {
                     nextSlot = plan.slots().size();
                     send("slot", "" + (nextSlot + 1), id);
-                })), act("选择线路", () -> change(3)), act("检查与试车", () -> change(4)));
+                })), act("编辑线路", () -> change(3)), act("检查与试车", () -> change(4)));
         if (plan.slots().isEmpty()) return;
         var selected = plan.slots().get(slot);
         String n = "" + (slot + 1);
         section(g, "#" + n + "  " + chosen.get(slot), (selected.locked() ? "已锁定" : "可拖动排序") + "   " + selected.candidates().size() + " 个候选");
         row(g, call(selected.locked() ? "解锁位置" : "锁定位置", "lock", n),
-                act("替换固定", () -> chooseTemplate(slot + 1, "替换 #" + n, id -> send("slot", n, id))),
+                act("替换车厢", () -> chooseTemplate(slot + 1, "替换 #" + n, id -> send("slot", n, id))),
                 act("添加候选", () -> chooseTemplate(slot + 1, "随机池 #" + n, id -> send("candidate", n, id))),
-                warn("移除该位", () -> confirm("移除 #" + n, "后续车号将改变，原模板保留。", () -> send("move", n, "0"))));
+                warn("移除车厢", () -> confirm("移除 #" + n, "后续车号将改变，原模板保留。", () -> send("move", n, "0"))));
         if (selected.candidates().size() > 1) {
             String fixed = data.getCompound("Draft").getCompound("Picks").getString(n);
             for (String id : selected.candidates()) {
@@ -413,11 +426,16 @@ final class EditorPanel extends ControlPanel {
     }
 
     private void timeline(GuiGraphics g) {
-        if (plan == null) { row(g, act("先新建或载入编组", () -> change(2))); return; }
-        section(g, "线路", route == null ? "请选择或新建" : route.name() + "   共用地图 " + String.join(", ", strings(data, "LineRefs")));
-        row(g, act("选择线路", () -> choose("选择线路", strings(data, "Routes"), id -> send("route", id))),
-                act("新建线路", () -> name("新建线路", "line")), act("另存线路", () -> name("复制线路到草稿", "lineCopy")), call("解绑", "route", ""));
-        if (route == null) return;
+        if (plan == null) { row(g, act("前往列车编组，新建或打开方案", () -> change(2))); return; }
+        section(g, "线路", route == null ? "请选择或新建" : route.name() + "   关联方案 " + String.join(", ", strings(data, "LineRefs")));
+        Action chooseLine = act("选择线路", () -> choose("选择线路", strings(data, "Routes"), id -> send("route", id)));
+        Action newLine = act("新建线路", () -> name("新建线路", "line"));
+        if (route == null) {
+            if (strings(data, "Routes").isEmpty()) row(g, newLine);
+            else row(g, chooseLine, newLine);
+            return;
+        }
+        row(g, chooseLine, newLine, act("另存线路", () -> name("复制线路到草稿", "lineCopy")), call("取消关联", "route", ""));
         row(g, route.mode().ordinal(), mode("固定", "FIXED"), mode("无限", "INFINITE"),
                 mode("随机", "RANDOM"), call("事件分区", "mode", "EVENT"));
         if (path != null) {
@@ -455,26 +473,26 @@ final class EditorPanel extends ControlPanel {
     }
 
     private void review(GuiGraphics g) {
-        if (plan == null) { row(g, act("先新建或载入编组", () -> change(2))); return; }
+        if (plan == null) { row(g, act("前往列车编组，新建或打开方案", () -> change(2))); return; }
         var draft = data.getCompound("Draft");
         String seed = "" + draft.getLong("Seed");
         section(g, "检查与试车", "运行区    " + (data.contains("Live") ? data.getString("Live") : "空闲"));
-        row(g, act("种子 " + seed, () -> form("重放抽取", a -> send("seed", a), new Field("种子", seed))),
+        row(g, act("种子 " + seed, () -> form("设置随机种子", a -> send("seed", a), new Field("种子", seed))),
                 call("#" + (slot + 1) + " 接缝", "seams", Integer.toString(slot + 1)),
-                good("检查全部", () -> send("check")), act("试车", () -> {
-                    send("preview");
-                    screen.jump("dispatch", 0);
-                }), call("收回", "retract"));
-        if (data.getInt("Preview") > 0 || data.getBoolean("Boarded")) {
-            row(g, call("登上第 " + (slot + 1) + " 节", "board", "" + (slot + 1)), call("离车", "leave"), call("刷新", "refresh"));
+                good("检查全部", () -> send("check")));
+        row(g, good("启动草稿试车", screen::preview), act("前往行车控制", () -> screen.jump("dispatch", 0)));
+        if (data.getBoolean("Boarded")) row(g, call("离车并返回", "leave"));
+        else if (data.getInt("Preview") > 0) {
+            row(g, call("登上第 " + (slot + 1) + " 节", "board", "" + (slot + 1)),
+                    warn("结束草稿试车", () -> confirm("结束草稿试车", "请先让所有乘客离车。试车进度将清除，草稿会保留。", () -> send("retract"))));
         }
         if (!data.getString("Target").isEmpty() && !authors.containsKey(data.getString("Target"))) {
             row(g, call("定位错误   " + data.getString("Target"), "locateFault", data.getString("Target")));
         }
-        section(g, "试车抽取", draft.getCompound("Picks").isEmpty() ? "按种子" : "含指定候选 · 仅用于试车");
+        section(g, "本次试车编组", draft.getCompound("Picks").isEmpty() ? "按种子" : "含指定候选 · 仅用于试车");
         cars(g);
         line(g, String.join("   ›   ", chosen), TEXT);
-        if (published == null) line(g, "新地图   " + plan.name(), MINT);
+        if (published == null) line(g, "新方案   " + plan.name(), MINT);
         else {
             int changed = Math.abs(published.slots().size() - plan.slots().size());
             for (int i = 0; i < Math.min(published.slots().size(), plan.slots().size()); i++) {
@@ -487,12 +505,16 @@ final class EditorPanel extends ControlPanel {
         if (changedLine) paragraph(g, "线路已改   ·   同步影响 " + strings(data, "LineRefs"), GOLD);
         row(g, good("发布", () -> confirm("发布 " + plan.name(), changedLine ? "将更新共用线路。当前车上的旅客不会移动。" :
                         "重新检查所有候选后更新正式方案。当前行程保持原版。", () -> send("publish"))),
-                call("选为下一局", "select"), call("重读原作", "refreshSources"), call("刷新状态", "refresh"));
-        section(g, "草稿与历史", "下一局   " + (data.getString("Selected").isEmpty() ? "旧地图" : data.getString("Selected")));
-        row(g, act("另存", () -> name("保留草稿另存", "fork")),
-                act("重载正式版", () -> confirm("重载正式版", "将替换本人的当前草稿。保留改动请先另存。", () -> send("reload", plan.name()))),
-                act("恢复上版", () -> confirm("恢复到草稿", "将替换当前草稿。原建筑可能已改建，请重新检查。", () -> send("restore"))),
-                warn("删草稿", () -> confirm("删除草稿", "只删除你自己的草稿，正式方案不变。", () -> send("drop"))));
+                call("选为下一局", "select"), call("刷新模板", "refreshSources"), call("刷新状态", "refresh"));
+        section(g, "草稿与历史", "下一局   " + (data.getString("Selected").isEmpty() ? "默认地图" : data.getString("Selected")));
+        List<Action> history = new ArrayList<>();
+        history.add(act("另存草稿", () -> name("保留草稿另存", "fork")));
+        if (published != null) history.add(act("还原正式版", () -> confirm("还原正式版",
+                "将替换本人的当前草稿。保留改动请先另存。", () -> send("reload", plan.name()))));
+        if (data.getBoolean("History")) history.add(act("恢复上一版", () -> confirm("恢复到草稿",
+                "将替换当前草稿。原建筑可能已改建，请重新检查。", () -> send("restore"))));
+        history.add(warn("删除草稿", () -> confirm("删除草稿", "只删除你自己的草稿，正式方案不变。", () -> send("drop"))));
+        row(g, history.toArray(Action[]::new));
         var report = strings(data, "Report");
         if (!report.isEmpty()) {
             section(g, "检查详情", report.size() + " 条");

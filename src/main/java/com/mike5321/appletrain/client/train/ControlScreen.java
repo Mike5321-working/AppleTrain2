@@ -11,6 +11,7 @@ import net.minecraft.sounds.SoundEvents;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -20,25 +21,42 @@ final class ControlScreen extends Screen {
     static final int TEXT = 0xffe9f2ee, DIM = 0xffa2bdc2, MINT = 0xff78dfbe, GOLD = 0xffffcd7b, RED = 0xffff9986;
     private final List<Hit> hits = new ArrayList<>();
     private final boolean admin, isolated;
-    private final List<Anchor> anchors = new ArrayList<>();
-    private record Anchor(String prefix, int page, String label, int position) {}
+    private record Page(ControlPanel panel, int index) {
+        String key() { return panel.headings[index]; }
+        String label() { return ui("page." + key()); }
+        String group() {
+            return switch (panel.prefix) {
+                case "edit" -> "design";
+                case "yard" -> "personal";
+                default -> "operations";
+            };
+        }
+    }
+
+    static String ui(String key, Object... args) {
+        return Component.translatable("gui.appletrain.console." + key, args).getString();
+    }
+
     private DispatchPanel dispatch;
     private EditorPanel editor;
     private PowerPanel power;
     private YardPanel yard;
-    private final ControlPanel idlePower = new ControlPanel(this, "power", new CompoundTag(), "能源") {
+    private final ControlPanel idlePower = new ControlPanel(this, "power", new CompoundTag(), "power") {
         @Override void body(GuiGraphics g) {
-            line(g, "独立运行或对局就绪后，可在主世界开启能源调度。预览使用手动调速。", DIM);
+            paragraph(g, "在主世界准备好正式列车或开始对局后，可在这里分配电力。试车时请直接设置车速。", DIM);
+            row(g, act("前往行车控制", () -> jump("dispatch", 0)));
         }
     };
     private ControlPanel submitting;
+    private Runnable afterEdit;
     private int top, bottom, mx, my, drawingPage, ticks;
     int clickedPage;
     private int left, right, scroll, extent;
     private boolean clipped, failed;
     private String status = "", requested;
     private int requestedPage;
-    private Anchor pinned;
+    private boolean guide;
+    private int beforeGuide;
     private String tooltip = "";
     private Form dialog;
     private final List<EditBox> inputs = new ArrayList<>();
@@ -49,17 +67,29 @@ final class ControlScreen extends Screen {
         boolean over(double px, double py) { return px >= x && px < x + w && py >= y && py < y + h; }
     }
     record Action(String title, int colour, Runnable run) {}
-    record Field(String name, String value, List<String> choices) {
-        Field(String name, Object value) { this(name, value.toString(), List.of()); }
-        Field(String name, String value, String... choices) { this(name, value, List.of(choices)); }
+    record Field(String name, String value, List<String> choices, boolean translated) {
+        Field(String name, Object value) { this(name, value.toString(), List.of(), false); }
+        Field(String name, String value, List<String> choices) { this(name, value, choices, false); }
+        Field(String name, String value, String... choices) { this(name, value, List.of(choices), false); }
+        static Field options(String name, String value, String... choices) {
+            return new Field(name, value, List.of(choices), true);
+        }
+        String display(String raw) {
+            if (raw.isEmpty()) return "—";
+            return translated ? option(raw) : raw;
+        }
+    }
+    static String option(String id) {
+        return ui("option." + id.toLowerCase(java.util.Locale.ROOT));
     }
     private record Form(String title, String warning, List<Field> fields, Consumer<String[]> confirm) {}
 
     ControlScreen(CompoundTag header) {
-        super(Component.literal("列车管理中心"));
+        super(Component.translatable("key.appletrain.editor"));
         admin = header.getBoolean("Admin");
         isolated = header.getBoolean("Private");
         requested = header.getString("Anchor");
+        if (requested.isEmpty() && admin) requested = "dispatch";
     }
 
     void receive(String kind, CompoundTag tag) {
@@ -76,6 +106,10 @@ final class ControlScreen extends Screen {
                 if (!admin) return;
                 if (editor == null) editor = new EditorPanel(this, tag);
                 else editor.receive(tag);
+                if (afterEdit != null && !tag.getBoolean("Open")) {
+                    if (!tag.getBoolean("Failed")) afterEdit.run();
+                    afterEdit = null;
+                }
             }
             case "Yard" -> {
                 if (yard == null) yard = new YardPanel(this, tag);
@@ -102,51 +136,88 @@ final class ControlScreen extends Screen {
 
     void submitted(ControlPanel panel) { submitting = panel; }
     void tour(String name) {
-        if (editor == null) return;
+        if (editor == null || editor.pending) return;
+        afterEdit = () -> jump("edit", 3);
         editor.send("tour", name);
-        jump("edit", 3);
+    }
+
+    void preview() {
+        if (editor == null || editor.pending) return;
+        afterEdit = () -> jump("dispatch", 0);
+        editor.send("preview");
     }
 
     void leaveTrain() { if (editor != null) editor.send("leave"); }
-    void jump(String prefix, int page) { requested = prefix; requestedPage = page; }
-    void anchor(ControlPanel panel, int page, String label, int y) {
-        drawingPage = page;
-        anchors.add(new Anchor(panel.prefix, page, label, y - top + scroll - 6));
+    void jump(String prefix, int page) {
+        afterEdit = null;
+        requested = prefix;
+        requestedPage = page;
+        guide = false;
+        scroll = 0;
+        drag = null;
+        status = "";
+        failed = false;
     }
 
-    private void navigate(GuiGraphics g, int start, int fw, boolean rail, int cols) {
-        int active = 0;
-        for (int i = 0; i < anchors.size(); ++i) {
-            Anchor a = anchors.get(i);
-            if (a.position <= scroll + 2) active = i;
-            if (a.prefix.equals(requested) && a.page == requestedPage) {
-                pinned = a;
-                requested = "";
-                break;
-            }
-        }
-        // The last sections can share a scroll position. Keep the user's explicit choice highlighted.
-        if (pinned != null) {
-            for (int i = 0; i < anchors.size(); ++i) {
-                Anchor a = anchors.get(i);
-                if (a.prefix.equals(pinned.prefix) && a.page == pinned.page) {
-                    active = i;
-                    scroll = Math.min(extent, a.position);
-                    break;
+    void toggleGuide() {
+        afterEdit = null;
+        if (!guide) beforeGuide = scroll;
+        guide = !guide;
+        scroll = guide ? 0 : beforeGuide;
+        drag = null;
+        hits.clear();
+    }
+
+    private void select(Page page) {
+        if (editor != null) editor.cancelPicker();
+        jump(page.panel.prefix, page.index);
+    }
+
+    // Wide screens have a grouped rail. Narrow screens show the groups and only the active group's pages.
+    private int navigate(GuiGraphics g, List<Page> pages, Page active, int start, int end, int fw) {
+        var groups = new LinkedHashMap<String, List<Page>>();
+        for (Page page : pages) groups.computeIfAbsent(page.group(), unused -> new ArrayList<>()).add(page);
+        top = start;
+        if (pages.size() <= 1) return 0;
+        int room = end - start - 6 - groups.size() * 14;
+        int stride = Math.min(22, room / pages.size());
+        if (fw >= 412 && stride >= 17) {
+            int by = start + 3;
+            g.fill(left, start, left + 94, end, 0xff102028);
+            for (var group : groups.entrySet()) {
+                put(g, ui("group." + group.getKey()), left + 9, by + 3, 80, MINT);
+                by += 14;
+                for (Page page : group.getValue()) {
+                    boolean current = page.equals(active);
+                    button(g, left + 5, by, 84, stride - 2,
+                            act(page.label(), () -> select(page)), current);
+                    by += stride;
                 }
             }
+            return 94;
         }
-        for (int i = 0; i < anchors.size(); i++) {
-            Anchor a = anchors.get(i);
-            int bx = rail ? left + 5 : left + (i % cols) * fw / cols;
-            int bx2 = rail ? left + 93 : left + (i % cols + 1) * fw / cols - 1;
-            int by = rail ? start + 6 + i * 22 : start + 1 + i / cols * 21;
-            boolean current = i == active;
-            button(g, bx, by, bx2 - bx, 20, new Action(a.label, current ? GOLD : DIM, () -> {
-                if (editor != null) editor.cancelPicker();
-                jump(a.prefix, a.page);
-            }), current);
+        if (groups.size() > 1) {
+            int i = 0;
+            for (var group : groups.entrySet()) {
+                int bx = left + i * fw / groups.size();
+                int next = left + ++i * fw / groups.size();
+                boolean current = group.getKey().equals(active.group());
+                button(g, bx, top + 1, next - bx - 1, 17, good(ui("group." + group.getKey()),
+                        () -> select(current ? active : group.getValue().getFirst())), current);
+            }
+            top += 19;
         }
+        var visible = groups.get(active.group());
+        if (visible.size() > 1) {
+            for (int i = 0; i < visible.size(); i++) {
+                Page page = visible.get(i);
+                int bx = left + i * fw / visible.size();
+                int next = left + (i + 1) * fw / visible.size();
+                button(g, bx, top + 1, next - bx - 1, 17, act(page.label(), () -> select(page)), page.equals(active));
+            }
+            top += 19;
+        }
+        return 0;
     }
 
     @Override public boolean isPauseScreen() { return false; }
@@ -182,9 +253,10 @@ final class ControlScreen extends Screen {
         g.fill(left + 8, north + 17, left + 24, north + 19, GOLD);
         for (int i = 0; i < 3; i++) g.fill(left + 10 + i * 5, north + 8, left + 12 + i * 5, north + 21, GOLD);
         put(g, title.getString(), left + 31, north + 10, fw / 2 - 30, TEXT);
-        int sub = left + Math.max(font.width(title.getString()) + 46, fw / 2 - 34);
+        int sub = left + Math.max(font.width(title.getString()) + 44, fw / 2 - 42);
         put(g, dispatch != null ? dispatch.summary() : isolated ? "私人造车与试跑" : "乘客服务",
-                sub, north + 10, right - sub - 33, MINT);
+                sub, north + 10, right - sub - 94, MINT);
+        button(g, right - 87, north + 5, 60, 17, good(ui(guide ? "back" : "guide"), this::toggleGuide), guide);
         button(g, right - 23, north + 5, 18, 17, act("×", this::onClose), false);
         int start = north + 25, end = south - 25;
         var panels = new ArrayList<ControlPanel>();
@@ -193,19 +265,25 @@ final class ControlScreen extends Screen {
         else if (admin) panels.add(idlePower);
         if (editor != null) panels.add(editor);
         if (yard != null) panels.add(yard);
-        int count = panels.stream().mapToInt(panel -> panel.headings.length).sum();
-        boolean rail = fw >= 500 && count * 22 + 10 <= end - start;
-        int cols = Math.max(1, Math.min(count, fw / 58));
-        int nav = rail ? 98 : 0;
-        if (rail) g.fill(left, start, left + nav, end, 0xff102028);
-        top = start + (rail || count <= 1 ? 0 : Math.ceilDiv(count, cols) * 21 + 1);
+        var pages = new ArrayList<Page>();
+        for (var panel : panels) {
+            for (int i = 0; i < panel.headings.length; i++) pages.add(new Page(panel, i));
+        }
+        Page active = pages.stream().filter(p -> p.panel.prefix.equals(requested) && p.index == requestedPage)
+                .findFirst().orElse(pages.isEmpty() ? null : pages.getFirst());
+        top = start;
         bottom = end;
+        int nav = active == null ? 0 : navigate(g, pages, active, start, end, fw);
         int x = left + nav + 9, w = right - x - 10;
         int y = top + 6 - scroll;
-        anchors.clear();
         clipped = true;
         g.enableScissor(left + nav, top, right, bottom);
-        for (ControlPanel panel : panels) y = panel.render(g, font, x, y, w, top, bottom);
+        if (active == null) {
+            put(g, ui("loading"), x, y, w, DIM);
+        } else {
+            drawingPage = active.index;
+            y = active.panel.render(g, font, x, y, w, top, bottom, active.index, guide);
+        }
         g.disableScissor();
         clipped = false;
         extent = Math.max(0, y + 5 + scroll - bottom);
@@ -217,9 +295,8 @@ final class ControlScreen extends Screen {
             g.fill(right - 5, top + offset, right - 2, top + offset + thumb, DIM);
         }
         g.fill(left, end, right, south, INK);
-        if (count > 1) navigate(g, start, fw, rail, cols);
         String note = submitting != null && submitting.pending ? "正在提交…" : status;
-        if (note.isEmpty()) note = "点击栏目定位   ·   滚轮浏览   ·   Esc 关闭";
+        if (note.isEmpty()) note = ui(guide ? "guide_footer" : "footer", TrainClient.EDIT_KEY.getTranslatedKeyMessage());
         put(g, note, left + 9, end + 9, fw - 20, failed ? RED : DIM);
         if (drag != null && !drag.group.equals("distance") && Math.abs(my - grabY) > 3) {
             g.fill(x, Math.clamp(my, top, bottom - 2), x + w, Math.clamp(my, top, bottom - 2) + 2, GOLD);
@@ -256,7 +333,7 @@ final class ControlScreen extends Screen {
         g.fill(a, b, a + bw, b + bh, hover ? HOVER : on ? 0xff27434a : TILE);
         if (on) g.fill(a, b + 2, a + 2, b + bh - 2, MINT);
         int len = Math.min(font.width(action.title), bw - 6);
-        put(g, action.title, a + (bw - len) / 2, b + (bh - 9) / 2 + 1, bw - 6, action.colour);
+        put(g, action.title, a + (bw - len) / 2, b + (bh - 9) / 2 + 1, bw - 6, on ? GOLD : action.colour);
         hit(a, b, bw, bh, action.run, "", -1);
     }
     void hit(int a, int b, int bw, int bh, Runnable run, String group, int number) {
@@ -312,7 +389,7 @@ final class ControlScreen extends Screen {
                 int n = f.choices.indexOf(box.getValue());
                 int col = a + 96, row = b + 24 + i * 20;
                 button(g, col, row, 20, 17, act("‹", () -> box.setValue(f.choices.get(Math.floorMod(n - 1, f.choices.size())))), false);
-                String val = box.getValue().isEmpty() ? "—" : box.getValue();
+                String val = f.display(box.getValue());
                 button(g, col + 23, row, fw - 131, 17, good(val + "  ›", () -> box.setValue(f.choices.get((n + 1) % f.choices.size()))), false);
             }
         }
@@ -350,7 +427,6 @@ final class ControlScreen extends Screen {
 
     @Override public boolean mouseDragged(double px, double py, int button, double dx, double dy) {
         if (drag == null) return super.mouseDragged(px, py, button, dx, dy);
-        pinned = null;
         if (editor != null && drag.group.equals("distance")) editor.slide((int)px, drag.x, drag.w);
         else if (py < top + 8 || py > bottom - 8) scroll = Math.clamp(scroll + (py < top + 8 ? -6 : 6), 0, extent);
         return true;
@@ -373,7 +449,6 @@ final class ControlScreen extends Screen {
 
     @Override public boolean mouseScrolled(double px, double py, double horizontal, double vertical) {
         if (dialog == null) {
-            pinned = null;
             scroll = Math.clamp(scroll - (int)(vertical * 30), 0, extent);
         }
         return true;
@@ -385,7 +460,8 @@ final class ControlScreen extends Screen {
             if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) { commit(); return true; }
         } else {
             if (TrainClient.EDIT_KEY.matches(key, scan)) { onClose(); return true; }
-            pinned = null;
+            if (guide && key == GLFW.GLFW_KEY_ESCAPE) { toggleGuide(); return true; }
+            if (key == GLFW.GLFW_KEY_F1) { toggleGuide(); return true; }
             if (key == GLFW.GLFW_KEY_HOME) { scroll = 0; return true; }
             if (key == GLFW.GLFW_KEY_END) { scroll = extent; return true; }
             if (key == GLFW.GLFW_KEY_PAGE_DOWN || key == GLFW.GLFW_KEY_PAGE_UP) {

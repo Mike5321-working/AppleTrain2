@@ -16,10 +16,10 @@ final class YardPanel extends ControlPanel {
     private String order = "", line = "";
 
     YardPanel(ControlScreen screen, CompoundTag tag) {
-        super(screen, "yard", tag, tag.getBoolean("Trial") ? new String[]{"私人试跑"}
-                : !tag.contains("Author") ? new String[]{"造车间"}
-                : tag.getBoolean("Inside") ? new String[]{"我的工位", "建材标记", "自检试跑", "作品版本"}
-                : new String[]{"造车间", "作品版本"});
+        super(screen, "yard", tag, tag.getBoolean("Trial") ? new String[]{tag.getBoolean("Sample") ? "sample" : "trial"}
+                : !tag.contains("Author") ? new String[]{"yard"}
+                : tag.getBoolean("Inside") ? new String[]{"bays", "materials", "testing", "versions"}
+                : new String[]{"yard", "versions"});
         if (tag.getBoolean("Inside")) {
             order = String.valueOf(tag.getInt("Slot"));
             screen.jump("yard", 1);
@@ -27,16 +27,24 @@ final class YardPanel extends ControlPanel {
     }
 
     @Override String subtitle() {
-        if (!data.contains("Author")) return "个人工位";
+        if (data.getBoolean("Sample")) return ui("sample." + data.getString("Line"));
+        if (!data.contains("Author")) return "需要管理员授权";
         String suffix = data.getBoolean("Trial") ? "私人试跑" : "造车区 " + data.getInt("Author");
         return data.getString("Name") + "    /    " + suffix;
     }
 
     @Override void body(GuiGraphics g) {
-        if (data.getBoolean("Trial")) {
+        if (data.getBoolean("Sample")) {
+            section(g, ui("sample.speed"), data.getInt("Speed") + " km/h");
+            row(g, call(ui("sample.stop"), "speed", "0"), call("36 km/h", "speed", "36"),
+                    call("90 km/h", "speed", "90"), call("130 km/h", "speed", "130"));
+            gap();
+            paragraph(g, ui("sample.restore"), DIM);
+            row(g, good(ui("sample.exit"), () -> send("exit")));
+        } else if (data.getBoolean("Trial")) {
             running(g);
         } else if (!data.contains("Author")) {
-            section(g, "尚未获得造车资格", "");
+            section(g, "尚未开通个人车间", "");
             line(g, "请联系管理员授权。工位只允许作者本人操作。", TEXT);
             gap();
             line(g, "管理员指令", DIM);
@@ -54,7 +62,7 @@ final class YardPanel extends ControlPanel {
     }
 
     private void bays(GuiGraphics g) {
-        section(g, "我的三节车", "原作始终留在工位");
+        section(g, "我的工位", "原作始终留在工位");
         for (int i = 1; i <= 3; i++) {
             int n = i;
             int length = data.getInt("Bay" + i);
@@ -139,13 +147,13 @@ final class YardPanel extends ControlPanel {
             paragraph(g, data.getString("Status"), RED);
             row(g, call("重新检查", "check"), good("查看问题位置", () -> send("locate")));
         } else {
-            row(g, good("检查原作", () -> send("check")), act("提交快照", () ->
+            row(g, good("检查原作", () -> send("check")), act("提交审核", () ->
                     confirm("提交本次改建", "管理员可将通过检查的副本加入指定地图的候选池。", () -> send("submit"))));
         }
         gap();
         var routes = strings(data, "Lines");
         if (routes.isEmpty() || !data.getBoolean("Engine")) {
-            section(g, "缺少试跑依赖", "请管理员创建演示车头和 snow_line");
+            section(g, "试跑线路尚未就绪", "请管理员创建演示车头和 snow_line");
             return;
         }
         if (!routes.contains(line)) line = routes.getFirst();
@@ -178,10 +186,10 @@ final class YardPanel extends ControlPanel {
     }
 
     private void versions(GuiGraphics g) {
-        section(g, "提交记录", "只读快照    /    点击查看影响");
+        section(g, "提交记录", "只读副本    /    点击查看影响");
         var versions = data.getList("Mine", Tag.TAG_COMPOUND);
         if (versions.isEmpty()) {
-            line(g, "还没有提交。可从自检页向管理员分享当前工位的副本。", DIM);
+            line(g, "还没有提交。可从检查与试跑页向管理员分享当前工位的副本。", DIM);
             return;
         }
         for (int i = versions.size() - 1; i >= 0; i--) {

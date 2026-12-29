@@ -24,6 +24,8 @@ final class YardBook {
     private final Map<String, Impact> impacts = new HashMap<>();
     final Map<UUID, YardPanel> panels = new HashMap<>();
     @Nullable UUID pilot;
+    // A request is valid only for the connection that initiated it, never after a restart.
+    @Nullable ServerPlayer waitingForSample;
     int absentTicks;
     @Nullable YardReview pending;
 

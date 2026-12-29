@@ -30,24 +30,30 @@ abstract class ControlPanel {
         this.headings = headings;
     }
 
-    int render(GuiGraphics g, Font font, int x, int y, int w, int top, int bottom) {
+    int render(GuiGraphics g, Font font, int x, int y, int w, int top, int bottom, int page, boolean guide) {
         this.font = font;
         this.x = x;
         this.y = y;
         this.w = w;
         this.top = top;
         this.bottom = bottom;
-        for (tab = 0; tab < headings.length; tab++) {
-            screen.anchor(this, tab, headings[tab], this.y);
-            g.fill(x, this.y, x + w, this.y + 18, INK);
-            g.fill(x, this.y, x + 2, this.y + 18, GOLD);
-            put(g, headings[tab], x + 7, this.y + 5, w, TEXT);
-            int after = font.width(headings[tab]) + 20;
-            put(g, subtitle(), x + after, this.y + 5, w - after - 4, MINT);
-            this.y += 21;
-            body(g);
-            this.y += 8;
-        }
+        tab = page;
+        String title = ui("page." + headings[tab]);
+        g.fill(x, y, x + w, y + 18, INK);
+        g.fill(x, y, x + 2, y + 18, GOLD);
+        put(g, title, x + 7, y + 5, w - 7, TEXT);
+        int after = font.width(title) + 20;
+        put(g, guide ? ui("guide") : subtitle(), x + after, y + 5, w - after - 4, MINT);
+        this.y += 21;
+        if (guide) {
+            int step = 1;
+            for (String line : ui("help." + headings[tab]).split("\n")) {
+                gap();
+                paragraph(g, (step++) + ".  " + line, TEXT);
+            }
+            gap();
+            row(g, good(ui("back"), screen::toggleGuide));
+        } else body(g);
         return this.y;
     }
 

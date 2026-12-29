@@ -113,6 +113,22 @@ final class TemplateSnapshot implements BlockGetter {
         return capture.finish();
     }
 
+    /** Server-built models use local coordinates and contain no inventories or scheduled ticks. */
+    static TemplateSnapshot generated(TrainTemplate template, Map<BlockPos, BlockState> blocks) {
+        var states = new BlockState[(int) template.box().volume()];
+        int index = 0;
+        long version = template.revision();
+        for (BlockPos pos : template.box().positions()) {
+            var state = blocks.getOrDefault(template.box().local(pos), Blocks.AIR.defaultBlockState());
+            states[index++] = state;
+            version = 31 * version + Block.getId(state);
+        }
+        int baseline = template.anchor() == null ? 0 : template.anchor().getY();
+        var result = new TemplateSnapshot(template, states, Map.of(), baseline, version);
+        result.validate();
+        return result;
+    }
+
     /** Freeze a player's checked palette. Never publish user-supplied BE contents or scheduled ticks. */
     TemplateSnapshot certified(TrainTemplate publicTemplate) {
         if (!template.box().equals(publicTemplate.box())) throw new IllegalArgumentException("副本尺寸不符");

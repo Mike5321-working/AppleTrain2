@@ -11,16 +11,16 @@ import static com.mike5321.appletrain.client.train.ControlScreen.*;
 /** Only server-confirmed state is shown. A delayed click always names the original train. */
 final class DispatchPanel extends ControlPanel {
     DispatchPanel(ControlScreen screen, CompoundTag tag) {
-        super(screen, "dispatch", tag, "行车");
+        super(screen, "dispatch", tag, "dispatch");
     }
 
     String summary() {
-        if (!data.contains("Run")) return data.getBoolean("Busy") ? "准备中" : "运行区空闲";
+        if (!data.contains("Run")) return data.getBoolean("Busy") ? "准备中" : "暂无列车";
         return data.getInt("Speed") + " km/h   ·   " + data.getLong("Metres") + " m";
     }
 
     @Override String subtitle() {
-        if (!data.contains("Run")) return "独立运行";
+        if (!data.contains("Run")) return data.getBoolean("Busy") ? "请稍候…" : ui("idle");
         return data.getString("Plan") + "   ·   " + switch (data.getString("Mode")) {
             case "PREVIEW" -> "预览";
             case "GAME" -> "对局";
@@ -35,20 +35,25 @@ final class DispatchPanel extends ControlPanel {
                 line(g, "正在准备或核对场地，请稍候…", GOLD);
                 return;
             }
+            samples(g);
             List<String> plans = strings(data, "Plans");
+            gap();
+            section(g, "主世界列车", plans.isEmpty() ? "暂无已发布的方案" : "准备列车 → 上车 → 发车");
             if (plans.isEmpty()) {
-                line(g, "先创建演示车，或在下方编组并发布方案。", DIM);
-                row(g, good("创建演示车", () -> form("演示原作和主世界车头 · 请选择空地", a -> send("demo", a),
-                        new Field("工地 X", 0), new Field("工地 Y", 80), new Field("工地 Z", 0),
-                        new Field("车头 X", 0), new Field("地板 Y", 100), new Field("中线 Z", 64))));
+                paragraph(g, "创建演示车会在建造区保留一套模板。只想看窗景时，直接选上方的试车场景。", DIM);
+                row(g, act("创建演示车", () -> form("创建演示车 · 两处都需要留出空地", a -> send("demo", a),
+                        new Field("建造区 X", 0), new Field("建造区 Y", 80), new Field("建造区 Z", 0),
+                        new Field("车头 X", 0), new Field("地板 Y", 100), new Field("中线 Z", 64))),
+                        act("新建或打开方案", () -> screen.jump("edit", 2)));
             } else {
                 String selected = plans.contains(data.getString("Selected")) ? data.getString("Selected") : plans.getFirst();
-                row(g, good("准备列车", () -> form("独立运行 · 就绪后再发车", a -> send("run", a),
-                        new Field("已发布方案", selected, plans), new Field("种子（可空）", ""))),
-                        act("编辑线路", () -> screen.jump("edit", 3)), act("草稿试车", () -> screen.jump("edit", 4)));
+                row(g, good("准备列车", () -> form("准备列车 · 就绪后可上车", a -> send("run", a),
+                        new Field("已发布方案", selected, plans), new Field("种子（可选）", ""))),
+                        act("编辑线路", () -> screen.jump("edit", 3)), act("试车与发布", () -> screen.jump("edit", 4)));
                 if (plans.contains("demo")) {
-                    row(g, good("新建分区示例   ·   雪地 → 隧道 → 森林 → 车站", () ->
-                            form("另建私人草稿 · 原雪线保留", a -> screen.tour(a[0]), new Field("方案与线路 ID", "tour"))));
+                    section(g, "分区示例", "雪地 → 隧道 → 森林 → 车站");
+                    row(g, act("创建分区草稿", () ->
+                            form("创建分区草稿 · 保留原雪线", a -> screen.tour(a[0]), new Field("方案与线路 ID", "tour"))));
                 }
             }
             return;
@@ -71,31 +76,95 @@ final class DispatchPanel extends ControlPanel {
         int speed = data.getInt("Cruise");
         section(g, state, summary() + (end == Long.MAX_VALUE ? "    已完成 " + data.getLong("Lap") + " 圈" : "    终点 " + end + " m"));
         if (data.getBoolean("Ready") && !data.getBoolean("Ended")) {
-            row(g, good("发车 / 继续 " + speed, () -> send("resume", run)),
-                    call("暂停", "speed", run, "0"),
+            boolean moving = data.getInt("Target") > 0 && data.getString("Station").equals("NONE");
+            row(g, moving ? call("暂停行驶", "speed", run, "0")
+                            : good((data.getLong("Metres") == 0 ? "发车 " : "继续行驶 ") + speed + " km/h", () -> send("resume", run)),
                     act("设置车速", () -> form("调整车速 · 0–360 km/h", a -> send("speed", run, a[0]), new Field("km/h", speed))));
             if (data.getInt("Target") != data.getInt("Speed")) line(g, "目标 " + data.getInt("Target") + " km/h · 受供电或进站减速影响", DIM);
         }
         if (!data.getString("Mode").equals("GAME") && (data.getBoolean("Ready") || data.getString("Phase").equals("RECOVERY"))) {
-            row(g, act("上车", () -> form("上车 · 1–" + data.getInt("Cars") + " 节，0 自动选择",
-                            a -> send("board", run, a[0]), new Field("车号", 0))),
-                    act("离车", screen::leaveTrain),
-                    warn("结束并回收", () -> confirm("结束本趟行程", "请先让所有乘客离开车体与站台。回收后本趟进度将清除。", () -> send("end", run))));
+            Action endRide = warn("结束并回收", () -> confirm("结束本趟行程", "请先让所有乘客离开列车和站台。回收后将清除本趟进度。", () -> send("end", run)));
+            if (data.getBoolean("Boarded")) {
+                row(g, act("离车并返回", screen::leaveTrain));
+                line(g, "要回收列车，请先离车，再打开管理中心。", DIM);
+            } else if (data.getBoolean("Ready") && data.getBoolean("Overworld")) {
+                row(g, good("直接上车", () -> send("board", run, "0")),
+                        act("选择车厢", () -> form("选择第 1–" + data.getInt("Cars") + " 节车厢",
+                                a -> send("board", run, a[0]), new Field("车厢号", 1))), endRide);
+            } else row(g, endRide);
         }
         if (!data.getString("Problem").isEmpty()) paragraph(g, data.getString("Problem"), RED);
-        if (data.contains("Zones") && !data.getBoolean("Ended")) {
+        if (data.contains("Zones") && data.getBoolean("Ready") && !data.getBoolean("Ended")) {
             String current = data.getString("Zone");
-            section(g, "窗景 · " + current, data.contains("Next")
-                    ? "再行驶 " + data.getLong("Remaining") + " m → " + data.getString("Next")
+            section(g, "当前窗景 · " + zoneName(current), data.contains("Next")
+                    ? "再行驶 " + data.getLong("Remaining") + " m → " + zoneName(data.getString("Next"))
                     : data.getBoolean("Entering") ? "正在经过入口过渡段" : "点击目标区，在前方接缝切换");
             var zones = data.getList("Zones", Tag.TAG_COMPOUND);
             for (int i = 0; i < zones.size(); i++) {
                 var zone = zones.getCompound(i);
                 String id = zone.getString("Id");
                 boolean loop = zone.getInt("Repeat") >= 0;
-                item(g, id, (loop ? "循环" : "单次") + (current.equals(id) ? "   当前" : id.equals(data.getString("Next")) ? "   已排定" : "   ›"),
+                item(g, zoneName(id), (loop ? "循环" : "单次") + (current.equals(id) ? "   当前" : id.equals(data.getString("Next")) ? "   已排定" : "   ›"),
                         current.equals(id), () -> send("zone", run, id));
             }
         }
+    }
+
+    private String zoneName(String id) {
+        return switch (id) {
+            case "snow" -> "雪原 (snow)";
+            case "forest" -> "森林 (forest)";
+            case "station" -> "车站 (station)";
+            default -> id;
+        };
+    }
+
+    private void samples(GuiGraphics g) {
+        section(g, ui("sample.title"), ui("sample.auto"));
+        if (data.getBoolean("WaitingForSample")) {
+            paragraph(g, ui("sample.wait"), GOLD);
+        } else if (!data.getBoolean("Overworld") || data.getBoolean("Boarded")) {
+            paragraph(g, ui("sample.overworld"), DIM);
+        } else if (data.getBoolean("TrialBusy")) {
+            paragraph(g, ui("sample.busy"), GOLD);
+        } else {
+            int half = (w - 4) / 2;
+            sceneButton(g, x, half, "snow");
+            sceneButton(g, x + half + 4, w - half - 4, "cherry");
+            y += 37;
+            paragraph(g, ui("sample.hint", TrainClient.EDIT_KEY.getTranslatedKeyMessage()), DIM);
+        }
+    }
+
+    // Small block-built previews keep both presets distinguishable even on the compact layout.
+    private void sceneButton(GuiGraphics g, int left, int width, String scene) {
+        if (y + 34 < 0 || y > screen.height) return;
+        boolean snow = scene.equals("snow");
+        boolean hover = screen.over(left, y, width, 34);
+        int accent = snow ? 0xffa9e4ff : 0xffffbdce;
+        g.fill(left, y, left + width, y + 34, hover ? HOVER : TILE);
+        int a = left + 4, b = y + 4;
+        g.fill(a, b, a + 32, b + 26, snow ? 0xff699bb6 : 0xffe9b498);
+        g.fill(a + 23, b + 3, a + 28, b + 8, 0xffffedbe);
+        for (int i = 0; i < 8; i++) {
+            int ridge = b + 10 + Math.abs(4 - i);
+            g.fill(a + 4 * i, ridge, a + 4 * i + 4, b + 26, snow ? 0xffb0d5de : 0xff8fa790);
+        }
+        g.fill(a, b + 20, a + 32, b + 26, snow ? 0xffeef8f8 : 0xff74935d);
+        g.fill(a + 10, b + 10, a + 13, b + 22, 0xff66423e);
+        if (snow) {
+            for (int i = 0; i < 3; i++) {
+                int r = 3 + 2 * i;
+                g.fill(a + 11 - r, b + 3 + 5 * i, a + 12 + r, b + 8 + 5 * i, 0xff255652);
+                g.fill(a + 12 - r, b + 3 + 5 * i, a + 11 + r, b + 5 + 5 * i, TEXT);
+            }
+        } else {
+            g.fill(a + 3, b + 6, a + 21, b + 15, 0xffc66b8b);
+            g.fill(a + 6, b + 3, a + 18, b + 11, accent);
+            g.fill(a + 3, b + 7, a + 12, b + 13, 0xfff697b0);
+        }
+        put(g, ui("sample." + scene), left + 43, y + 13, width - 56, hover ? TEXT : accent);
+        put(g, "›", left + width - 11, y + 13, 10, accent);
+        hit(left, y, width, 34, () -> send("sample", scene), "", -1);
     }
 }

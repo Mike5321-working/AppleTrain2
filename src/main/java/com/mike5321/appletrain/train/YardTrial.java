@@ -18,6 +18,24 @@ final class YardTrial {
     static final List<String> LINES = List.of("snow_line", "parallel");
     private static final int REJOIN_TICKS = 600;
 
+    static void sample(ServerPlayer p, String scene) {
+        if (!Workshop.allowed(p) || Yard.isolated(p.level())) throw new IllegalStateException("请由管理员在主世界试车");
+        Yard.checkEntry(p);
+        var level = Yard.level(p, Yard.TRIAL);
+        var trial = TrainData.get(level);
+        if (trial.yard.pilot != null || trial.active != null || trial.service.constructing()) {
+            throw new IllegalStateException("试跑线正忙，稍后再试");
+        }
+        var scope = SampleRide.catalogue(scene);
+        trial.service.trial(level, scope, SampleRide.plan(scope), message -> {
+            if (message.startsWith("列车操作失败") && !p.hasDisconnected()) p.sendSystemMessage(Component.literal(message));
+        });
+        trial.yard.pilot = p.getUUID();
+        trial.yard.waitingForSample = p;
+        trial.yard.absentTicks = 0;
+        trial.setDirty();
+    }
+
     static void start(ServerPlayer p, YardBook.Author author, String order, String route) {
         if (!Yard.building(p.level()) || !Yard.visiting(p) || !order.matches("[123]{1,3}") || !LINES.contains(route)) {
             throw new IllegalArgumentException("在车间选择一至三节自建车和许可线路");
@@ -101,6 +119,26 @@ final class YardTrial {
         if (d.service.restoring) return;
         var book = d.yard;
         var run = d.active;
+        if (book.waitingForSample != null) {
+            var passenger = book.waitingForSample;
+            if (d.service.constructing() && !passenger.hasDisconnected()) return;
+            book.waitingForSample = null;
+            if (SampleRide.active(run) && run.journey.accessible() && !passenger.hasDisconnected()) {
+                try {
+                    if (!Workshop.allowed(passenger) || Yard.isolated(passenger.level()))
+                        throw new IllegalStateException("试车已取消，请在主世界重试");
+                    d.service.speed(level, 36);
+                    Yard.enterSample(passenger, run);
+                    TrainControl.reply(passenger, "Dismiss", new CompoundTag());
+                    passenger.sendSystemMessage(Component.literal("窗景试车已发车。按 K 调速或结束试车并返回。"));
+                    return;
+                } catch (IllegalStateException | IllegalArgumentException e) {
+                    passenger.sendSystemMessage(Component.literal(TrainControl.message(e)));
+                }
+            }
+            book.pilot = null;
+            d.setDirty();
+        }
         if (run == null && !d.service.constructing()) {
             if (book.pilot != null) {
                 book.pilot = null;
@@ -113,11 +151,11 @@ final class YardTrial {
         if (p == null && book.pilot != null && ++book.absentTicks < REJOIN_TICKS) return;
         if (p != null && Yard.visiting(p) && Yard.isolated(p.level()) && (run == null || run.journey.phase() != Journey.Phase.RECOVERY)) {
             book.absentTicks = 0;
-            if (!Yard.building(p.level()) || run == null || !run.journey.accessible()) return;
+            if (!Yard.building(p.level()) || run == null || !run.journey.accessible() || SampleRide.active(run)) return;
             try {
                 seat(p, run, 2);
                 TrainControl.reply(p, "Dismiss", new CompoundTag());
-                p.sendSystemMessage(Component.literal("私人试跑 · Y 调速、换车或返回工位"));
+                p.sendSystemMessage(Component.literal("私人试跑 · 按 K 调速、换车或返回工位"));
                 return;
             } catch (IllegalStateException | IllegalArgumentException e) {
                 p.sendSystemMessage(Component.literal(TrainControl.message(e)));

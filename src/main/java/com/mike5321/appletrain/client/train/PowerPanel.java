@@ -23,7 +23,7 @@ final class PowerPanel extends ControlPanel {
     private final String run;
 
     PowerPanel(ControlScreen screen, CompoundTag tag) {
-        super(screen, "power", tag, "能源");
+        super(screen, "power", tag, "power");
         run = tag.getUUID("Run").toString();
         receive(tag);
     }
@@ -88,8 +88,8 @@ final class PowerPanel extends ControlPanel {
         g.fill(tick - 1, y - 2, tick + 1, y + 8, GOLD);
         y += 12;
         if (controls()) {
-            row(g, act("行驶", () -> pick("travel")), act("全部请求", () -> pick("all")), act("卸货优先", () -> pick("unload")),
-                    act("保持提速", () -> pick("fast")), act("全关", () -> pick("off")));
+            row(g, act("正常行驶", () -> pick("travel")), act("全部满载", () -> pick("all")), act("卸货优先", () -> pick("unload")),
+                    act("牵引优先", () -> pick("fast")), act("全部关闭", () -> pick("off")));
             int limit = Math.min(plan.speed(), data.getInt("Target"));
             String projected = "预览 " + plan.assigned() + " / " + plan.supply() + "    限速 " + live.speed() + " → " + plan.speed()
                     + " km/h    目标 " + limit;
@@ -110,7 +110,7 @@ final class PowerPanel extends ControlPanel {
         else for (int i = 0; i < devices.size(); i++) if (devices.get(i).type().load()) device(g, i, live);
         gap();
         line(g, "吊机累计卸货 " + data.getLong("Moved") + " 件    " + data.getString("Hoist"), DIM);
-        section(g, "备用电池", "储能 " + data.getInt("Stored") + " / " + data.getInt("Capacity") + " 点·刻    在供 " + live.reserve());
+        section(g, "备用电池", "储能 " + data.getInt("Stored") + " / " + data.getInt("Capacity") + " 点·刻    当前供电 " + live.reserve());
         if (controls() && data.getInt("Capacity") > 0) row(g, call(data.getBoolean("Reserve") ? "关闭备用放电" : "允许备用放电", "reserve", run));
         line(g, data.contains("Guest") ? data.getString("Guest") : "副车未接入 · 各车独立结算", DIM);
         section(g, "设备回路", "切断或复位不会改变已分配点数");

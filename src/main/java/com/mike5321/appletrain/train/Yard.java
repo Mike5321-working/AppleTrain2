@@ -170,6 +170,12 @@ public final class Yard {
         abilities(p, true);
     }
 
+    static void enterSample(ServerPlayer p, TrainRun run) {
+        stash(p);
+        try { YardTrial.seat(p, run, 1); }
+        finally { if (!isolated(p.level())) restore(p); }
+    }
+
     static void enter(ServerPlayer p, YardBook.Author author) {
         if (building(p.level()) && visiting(p)) {
             land(p, author);
@@ -209,6 +215,18 @@ public final class Yard {
         var b = book(p);
         var a = b.authors.get(p.getUUID());
         try {
+            if (trial(p.level())) {
+                var trial = TrainData.get(p.serverLevel());
+                if (SampleRide.active(trial.active)) {
+                    if (!visiting(p) || !Workshop.allowed(p) || !p.getUUID().equals(trial.yard.pilot)) {
+                        exit(p);
+                        return;
+                    }
+                    abilities(p, false);
+                    if (!trial.service.restoring && p.getY() < 88) YardTrial.seat(p, trial.active, 1);
+                    return;
+                }
+            }
             if (!visiting(p) || !b.data.available() || a == null || !a.allowed || !a.bays.containsKey(a.selected)) {
                 exit(p);
                 return;

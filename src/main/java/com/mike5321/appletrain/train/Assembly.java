@@ -114,7 +114,10 @@ final class Assembly implements AutoCloseable {
                 TemplateSnapshot fixed = edition == null ? data.prototypes.get(t.name()) : edition.snapshot;
                 if (fixed == null) sources.include(t.box(), t.name());
                 else if (!fixed.template.equals(t)) throw new IllegalStateException("作品版本冲突 " + t.name());
-                else snapshots.put(t.name(), fixed);
+                else {
+                    snapshots.put(t.name(), fixed);
+                    if (!t.isCar()) scenery.put(t.name(), fixed);
+                }
             }
         } catch (RuntimeException e) {
             close();

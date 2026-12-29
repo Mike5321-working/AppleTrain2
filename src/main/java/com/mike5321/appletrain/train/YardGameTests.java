@@ -20,6 +20,49 @@ public final class YardGameTests {
     private YardGameTests() {}
 
     @GameTest(template = "empty", templateNamespace = AppleTrainMod.MOD_ID, batch = "player_yard", timeoutTicks = 300)
+    public static void windowTestsRunWithoutPublishedTemplates(GameTestHelper test) {
+        var level = test.getLevel();
+        var original = TrainData.get(level);
+        var before = Map.copyOf(original.templates);
+        var plans = Map.copyOf(original.plans);
+        var routes = Map.copyOf(original.routes);
+        rejects(test, () -> SampleRide.catalogue("unknown"), "unsupported sample");
+        var steps = test.startSequence();
+        for (String scene : List.of("snow", "cherry")) {
+            var scope = SampleRide.catalogue(scene);
+            var plan = SampleRide.plan(scope);
+            var assembly = new Assembly(level, level, scope, plan, Journey.Mode.PREVIEW, 42);
+            steps.thenWaitUntil(() -> test.assertTrue(assembly.prepare(ignored -> {}), "waiting for sample chunks"))
+                    .thenExecute(() -> {
+                        try (assembly) {
+                            var run = assembly.begin();
+                            test.assertTrue(assembly.place(run), "sample coach exceeded single placement budget");
+                            var car = run.cars.getFirst();
+                            var spawn = car.spawns().getFirst();
+                            test.assertTrue(TemplateSnapshot.safe(level, car.box().world(spawn.feet())) && spawn.yaw() == 180,
+                                    "no safe window seat");
+                            test.assertTrue(level.getBlockState(car.box().world(new BlockPos(7, 4, 0))).is(Blocks.GLASS),
+                                    "view from spawn obstructed");
+                            test.assertTrue(run.route.loops() && run.scenes.containsKey(scene), "missing live scenery");
+                            var snapshot = run.scenes.get(scene);
+                            test.assertTrue(java.util.Arrays.stream(snapshot.states).anyMatch(state -> state.is(
+                                    scene.equals("snow") ? Blocks.SPRUCE_LEAVES : Blocks.CHERRY_LEAVES)), "wrong trees");
+                            run.journey.ready();
+                            run.journey.setSpeed(36);
+                            for (int i = 0; i < 160; i++) run.journey.advance(run.route.terminus());
+                            var loaded = TrainRun.load(run.save());
+                            test.assertTrue(SampleRide.active(loaded) && loaded.route.lap((long) loaded.distance()) == 1
+                                    && loaded.scenes.get(scene).version == snapshot.version, "lost running sample");
+                            test.assertTrue(run.body.remove(level, Placement.BUDGET), "failed to clear sample");
+                            for (var pos : car.box().positions()) test.assertTrue(level.isEmptyBlock(pos), "left sample blocks");
+                        }
+                    });
+        }
+        steps.thenExecute(() -> test.assertTrue(original.templates.equals(before) && original.plans.equals(plans)
+                && original.routes.equals(routes), "sample edited the public catalogue")).thenSucceed();
+    }
+
+    @GameTest(template = "empty", templateNamespace = AppleTrainMod.MOD_ID, batch = "player_yard", timeoutTicks = 300)
     public static void editedOriginalCannotChangePublicCopy(GameTestHelper test) {
         var level = test.getLevel();
         var data = new TrainData(l -> l);

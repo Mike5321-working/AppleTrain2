@@ -131,14 +131,13 @@ final class YardPanel {
             return true;
         }
         var b = Yard.book(p);
-        var a = b.require(p.getUUID());
         if (Yard.trial(p.level())) {
-            if (op.equals("return")) {
-                Yard.land(p, a);
+            var run = YardTrial.require(p);
+            if (op.equals("return") && !SampleRide.active(run)) {
+                Yard.land(p, b.require(p.getUUID()));
                 YardTrial.release(p);
                 return true;
             }
-            var run = YardTrial.require(p);
             switch (op) {
                 case "speed" -> {
                     int v = Integer.parseInt(args.getFirst());
@@ -151,6 +150,7 @@ final class YardPanel {
             }
             return true;
         }
+        var a = b.require(p.getUUID());
         if (op.equals("visit") || op.equals("create")) {
             int index = Integer.parseInt(args.getFirst());
             Yard.checkEntry(p);
@@ -253,7 +253,13 @@ final class YardPanel {
         tag.putBoolean("Trial", Yard.trial(p.level()));
         var b = Yard.book(p);
         var a = b.authors.get(p.getUUID());
-        if (a != null && a.allowed) {
+        if (Yard.trial(p.level()) && SampleRide.active(TrainService.active(p.serverLevel()))) {
+            var r = TrainService.active(p.serverLevel());
+            tag.putBoolean("Sample", true);
+            tag.putString("Line", r.plan.route());
+            tag.putInt("Speed", r.speed());
+            tag.putInt("Metres", (int) r.distance());
+        } else if (a != null && a.allowed) {
             tag.putInt("Author", a.number);
             tag.putInt("Slot", a.selected);
             tag.putString("Name", p.getScoreboardName());

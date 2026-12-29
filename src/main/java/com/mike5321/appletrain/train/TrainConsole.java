@@ -40,7 +40,10 @@ final class TrainConsole {
             ServerLevel level = p.server.overworld();
             TrainRun run = data.active;
             String message = "";
-            if (op.equals("run")) {
+            if (op.equals("sample")) {
+                YardTrial.sample(p, args.getFirst());
+                message = "正在生成观景车，准备好后自动上车…";
+            } else if (op.equals("run")) {
                 String plan = data.plan(args.getFirst()).name();
                 long seed = args.get(1).isBlank() ? level.random.nextLong() : Long.parseLong(args.get(1));
                 data.service.prepare(level, plan, Journey.Mode.STANDALONE, false, seed, text -> progress(p, data, text));
@@ -80,7 +83,7 @@ final class TrainConsole {
         if (p.hasDisconnected() || !Workshop.allowed(p) || Yard.isolated(p.level())) return;
         if (text.startsWith("已创建 demo")) {
             data.editor.open(p);
-            text = "演示车已创建。可准备列车，或新建分区示例。";
+            text = "演示车已创建。可准备列车，或创建分区草稿。";
         } else if (text.startsWith("列车就绪")) {
             text = "列车就绪，可上车或发车。";
         } else if (!text.startsWith("列车操作失败")) {
@@ -98,6 +101,13 @@ final class TrainConsole {
         tag.putBoolean("Refresh", refresh);
         tag.putBoolean("Power", PowerService.visible(p, data));
         tag.putBoolean("Boarded", data.boarding.containsKey(p.getUUID()));
+        tag.putBoolean("Overworld", p.level().dimension() == Level.OVERWORLD);
+        var trial = p.server.getLevel(Yard.TRIAL);
+        if (trial != null) {
+            var test = TrainData.get(trial);
+            tag.putBoolean("WaitingForSample", test.yard.waitingForSample == p);
+            tag.putBoolean("TrialBusy", test.yard.pilot != null || test.active != null || test.service.constructing());
+        }
         TrainRun run = data.active;
         if (run == null) {
             tag.putBoolean("Busy", TrainService.occupied(p.server.overworld()));
