@@ -2,7 +2,7 @@
 
 **目标是让一列用方块搭出来的车，既能单独载人旅行，也能承载一整局推理游戏。** 同一套客车可以跑雪原观光线，也可以编入有资源调度、外敌和登车事件的长途列车。建图者决定车上有什么、沿途经过哪里，游戏模式决定玩家为什么出发、何时算赢。
 
-> **开发状态**　本文是 Phase 7–19 的实施与验收指南。当前代码基线为 `ab87a51`，使用 Minecraft 1.21.1、NeoForge 21.1.269 和 Java 21。新命令、界面、演示地图、对接和联动均为计划中的交付物。文中“已确定”指设计方向已选定，“建议”与示例数值用于第一次实现和试玩，尚未定为正式规则。
+> **开发状态**　Phase 7–13 的首期实现可以在新存档中试跑，使用 Minecraft 1.21.1、NeoForge 21.1.269 和 Java 21。请先看[管理员手册](modular_train_admin.md)和[验收记录](modular_train_validation.md)。本计划保留最初以 `ab87a51` 为基线的设计、目标和验收条件。Phase 14–19 仍是后续工作，设备、端口和损伤目前提供数据接口与模拟测试。
 
 **先看体验**　[一趟车的完整体验](#一趟车的完整体验) · [设计取舍](#设计取舍) · [首期开发计划](#1-开发顺序与范围) · [首期验收](#7-验收清单与待试验参数)
 
@@ -12,9 +12,9 @@
 
 ## 一趟车的完整体验
 
-### 从现有版本出发
+### 从旧版整车地图出发
 
-现有哈比列车的行驶效果来自窗外雪原滚动，车内地板、座椅和门都在世界的固定位置。开局按大厅站位平移玩家，用一块备份区域重置整车，按 1 至 7 号轮发钥匙。换入一节更长的卧铺，后面的房间和通道就会移位，旧规则仍把玩家送到原坐标、发原来的钥匙。这是本轮首先要解决的问题。
+旧版哈比列车的行驶效果来自窗外雪原滚动，车内地板、座椅和门都在世界的固定位置。开局按大厅站位平移玩家，用一块备份区域重置整车，按 1 至 7 号轮发钥匙。换入一节更长的卧铺，后面的房间和通道就会移位，旧规则仍把玩家送到原坐标、发原来的钥匙。这是本轮首先要解决的问题。
 
 | 谁在使用 | 现在依赖什么 | 首期完成后，Phase 7–13 | 后续完成后，Phase 14–19 |
 | --- | --- | --- | --- |
@@ -129,7 +129,7 @@
 
 ### 第一次试跑
 
-以下 `/appletrain:train` 命令均是**拟议操作**，当前版本尚不可用。示例坐标可以替换。第一组是建造维度的工地起点，第二组是运行区的拼车起点。
+以下命令需要 OP 2。生成、检查、组装和回收跨多个 tick，等上一步完成后再进行下一步，用 `/appletrain:train status` 查看进度。示例坐标可以替换。第一组是建造维度的工地起点，第二组是运行区的拼车起点。
 
 ```mcfunction
 /appletrain:train demo create 0 80 0 0 100 64
@@ -143,7 +143,7 @@
 /appletrain:train end
 ```
 
-演示命令在指定空地生成三节可改建的原建筑并登记模板。车头有车轮和汽笛，客车有座椅、出生点和带锁客房，餐车有桌椅和放了物品的餐盘。演示方案重复使用客车，便于检查门锁隔离。Phase 11 再附一条短样例线路。创建前检查全部占地和名称，重复执行不能覆盖已有建筑或同名方案。
+演示命令在指定空地生成三节可改建的原建筑并登记模板。车头有车轮和汽笛，客车有座椅、出生点和带锁客房，餐车有桌椅和放了物品的餐盘。演示方案重复使用客车，便于检查门锁隔离。同时登记固定线路 `snow_line` 和可下车的车站。创建前检查全部占地和名称，重复执行不能覆盖已有建筑或同名方案。
 
 预览用于检查走廊、基准、门和窗景，收回后保留原建筑。独立运行允许玩家自由上车，调速至零保留当前行程，结束运行才回收。两者均无需准备区人数、阵营或计时器。没有景物时允许静态检查并提示，绑定了不存在的线路时明确报错。
 
@@ -232,11 +232,11 @@
 
 首期建议每个运行区同时只允许一种入口占用。独立运行时阻止自动开局争用同一列车。以后加入 NPC 列车时，同一次运行可以容纳多辆载具，各自保存位置、速度和状态。
 
-### 需要拆开的现有逻辑
+### 旧地图逻辑与模块化入口的边界
 
-- [GameState](../src/main/java/com/mike5321/appletrain/state/world/GameState.java) 在非对局期间会重置部分处于游戏区的玩家，行驶时还可能限制玩家位置。[StateEventHandler](../src/main/java/com/mike5321/appletrain/state/StateEventHandler.java) 按维度驱动状态和登录处理。限制、旁观、强制回大厅只针对对应对局的参与者，不能作用于独立列车和建造维度。
-- [GameFunctions](../src/main/java/com/mike5321/appletrain/game/GameFunctions.java) 当前按大厅位置平移玩家，随后排队等待 10 tick 再尝试整车复制。新方案应先完成组装和安全检查，再让玩家上车，取消该次旧重置。未选模块化方案的旧地图保留原流程。
-- [HarpyExpressTrainMapEffect](../src/main/java/com/mike5321/appletrain/game/mapeffect/HarpyExpressTrainMapEffect.java) 同时设置速度、天气和 1 至 7 号钥匙。将房间分配移到编组就绪时，避免重置视觉效果重复发放，避免切换昼夜重置里程。
+- [GameState](../src/main/java/com/mike5321/appletrain/state/world/GameState.java) 原先在非对局期间也会重置部分处于游戏区的玩家。[StateEventHandler](../src/main/java/com/mike5321/appletrain/state/StateEventHandler.java) 按维度驱动状态和登录处理。限制、旁观、强制回大厅只针对对应对局的参与者，不能作用于独立列车和建造维度。
+- [GameFunctions](../src/main/java/com/mike5321/appletrain/game/GameFunctions.java) 在旧地图按大厅位置平移玩家，随后排队等待 10 tick 再尝试整车复制。新方案应先完成组装和安全检查，再让玩家上车，取消该次旧重置。未选模块化方案的旧地图保留原流程。
+- [HarpyExpressTrainMapEffect](../src/main/java/com/mike5321/appletrain/game/mapeffect/HarpyExpressTrainMapEffect.java) 原先同时设置速度、天气和 1 至 7 号钥匙。将房间分配移到编组就绪时，避免重置视觉效果重复发放，避免切换昼夜重置里程。
 
 ### 一趟车的服务端操作顺序
 
@@ -264,14 +264,16 @@
 
 **一条最小样例。** 128 格雪原 → 32 格隧道入口 → 两段各 64 格的隧道内部 → 32 格出口 → 128 格森林 → 可停靠站台。示例长度可改，建议以 16 格为建造单位方便分段缓存，控制器仍按实际方块选取。侧线、车顶和对接桥要留出净空，检查时标出侵入范围的模板坐标。
 
-**线路配置示例。** 在工地用控制器分别选取并保存每段。在草拟的命令中，`layers` 代表可组合的分层片段，`slice` 代表整体切片。登记时标记轨道中心与出入口，给站台额外标记停车线和开门侧。以下示例假定其余片段已同样录入。
+**线路配置示例。** 在工地用控制器分别选取并保存每段。在命令中，`layers` 代表可组合的分层片段，`slice` 代表整体切片。登记时标记轨道中心与出入口，给站台额外标记停车线和开门侧。以下示例假定其余片段已同样录入。
 
 ```mcfunction
 /appletrain:train scenery save snow layers
+/appletrain:train scenery configure snow track 4 20 open open
 # 重新框选隧道入口，再保存完整切片
 /appletrain:train scenery save tunnel_in slice
+/appletrain:train scenery configure tunnel_in slice 4 20 open bore
 /appletrain:train route create snow_line fixed
-/appletrain:train route append snow_line snow tunnel_in tunnel tunnel tunnel_out forest station
+/appletrain:train route append snow_line snow+signs snow+signs snow+signs snow+signs tunnel_in tunnel tunnel tunnel_out forest forest station_track+station
 /appletrain:train route check snow_line
 ```
 
@@ -289,7 +291,7 @@
 
 ### 5.3 行程和三种线路
 
-[TrainState](../src/main/java/com/mike5321/appletrain/state/world/TrainState.java) 当前停车会清零时钟。旧景物用累计时间乘当前车速，调速会改变之前路程的显示位置。新系统由服务端累计行程，客户端按同步时刻插值。调速前结算已走距离，停车保持车窗外的景物，续行时接着走。[车轮动画](../src/main/java/com/mike5321/appletrain/client/render/blockentity/WheelBlockEntityRenderer.java)读取所属列车的行程，工地里的轮子保持静止。
+[TrainState](../src/main/java/com/mike5321/appletrain/state/world/TrainState.java) 的旧地图路径停车会清零时钟。旧景物用累计时间乘当前车速，调速会改变之前路程的显示位置。新系统由服务端累计行程，客户端按同步时刻插值。调速前结算已走距离，停车保持车窗外的景物，续行时接着走。[车轮动画](../src/main/java/com/mike5321/appletrain/client/render/blockentity/WheelBlockEntityRenderer.java)读取所属列车的行程，工地里的轮子保持静止。
 
 建议按 1 格为 1 米、每秒 20 tick 计算，每 tick 前进 `车速（km/h）÷ 72` 格。验算时以 72 km/h 行驶 10 秒，再停 5 秒，再以 36 km/h 行驶 10 秒，里程应依次为 200、200、300 格。旧渲染系数为 73.8，单独保留旧地图表现。全程里程单调累计，循环只换算局部绘制位置。
 
@@ -487,13 +489,15 @@
 
 ### 首期发布前逐项复现
 
-- [ ] **空白世界。** 不配置推理大厅即可生成演示模板、预览、独立开车、停靠并回收。建造维度中的管理员不被传送，普通玩家无法越权进入。
-- [ ] **组装失败。** 测试空候选、被拆除的基准、目标占用、区块超时、复制中断和重启。失败时报告位置，原建筑、玩家背包和无关掉落物不变。
-- [ ] **重复客车。** 同一模板出现两次，两把钥匙只能打开各自车厢的房门。没有房间时不发钥匙。重设天气不重复发放。
-- [ ] **窗景与同步。** 两名玩家分别在车头、车尾观察同一路标。调速、停车、续行并让一人重连，核对车轮、线路序列和累计里程。重连者不重抽编组。
-- [ ] **景物与站台。** 跑完三类线路，验证切片接缝、资源重载、站台未就绪时车门保持关闭，以及有人留站时的回收保护。记录客户端组合、帧时间、内存、显存、网络传输和服务端每 tick 耗时。
-- [ ] **对局与回归。** 分别用命令、自动倒计时、汽笛开局，覆盖四种原模式、强停、旧地图和无第三方模组的独立服务端。结算后回到普通世界，天空、声音和剔除恢复。
-- [ ] **扩展边界。** 用两个独立载具的测试数据验证相对位置、设备归属、锁定前禁止登车和单节损伤记录，外部模组兼容性另做实机验证。
+本轮勾选表示已按首期范围核对。仍待硬件或更大规模实测的项目保留空框，具体结果见[阶段验收记录](modular_train_validation.md)。发布新版本时应重新执行。
+
+- [x] **空白世界。** 不配置推理大厅即可生成演示模板、预览、独立开车、停靠并回收。建造维度中的管理员不被传送，普通玩家无法越权进入。
+- [x] **组装失败。** 测试空候选、被拆除的基准、目标占用、区块超时、复制中断和重启。失败时报告位置，原建筑、玩家背包和无关掉落物不变。
+- [x] **重复客车。** 同一模板出现两次，两把钥匙只能打开各自车厢的房门。没有房间时不发钥匙。重设天气不重复发放。
+- [ ] **窗景与同步。** 两名玩家分别在车头、车尾观察同一路标。调速、停车、续行并让一人重连，核对车轮、线路序列和累计里程。重连者不重抽编组。已核对两端视角、线路和里程，车轮逐帧角度待复测。
+- [ ] **景物与站台。** 跑完三类线路，验证切片接缝、资源重载、站台未就绪时车门保持关闭，以及有人留站时的回收保护。记录客户端组合、帧时间、内存、显存、网络传输和服务端每 tick 耗时。已记录[软件渲染采样](data/modular_train_render.csv)与顶点缓冲字节，独显实测待补。
+- [ ] **对局与回归。** 分别用命令、自动倒计时、汽笛开局，覆盖四种原模式、强停、旧地图和无第三方模组的独立服务端。结算后回到普通世界，天空、声音和剔除恢复。四种模式已通过服务端测试，完整旧地图、六人图形客户端与听感复测待补。
+- [x] **扩展边界。** 用两个独立载具的测试数据验证相对位置、设备归属、锁定前禁止登车和单节损伤记录，外部模组兼容性另做实机验证。
 
 开发时复用 [Gradle 运行配置](../build.gradle) 与现有 [Phase 3](../src/main/java/com/mike5321/appletrain/gametest/Phase3GameplayGameTests.java)、[Phase 5](../src/main/java/com/mike5321/appletrain/gametest/Phase5MultiplayerGameTests.java)、[Phase 6](../src/main/java/com/mike5321/appletrain/gametest/Phase6CompatGameTests.java) 测试。编组、里程、线路、恢复和权限适合自动化。实际窗景、光影和多人过桥须在游戏内验证。下列命令供开发阶段分别执行。
 
