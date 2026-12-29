@@ -41,6 +41,7 @@ final class TrainConsole {
             TrainRun run = data.active;
             String message = "";
             if (op.equals("sample")) {
+                if (run != null || TrainService.occupied(level)) throw new IllegalStateException("请等主世界列车空闲后再试车");
                 YardTrial.sample(p, args.getFirst());
                 message = "正在生成观景车，准备好后自动上车…";
             } else if (op.equals("run")) {

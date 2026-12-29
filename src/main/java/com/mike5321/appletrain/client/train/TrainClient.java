@@ -297,7 +297,10 @@ public final class TrainClient {
         TrainView view = view();
         if (view == null || !view.nearby(mc.player.position(), 8)) return;
         if (view.mode() != Journey.Mode.GAME) {
-            String text = String.format(Locale.ROOT, "%s  %d km/h  %.1f m", view.route(), view.speed(),
+            String label = view.route();
+            if (Yard.trial(mc.level) && (label.equals("snow") || label.equals("cherry")))
+                label = ControlScreen.ui("sample." + label);
+            String text = String.format(Locale.ROOT, "%s  %d km/h  %.1f m", label, view.speed(),
                     mc.level.getData(ModAttachments.TRAIN_STATE).displayDistance(mc.getTimer().getGameTimeDeltaPartialTick(true)));
             gui.drawString(mc.font, text, 6, 6, 0xffffff);
         }

@@ -254,7 +254,10 @@ final class ControlScreen extends Screen {
         for (int i = 0; i < 3; i++) g.fill(left + 10 + i * 5, north + 8, left + 12 + i * 5, north + 21, GOLD);
         put(g, title.getString(), left + 31, north + 10, fw / 2 - 30, TEXT);
         int sub = left + Math.max(font.width(title.getString()) + 44, fw / 2 - 42);
-        put(g, dispatch != null ? dispatch.summary() : isolated ? "私人造车与试跑" : "乘客服务",
+        String summary = isolated ? ui("page.yard") : "乘客服务";
+        if (dispatch != null) summary = dispatch.summary();
+        else if (yard != null && yard.data.getBoolean("Trial")) summary = yard.data.getInt("Speed") + " km/h";
+        put(g, summary,
                 sub, north + 10, right - sub - 94, MINT);
         button(g, right - 87, north + 5, 60, 17, good(ui(guide ? "back" : "guide"), this::toggleGuide), guide);
         button(g, right - 23, north + 5, 18, 17, act("×", this::onClose), false);

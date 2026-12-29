@@ -41,12 +41,17 @@ public final class YardGameTests {
                             var spawn = car.spawns().getFirst();
                             test.assertTrue(TemplateSnapshot.safe(level, car.box().world(spawn.feet())) && spawn.yaw() == 180,
                                     "no safe window seat");
-                            test.assertTrue(level.getBlockState(car.box().world(new BlockPos(7, 4, 0))).is(Blocks.GLASS),
-                                    "view from spawn obstructed");
+                            for (int z : new int[]{0, 8}) {
+                                var window = car.box().world(new BlockPos(7, 4, z));
+                                test.assertTrue(level.getBlockState(window).is(Blocks.BARRIER)
+                                        && level.getBlockState(window.above()).is(Blocks.BARRIER), "unsafe panoramic bay");
+                            }
                             test.assertTrue(run.route.loops() && run.scenes.containsKey(scene), "missing live scenery");
                             var snapshot = run.scenes.get(scene);
                             test.assertTrue(java.util.Arrays.stream(snapshot.states).anyMatch(state -> state.is(
                                     scene.equals("snow") ? Blocks.SPRUCE_LEAVES : Blocks.CHERRY_LEAVES)), "wrong trees");
+                            test.assertTrue(java.util.Arrays.stream(snapshot.states).anyMatch(state -> state.is(
+                                    scene.equals("snow") ? Blocks.BLUE_CONCRETE : Blocks.MAGENTA_CONCRETE)), "missing number board");
                             run.journey.ready();
                             run.journey.setSpeed(36);
                             for (int i = 0; i < 160; i++) run.journey.advance(run.route.terminus());

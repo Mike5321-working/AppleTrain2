@@ -13,7 +13,7 @@ import java.util.Map;
 /** Self-contained trial fixtures. No workshop originals, editable templates or published plans. */
 final class SampleRide {
     private static final String PLAN = "window_test";
-    private static final int CENTER = 20;
+    private static final int CENTER = 30;
     private final Map<BlockPos, BlockState> blocks = new HashMap<>();
 
     static boolean active(TrainRun run) {
@@ -46,15 +46,17 @@ final class SampleRide {
 
     private void coach(TrainData scope) {
         for (int x = 0; x < 16; x++) {
-            boolean post = x % 5 == 0;
+            boolean post = x == 0 || x == 4 || x == 10 || x == 15;
             for (int z = 0; z < 9; z++) {
                 put(x, 2, z, z == 4 ? Blocks.STRIPPED_SPRUCE_LOG : Blocks.SPRUCE_PLANKS);
                 put(x, 6, z, z == 4 && x % 5 == 2 ? Blocks.OCHRE_FROGLIGHT : Blocks.DARK_OAK_PLANKS);
                 if (z >= 2 && z <= 6) put(x, 1, z, Blocks.POLISHED_DEEPSLATE);
                 if (z == 0 || z == 8 || x == 0 || x == 15) {
                     put(x, 3, z, Blocks.DARK_PRISMARINE);
-                    for (int y = 4; y <= 5; y++) put(x, y, z, post && (z == 0 || z == 8)
-                            ? Blocks.STRIPPED_DARK_OAK_LOG : Blocks.GLASS);
+                    // Keep the panoramic bay enclosed without a glass grid across the passenger's view.
+                    Block window = x > 4 && x < 10 ? Blocks.BARRIER : Blocks.GLASS;
+                    if (post && (z == 0 || z == 8)) window = Blocks.STRIPPED_DARK_OAK_LOG;
+                    for (int y = 4; y <= 5; y++) put(x, y, z, window);
                 }
                 if ((z == 1 || z == 7) && (x == 2 || x == 3 || x == 12 || x == 13)) put(x, 0, z, Blocks.BLACK_CONCRETE);
                 if ((z == 1 || z == 7) && (x == 4 || x == 11)) put(x, 3, z, Blocks.CYAN_WOOL);
@@ -76,7 +78,7 @@ final class SampleRide {
                     continue;
                 }
                 double wave = Math.sin(x * Math.PI / 16 + (z < CENTER ? 0 : 2));
-                int top = 2 + (int) (Math.max(0, distance - 11) * (0.94 + 0.39 * wave));
+                int top = 3 + (int) (Math.max(0, distance - 17) * (0.78 + 0.32 * wave));
                 for (int y = 0; y < top; y++) put(x, y, z, snow ? Blocks.STONE : Blocks.DIRT);
                 put(x, top, z, snow ? Blocks.SNOW_BLOCK : Blocks.GRASS_BLOCK);
                 if (!snow && distance > 7 && (x * 7 + z * 3) % 11 == 0)
@@ -85,14 +87,13 @@ final class SampleRide {
         }
         for (int side : new int[]{-1, 1}) {
             for (int x = 4; x < 62; x += 8) {
-                int z = CENTER + side * (10 + (x / 8) % 3);
+                int z = CENTER + side * (17 + (x / 8) % 3);
                 tree(x, z, snow);
             }
             // Roadside numerals read correctly from either side of the coach.
             int[] rows = snow ? new int[]{2, 6, 2, 2, 7} : new int[]{7, 1, 7, 4, 7};
             for (int x : new int[]{8, 40}) {
-                int z = CENTER + side * 8;
-                put(x, 3, z, Blocks.DARK_OAK_LOG);
+                int z = CENTER + side * 13;
                 for (int col = -2; col <= 2; col++) for (int row = -1; row <= 5; row++) {
                     boolean lit = Math.abs(col) <= 1 && row >= 0 && row < 5 && (rows[row] & 1 << (1 - col)) != 0;
                     put(x - side * col, 9 - row, z, lit ? Blocks.SEA_LANTERN : snow ? Blocks.BLUE_CONCRETE : Blocks.MAGENTA_CONCRETE);
@@ -104,15 +105,18 @@ final class SampleRide {
     }
 
     private void tree(int x, int z, boolean snow) {
-        int tip = 11 + x / 8 % 4;
+        int tip = 10 + x / 8 % 4;
         var leaves = (snow ? Blocks.SPRUCE_LEAVES : Blocks.CHERRY_LEAVES).defaultBlockState().setValue(LeavesBlock.PERSISTENT, true);
-        for (int y = 3; y <= tip; y++) {
+        for (int y = 4; y <= tip; y++) {
             put(x, y, z, snow ? Blocks.SPRUCE_LOG : Blocks.CHERRY_LOG);
             if (y < (snow ? 6 : tip - 3)) continue;
-            int radius = snow ? 1 + (tip - y) / 3 : y == tip ? 2 : 3;
+            int radius = snow ? Math.min(3, (tip - y + 2) / 2) : y == tip ? 2 : 3;
             for (int dx = -radius; dx <= radius; dx++) for (int dz = -radius; dz <= radius; dz++) {
-                if (dx * dx + dz * dz <= radius * radius + 1)
-                    blocks.putIfAbsent(new BlockPos(x + dx, y, z + dz), leaves);
+                int r2 = dx * dx + dz * dz;
+                if (r2 > radius * radius + 1) continue;
+                blocks.putIfAbsent(new BlockPos(x + dx, y, z + dz), leaves);
+                int above = (tip - y + 1) / 2;
+                if (snow && r2 > above * above + 1) put(x + dx, y + 1, z + dz, Blocks.SNOW);
             }
         }
         if (snow) put(x, tip + 1, z, Blocks.SNOW_BLOCK);

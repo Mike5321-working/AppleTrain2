@@ -340,7 +340,7 @@
   "gui.appletrain.console.sample.wait": "正在生成观景车，就绪后自动上车…",
   "gui.appletrain.console.sample.overworld": "请先离车，回到主世界后再试车。",
   "gui.appletrain.console.sample.busy": "试跑线正在使用或回收中，空闲后可试车。",
-  "gui.appletrain.console.sample.hint": "独立试跑线，背包会暂存。按 %s 结束试车并返回。",
+  "gui.appletrain.console.sample.hint": "背包会暂存。试车时按 %s，可调速或选择“结束试车并返回”。",
   "gui.appletrain.console.sample.speed": "当前车速",
   "gui.appletrain.console.sample.stop": "暂停",
   "gui.appletrain.console.sample.restore": "结束后将返回主世界，恢复背包和游戏模式，并自动回收观景车。",

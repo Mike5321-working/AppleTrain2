@@ -341,7 +341,7 @@
   "gui.appletrain.console.sample.wait": "Building your coach. You will board automatically…",
   "gui.appletrain.console.sample.overworld": "Leave the train and return to the Overworld first.",
   "gui.appletrain.console.sample.busy": "The trial line is busy. Try again when it clears.",
-  "gui.appletrain.console.sample.hint": "Your inventory is stored during the private ride. Press %s to end the ride and return.",
+  "gui.appletrain.console.sample.hint": "Your inventory is stored during the private ride. Press %s to adjust speed or choose End ride and return.",
   "gui.appletrain.console.sample.speed": "Speed",
   "gui.appletrain.console.sample.stop": "Pause",
   "gui.appletrain.console.sample.restore": "Ending the ride returns you to the Overworld, restores your inventory and game mode, and clears the coach.",
