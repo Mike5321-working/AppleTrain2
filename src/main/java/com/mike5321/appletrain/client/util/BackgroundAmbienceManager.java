@@ -1,5 +1,7 @@
 package com.mike5321.appletrain.client.util;
 
+import com.mike5321.appletrain.game.GameConstants;
+import com.mike5321.appletrain.state.ModAttachments;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.resources.sounds.AbstractTickableSoundInstance;
@@ -55,6 +57,14 @@ public final class BackgroundAmbienceManager {
         }
 
         SoundManager soundManager = minecraft.getSoundManager();
+        // Minecraft stops every channel at zero master gain. Do not retain an instance
+        // that the engine declined to start during the boarding or settlement fade.
+        if (minecraft.options.getSoundSourceVolume(SoundSource.MASTER) <= 0
+                || minecraft.options.getSoundSourceVolume(SoundSource.AMBIENT) <= 0
+                || minecraft.level.getData(ModAttachments.GAME_STATE).getFade() >= GameConstants.FADE_TIME) {
+            stopAll(soundManager);
+            return;
+        }
         for (BackgroundAmbience ambience : REGISTERED) {
             boolean shouldPlay = false;
             try {
@@ -64,7 +74,7 @@ public final class BackgroundAmbienceManager {
             }
 
             FadingAmbienceSound active = ACTIVE_SOUNDS.get(ambience);
-            if (active != null && active.isStopped()) {
+            if (active != null && (active.isStopped() || !soundManager.isActive(active))) {
                 ACTIVE_SOUNDS.remove(ambience);
                 active = null;
             }
@@ -73,8 +83,8 @@ public final class BackgroundAmbienceManager {
                 SoundEvent soundEvent = ambience.soundSupplier().get();
                 if (soundEvent != null) {
                     FadingAmbienceSound instance = new FadingAmbienceSound(soundEvent, ambience, minecraft);
-                    ACTIVE_SOUNDS.put(ambience, instance);
                     soundManager.play(instance);
+                    if (soundManager.isActive(instance)) ACTIVE_SOUNDS.put(ambience, instance);
                 }
             }
         }

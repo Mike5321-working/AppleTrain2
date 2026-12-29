@@ -1,6 +1,7 @@
 package com.mike5321.appletrain.client.util;
 
 import com.mike5321.appletrain.config.ClientConfig;
+import com.mike5321.appletrain.state.ModAttachments;
 import net.minecraft.client.CloudStatus;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.OptionInstance;
@@ -77,6 +78,15 @@ public final class ClientOptionLocker {
                 captureOriginalOptions(options);
                 locksCurrentlyApplied = true;
             }
+            // Only legacy scenery needs the remote world chunks. Preserve the user's normal
+            // view distance on a modular train, including changes made during the round.
+            boolean modular = minecraft.player.level().getData(ModAttachments.TRAIN_STATE).modular();
+            if (!modular || ClientConfig.isUltraPerfMode()) {
+                if (savedRenderDistance == null) savedRenderDistance = options.renderDistance().get();
+                applyIfDifferent(options.renderDistance(), lockedRenderDistance);
+            } else {
+                restoreRenderDistance(options);
+            }
             enforceLockedOptions(options);
         } else if (locksCurrentlyApplied) {
             restoreOriginalOptions(options);
@@ -86,7 +96,6 @@ public final class ClientOptionLocker {
 
     private static void captureOriginalOptions(@NotNull Options options) {
         savedGamma = options.gamma().get();
-        savedRenderDistance = options.renderDistance().get();
         savedShowSubtitles = options.showSubtitles().get();
         savedAutoJump = options.autoJump().get();
         savedCloudStatus = options.cloudStatus().get();
@@ -99,7 +108,6 @@ public final class ClientOptionLocker {
 
     private static void enforceLockedOptions(@NotNull Options options) {
         applyIfDifferent(options.gamma(), lockedGamma);
-        applyIfDifferent(options.renderDistance(), lockedRenderDistance);
         applyIfDifferent(options.showSubtitles(), lockedShowSubtitles);
         applyIfDifferent(options.autoJump(), lockedAutoJump);
         applyIfDifferent(options.cloudStatus(), lockedCloudStatus);
@@ -109,9 +117,14 @@ public final class ClientOptionLocker {
         }
     }
 
+    private static void restoreRenderDistance(@NotNull Options options) {
+        applyIfDifferent(options.renderDistance(), savedRenderDistance);
+        savedRenderDistance = null;
+    }
+
     private static void restoreOriginalOptions(@NotNull Options options) {
         applyIfDifferent(options.gamma(), savedGamma);
-        applyIfDifferent(options.renderDistance(), savedRenderDistance);
+        restoreRenderDistance(options);
         applyIfDifferent(options.showSubtitles(), savedShowSubtitles);
         applyIfDifferent(options.autoJump(), savedAutoJump);
         applyIfDifferent(options.cloudStatus(), savedCloudStatus);
