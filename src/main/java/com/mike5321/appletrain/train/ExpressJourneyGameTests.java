@@ -12,6 +12,7 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -96,7 +97,12 @@ public final class ExpressJourneyGameTests {
                         phase(Phase.BUILDING);
                         test.assertTrue(side().body.size() > 0, "No partial copy");
                     })
-                    .thenExecute(() -> command("cancel"))
+                    .thenExecute(() -> {
+                        BlockPos at = new BlockPos(11, 4, 8);
+                        String hit = TrainDamage.strike(level, TrainDamage.hull(data.active, true, 2), at);
+                        test.assertTrue(hit.contains("破窗") && side().copies.get(1).getBlockState(at).isAir(), "placement hit lost");
+                        command("cancel");
+                    })
                     .thenWaitUntil(this::departed)
                     .thenExecute(() -> rejects(test, () -> command("return"), "recall before exit"))
                     .thenWaitUntil(() -> phase(Phase.AWAY))
@@ -179,7 +185,35 @@ public final class ExpressJourneyGameTests {
             test.assertTrue(!data.active.mayExitAt(s.main.position()) && s.body.size() == 0, "unsafe opening");
             test.assertTrue(s.main.position().equals(head.offset(45, 1, -4))
                     && s.guest.position().equals(head.offset(45, 1, -8)), "door prefix placement");
+            windowDrill(s);
             command("align");
+        }
+
+        void windowDrill(SideRun s) {
+            TrainRun run = data.active;
+            TrainCombat.mode(run, "drill");
+            Vec3 eye = Vec3.atLowerCornerOf(head).add(53.5, 2.62, -2.5);
+            Vec3 north = new Vec3(0, 0, -1);
+            Vec3 wall = eye.add(-3, 0, 0);
+            var blocked = TrainRay.first(level, run, null, wall, north);
+            test.assertTrue(TrainCombat.resolve(level, run, blocked).contains("实墙"), "wall did not occlude actor");
+            test.assertTrue(TrainRay.first(level, run, null, eye.add(0, 60, 0), new Vec3(0, -1, 0)) == null, "range");
+            var first = TrainRay.first(level, run, null, eye, north);
+            test.assertTrue(first != null && first.hull().side() == null
+                    && TrainCombat.resolve(level, run, first).contains("破窗"), "near window did not intercept");
+            var next = TrainRay.first(level, run, null, eye, north);
+            test.assertTrue(next != null && next.hull().side() == s && next.local().equals(new BlockPos(12, 4, 8))
+                    && TrainCombat.resolve(level, run, next).contains("破窗"), "relative to local hit");
+            s.crewAt = new Vec3(12.5, 3, 4.5);
+            var e = level.getEntity(s.crew);
+            e.setPos(s.crewPosition());
+            var crew = TrainRay.first(level, run, null, eye, north);
+            test.assertTrue(crew != null && crew.actor() == e && TrainCombat.resolve(level, run, crew).contains("命中")
+                    && s.health == 16, "crew behind glass");
+            test.assertTrue(run.damage.holes.size() == 2 && run.damage.sequence == 3
+                    && TrainRun.load(run.save()).damage.holes.size() == 2, "lost damage history");
+            var guard = TrainDamage.strike(level, TrainDamage.hull(run, false, 3), new BlockPos(5, 3, 0));
+            test.assertTrue(guard.contains("保护"), "destroyed airlock");
         }
 
         void departed() {
@@ -190,6 +224,9 @@ public final class ExpressJourneyGameTests {
 
         BarrelBlockEntity barrel(int x) { return (BarrelBlockEntity) level.getBlockEntity(head.offset(x, 1, -9)); }
         void inspect() {
+            test.assertTrue(level.isEmptyBlock(head.offset(52, 2, -8)) && level.isEmptyBlock(head.offset(51, 2, -8))
+                    && level.getBlockState(head.offset(76, 2, -8)).is(Blocks.GLASS) && side().health == 16
+                    && level.getBlockState(site.offset(12, 4, 176)).is(Blocks.GLASS), "holes copied, refilled or shared");
             test.assertTrue(barrel(48).getItem(0).getCount() == 3 && barrel(72).getItem(0).getCount() == 3, "initial cargo");
             barrel(48).removeItem(0, 2);
             BlockPos center = head.offset(45, 1, -6);
@@ -213,6 +250,14 @@ public final class ExpressJourneyGameTests {
                     "visitor identity changed");
             test.assertTrue(barrel(48).getItem(0).getCount() == 1 && barrel(72).getItem(0).getCount() == 3,
                     "cargo copied or shared between instances");
+            var h = TrainDamage.hull(data.active, true, 2);
+            test.assertTrue(side().health == 16 && level.isEmptyBlock(head.offset(52, 2, -8)), "redock healed guest");
+            TrainDamage.repair(level, h, new BlockPos(12, 4, 8));
+            test.assertTrue(level.getBlockState(head.offset(52, 2, -8)).is(Blocks.GLASS)
+                    && h.copy().getBlockState(new BlockPos(12, 4, 8)).is(Blocks.GLASS), "repair");
+            TrainDamage.strike(level, h, new BlockPos(5, 5, 8));
+            phase(Phase.EVACUATING);
+            test.assertTrue(side().deck.size() == 15, "critical damage removed occupied deck");
             service.end(level, Journey.Mode.STANDALONE);
         }
 

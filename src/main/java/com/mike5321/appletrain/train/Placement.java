@@ -13,6 +13,7 @@ final class Placement {
     static final int BUDGET = 1024;
     private record Entry(BlockPos pos, BlockState state, CompoundTag data, int slot) {}
     private final List<List<Entry>> passes = List.of(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+    private final java.util.Set<BlockPos> skipped = new java.util.HashSet<>();
     private int pass;
     private int index;
 
@@ -31,6 +32,8 @@ final class Placement {
         passes.get(phase).add(new Entry(pos, state, data, 0));
     }
 
+    void skip(BlockPos pos) { skipped.add(pos.immutable()); }
+
     boolean tick(ServerLevel target, BlockJournal journal) {
         int budget = BUDGET;
         while (pass < passes.size()) {
@@ -38,7 +41,7 @@ final class Placement {
             while (index < entries.size()) {
                 if (budget-- == 0) return false;
                 Entry e = entries.get(index++);
-                journal.write(target, e.pos, e.state, e.data, e.slot);
+                if (!skipped.contains(e.pos)) journal.write(target, e.pos, e.state, e.data, e.slot);
             }
             pass++;
             index = 0;

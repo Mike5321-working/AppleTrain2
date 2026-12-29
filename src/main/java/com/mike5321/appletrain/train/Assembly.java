@@ -306,6 +306,16 @@ final class Assembly implements AutoCloseable {
             for (BlockPos pane : endWindows) {
                 if (car.box().contains(pane)) copy.states[copy.index(car.box().local(pane))] = Blocks.GLASS.defaultBlockState();
             }
+            copy.entities.forEach((index, tag) -> {
+                if (copy.states[index].getBlock() instanceof TrainDoorBlock) {
+                    tag.putString("keyName", "");
+                    tag.putBoolean("open", false);
+                    tag.putInt("jammedTime", 0);
+                    tag.putInt("closeCountdown", 0);
+                } else if (copy.states[index].getBlock() instanceof SmallDoorBlock && !tag.getString("keyName").isBlank()) {
+                    tag.putString("keyName", "guest:" + CarInstance.room(car.number(), tag.getString("keyName")));
+                }
+            });
             copies.add(copy);
         }
         return copies;

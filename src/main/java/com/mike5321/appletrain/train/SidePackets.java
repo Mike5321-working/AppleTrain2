@@ -4,6 +4,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.ChunkPos;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -30,7 +31,9 @@ final class SidePackets {
 
     boolean ready(ServerLevel world, SideRun s) {
         for (ServerPlayer p : world.players()) {
-            if (atCrossing(p, s) && !s.ready.contains(p.getUUID())) return false;
+            if (atCrossing(p, s) && (!s.ready.contains(p.getUUID())
+                    || !StationService.sent(p, new ChunkPos(s.guest.position()))
+                    || !StationService.sent(p, new ChunkPos(s.main.position())))) return false;
         }
         return true;
     }

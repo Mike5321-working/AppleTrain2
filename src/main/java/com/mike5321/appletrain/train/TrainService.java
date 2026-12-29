@@ -229,6 +229,7 @@ public final class TrainService {
             run.grid.requested = 0;
         }
         side.tick(level, run);
+        TrainCombat.tick(level, run);
         if (old > 0 || changed || before != run.platform.size()) data.setDirty();
         if (changed || old != run.journey.speed() || before == 0 && run.platform.size() > 0 || level.getGameTime() % 20 == 0) {
             publish(level);
@@ -481,6 +482,7 @@ public final class TrainService {
         data.service.side.forget(player.getUUID());
         TrainRun run = active(player.serverLevel());
         if (run != null) {
+            run.damage.cooldown.remove(player.getUUID());
             run.platformReady.remove(player.getUUID());
             if (run.intersects(player.getBoundingBox())) {
                 run.offline.add(player.getUUID());

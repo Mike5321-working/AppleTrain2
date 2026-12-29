@@ -183,8 +183,8 @@ final class DemoTrain implements AutoCloseable {
         if (!engine) device(markers, "lamp", 2, 6, 4);
         if (engine) {
             put(base, 2, 3, 6, Blocks.GOLD_BLOCK);
-            put(base, 2, 3, 7, Blocks.COPPER_BLOCK);
-            put(base, 2, 5, 0, Blocks.COPPER_BULB);
+            put(base, 2, 3, 7, Blocks.WAXED_COPPER_BLOCK);
+            put(base, 2, 5, 0, Blocks.WAXED_COPPER_BULB);
             device(markers, "alternator_a", 1, 3, 6);
             device(markers, "alternator_b", 2, 3, 6);
             device(markers, "battery", 2, 3, 7);
@@ -194,11 +194,11 @@ final class DemoTrain implements AutoCloseable {
             BlockPos input = base.offset(19, 3, 2);
             barrel(input, new ItemStack(Items.IRON_INGOT, 32));
             barrel(input.east(), ItemStack.EMPTY);
-            put(base, 19, 4, 2, Blocks.COPPER_BULB);
+            put(base, 19, 4, 2, Blocks.WAXED_COPPER_BULB);
             device(markers, "tail_crane", 19, 3, 2);
         } else if (id.equals("dining")) {
-            put(base, 8, 5, 0, Blocks.COPPER_BULB);
-            put(base, 9, 5, 0, Blocks.COPPER_BULB);
+            put(base, 8, 5, 0, Blocks.WAXED_COPPER_BULB);
+            put(base, 9, 5, 0, Blocks.WAXED_COPPER_BULB);
             device(markers, "medical", 8, 5, 0);
             device(markers, "heat", 9, 5, 0);
         }
@@ -254,6 +254,7 @@ final class DemoTrain implements AutoCloseable {
         container.setItem(0, new ItemStack(Items.COPPER_INGOT, 3));
         entities.put(barrelPos, container.saveWithoutMetadata(workshop.registryAccess()));
         List<TrainTemplate.Marker> markers = new ArrayList<>(t.markers());
+        markers.add(new TrainTemplate.Marker("lintel", TrainTemplate.Purpose.FRAGILE, new BlockPos(5, 5, 8), Direction.SOUTH, 1, 1, 0));
         markers.add(new TrainTemplate.Marker("left", TrainTemplate.Purpose.SIDE, new BlockPos(5, 3, 8), Direction.SOUTH, 1, 2, 3));
         markers.add(new TrainTemplate.Marker("manifest", TrainTemplate.Purpose.DEVICE, new BlockPos(8, 3, 7), Direction.NORTH, 1, 1, 0));
         markers.add(new TrainTemplate.Marker("porthole", TrainTemplate.Purpose.WINDOW, new BlockPos(12, 4, 8), Direction.SOUTH, 1, 1, 0));

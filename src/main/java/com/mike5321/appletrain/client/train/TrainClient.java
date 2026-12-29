@@ -44,6 +44,8 @@ import java.util.Locale;
 public final class TrainClient {
     private static final KeyMapping POWER_KEY = new KeyMapping("key.appletrain.power", InputConstants.Type.KEYSYM,
             GLFW.GLFW_KEY_U, "category.appletrain.keybinds");
+    private static final KeyMapping FIRE_KEY = new KeyMapping("key.appletrain.fire", InputConstants.Type.KEYSYM,
+            GLFW.GLFW_KEY_G, "category.appletrain.keybinds");
     private static final KeyMapping EDIT_KEY = new KeyMapping("key.appletrain.editor", InputConstants.Type.KEYSYM,
             GLFW.GLFW_KEY_K, "category.appletrain.keybinds");
     private @Nullable TrainTemplate marked;
@@ -57,6 +59,7 @@ public final class TrainClient {
     public static void register(IEventBus modBus) {
         TrainClient client = new TrainClient();
         modBus.addListener((RegisterKeyMappingsEvent event) -> event.register(POWER_KEY));
+        modBus.addListener((RegisterKeyMappingsEvent event) -> event.register(FIRE_KEY));
         modBus.addListener((RegisterKeyMappingsEvent event) -> event.register(EDIT_KEY));
         TrainNetwork.installClient(client::receive);
         modBus.addListener((RegisterClientReloadListenersEvent event) -> event.registerReloadListener(
@@ -128,10 +131,18 @@ public final class TrainClient {
         }
     }
 
+    private void requestShot() {
+        TrainView current = view();
+        if (current != null && current.mode() == Journey.Mode.STANDALONE) TrainControl.send("fire", 0, current.run().toString());
+    }
+
     private void tick(ClientTickEvent.Post event) {
         Minecraft mc = Minecraft.getInstance();
         while (POWER_KEY.consumeClick()) {
             if (mc.screen == null && mc.player != null) TrainControl.send("power", 0);
+        }
+        while (FIRE_KEY.consumeClick()) {
+            if (mc.screen == null && mc.player != null) requestShot();
         }
         while (EDIT_KEY.consumeClick()) {
             if (mc.screen == null && mc.player != null) TrainControl.send("editor", 0);

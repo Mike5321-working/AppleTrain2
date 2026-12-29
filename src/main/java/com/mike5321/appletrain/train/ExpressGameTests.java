@@ -5,6 +5,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.level.block.Blocks;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -17,6 +18,27 @@ import static com.mike5321.appletrain.train.ModularTrainGameTests.rejects;
 @PrefixGameTestTemplate(false)
 public final class ExpressGameTests {
     private ExpressGameTests() {}
+
+    @GameTest(template = "empty", batch = "phase17_changes")
+    public static void onlyNaturalOxidationPreservesOwnership(GameTestHelper test) {
+        var level = test.getLevel();
+        var journal = new BlockJournal();
+        BlockPos lamp = test.absolutePos(new BlockPos(3, 90, 3));
+        var fresh = Blocks.COPPER_BULB.defaultBlockState();
+        var old = Blocks.OXIDIZED_COPPER_BULB.defaultBlockState();
+        journal.write(level, lamp, fresh, null, 0);
+        level.setBlock(lamp, Blocks.EXPOSED_COPPER_BULB.defaultBlockState(), BlockJournal.FLAGS);
+        journal.verify(level, false);
+        level.setBlock(lamp, Blocks.WEATHERED_COPPER.defaultBlockState(), BlockJournal.FLAGS);
+        rejects(test, () -> journal.verify(level, true), "copper block replacing a light");
+        test.assertTrue(!BlockJournal.sameBlock(old, fresh) && !BlockJournal.sameBlock(fresh, Blocks.WAXED_COPPER_BULB.defaultBlockState()),
+                "wax or reverse weathering cannot count as natural ageing");
+        level.setBlock(lamp, old, BlockJournal.FLAGS);
+        BlockJournal restored = BlockJournal.load(journal.save());
+        restored.verify(level, false);
+        test.assertTrue(restored.remove(level, 1) && level.isEmptyBlock(lamp), "oxidized copy was orphaned");
+        test.succeed();
+    }
 
     @GameTest(template = "empty", batch = "phase14_editor")
     public static void privateDraftsCheckPublicationAndDependencies(GameTestHelper test) {

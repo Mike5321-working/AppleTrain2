@@ -185,7 +185,7 @@ final class StationService implements AutoCloseable {
         return true;
     }
 
-    private static boolean sent(ServerPlayer player, ChunkPos chunk) {
+    static boolean sent(ServerPlayer player, ChunkPos chunk) {
         return player.getChunkTrackingView().contains(chunk) && !player.connection.chunkSender.isPending(chunk.toLong());
     }
 

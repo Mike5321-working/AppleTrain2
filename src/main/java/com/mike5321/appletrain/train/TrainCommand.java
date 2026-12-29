@@ -119,6 +119,7 @@ public final class TrainCommand {
         var root = literal("appletrain:train").requires(source -> source.hasPermission(2));
         root.executes(action(TrainCommand::status));
         root.then(literal("status").executes(action(TrainCommand::status)));
+        root.then(combat());
         root.then(side());
         root.then(power());
         root.then(literal("editor").executes(action(i -> i.data.editor.open(i.player()))));
@@ -174,6 +175,33 @@ public final class TrainCommand {
                 .executes(action(i -> board(i, i.number("car"))))));
         root.then(literal("leave").executes(action(i -> Workshop.leaveTrain(i.player()))));
         dispatcher.register(root);
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> combat() {
+        var root = literal("combat");
+        for (var name : List.of("peace", "drill", "hostile")) {
+            root.then(literal(name).executes(action(i -> {
+                var run = SideService.live(i.data);
+                TrainCombat.mode(run, name);
+                i.changed("独立运行 · " + run.damage.mode + " · G 键瞄准射击，和平状态禁用");
+            })));
+        }
+        root.then(literal("log").executes(action(i -> {
+            var run = SideService.live(i.data);
+            i.say("运行 " + run.id + " · " + run.damage.mode + " · 待修 " + run.damage.holes.size() + " · 变更 " + run.damage.sequence);
+            run.damage.log.stream().skip(Math.max(0, run.damage.log.size() - 12)).forEach(e -> i.say(e.summary()));
+        })));
+        var position = argument("x", IntegerArgumentType.integer(0, 255)).then(argument("y", IntegerArgumentType.integer(0, 95))
+                .then(argument("z", IntegerArgumentType.integer(0, 255)).executes(action(i -> {
+                    TrainRun run = SideService.live(i.data);
+                    if (!List.of("main", "guest").contains(i.text("side"))) throw new IllegalArgumentException("请指定 main 或 guest");
+                    var hull = TrainDamage.hull(run, i.text("side").equals("guest"), i.number("car"));
+                    BlockPos local = new BlockPos(i.number("x"), i.number("y"), i.number("z"));
+                    i.changed(TrainDamage.repair(i.world, hull, local));
+                }))));
+        root.then(literal("repair").then(choice("side", "main", "guest").then(argument("car", IntegerArgumentType.integer(1, 32))
+                .then(position))));
+        return root;
     }
 
     private static LiteralArgumentBuilder<CommandSourceStack> power() {

@@ -29,7 +29,7 @@ final class BoardingBridge {
         if (!(state.getBlock() instanceof TrainDoorBlock) || state.getValue(SmallDoorBlock.HALF) != DoubleBlockHalf.LOWER
                 || state.getValue(SmallDoorBlock.FACING) != p.facing() || !level.getBlockState(pos.above()).is(state.getBlock())
                 || !(level.getBlockEntity(pos) instanceof SmallDoorBlockEntity door)
-                || door.isBlasted() || door.isJammed() || !level.getBlockState(pos.below()).isFaceSturdy(level, pos.below(), Direction.UP)
+                || level.isEmptyBlock(pos.above(2)) || door.isBlasted() || door.isJammed() || !level.getBlockState(pos.below()).isFaceSturdy(level, pos.below(), Direction.UP)
                 || !TemplateSnapshot.safe(level, pos.relative(p.facing().getOpposite()))) {
             throw new IllegalStateException("侧门、支撑或落脚点不安全 #" + p.number() + " " + p.name() + " @" + pos.toShortString());
         }

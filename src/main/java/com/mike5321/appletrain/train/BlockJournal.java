@@ -9,6 +9,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Clearable;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.WeatheringCopper;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -25,6 +26,24 @@ final class BlockJournal {
     int size() { return written.size(); }
     void forEach(java.util.function.Consumer<BlockPos> action) { written.keySet().forEach(action); }
     boolean owns(BlockPos pos) { return written.containsKey(pos); }
+    boolean matches(ServerLevel level, BlockPos pos) {
+        BlockState expected = written.get(pos);
+        return expected != null && sameBlock(expected, level.getBlockState(pos));
+    }
+
+    // Random ticks turn unwaxed copper into a different block ID. Only forward steps of the
+    // same oxidation chain count, and a player replacement has already released ownership.
+    static boolean sameBlock(BlockState expected, BlockState actual) {
+        if (actual.is(expected.getBlock())) return true;
+        if (!(expected.getBlock() instanceof WeatheringCopper) || !(actual.getBlock() instanceof WeatheringCopper)) return false;
+        Block next = expected.getBlock();
+        for (int step = 0; step < 3; step++) {
+            next = WeatheringCopper.getNext(next).orElse(null);
+            if (next == null) return false;
+            if (actual.is(next)) return true;
+        }
+        return false;
+    }
     boolean release(BlockPos pos) { return written.remove(pos) != null; }
 
     TrainBox extent() {
@@ -65,7 +84,7 @@ final class BlockJournal {
         for (var entry : written.entrySet()) {
             BlockState actual = level.getBlockState(entry.getKey());
             if (allowMissing && actual.isAir()) continue;
-            if (!actual.is(entry.getValue().getBlock())) {
+            if (!sameBlock(entry.getValue(), actual)) {
                 throw new IllegalStateException("归属不明，保留现场 @" + entry.getKey().toShortString()
                         + " 预期 " + entry.getValue().getBlock() + " 实际 " + actual.getBlock());
             }
@@ -81,7 +100,7 @@ final class BlockJournal {
                 BlockPos pos = entry.getKey();
                 BlockState actual = level.getBlockState(pos);
                 if (!actual.isAir()) {
-                    if (!actual.is(entry.getValue().getBlock())) throw new IllegalStateException("回收中断，方块已替换 @" + pos.toShortString());
+                    if (!sameBlock(entry.getValue(), actual)) throw new IllegalStateException("回收中断，方块已替换 @" + pos.toShortString());
                     BlockEntity be = level.getBlockEntity(pos);
                     Clearable.tryClear(be);
                     if (be instanceof BeveragePlateBlockEntity plate) plate.getStoredItems().clear();
@@ -90,7 +109,7 @@ final class BlockJournal {
                         throw new IllegalStateException("回收失败 @" + pos.toShortString());
                     }
                 }
-                removed.record(level, pos, entry.getValue());
+                removed.record(level, pos, actual.isAir() ? entry.getValue() : actual);
                 written.pollLastEntry();
             }
         } finally {

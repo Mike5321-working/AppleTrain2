@@ -7,7 +7,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CopperBulbBlock;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 
@@ -19,7 +19,7 @@ final class PowerEffects {
     static void sense(ServerLevel level, PowerGrid grid, BlockJournal owned, boolean blackout) {
         grid.refresh(blackout, i -> {
             BlockPos pos = grid.nodes.get(i).pos();
-            return !owned.owns(pos) || (level.hasChunkAt(pos) ? level.isEmptyBlock(pos) : grid.missing.contains(i));
+            return !owned.owns(pos) || (level.hasChunkAt(pos) ? !owned.matches(level, pos) : grid.missing.contains(i));
         });
     }
 
@@ -66,7 +66,7 @@ final class PowerEffects {
                     if (owned.owns(p)) lit(level, p, on);
                 }
                 case CRANE -> {
-                    if (owned.owns(p.above()) && level.getBlockState(p.above()).is(Blocks.COPPER_BULB)) lit(level, p.above(), on);
+                    if (owned.owns(p.above()) && level.getBlockState(p.above()).getBlock() instanceof CopperBulbBlock) lit(level, p.above(), on);
                     if (on && level.getGameTime() % 40 == 0) transfer(level, grid, owned, n);
                 }
                 case MEDICAL, CAMERA, HEAT -> {
@@ -95,14 +95,14 @@ final class PowerEffects {
         var state = level.getBlockState(pos);
         if (!state.hasProperty(BlockStateProperties.LIT) || state.getValue(BlockStateProperties.LIT) == on
                 || state.hasProperty(ModProperties.ACTIVE) && !state.getValue(ModProperties.ACTIVE)) return;
-        if (!state.is(Blocks.COPPER_BULB) && !state.hasProperty(ModProperties.ACTIVE)) return;
+        if (!(state.getBlock() instanceof CopperBulbBlock) && !state.hasProperty(ModProperties.ACTIVE)) return;
         level.setBlock(pos, state.setValue(BlockStateProperties.LIT, on), Block.UPDATE_CLIENTS);
     }
 
     /** Move one actual item only after finding a compatible destination. No virtual cargo counter is spendable. */
     private static void transfer(ServerLevel level, PowerGrid grid, BlockJournal owned, PowerGrid.Node n) {
         BlockPos input = n.pos(), output = input.east();
-        if (!n.car().box().contains(output) || !owned.owns(input) || !owned.owns(output) || !level.hasChunkAt(output)
+        if (!n.car().box().contains(output) || !level.hasChunkAt(output) || !owned.matches(level, input) || !owned.matches(level, output)
                 || !(level.getBlockEntity(input) instanceof BarrelBlockEntity from)
                 || !(level.getBlockEntity(output) instanceof BarrelBlockEntity to)) {
             grid.hoist = "缺少同厢相邻货桶";

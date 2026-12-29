@@ -200,6 +200,17 @@ final class SideService {
         announce(world, run, "两车已同速锁定 · 正在铺设副车和跳板");
     }
 
+    void skip(BlockPos pos) { if (builder != null) builder.skip(pos); }
+
+    void checkDoorway(ServerLevel level, TrainRun run, SideRun s) {
+        if (s.phase != Phase.OPEN) return;
+        try { BoardingBridge.verify(level, s); }
+        catch (IllegalStateException failure) {
+            evacuate(level, run, s);
+            warn(level, run, s, failure.getMessage());
+        }
+    }
+
     private void build(ServerLevel world, SideRun s) {
         SiteCheck.checkPlayers(world, s.envelope, "副车");
         if (builder == null) throw new IllegalStateException("副车拼装被中断，请撤离重试");
