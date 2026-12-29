@@ -76,6 +76,7 @@ final class PlanDraft {
         if (line != null && !Objects.equals(baseLine, data.routes.get(line.name()))) {
             throw new IllegalStateException("发布冲突 · 线路 " + line.name() + " 已变化。请另存线路或重新选线");
         }
+        data.yard.validate(plan);
         for (String id : references()) {
             TrainTemplate t = data.templates.get(id);
             if (t == null || !Objects.equals(watched.get(id), t.save().hashCode())) {
@@ -143,7 +144,10 @@ final class PlanDraft {
             }
             case "slot", "candidate", "removeCandidate", "pick" -> {
                 int n = Integer.parseInt(args.getFirst());
-                String value = data.template(args.get(1), true).name();
+                // A withdrawn edition is no longer in the library. Its exact ID must
+                // still be removable from a published pool or a saved draft.
+                String value = action.equals("removeCandidate") ? TrainTemplate.id(args.get(1))
+                        : data.template(args.get(1), true).name();
                 if (action.equals("pick")) {
                     if (!plan.slots().get(n - 1).candidates().contains(value)) throw new IllegalArgumentException("不在候选中");
                     if (value.equals(picks.get(n))) picks.remove(n);
@@ -154,8 +158,9 @@ final class PlanDraft {
                     plan = plan.set(n, List.of(value));
                 } else {
                     List<String> list = new ArrayList<>(plan.slots().get(n - 1).candidates());
-                    if (action.equals("removeCandidate")) list.remove(value);
-                    else list.add(value);
+                    if (action.equals("removeCandidate")) {
+                        if (!list.remove(value)) throw new IllegalArgumentException("不在候选中");
+                    } else list.add(value);
                     plan = plan.set(n, list);
                 }
                 picks.remove(n);

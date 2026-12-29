@@ -172,6 +172,12 @@ abstract class ControlScreen extends Screen {
     }
 
     void line(GuiGraphics g, String text, int colour) { put(g, text, x, y + 3, w, colour); y += 15; }
+    void paragraph(GuiGraphics g, String message, int colour) {
+        for (var part : font.split(Component.literal(message), w)) {
+            if (y + 14 >= top && y < bottom) g.drawString(font, part, x, y + 3, colour, false);
+            y += 14;
+        }
+    }
     void section(GuiGraphics g, String title, String value) {
         y += 2;
         int a = x + font.width(title) + 13;

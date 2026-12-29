@@ -18,6 +18,7 @@ import com.mike5321.appletrain.train.TrainGame;
 import com.mike5321.appletrain.train.TrainRun;
 import com.mike5321.appletrain.train.TrainService;
 import com.mike5321.appletrain.train.Workshop;
+import com.mike5321.appletrain.train.Yard;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -108,7 +109,7 @@ public final class StateEventHandler {
     }
 
     private static void onLevelLoad(final LevelEvent.Load event) {
-        if (event.getLevel() instanceof ServerLevel serverLevel && !Workshop.is(serverLevel)) {
+        if (event.getLevel() instanceof ServerLevel serverLevel && !Workshop.is(serverLevel) && !Yard.isolated(serverLevel)) {
             LegacyCcaImporter.tryImportOnLevelLoad(serverLevel);
         }
     }
@@ -116,9 +117,9 @@ public final class StateEventHandler {
     private static void onLevelTickPost(final LevelTickEvent.Post event) {
         if (event.getLevel() instanceof ServerLevel serverLevel) {
             // LevelTickEvent.Post also fires during /tick freeze. Advance only on actual world ticks.
-            if (Workshop.is(serverLevel) || !serverLevel.tickRateManager().runsNormally()) return;
+            if (Workshop.is(serverLevel) || Yard.building(serverLevel) || !serverLevel.tickRateManager().runsNormally()) return;
             TrainService.tick(serverLevel);
-            if (TrainService.restoring(serverLevel)) return;
+            if (TrainService.restoring(serverLevel) || Yard.trial(serverLevel)) return;
             serverLevel.getData(ModAttachments.GAME_STATE).serverTick();
             serverLevel.getData(ModAttachments.TRAIN_STATE).serverTick();
             serverLevel.getData(ModAttachments.BLACKOUT_STATE).serverTick();
@@ -129,6 +130,8 @@ public final class StateEventHandler {
 
     private static void onPlayerTickPost(final PlayerTickEvent.Post event) {
         Player player = event.getEntity();
+        if (player instanceof ServerPlayer p) Yard.enforce(p);
+        if (Yard.isolated(player.level())) return;
         if (Workshop.is(player.level())) {
             if (player instanceof ServerPlayer serverPlayer) Workshop.enforce(serverPlayer);
             return;
@@ -147,11 +150,12 @@ public final class StateEventHandler {
 
     private static void onPlayerLoggedIn(final PlayerEvent.PlayerLoggedInEvent event) {
         if (event.getEntity() instanceof ServerPlayer serverPlayer) {
+            Yard.reconnect(serverPlayer);
             Workshop.enforce(serverPlayer);
             TrainService.join(serverPlayer);
             ServerLevel serverLevel = serverPlayer.serverLevel();
             TrainRun run = TrainService.active(serverLevel);
-            if (Workshop.is(serverLevel) || run != null && (!run.participant(serverPlayer.getUUID()) || run.observer(serverPlayer.getUUID()))) {
+            if (Workshop.is(serverLevel) || Yard.isolated(serverLevel) || run != null && (!run.participant(serverPlayer.getUUID()) || run.observer(serverPlayer.getUUID()))) {
                 if (run != null && serverLevel.getData(ModAttachments.GAME_STATE).isRunning()) {
                     TrainGame.spectateIfNeeded(serverPlayer, run);
                 }
@@ -217,6 +221,7 @@ public final class StateEventHandler {
 
     private static void onPlayerChangedDimension(final PlayerEvent.PlayerChangedDimensionEvent event) {
         if (event.getEntity() instanceof ServerPlayer serverPlayer) {
+            Yard.enforce(serverPlayer);
             Workshop.enforce(serverPlayer);
             TrainService.join(serverPlayer);
             StateSyncManager.syncAllWorldStatesToPlayer(serverPlayer);

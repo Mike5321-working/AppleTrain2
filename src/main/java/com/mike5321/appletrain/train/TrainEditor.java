@@ -269,12 +269,16 @@ final class TrainEditor {
     void publish(PlanDraft draft, Map<String, Long> versions) {
         draft.validate(data);
         TrainPlan plan = draft.release();
-        if (draft.base != null) {
-            TrainPlan base = draft.base;
+        install(plan, draft.line, versions);
+    }
+
+    void install(TrainPlan plan, @Nullable RoutePlan line, Map<String, Long> versions) {
+        var base = data.plans.get(plan.name());
+        if (base != null) {
             history.put(plan.name(), new Archive(base, data.routes.get(base.route()),
                     releasedSources.getOrDefault(plan.name(), Map.of())));
         }
-        if (draft.line != null) data.routes.put(draft.line.name(), draft.line);
+        if (line != null) data.routes.put(line.name(), line);
         data.plans.put(plan.name(), plan);
         releasedSources.put(plan.name(), Map.copyOf(versions));
         data.setDirty();
@@ -316,6 +320,7 @@ final class TrainEditor {
             }
             default -> {
                 TrainTemplate t = current(s, a.getFirst());
+                data.yard.editable(t.name());
                 if (op.equals("locate")) {
                     int mark = Integer.parseInt(a.get(1));
                     BlockPos pos = mark < 0 ? t.box().min() : t.box().world(t.markers().get(mark).pos());
@@ -340,6 +345,7 @@ final class TrainEditor {
 
     private void template(ServerPlayer p, Session s, String op, List<String> a) {
         String id = TrainTemplate.id(a.getFirst());
+        data.yard.editable(id);
         TrainTemplate changed;
         if (op.startsWith("save")) {
             if (data.templates.containsKey(id)) throw new IllegalArgumentException("已有模板 " + id);
@@ -376,6 +382,7 @@ final class TrainEditor {
                 default -> throw new IllegalArgumentException("未知模板操作");
             }
         }
+        data.yard.editable(changed.name());
         changed.box().checkWorld(data.service.source(p.server.overworld()), changed.name());
         data.templates.put(changed.name(), changed);
         data.setDirty();
@@ -397,21 +404,22 @@ final class TrainEditor {
         s.caption = "定位到原作后刷新缩略图";
         ServerLevel source = data.service.source(p.server.overworld());
         TrainBox box = t.box();
-        if (!source.hasChunksAt(box.min(), box.max()) || box.volume() > 65_536) {
+        var edition = data.yard.editions.get(name);
+        if (edition == null && (!source.hasChunksAt(box.min(), box.max()) || box.volume() > 65_536)) {
             if (box.volume() > 65_536) s.caption = "大模板请使用世界预览";
             return;
         }
         int[] pixels = new int[box.length() * box.height()];
         for (BlockPos pos : box.positions()) {
-            var block = source.getBlockState(pos);
+            var block = edition == null ? source.getBlockState(pos) : edition.snapshot.getBlockState(box.local(pos));
             if (block.isAir()) continue;
             int x = pos.getX() - box.min().getX();
             int y = box.max().getY() - pos.getY();
-            int colour = block.getMapColor(source, pos).col;
+            int colour = (edition == null ? block.getMapColor(source, pos) : block.getMapColor(edition.snapshot, box.local(pos))).col;
             pixels[x + y * box.length()] = 0xff000000 | (colour == 0 ? 0x9bced3 : colour);
         }
         s.thumbnail = pixels;
-        s.caption = "工地侧视 · " + box.dimensions();
+        s.caption = edition == null ? "工地侧视 · " + box.dimensions() : "审核副本 · " + edition.summary();
     }
 
     private void send(ServerPlayer p, Session s, boolean open) {
@@ -475,12 +483,19 @@ final class TrainEditor {
             box.putString("Name", t.name());
             box.putInt("Revision", t.revision());
             box.putInt("Places", t.spawns().size());
+            var edition = data.yard.editions.get(t.name());
+            if (edition != null) {
+                box.putString("Author", edition.author);
+                box.putIntArray("Allowed", edition.positions(s.current));
+            }
             if (!t.isCar()) box.put("Scenery", t.scenery().save());
             return box;
         }));
         TrainTemplate t = data.templates.get(s.focus);
         if (t != null) {
             packet.put("Focus", t.save());
+            var edition = data.yard.editions.get(s.focus);
+            if (edition != null) packet.putString("Edition", edition.summary());
             packet.putIntArray("Image", s.thumbnail);
             packet.putString("Caption", s.caption);
             packet.put("References", TrainTags.strings(data.references(s.focus)));

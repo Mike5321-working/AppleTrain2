@@ -24,6 +24,8 @@ import java.util.function.ToIntFunction;
 final class EditorScreen extends ControlScreen {
     private final Map<String, TrainTemplate> index = new LinkedHashMap<>();
     private final Map<String, Integer> places = new LinkedHashMap<>();
+    private final Map<String, String> authors = new LinkedHashMap<>();
+    private final Map<String, int[]> allowed = new LinkedHashMap<>();
     private TrainPlan plan, published;
     private RoutePlan route;
     private TrainTemplate focus;
@@ -46,12 +48,18 @@ final class EditorScreen extends ControlScreen {
         super.receive(tag);
         index.clear();
         places.clear();
+        authors.clear();
+        allowed.clear();
         for (Tag entry : data.getList("Templates", Tag.TAG_COMPOUND)) {
             CompoundTag t = (CompoundTag) entry;
             TrainTemplate model = new TrainTemplate(t.getString("Name"), t.getInt("Revision"), TrainBox.load(t),
                     null, List.of(), List.of(), t.contains("Scenery") ? TrainTemplate.Scenery.load(t.getCompound("Scenery")) : null);
             index.put(model.name(), model);
             places.put(model.name(), t.getInt("Places"));
+            if (t.contains("Author")) {
+                authors.put(model.name(), t.getString("Author"));
+                allowed.put(model.name(), t.getIntArray("Allowed"));
+            }
         }
         library = strings(data, "Library");
         focus = data.contains("Focus") ? TrainTemplate.load(data.getCompound("Focus")) : null;
@@ -101,8 +109,14 @@ final class EditorScreen extends ControlScreen {
         home();
     }
 
-    private void chooseTemplate(boolean car, String title, Consumer<String> action) {
-        choose(title, library.stream().filter(id -> index.get(id).isCar() == car).toList(), action);
+    private void chooseTemplate(int position, String title, Consumer<String> action) {
+        choose(title, library.stream().filter(id -> index.get(id).isCar() == (position > 0))
+                .filter(id -> !allowed.containsKey(id) || Arrays.stream(allowed.get(id)).anyMatch(n -> n == position))
+                .toList(), action);
+    }
+
+    private String description(TrainTemplate t) {
+        return (authors.containsKey(t.name()) ? "只读 · " + authors.get(t.name()) : type(t)) + "   " + dims(t);
     }
 
     private void name(String title, String action) {
@@ -126,7 +140,7 @@ final class EditorScreen extends ControlScreen {
             if (options.isEmpty()) line(g, "当前页没有匹配项，请先在模板库或线路页创建", DIM);
             for (String id : options) {
                 TrainTemplate t = index.get(id);
-                item(g, id, t == null ? "选择  ›" : type(t) + "   " + dims(t), false, () -> {
+                item(g, id, t == null ? "选择  ›" : description(t), false, () -> {
                     options = null;
                     pick.accept(id);
                     home();
@@ -183,11 +197,16 @@ final class EditorScreen extends ControlScreen {
                 y += sh + 8;
             } else line(g, data.getString("Caption"), DIM);
             line(g, "引用   " + String.join("   ", strings(data, "References")), DIM);
-            row(g, call("定位原作", "locate", id, "-1"), act("标记", () -> change(1)),
-                    focus.isCar() ? call("刷新侧视", "focus", id) : act("环境参数", () -> scenery(focus)),
-                    act("复制登记", () -> form("复制引用 · 保留相同原作", a -> send("copyTemplate", id, a[0]), new Field("新 ID", ""))));
-            row(g, act("按现有选框更新", () -> confirm("更新共用模板", "将移动选框，标记保持原世界位置。请核对引用地图。", () -> send("reselect", id))),
-                    warn("删除登记", () -> confirm("删除 " + id, "有引用时拒绝删除。原建筑会保留。", () -> send("deleteTemplate", id))));
+            if (data.contains("Edition")) {
+                paragraph(g, "只读副本   " + data.getString("Edition"), GOLD);
+                row(g, act("查看组件", () -> change(1)), call("刷新侧视", "focus", id));
+            } else {
+                row(g, call("定位原作", "locate", id, "-1"), act("标记", () -> change(1)),
+                        focus.isCar() ? call("刷新侧视", "focus", id) : act("环境参数", () -> scenery(focus)),
+                        act("复制登记", () -> form("复制引用 · 保留相同原作", a -> send("copyTemplate", id, a[0]), new Field("新 ID", ""))));
+                row(g, act("按现有选框更新", () -> confirm("更新共用模板", "将移动选框，标记保持原世界位置。请核对引用地图。", () -> send("reselect", id))),
+                        warn("删除登记", () -> confirm("删除 " + id, "有引用时拒绝删除。原建筑会保留。", () -> send("deleteTemplate", id))));
+            }
         }
         section(g, "模板库", library.size() + " 项   ·   点击查看侧视、引用与位置");
         row(g, filter, act("全部", () -> filter = 0), act("车厢", () -> filter = 1), act("分层", () -> filter = 2),
@@ -196,7 +215,7 @@ final class EditorScreen extends ControlScreen {
             var t = index.get(id);
             if (filter != 0 && filter != (t.isCar() ? 1 : t.scenery().station() ? 4 :
                     t.scenery().layer() == TrainTemplate.Layer.SLICE ? 3 : 2)) continue;
-            item(g, id + "    v" + t.revision(), type(t) + "   " + dims(t), focus != null && id.equals(focus.name()),
+            item(g, id + "    v" + t.revision(), description(t), focus != null && id.equals(focus.name()),
                     () -> { send("focus", id); home(); });
         }
         if (data.getInt("Last") > 0) {
@@ -224,6 +243,16 @@ final class EditorScreen extends ControlScreen {
         }
         String id = focus.name();
         section(g, id, "地板基准 " + (focus.anchor() == null ? "最低点" : focus.anchor().toShortString()) + "   " + focus.box());
+        if (data.contains("Edition")) {
+            paragraph(g, "只读副本   " + data.getString("Edition"), GOLD);
+            for (var spawn : focus.spawns()) line(g, "出生点    " + spawn.feet().toShortString(), MINT);
+            for (var m : focus.markers()) {
+                line(g, m.name() + "    " + m.purpose() + "    " + m.facing() + "    @" + m.pos().toShortString()
+                        + "    " + m.width() + "×" + m.height() + "    净空 " + m.clearance(), TEXT);
+            }
+            row(g, act("返回模板库", () -> change(0)));
+            return;
+        }
         line(g, "手持控制器选择模式后，在原作右键目标。潜行右键结束。", DIM);
         if (focus.isCar()) row(g, call("点选基准", "anchor", id), call("自动基准", "clearAnchor", id), call("点选出生点", "spawn", id));
         row(g, call("查看标记", "locate", id, "-1"), good("新建标记", () -> form("组件标记 · 右键定位", a ->
@@ -298,7 +327,7 @@ final class EditorScreen extends ControlScreen {
         line(g, "长度 " + range(this::length) + " m    出生 " + range(id -> places.getOrDefault(id, -1))
                 + "    房间 " + range(id -> rooms.contains(id) ? rooms.getInt(id) : -1), MINT);
         cars(g);
-        row(g, good("+ 追加车厢", () -> chooseTemplate(true, "添加固定车厢", id -> {
+        row(g, good("+ 追加车厢", () -> chooseTemplate(plan.slots().size() + 1, "添加固定车厢", id -> {
                     nextSlot = plan.slots().size();
                     send("slot", "" + (nextSlot + 1), id);
                 })), act("选择线路", () -> change(3)), act("检查与试车", () -> change(4)));
@@ -307,12 +336,16 @@ final class EditorScreen extends ControlScreen {
         String n = "" + (slot + 1);
         section(g, "#" + n + "  " + chosen.get(slot), (selected.locked() ? "已锁定" : "可拖动排序") + "   " + selected.candidates().size() + " 个候选");
         row(g, call(selected.locked() ? "解锁位置" : "锁定位置", "lock", n),
-                act("替换固定", () -> chooseTemplate(true, "替换 #" + n, id -> send("slot", n, id))),
-                act("添加候选", () -> chooseTemplate(true, "随机池 #" + n, id -> send("candidate", n, id))),
+                act("替换固定", () -> chooseTemplate(slot + 1, "替换 #" + n, id -> send("slot", n, id))),
+                act("添加候选", () -> chooseTemplate(slot + 1, "随机池 #" + n, id -> send("candidate", n, id))),
                 warn("移除该位", () -> confirm("移除 #" + n, "后续车号将改变，原模板保留。", () -> send("move", n, "0"))));
         if (selected.candidates().size() > 1) {
             String fixed = data.getCompound("Draft").getCompound("Picks").getString(n);
             for (String id : selected.candidates()) {
+                if (!index.containsKey(id)) {
+                    row(g, warn("移出失效候选   " + id, () -> send("removeCandidate", n, id)));
+                    continue;
+                }
                 row(g, call((id.equals(fixed) ? "取消指定  " : "指定试车  ") + id, "pick", n, id),
                         call("移出随机池", "removeCandidate", n, id));
             }
@@ -322,7 +355,8 @@ final class EditorScreen extends ControlScreen {
             var pos = plan.slots().get(i);
             int k = i;
             item(g, "#" + (i + 1) + "  " + chosen.get(i) + (pos.locked() ? "  [锁]" : ""),
-                    length(chosen.get(i)) + " m    " + (pos.candidates().size() == 1 ? "固定" : "随机 ×" + pos.candidates().size()),
+                    (length(chosen.get(i)) < 0 ? "引用失效" : length(chosen.get(i)) + " m")
+                            + "    " + (pos.candidates().size() == 1 ? "固定" : "随机 ×" + pos.candidates().size()),
                     slot == i, () -> { slot = k; home(); }, "car", i);
         }
     }
@@ -337,7 +371,7 @@ final class EditorScreen extends ControlScreen {
     }
 
     private void editStep(String op, int n) {
-        chooseTemplate(false, "线路片段 #" + (n + 1), id -> {
+        chooseTemplate(0, "线路片段 #" + (n + 1), id -> {
             nextStep = n;
             send("step", Integer.toString(n), op, id);
         });
@@ -393,7 +427,7 @@ final class EditorScreen extends ControlScreen {
         if (data.getInt("Preview") > 0 || data.getBoolean("Boarded")) {
             row(g, call("登上第 " + (slot + 1) + " 节", "board", "" + (slot + 1)), call("离车", "leave"), call("刷新", "refresh"));
         }
-        if (!data.getString("Target").isEmpty()) {
+        if (!data.getString("Target").isEmpty() && !authors.containsKey(data.getString("Target"))) {
             row(g, call("定位错误   " + data.getString("Target"), "locate", data.getString("Target"), "-1"));
         }
         section(g, "试车抽取", draft.getCompound("Picks").isEmpty() ? "按种子" : "含指定候选 · 仅用于试车");
@@ -409,7 +443,7 @@ final class EditorScreen extends ControlScreen {
             if (!published.origin().equals(plan.origin())) line(g, "起点   " + published.origin().toShortString() + " → " + plan.origin().toShortString(), GOLD);
         }
         boolean changedLine = !Objects.equals(draft.get("BaseLine"), draft.get("Line"));
-        if (changedLine) line(g, "线路已改   ·   同步影响 " + strings(data, "LineRefs"), GOLD);
+        if (changedLine) paragraph(g, "线路已改   ·   同步影响 " + strings(data, "LineRefs"), GOLD);
         row(g, good("发布", () -> confirm("发布 " + plan.name(), changedLine ? "将更新共用线路。当前车上的旅客不会移动。" :
                         "重新检查所有候选后更新正式方案。当前行程保持原版。", () -> send("publish"))),
                 call("选为下一局", "select"), call("重读原作", "refreshSources"), call("刷新状态", "refresh"));
@@ -421,7 +455,7 @@ final class EditorScreen extends ControlScreen {
         var report = strings(data, "Report");
         if (!report.isEmpty()) {
             section(g, "检查详情", report.size() + " 条");
-            for (String line : report.reversed()) line(g, line, DIM);
+            for (String line : report.reversed()) paragraph(g, line, DIM);
         }
     }
 }

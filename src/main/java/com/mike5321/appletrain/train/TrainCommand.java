@@ -47,10 +47,12 @@ public final class TrainCommand {
         void say(String message) { source().sendSuccess(() -> Component.literal(message), false); }
         void changed(String message) { data.setDirty(); say(message); }
         void plan(TrainPlan plan) {
+            data.yard.validateEdit(plan);
             data.plans.put(plan.name(), plan);
             changed(plan.name() + " v" + plan.revision() + " " + plan.origin().toShortString() + " " + plan.slots() + " 线路 " + plan.route());
         }
         void template(TrainTemplate t) {
+            data.yard.editable(t.name());
             data.templates.put(t.name(), t);
             changed(t.name() + " v" + t.revision() + " " + t.box() + " " + t.box().dimensions());
         }
@@ -119,6 +121,7 @@ public final class TrainCommand {
         var root = literal("appletrain:train").requires(source -> source.hasPermission(2));
         root.executes(action(TrainCommand::status));
         root.then(literal("status").executes(action(TrainCommand::status)));
+        root.then(YardCommands.register(dispatcher));
         root.then(compat());
         root.then(combat());
         root.then(side());
@@ -350,6 +353,10 @@ public final class TrainCommand {
                 view.route(), view.segment(), view.lap(), run.station, run.stationId));
         i.say("运行 " + run.id + " · 种子 " + run.seed + " · 事件 " + run.vehicle.sequence()
                 + " · 编组 " + run.cars.stream().map(c -> c.number() + " " + c.template() + " " + c.box()).toList());
+        for (var car : run.cars) {
+            var edition = i.data.yard.editions.get(car.template());
+            if (edition != null) i.say("#" + car.number() + " 锁定 " + edition.summary());
+        }
         if (view.segment() > 0) {
             List<Itinerary.Segment> order = run.route.segments();
             int next = view.segment();
@@ -375,6 +382,8 @@ public final class TrainCommand {
             TrainTemplate t = i.data.template(i.id(), car);
             i.say(t.name() + " v" + t.revision() + " " + t.box() + " " + t.box().dimensions()
                     + " · 引用 " + i.data.references(i.id()));
+            var edition = i.data.yard.editions.get(i.id());
+            if (edition != null) i.say(edition.summary());
             if (car) i.say("基准 " + (t.anchor() == null ? "最低点" : t.anchor()) + " · 出生 " + t.spawns());
             else i.say(t.scenery().toString());
             if (!t.markers().isEmpty()) i.say(t.markers().toString());
@@ -384,6 +393,7 @@ public final class TrainCommand {
             i.data.template(i.id(), car);
             List<String> refs = i.data.references(i.id());
             if (!refs.isEmpty()) throw new IllegalStateException("仍被引用 " + refs);
+            i.data.yard.editable(i.id());
             i.data.templates.remove(i.id());
             i.changed("已删除登记，工地建筑保留 " + i.id());
         }))));
@@ -496,6 +506,7 @@ public final class TrainCommand {
         root.then(literal("delete").then(id(Kind.PLAN).executes(action(i -> {
             if (i.id().equals(i.data.selected)) throw new IllegalStateException("请先 unselect");
             if (i.data.plans.remove(i.id()) == null) throw new IllegalArgumentException("方案不存在");
+            i.data.yard.forgetMap(i.id());
             i.changed("已删除方案 " + i.id());
         }))));
         return root;

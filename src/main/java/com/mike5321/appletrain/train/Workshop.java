@@ -45,6 +45,7 @@ public final class Workshop {
         NeoForge.EVENT_BUS.addListener(Workshop::click);
         NeoForge.EVENT_BUS.addListener(Workshop::cancelInAir);
         TrainProtection.register();
+        Yard.register();
     }
 
     private static void travel(EntityTravelToDimensionEvent event) {
@@ -72,7 +73,7 @@ public final class Workshop {
     }
 
     static void enter(ServerPlayer player) {
-        if (!allowed(player) || is(player.level())) throw new IllegalArgumentException("需要 OP 2 权限，且须从工地外进入");
+        if (!allowed(player) || is(player.level()) || Yard.isolated(player.level())) throw new IllegalArgumentException("需要 OP 2 权限，且须从工地外进入");
         TrainData data = TrainData.get(player.serverLevel());
         if (TrainService.inRound(player)) throw new IllegalStateException("请在对局结束后进入工地");
         ServerLevel destination = level(player.serverLevel());
@@ -108,12 +109,20 @@ public final class Workshop {
 
     private static void returnToSafety(ServerPlayer player, java.util.Map<java.util.UUID, ReturnPoint> returns) {
         TrainData data = TrainData.get(player.serverLevel());
-        ReturnPoint point = returns.get(player.getUUID());
+        returnToSafety(player, returns.get(player.getUUID()));
+        if (!is(player.level())) {
+            returns.remove(player.getUUID());
+            data.selections.remove(player.getUUID());
+            data.setDirty();
+        }
+    }
+
+    static void returnToSafety(ServerPlayer player, @Nullable ReturnPoint point) {
         ServerLevel target = point == null ? null : player.server.getLevel(point.dimension);
         Vec3 pos = null;
         float yaw = point != null ? point.yaw : 0;
         float pitch = point != null ? point.pitch : 0;
-        if (target != null && !is(target)) {
+        if (target != null && !is(target) && !Yard.isolated(target)) {
             BlockPos safe = nearby(target, BlockPos.containing(point.pos), 3);
             if (safe != null) {
                 pos = safe.equals(BlockPos.containing(point.pos))
@@ -133,11 +142,6 @@ public final class Workshop {
             pos = Vec3.atBottomCenterOf(safe);
         }
         teleport(player, target, pos, yaw, pitch);
-        if (!is(player.level())) {
-            returns.remove(player.getUUID());
-            data.selections.remove(player.getUUID());
-            data.setDirty();
-        }
     }
 
     private static BlockPos emergencyLanding(ServerLevel target, BlockPos spawn) {
@@ -202,6 +206,7 @@ public final class Workshop {
     }
 
     static void locate(ServerPlayer player, TrainTemplate template, BlockPos target) {
+        TrainData.get(player.serverLevel()).yard.editable(template.name());
         if (!allowed(player) || !is(player.level()) || !template.box().contains(target)) {
             throw new IllegalArgumentException("定位越界");
         }
@@ -226,6 +231,7 @@ public final class Workshop {
     }
 
     static void mark(ServerPlayer player, TrainTemplate template, ToolMode mode, @Nullable TrainTemplate.Marker marker) {
+        TrainData.get(player.serverLevel()).yard.editable(template.name());
         select(player, new Selection(template.box().min(), template.box().max(), mode, template.name(), template.revision(), marker));
     }
 
@@ -277,6 +283,7 @@ public final class Workshop {
             select(player, locked);
             return "已选 " + box.dimensions();
         }
+        data.yard.editable(selection.template);
         TrainTemplate template = data.templates.get(selection.template);
         if (template == null || selection.revision != template.revision()) throw new IllegalArgumentException("模板已被修改，请重新选择标记模式");
         if (!template.box().contains(pos)) throw new IllegalArgumentException("标记越界 " + pos.toShortString());

@@ -15,6 +15,8 @@ import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import org.lwjgl.glfw.GLFW;
 import com.mike5321.appletrain.train.TrainView;
 import com.mike5321.appletrain.train.Workshop;
+import com.mike5321.appletrain.train.Yard;
+import net.neoforged.neoforge.client.event.InputEvent;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.RenderType;
@@ -23,7 +25,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
-import net.minecraft.world.level.Level;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -42,6 +44,8 @@ import java.util.Locale;
 
 /** Client-only hooks. The server owns the selection, the odometer and the station interlock. */
 public final class TrainClient {
+    private static final KeyMapping YARD_KEY = new KeyMapping("key.appletrain.yard", InputConstants.Type.KEYSYM,
+            GLFW.GLFW_KEY_Y, "category.appletrain.keybinds");
     private static final KeyMapping POWER_KEY = new KeyMapping("key.appletrain.power", InputConstants.Type.KEYSYM,
             GLFW.GLFW_KEY_U, "category.appletrain.keybinds");
     private static final KeyMapping FIRE_KEY = new KeyMapping("key.appletrain.fire", InputConstants.Type.KEYSYM,
@@ -51,8 +55,10 @@ public final class TrainClient {
     private @Nullable TrainTemplate marked;
     private final SideRenderer side = new SideRenderer();
     private final SceneRenderer scenery = new SceneRenderer();
-    private BlockPos first, second;
+    private BlockPos first, second, fault, corner;
+    private @Nullable TrainBox envelope;
     private String mode = "SELECT";
+    private boolean erasing, placing;
 
     private TrainClient() {}
 
@@ -61,6 +67,8 @@ public final class TrainClient {
         modBus.addListener((RegisterKeyMappingsEvent event) -> event.register(POWER_KEY));
         modBus.addListener((RegisterKeyMappingsEvent event) -> event.register(FIRE_KEY));
         modBus.addListener((RegisterKeyMappingsEvent event) -> event.register(EDIT_KEY));
+        modBus.addListener((RegisterKeyMappingsEvent event) -> event.register(YARD_KEY));
+        NeoForge.EVENT_BUS.addListener(client::build);
         TrainNetwork.installClient(client::receive);
         modBus.addListener((RegisterClientReloadListenersEvent event) -> event.registerReloadListener(
                 (ResourceManagerReloadListener) manager -> { client.scenery.clear(); client.side.release(); }));
@@ -74,8 +82,10 @@ public final class TrainClient {
     }
 
     private void reset() {
-        first = second = null;
+        first = second = fault = corner = null;
+        envelope = null;
         marked = null;
+        erasing = placing = false;
         mode = "SELECT";
         scenery.clear();
         side.clear();
@@ -90,6 +100,21 @@ public final class TrainClient {
         var level = Minecraft.getInstance().level;
         if (level == null) return;
         Minecraft mc = Minecraft.getInstance();
+        if (packet.getString("Kind").equals("Yard")) {
+            if (mc.screen instanceof YardScreen panel) panel.receive(packet);
+            else if (packet.getBoolean("Open")) mc.setScreen(new YardScreen(packet));
+            return;
+        }
+        if (Yard.building(level) && packet.getString("Kind").equals("YardTool")) {
+            marked = TrainTemplate.load(packet.getCompound("Template"));
+            envelope = TrainBox.load(packet.getCompound("Envelope"));
+            fault = packet.contains("Fault") ? BlockPos.of(packet.getLong("Fault")) : null;
+            corner = packet.contains("First") ? BlockPos.of(packet.getLong("First")) : null;
+            first = marked.box().min();
+            second = marked.box().max();
+            mode = packet.getString("Mode");
+            return;
+        }
         if (packet.getString("Kind").equals("Power")) {
             if (mc.screen instanceof PowerScreen panel) panel.receive(packet);
             else if (packet.getBoolean("Open")) mc.setScreen(new PowerScreen(packet));
@@ -112,7 +137,7 @@ public final class TrainClient {
             return;
         }
         TrainView view = view();
-        if (level.dimension() != Level.OVERWORLD || view == null || !packet.hasUUID("Run")
+        if (!Yard.railway(level) || view == null || !packet.hasUUID("Run")
                 || !view.run().equals(packet.getUUID("Run"))) return;
         if (packet.getString("Kind").equals("Side")) {
             side.accept(level, view, packet);
@@ -131,6 +156,25 @@ public final class TrainClient {
         }
     }
 
+    private void build(InputEvent.InteractionKeyMappingTriggered event) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || !Yard.building(mc.level) || (!event.isAttack() && !event.isUseItem())) return;
+        event.setCanceled(true);
+        event.setSwingHand(false);
+        if (event.getHand() == InteractionHand.MAIN_HAND && mc.screen == null) {
+            // Holding attack also fires on continued mining. Never dig through the next block
+            // (or consume both corners of a selection) with one physical button press.
+            if (event.isAttack()) {
+                if (erasing) return;
+                erasing = true;
+            } else {
+                if (placing) return;
+                placing = true;
+            }
+            TrainControl.send(event.isAttack() ? "yard.erase" : "yard.use", 0);
+        }
+    }
+
     private void requestShot() {
         TrainView current = view();
         if (current != null && current.mode() == Journey.Mode.STANDALONE) TrainControl.send("fire", 0, current.run().toString());
@@ -138,6 +182,11 @@ public final class TrainClient {
 
     private void tick(ClientTickEvent.Post event) {
         Minecraft mc = Minecraft.getInstance();
+        if (!mc.options.keyAttack.isDown()) erasing = false;
+        if (!mc.options.keyUse.isDown()) placing = false;
+        while (YARD_KEY.consumeClick()) {
+            if (mc.screen == null && mc.player != null) TrainControl.send("yard", 0);
+        }
         while (POWER_KEY.consumeClick()) {
             if (mc.screen == null && mc.player != null) TrainControl.send("power", 0);
         }
@@ -152,8 +201,8 @@ public final class TrainClient {
     }
 
     private static boolean editing(Minecraft mc) {
-        return mc.level != null && Workshop.is(mc.level) && mc.player != null
-                && mc.player.isHolding(ModItems.TRAIN_CONTROLLER.get());
+        return mc.level != null && mc.player != null && (Yard.building(mc.level)
+                || Workshop.is(mc.level) && mc.player.isHolding(ModItems.TRAIN_CONTROLLER.get()));
     }
 
     private @Nullable TrainBox selection(Minecraft mc) {
@@ -176,8 +225,18 @@ public final class TrainClient {
             LevelRenderer.renderLineBox(event.getPoseStack(), buffers.getBuffer(RenderType.lines()),
                     box.bounds().inflate(0.005).move(-eye.x, -eye.y, -eye.z), 0.2f, 1f, second == null ? 0.4f : 1f, 1f);
             if (marked != null) drawMarkers(mc, event, marked, eye);
+            if (envelope != null) {
+                var lines = buffers.getBuffer(RenderType.lines());
+                var pose = event.getPoseStack();
+                Vec3 shift = eye.scale(-1);
+                LevelRenderer.renderLineBox(pose, lines, envelope.bounds().inflate(.05).move(shift), .25f, .55f, 1f, 1f);
+                var aisle = new TrainBox(box.min().offset(0, 3, 4), box.max().offset(0, -2, -4));
+                LevelRenderer.renderLineBox(pose, lines, aisle.bounds().deflate(.03).move(shift), .21f, 1f, .5f, 1f);
+                if (corner != null) LevelRenderer.renderLineBox(pose, lines, new AABB(corner).inflate(.04).move(shift), 1f, .9f, .2f, 1f);
+                if (fault != null) LevelRenderer.renderLineBox(pose, lines, new AABB(fault).inflate(.06).move(shift), 1f, .15f, .12f, 1f);
+            }
             buffers.endBatch(RenderType.lines());
-        } else if (mc.level != null && mc.level.dimension() == Level.OVERWORLD) {
+        } else if (mc.level != null && Yard.railway(mc.level)) {
             TrainView view = view();
             if (view != null && view.nearby(event.getCamera().getPosition(), 96)) scenery.render(event, mc.level, view, side);
         }
@@ -226,6 +285,16 @@ public final class TrainClient {
         var gui = event.getGuiGraphics();
         if (editing(mc)) {
             TrainBox box = selection(mc);
+            if (Yard.building(mc.level)) {
+                String target = "";
+                if (box != null && mc.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK) {
+                    target = "    (" + box.local(hit.getBlockPos()).toShortString() + ")";
+                }
+                gui.drawString(mc.font, box == null ? "Y  打开造车面板" : mode + target, 6, 6, 0x78dfbe);
+                gui.drawString(mc.font, "Y 面板   右键建造/标记   潜行替换   左键拆除/取消", 6, 20, 0xe9f2ee);
+                if (fault != null) gui.drawString(mc.font, "待修正  " + fault.toShortString(), 6, 34, 0xff9986);
+                return;
+            }
             Component label = Component.translatable("appletrain.controller." + mode.toLowerCase(Locale.ROOT));
             gui.drawCenteredString(mc.font, label.copy().append(box == null ? "" : "  " + box.dimensions()),
                     gui.guiWidth() / 2, gui.guiHeight() - 60, 0x77ffff);

@@ -51,7 +51,13 @@ public record TrainControl(String action, long revision, String input) implement
         List<String> args = List.of(input.split("\t", -1));
         if (args.size() > 40) return;
         try {
-            if (action.equals("fire")) {
+            if (action.equals("yard")) {
+                YardPanel.open(player);
+            } else if (action.startsWith("yard.")) {
+                YardPanel.act(player, action.substring(5), revision, args);
+            } else if (Yard.isolated(player.level())) {
+                player.displayClientMessage(Component.literal("造车期间请使用 Y 面板"), true);
+            } else if (action.equals("fire")) {
                 TrainCombat.fire(player, input);
             } else if (action.equals("power") || action.startsWith("power.")) {
                 PowerService.action(player, data, action.equals("power") ? "" : action.substring(6), revision, args);

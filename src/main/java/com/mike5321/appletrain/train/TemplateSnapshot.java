@@ -113,6 +113,18 @@ final class TemplateSnapshot implements BlockGetter {
         return capture.finish();
     }
 
+    /** Freeze a player's checked palette. Never publish user-supplied BE contents or scheduled ticks. */
+    TemplateSnapshot certified(TrainTemplate publicTemplate) {
+        if (!template.box().equals(publicTemplate.box())) throw new IllegalArgumentException("副本尺寸不符");
+        var clean = new HashMap<Integer, CompoundTag>();
+        entities.keySet().forEach(i -> clean.put(i, new CompoundTag()));
+        long fingerprint = publicTemplate.revision();
+        for (BlockState state : states) fingerprint = 31 * fingerprint + Block.getId(state);
+        var frozen = new TemplateSnapshot(publicTemplate, states.clone(), clean, baseline, fingerprint);
+        frozen.validate();
+        return frozen;
+    }
+
     private void validate() {
         if (template.anchor() != null && getBlockState(template.anchor()).isAir()) {
             throw error("基准越界或已被拆除", template.anchor());

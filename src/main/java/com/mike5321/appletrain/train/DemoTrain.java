@@ -100,7 +100,7 @@ final class DemoTrain implements AutoCloseable {
         for (TrainTemplate t : templates.values()) {
             if (data.templates.containsKey(t.name())) throw new IllegalArgumentException("模板已存在 " + t.name());
             for (TrainTemplate other : data.templates.values()) {
-                if (t.box().bounds().intersects(other.box().bounds())) throw new IllegalArgumentException("与原建筑选区重叠 " + other.name());
+                if (!data.yard.reserved(other.name()) && t.box().bounds().intersects(other.box().bounds())) throw new IllegalArgumentException("与原建筑选区重叠 " + other.name());
             }
         }
     }

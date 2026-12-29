@@ -53,7 +53,7 @@ public final class TrainService {
     public static TrainService get(ServerLevel level) { return TrainData.get(level).service; }
 
     public static @Nullable TrainRun active(ServerLevel level) {
-        return level.dimension() == Level.OVERWORLD ? TrainData.get(level).active : null;
+        return Yard.railway(level) ? TrainData.get(level).active : null;
     }
 
     public static boolean occupied(ServerLevel level) {
@@ -63,15 +63,15 @@ public final class TrainService {
     }
 
     public static boolean relaxed(Player player) {
-        return Workshop.is(player.level()) || player.level().getData(ModAttachments.TRAIN_STATE).modular() && !inRound(player);
+        return Yard.isolated(player.level()) || Workshop.is(player.level()) || player.level().getData(ModAttachments.TRAIN_STATE).modular() && !inRound(player);
     }
 
     public static boolean restoring(ServerLevel level) {
-        return level.dimension() == Level.OVERWORLD && get(level).restoring;
+        return Yard.railway(level) && get(level).restoring;
     }
 
     public static boolean inRound(Player player) {
-        if (Workshop.is(player.level())) return false;
+        if (Workshop.is(player.level()) || Yard.isolated(player.level())) return false;
         GameState game = player.level().getData(ModAttachments.GAME_STATE);
         if (!game.isRunning()) return false;
         if (player.level() instanceof ServerLevel level) {
@@ -124,6 +124,18 @@ public final class TrainService {
         output.accept((check ? "检查 " : "准备 ") + plan + "，正在加载区块");
     }
 
+    boolean constructing() { return assembly != null; }
+
+    void trial(ServerLevel level, TrainData catalogue, TrainPlan plan, Consumer<String> output) {
+        if (!Yard.trial(level) || !data.available() || data.active != null || assembly != null || restoring) {
+            throw new IllegalStateException("试跑线正在使用或回收中");
+        }
+        assembly = new Assembly(level, source(level), catalogue, plan, Journey.Mode.PREVIEW, 42);
+        pending = Journey.Mode.PREVIEW;
+        checking = false;
+        this.output = output;
+    }
+
     ServerLevel source(ServerLevel level) { return workshop.apply(level); }
 
     void preview(ServerLevel level, TrainPlan plan, @Nullable RoutePlan line, long seed,
@@ -147,16 +159,20 @@ public final class TrainService {
     }
 
     public static void tick(ServerLevel level) {
-        if (level.dimension() != Level.OVERWORLD) return;
+        if (!Yard.railway(level)) return;
         TrainData data = TrainData.get(level);
         if (!data.available()) return;
-        data.editor.tick(level);
+        if (!Yard.trial(level)) {
+            data.editor.tick(level);
+            if (data.yard.pending != null) data.yard.pending.tick();
+        }
         TrainService service = data.service;
         try {
             service.update(level);
         } catch (RuntimeException failure) {
             service.failed(level, failure);
         }
+        if (Yard.trial(level)) YardTrial.tick(level, data);
     }
 
     private void update(ServerLevel level) {
@@ -474,13 +490,14 @@ public final class TrainService {
         TrainData data = TrainData.get(player.serverLevel());
         TrainRun run = data.active;
         if (run == null) return;
-        boolean aboard = player.level().dimension() == Level.OVERWORLD && run.intersects(player.getBoundingBox());
+        boolean aboard = Yard.railway(player.level()) && run.intersects(player.getBoundingBox());
         if (aboard ? run.savedOccupants.add(player.getUUID()) : run.savedOccupants.remove(player.getUUID())) {
             data.setDirty();
         }
     }
 
     public static void disconnect(ServerPlayer player) {
+        Yard.book(player).panels.remove(player.getUUID());
         TrainData.get(player.serverLevel()).editor.disconnect(player.getUUID());
         TrainData data = TrainData.get(player.serverLevel());
         data.selections.remove(player.getUUID());

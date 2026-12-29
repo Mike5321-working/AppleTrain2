@@ -40,6 +40,9 @@ public final class TrainData extends SavedData {
     // Transient resources have the same lifetime as this server, never the lifetime of the JVM.
     final Map<UUID, Workshop.Selection> selections = new HashMap<>();
     final TrainService service;
+    final YardBook yard = new YardBook(this);
+    // Used only in the transient catalogue that prepares a private trial.
+    final Map<String, TemplateSnapshot> prototypes = new HashMap<>();
     final TrainEditor editor = new TrainEditor(this);
     private @Nullable CompoundTag unreadable;
 
@@ -50,7 +53,8 @@ public final class TrainData extends SavedData {
     }
 
     public static TrainData get(ServerLevel level) {
-        return level.getServer().overworld().getDataStorage().computeIfAbsent(FACTORY, STORAGE);
+        ServerLevel home = Yard.trial(level) ? level : level.getServer().overworld();
+        return home.getDataStorage().computeIfAbsent(FACTORY, STORAGE);
     }
 
     public boolean available() { return unreadable == null; }
@@ -90,7 +94,9 @@ public final class TrainData extends SavedData {
         if (unreadable != null) return unreadable.copy();
         tag.putInt("Version", VERSION);
         tag.putString("Workshop", Workshop.KEY.location().toString());
-        tag.put("Templates", TrainTags.write(templates.values(), TrainTemplate::save));
+        tag.put("Yard", yard.save());
+        tag.put("Templates", TrainTags.write(templates.values().stream()
+                .filter(t -> !yard.reserved(t.name())).toList(), TrainTemplate::save));
         tag.put("Plans", TrainTags.write(plans.values(), TrainPlan::save));
         tag.put("Routes", TrainTags.write(routes.values(), RoutePlan::save));
         tag.putString("Selected", selected);
@@ -126,6 +132,7 @@ public final class TrainData extends SavedData {
             for (TrainPlan p : TrainTags.read(tag, "Plans", TrainPlan::load)) result.plans.put(p.name(), p);
             for (RoutePlan r : TrainTags.read(tag, "Routes", RoutePlan::load)) result.routes.put(r.name(), r);
             result.selected = tag.getString("Selected");
+            result.yard.load(tag.getCompound("Yard"));
             result.editor.load(tag.getCompound("Editor"));
             for (CompoundTag p : TrainTags.read(tag, "Returns", t -> t)) result.returns.put(p.getUUID("Player"), Workshop.ReturnPoint.load(p));
             for (CompoundTag p : TrainTags.read(tag, "Boarding", t -> t)) result.boarding.put(p.getUUID("Player"), Workshop.ReturnPoint.load(p));
