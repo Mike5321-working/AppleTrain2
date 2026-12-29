@@ -191,9 +191,12 @@ public final class TrainCommand {
         for (String op : List.of("fit", "remove", "status")) {
             motor.then(literal(op).executes(action(i -> {
                 TrainRun run = SideService.live(i.data);
-                if (op.equals("fit")) CreateDrive.fit(i.world, run);
-                if (op.equals("remove")) CreateDrive.remove(i.world, run);
-                i.changed(run.drive == null ? "未安装传动装置" : "车尾 @" + run.drive.start.toShortString() + " · " + run.drive.state);
+                if (op.equals("status")) i.say(CreateDrive.status(run));
+                else if (op.equals("remove")) i.changed(CreateDrive.remove(i.world, run));
+                else {
+                    CreateDrive.fit(i.world, run, i.source());
+                    i.changed(CreateDrive.status(run));
+                }
             })));
         }
         root.then(motor);

@@ -175,10 +175,30 @@ public final class ExpressJourneyGameTests {
             run.air = null;
         }
 
+        void pendingMotor(TrainRun run) {
+            // Exercise the waiting and cancellation path even on the server without optional mods.
+            var far = head.offset(1600000, 1, 0);
+            var unloaded = new TrainBox(far, far.east(2));
+            var console = level.getServer().createCommandSourceStack().withSuppressedOutput();
+            var request = new CreateDrive.Installation(unloaded, console, level.getGameTime() + 10);
+            run.pendingDrive = request;
+            request.tick(level, run);
+            test.assertTrue(run.pendingDrive == request && run.drive == null && !level.hasChunkAt(far),
+                    "installation forced an unloaded chunk or claimed its blocks");
+            TrainRun restored = TrainRun.load(run.save());
+            test.assertTrue(restored.pendingDrive == null && restored.drive == null, "pending motor persisted as a live drive");
+            CreateDrive.remove(level, run);
+            test.assertTrue(run.pendingDrive == null && run.drive == null, "motor cancellation");
+            run.pendingDrive = new CreateDrive.Installation(unloaded, console, level.getGameTime());
+            run.pendingDrive.tick(level, run);
+            test.assertTrue(run.pendingDrive == null && run.drive == null, "motor request outlived its deadline");
+        }
+
         void power() {
             TrainRun run = data.active;
             service.speed(level, 130);
             PowerService.enable(level, run);
+            pendingMotor(run);
             PowerGrid g = run.grid;
             test.assertTrue(g.result.generation() == 100 && g.result.assigned() == 95 && g.result.demand() == 115,
                     "demo power totals " + PowerService.status(run));

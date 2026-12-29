@@ -1,9 +1,13 @@
 package com.mike5321.appletrain.train;
 
+import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -54,18 +58,69 @@ final class CreateDrive {
 
     static String feature() { return FEATURE.status(); }
 
-    static void fit(ServerLevel level, TrainRun run) {
-        Motor api = FEATURE.require();
+    static String status(TrainRun run) {
+        if (run.pendingDrive != null) return "车尾 @" + run.pendingDrive.site.min().toShortString() + " · 正在加载区块，就绪后自动检查并安装";
+        return run.drive == null ? "未安装传动装置" : "车尾 @" + run.drive.start.toShortString() + " · " + run.drive.state;
+    }
+
+    // Reuse the grid's chunk tickets. A FULL chunk can still have no visible entities for a few ticks.
+    record Installation(TrainBox site, CommandSourceStack source, long deadline) {
+        boolean ready(ServerLevel level) {
+            for (BlockPos p : site.positions()) {
+                if (!level.hasChunkAt(p) || !level.areEntitiesLoaded(new ChunkPos(p).toLong())
+                        || !level.isPositionEntityTicking(p)) return false;
+            }
+            return true;
+        }
+
+        void tick(ServerLevel level, TrainRun run) {
+            if (source.getEntity() instanceof ServerPlayer player && (player.hasDisconnected() || player.isRemoved()
+                    || !player.hasPermissions(2))) {
+                run.pendingDrive = null;
+                return;
+            }
+            if (level.getGameTime() >= deadline) {
+                run.pendingDrive = null;
+                source.sendFailure(Component.literal("车尾区块加载超时，已取消传动安装"));
+                return;
+            }
+            if (!ready(level)) return;
+            run.pendingDrive = null;
+            try {
+                install(level, run, site);
+                source.sendSuccess(() -> Component.literal("已安装传动装置 @" + site.min().toShortString()), false);
+            } catch (IllegalArgumentException | IllegalStateException failure) {
+                source.sendFailure(Component.literal(TrainControl.message(failure)));
+            }
+        }
+    }
+
+    static void fit(ServerLevel level, TrainRun run, CommandSourceStack source) {
+        FEATURE.require();
+        if (run.pendingDrive != null) throw new IllegalStateException("正在等待车尾加载，使用 compat motor remove 取消");
         if (run.drive != null) throw new IllegalStateException("已有传动装置，使用 compat motor remove 后再装");
         var node = PowerService.grid(run).nodes.stream()
                 .filter(n -> n.type() == PowerDispatch.Type.CRANE && n.car() == run.cars.getLast())
                 .findFirst().orElseThrow(() -> new IllegalStateException("车尾缺少吊机"));
-        var drive = new CreateDrive(node.pos().offset(-2, 0, 4));
-        TrainBox site = new TrainBox(drive.start, drive.start.east(2));
+        BlockPos start = node.pos().offset(-2, 0, 4);
+        TrainBox site = new TrainBox(start, start.east(2));
+        if (!node.car().box().contains(site.min()) || !node.car().box().contains(site.max())) {
+            throw new IllegalArgumentException("吊机南侧传动超出车厢 @" + start.toShortString());
+        }
+        var request = new Installation(site, source, level.getGameTime() + ChunkLease.TIMEOUT);
+        if (request.ready(level)) install(level, run, site);
+        else run.pendingDrive = request;
+    }
+
+    private static void install(ServerLevel level, TrainRun run, TrainBox site) {
+        Motor api = FEATURE.require();
+        var drive = new CreateDrive(site.min());
         for (BlockPos p : site.positions()) {
-            if (!node.car().box().contains(p) || !level.hasChunkAt(p) || run.body.owns(p) || !level.isEmptyBlock(p)
-                    || !run.body.matches(level, p.below()) || !level.noCollision(new net.minecraft.world.phys.AABB(p))) {
-                throw new IllegalArgumentException("吊机南侧传动位置被占用、悬空或越界 @" + p.toShortString());
+            if (run.body.owns(p) || !level.isEmptyBlock(p) || !level.noCollision(new net.minecraft.world.phys.AABB(p))) {
+                throw new IllegalArgumentException("吊机南侧传动位置被占用 @" + p.toShortString());
+            }
+            if (!run.body.matches(level, p.below())) {
+                throw new IllegalArgumentException("吊机南侧缺少车厢地板 @" + p.below().toShortString());
             }
             for (Direction direction : Direction.values()) {
                 if (BuiltInRegistries.BLOCK.getKey(level.getBlockState(p.relative(direction)).getBlock()).getNamespace().equals("create")) {
@@ -99,14 +154,19 @@ final class CreateDrive {
         return BuiltInRegistries.BLOCK.getKey(block).toString().equals(PARTS.get(part));
     }
 
-    static void remove(ServerLevel level, TrainRun run) {
+    static String remove(ServerLevel level, TrainRun run) {
+        if (run.pendingDrive != null) {
+            run.pendingDrive = null;
+            return "已取消传动安装";
+        }
         var drive = run.drive;
-        if (drive == null) return;
+        if (drive == null) return "未安装传动装置";
         // Break the source first and allow Create to tear down its own network.
         for (int i = 0; i < PARTS.size(); i++) {
             if (drive.present(level, i)) level.setBlock(drive.start.east(i), Blocks.AIR.defaultBlockState(), FLAGS);
         }
         run.drive = null;
+        return "已拆除传动装置 @" + drive.start.toShortString();
     }
 
     boolean rotate(ServerLevel level, boolean powered) {

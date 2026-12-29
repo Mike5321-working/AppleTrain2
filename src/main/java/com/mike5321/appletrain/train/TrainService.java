@@ -232,6 +232,7 @@ public final class TrainService {
                 powered = new ChunkLease(level);
                 for (var n : run.grid.nodes) powered.include(n.car().box(), "供电车厢");
             }
+            if (run.pendingDrive != null) run.pendingDrive.tick(level, run);
             if (powered.ready()) PowerEffects.tick(level, run);
             var grid = run.grid;
             if (!run.ended && run.station == TrainRun.Station.NONE) {

@@ -35,6 +35,8 @@ public final class TrainRun {
     @Nullable AirRun air;
     @Nullable PowerGrid grid;
     @Nullable CreateDrive drive;
+    // An uncommitted installation is scoped to this live trip. Never persist a claim on an empty site.
+    @Nullable CreateDrive.Installation pendingDrive;
     DamageBook damage = new DamageBook();
     final Set<UUID> players = new LinkedHashSet<>();
     final Map<UUID, GameType> spectators = new LinkedHashMap<>();
