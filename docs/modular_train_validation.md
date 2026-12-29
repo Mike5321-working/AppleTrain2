@@ -2,7 +2,7 @@
 
 2026-12-29 · AppleTrain 0.1.0 · 交付代码 `55d8f19728cf` · 计划基线 `2a01f5a`
 
-[管理员手册](modular_train_admin.md) · [原计划](modular_train_work_plan.md) · [渲染原始采样](data/modular_train_render.csv) · [车轮与里程](data/modular_train_playback.csv) · [六人局视距与声音](data/modular_train_rounds.csv)
+[管理员手册](modular_train_admin.md) · [原计划](modular_train_work_plan.md) · [后续阶段 14–19 专用服记录](modular_train_journey_validation.md) · [渲染原始采样](data/modular_train_render.csv) · [车轮与里程](data/modular_train_playback.csv) · [六人局视距与声音](data/modular_train_rounds.csv)
 
 **结果**　阶段 7–12 的首期旅程已跑通。阶段 13 的设备、对接与损伤按计划用两辆模拟车验证。构建成功，26 项必测 GameTest 全部通过。下表区分游戏实机、服务端内嵌测试连接和纯数据模拟。末节列出尚未覆盖的场景。
 
@@ -276,10 +276,10 @@ GameTestServer 的平坦预设不加载工地维度。集成测试把来源和�
 | 接通条件 | 显示模型不持有库存。实体尚未锁定、碰撞未就绪或门位错开 1 格时不能通过。对齐、锁定并准备好碰撞后才得到 `DOCK_OPEN`，旧的失败事件不会覆盖它。 |
 | 牵引与实际方块 | 临时牵引适配器把 130 km/h 请求限制在 36 km/h，行程速度对应 −0.5 格/tick。恢复手动控制后可调速。同种窗玻璃拆除重放后归建造者，回收只处理原副本。 |
 
-[VehicleState](../src/main/java/com/mike5321/appletrain/train/VehicleState.java) 按对象和事件种类保留最新状态，适合幂等更新和重连恢复。当前没有跨服事件历史、供电结算、真实桥面、碰撞载具或敌方 AI。
+[VehicleState](../src/main/java/com/mike5321/appletrain/train/VehicleState.java) 按对象和事件种类保留最新状态，适合幂等更新和重连恢复。阶段 13 构建未接入跨服事件历史、供电结算、真实桥面、碰撞载具或敌方 AI。
 
 ## 仍需复测
 
 - **硬件与光影。** 仍需独立显卡上的实际显存、GPU 时间和长时间运行数据。记录只覆盖实测的渲染器与光影预设。未逐一核对各光影包的阴影、全局半透明排序、特殊资源包和最低视距下的所有组合。静态网格不渲染流体、活动实体和专用方块实体渲染器。
 - **多人和旧地图。** 六端测试为同机运行，未覆盖跨设备网络抖动、六位真人的推理对抗和语音通话。旧路径使用最小可复现建筑，原版完整哈比地图与实际扬声器听感仍待复测。
-- **扩展兼容。** 阶段 13 的模拟不能代表 Create 或机械动力航空学实机兼容。阶段 14–19 的界面、多实体并行、共享能源、完整战损、外部物理和玩家自由造车仍为后续工作。
+- **扩展兼容。** 阶段 13 的模拟不能代表 Create 或机械动力航空学实机兼容。后续的[阶段 14–19 实测](modular_train_journey_validation.md#版本和范围)另列实际安装的组合、物理载具和功能限制。
