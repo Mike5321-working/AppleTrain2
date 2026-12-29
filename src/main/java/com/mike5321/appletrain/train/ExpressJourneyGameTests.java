@@ -80,8 +80,10 @@ public final class ExpressJourneyGameTests {
                     .thenWaitUntil(() -> test.assertTrue(data.plans.containsKey("express"), feedback.toString()))
                     .thenExecute(() -> service.prepare(level, "express", Journey.Mode.STANDALONE, false, 42, feedback::add))
                     .thenWaitUntil(() -> test.assertTrue(data.active != null && data.active.journey.accessible(), feedback.toString()))
-                    .thenExecute(() -> {
-                        service.speed(level, 130);
+                    .thenExecute(this::power)
+                    .thenExecuteAfter(45, this::powered)
+                    .thenExecuteAfter(30, () -> {
+                        test.assertTrue(data.active.speed() == 130, "did not recover rated speed");
                         service.side.prepare(level, "freight", 3, "right", 2, "left", 1);
                     })
                     .thenWaitUntil(() -> phase(Phase.APPROACH))
@@ -123,8 +125,53 @@ public final class ExpressJourneyGameTests {
         }
         void command(String op) { service.side.command(level, op); }
 
+        void power() {
+            TrainRun run = data.active;
+            service.speed(level, 130);
+            PowerService.enable(level, run);
+            PowerGrid g = run.grid;
+            test.assertTrue(g.result.generation() == 100 && g.result.assigned() == 95 && g.result.demand() == 115,
+                    "demo power totals " + PowerService.status(run));
+            long version = g.revision;
+            rejects(test, () -> g.submit(version, PowerDispatch.preset(g.devices, "all")), "overcommit");
+            test.assertTrue(g.result.assigned() == 95 && g.revision == version, "rejected proposal mutated grid");
+            g.submit(version, PowerDispatch.preset(g.devices, "unload"));
+            rejects(test, () -> g.submit(version, PowerDispatch.preset(g.devices, "travel")), "second dispatcher");
+            test.assertTrue(g.result.assigned() == 100 && g.result.speed() == 81, "unload preset");
+        }
+
+        void powered() {
+            TrainRun run = data.active;
+            PowerGrid g = run.grid;
+            test.assertTrue(run.speed() == 81 && run.distance() > 50 && g.moved > 0, "traction or crane stuck");
+            var source = (BarrelBlockEntity) level.getBlockEntity(head.offset(79, 1, -2));
+            var target = (BarrelBlockEntity) level.getBlockEntity(head.offset(80, 1, -2));
+            test.assertTrue(target.getItem(0).getCount() == g.moved && source.getItem(0).getCount() == 32 - g.moved, "transfer count");
+            var one = head.offset(18, 4, 0);
+            var two = head.offset(62, 4, 0);
+            int[] proposed = PowerDispatch.preset(g.devices, "fast");
+            proposed[g.index(2, "lamp")] = 0;
+            g.submit(g.revision, proposed);
+            var blackout = new com.mike5321.appletrain.state.world.BlackoutState.BlackoutDetails(one, 3, true);
+            blackout.init(level);
+            blackout.end(level);
+            var lit = net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT;
+            test.assertTrue(!level.getBlockState(one).getValue(lit) && level.getBlockState(two).getValue(lit),
+                    "blackout restored a disconnected lamp or dimmed both cars");
+            g.configure(g.index(1, "alternator_a"), "fail");
+            test.assertTrue(g.result.generation() == 50 && g.result.used() <= 50 && g.result.shortage() == 45, "damaged source");
+            g.configure(g.index(1, "alternator_a"), "fix");
+            PowerGrid saved = TrainRun.load(run.save()).grid;
+            test.assertTrue(saved.moved == g.moved && saved.revision == g.revision && saved.result.used() == 95
+                    && saved.allocation[saved.index(2, "lamp")] == 0, "power save");
+            var shorter = new PowerGrid(new VehicleState(run.id, UUID.randomUUID(), run.cars.subList(0, 3)), 0);
+            test.assertTrue(shorter.result.demand() == 90 && shorter.capacity > 0, "removed load still billed");
+        }
+
         void miss() {
             SideRun s = side();
+            test.assertTrue(s.grid != null && s.grid != data.active.grid && s.grid.result.supply() == 100
+                    && data.active.grid.result.supply() == 100, "paired power budgets merged");
             actor = s.crew;
             vehicle = s.vehicle.id();
             test.assertTrue(s.speed == 130 && s.offset == 72 && level.getEntity(actor) != null, "approach");

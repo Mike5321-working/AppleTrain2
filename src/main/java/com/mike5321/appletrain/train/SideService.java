@@ -156,6 +156,7 @@ final class SideService {
         var cars = preparation.begin().cars;
         SideRun s = new SideRun(request.name, run.id, cars, preparation.vehicleCopies(), request.port,
                 SideRun.Port.of(cars, request.car, request.hatch), request.error);
+        if (run.grid != null) PowerService.fitVisitor(s);
         checkTrack(run, s);
         BoardingBridge.survey(world, s);
         finishPreparation();

@@ -198,7 +198,7 @@ public class BlackoutState implements INBTSerializable<CompoundTag> {
             if (!state.hasProperty(BlockStateProperties.LIT) || !state.hasProperty(ModProperties.ACTIVE)) {
                 return;
             }
-            level.setBlock(this.pos, state.setValue(BlockStateProperties.LIT, this.original).setValue(ModProperties.ACTIVE, true), Block.UPDATE_ALL);
+            level.setBlock(this.pos, state.setValue(BlockStateProperties.LIT, this.original && TrainService.mayIlluminate(level, this.pos)).setValue(ModProperties.ACTIVE, true), Block.UPDATE_ALL);
             level.playSound(null, this.pos, ModSounds.BLOCK_LIGHT_TOGGLE.get(), SoundSource.BLOCKS, 0.5f, 0.5f);
         }
 
@@ -220,6 +220,7 @@ public class BlackoutState implements INBTSerializable<CompoundTag> {
                     level.playSound(null, this.pos, ModSounds.BLOCK_BUTTON_TOGGLE_NO_POWER.get(), SoundSource.BLOCKS, 0.1f, 1f);
                 }
                 case 2, 5 -> {
+                    if (!TrainService.mayIlluminate(level, this.pos)) return;
                     level.setBlock(this.pos, state.setValue(BlockStateProperties.LIT, true), Block.UPDATE_ALL);
                     level.playSound(null, this.pos, ModSounds.BLOCK_BUTTON_TOGGLE_NO_POWER.get(), SoundSource.BLOCKS, 0.1f, 1f);
                 }

@@ -32,6 +32,7 @@ public final class TrainRun {
     final VehicleState vehicle;
     final Journey journey;
     @Nullable SideRun side;
+    @Nullable PowerGrid grid;
     final Set<UUID> players = new LinkedHashSet<>();
     final Map<UUID, GameType> spectators = new LinkedHashMap<>();
     final Set<UUID> offline = new LinkedHashSet<>();
@@ -151,6 +152,7 @@ public final class TrainRun {
         tag.putLong("Seed", seed);
         tag.put("Journey", journey.save());
         tag.put("Vehicle", vehicle.save());
+        if (grid != null) tag.put("Power", grid.save());
         if (side != null) tag.put("Side", side.save());
         tag.put("Route", route.save());
         tag.put("Scenery", TrainTags.write(scenes.values(), TemplateSnapshot::save));
@@ -185,6 +187,7 @@ public final class TrainRun {
                 tag.hasUUID("Game") ? tag.getUUID("Game") : null, TrainPlan.load(tag.getCompound("Plan")),
                 tag.getLong("Seed"), Journey.load(tag.getCompound("Journey")), vehicle, new ArrayList<>(vehicle.cars()),
                 Itinerary.load(tag.getCompound("Route")), scenes);
+        if (tag.contains("Power")) result.grid = PowerGrid.load(vehicle, tag.getCompound("Power"));
         result.body = BlockJournal.load(tag.getCompound("Body"));
         if (tag.contains("Side")) {
             result.side = SideRun.load(tag.getCompound("Side"));

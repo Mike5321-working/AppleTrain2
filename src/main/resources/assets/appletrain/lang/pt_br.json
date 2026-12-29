@@ -310,6 +310,7 @@
   "itemGroup.appletrain.building": "TMM: Blocos de Construção",
   "itemGroup.appletrain.decoration": "TMM: Decoração & Funcionais",
   "itemGroup.appletrain.equipment": "TMM: Equipamentos",
+  "key.appletrain.power": "Train power dispatch",
   "key.appletrain.editor": "Train workshop",
   "key.appletrain.instinct": "Instinto",
   "lobby.autostart.active": "A partida começará assim que 6+ jogadores estiverem a bordo",

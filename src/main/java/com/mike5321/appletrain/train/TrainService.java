@@ -29,6 +29,7 @@ public final class TrainService {
     final TrainNetwork network = new TrainNetwork();
     final SideService side;
     private final StationService stations = new StationService();
+    private @Nullable ChunkLease powered;
     private @Nullable ChunkLease inspection;
     private boolean verified;
     private @Nullable TrainBox demoSite;
@@ -208,8 +209,25 @@ public final class TrainService {
         }
         if (!run.journey.accessible()) return;
         int old = run.journey.speed();
+        if (run.grid != null) {
+            // An unattended tail can be outside every player's simulation radius.
+            if (powered == null) {
+                powered = new ChunkLease(level);
+                for (var n : run.grid.nodes) powered.include(n.car().box(), "供电车厢");
+            }
+            if (powered.ready()) PowerEffects.tick(level, run);
+            var grid = run.grid;
+            if (!run.ended && run.station == TrainRun.Station.NONE) {
+                int next = grid.approach(old, traction.permittedSpeed(run.vehicle.id(), grid.requested));
+                if (next != old) run.journey.setSpeed(next);
+            }
+            data.setDirty();
+        }
         int before = run.platform.size();
         boolean changed = stations.tick(level, run);
+        if (run.grid != null && (run.ended || run.station != TrainRun.Station.NONE && run.station != TrainRun.Station.LEAVING)) {
+            run.grid.requested = 0;
+        }
         side.tick(level, run);
         if (old > 0 || changed || before != run.platform.size()) data.setDirty();
         if (changed || old != run.journey.speed() || before == 0 && run.platform.size() > 0 || level.getGameTime() % 20 == 0) {
@@ -238,6 +256,8 @@ public final class TrainService {
         finishJob();
         closeInspection();
         stations.close();
+        if (powered != null) powered.close();
+        powered = null;
         restoring = rollbackDemo;
         if (game) TrainGame.cancel(level, message);
         TrainRun run = data.active;
@@ -341,7 +361,14 @@ public final class TrainService {
         if (run.ended && requested > 0) throw new IllegalStateException("已到终点，请结束后重新发车");
         int speed = Math.max(0, Math.min(requested, traction.permittedSpeed(run.vehicle.id(), requested)));
         if (speed > Journey.MAX_SPEED) throw new IllegalArgumentException("车速超过 " + Journey.MAX_SPEED);
-        if (run.station == TrainRun.Station.LEAVING) run.resumeSpeed = speed;
+        if (run.grid != null) {
+            if (run.station == TrainRun.Station.LEAVING) run.resumeSpeed = 0;
+            else if (speed > 0 && run.station != TrainRun.Station.NONE) {
+                if (run.grid.result.speed() == 0) throw new IllegalStateException("牵引无供电，不能离站");
+                stations.depart(level, run, 0);
+            }
+            run.grid.requested = requested;
+        } else if (run.station == TrainRun.Station.LEAVING) run.resumeSpeed = speed;
         else if (speed > 0 && run.station != TrainRun.Station.NONE) stations.depart(level, run, speed);
         else run.journey.setSpeed(speed);
         publish(level);
@@ -372,6 +399,8 @@ public final class TrainService {
         if (run != data.active) throw new IllegalStateException("列车已更换");
         run.journey.retire(false);
         stations.close();
+        if (powered != null) powered.close();
+        powered = null;
         publish(level);
     }
 
@@ -475,6 +504,11 @@ public final class TrainService {
             com.mike5321.appletrain.game.GameFunctions.resetPlayer(player);
             data.setDirty();
         }
+    }
+
+    public static boolean mayIlluminate(Level level, BlockPos pos) {
+        TrainRun run = level instanceof ServerLevel server ? active(server) : null;
+        return run == null || PowerEffects.allowLight(run.grid, pos);
     }
 
     public static boolean controlled(Level level, BlockPos lower) {

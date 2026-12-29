@@ -138,7 +138,9 @@ final class DemoTrain implements AutoCloseable {
         for (int x = 0; x < length; x++) {
             for (int z = 0; z < 9; z++) {
                 put(base, x, 2, z, z == 4 ? Blocks.STRIPPED_SPRUCE_LOG : Blocks.DARK_OAK_PLANKS);
-                put(base, x, 6, z, z == 4 && x % 5 == 2 ? Blocks.SEA_LANTERN : Blocks.DEEPSLATE_TILES);
+                if (z == 4 && x % 5 == 2) {
+                    blocks.put(base.offset(x, 6, z), ModBlocks.NEON_PILLAR.get().defaultBlockState().setValue(BlockStateProperties.LIT, true));
+                } else put(base, x, 6, z, Blocks.DEEPSLATE_TILES);
                 if (z >= 2 && z <= 6) put(base, x, 1, z, Blocks.POLISHED_DEEPSLATE);
                 if (z == 0 || z == 8) {
                     put(base, x, 3, z, trim);
@@ -178,7 +180,28 @@ final class DemoTrain implements AutoCloseable {
             }
         }
         List<TrainTemplate.Marker> markers = new ArrayList<>();
-        markers.add(new TrainTemplate.Marker("lamp", TrainTemplate.Purpose.DEVICE, new BlockPos(2, 6, 4), Direction.DOWN, 1, 1, 0));
+        if (!engine) device(markers, "lamp", 2, 6, 4);
+        if (engine) {
+            put(base, 2, 3, 6, Blocks.GOLD_BLOCK);
+            put(base, 2, 3, 7, Blocks.COPPER_BLOCK);
+            put(base, 2, 5, 0, Blocks.COPPER_BULB);
+            device(markers, "alternator_a", 1, 3, 6);
+            device(markers, "alternator_b", 2, 3, 6);
+            device(markers, "battery", 2, 3, 7);
+            device(markers, "drive", 2, 3, 3);
+            device(markers, "camera", 2, 5, 0);
+        } else if (coach) {
+            BlockPos input = base.offset(19, 3, 2);
+            barrel(input, new ItemStack(Items.IRON_INGOT, 32));
+            barrel(input.east(), ItemStack.EMPTY);
+            put(base, 19, 4, 2, Blocks.COPPER_BULB);
+            device(markers, "tail_crane", 19, 3, 2);
+        } else if (id.equals("dining")) {
+            put(base, 8, 5, 0, Blocks.COPPER_BULB);
+            put(base, 9, 5, 0, Blocks.COPPER_BULB);
+            device(markers, "medical", 8, 5, 0);
+            device(markers, "heat", 9, 5, 0);
+        }
         markers.add(new TrainTemplate.Marker("right", TrainTemplate.Purpose.SIDE, new BlockPos(5, 3, 0), Direction.NORTH, 1, 2, 3));
         if (!engine) markers.add(new TrainTemplate.Marker("front_glass", TrainTemplate.Purpose.END_WINDOW,
                 new BlockPos(0, 2, 4), Direction.WEST, 1, 3, 0));
@@ -193,6 +216,18 @@ final class DemoTrain implements AutoCloseable {
     String completion() {
         return freight == null ? "已创建 demo、engine、coach、dining 与 snow_line，请执行 /appletrain:train check demo"
                 : "已创建双线 parallel、主车 express 与副车 freight，请执行 /appletrain:train run express 42";
+    }
+
+    private static void device(List<TrainTemplate.Marker> markers, String name, int x, int y, int z) {
+        markers.add(new TrainTemplate.Marker(name, TrainTemplate.Purpose.DEVICE, new BlockPos(x, y, z), Direction.DOWN, 1, 1, 0));
+    }
+
+    private void barrel(BlockPos pos, ItemStack goods) {
+        BlockState state = Blocks.BARREL.defaultBlockState().setValue(BlockStateProperties.FACING, Direction.SOUTH);
+        blocks.put(pos, state);
+        BarrelBlockEntity barrel = new BarrelBlockEntity(pos, state);
+        if (!goods.isEmpty()) barrel.setItem(0, goods);
+        entities.put(pos, barrel.saveWithoutMetadata(workshop.registryAccess()));
     }
 
     private void cargo(BlockPos base) {

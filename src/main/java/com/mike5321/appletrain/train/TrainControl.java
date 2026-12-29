@@ -51,7 +51,9 @@ public record TrainControl(String action, long revision, String input) implement
         List<String> args = List.of(input.split("\t", -1));
         if (args.size() > 40) return;
         try {
-            if (action.equals("side.ready")) {
+            if (action.equals("power") || action.startsWith("power.")) {
+                PowerService.action(player, data, action.equals("power") ? "" : action.substring(6), revision, args);
+            } else if (action.equals("side.ready")) {
                 SidePackets.acknowledge(player, revision, input);
             } else if (action.equals("editor")) {
                 if (Workshop.allowed(player)) data.editor.open(player);

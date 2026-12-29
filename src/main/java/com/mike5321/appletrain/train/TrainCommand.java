@@ -120,6 +120,7 @@ public final class TrainCommand {
         root.executes(action(TrainCommand::status));
         root.then(literal("status").executes(action(TrainCommand::status)));
         root.then(side());
+        root.then(power());
         root.then(literal("editor").executes(action(i -> i.data.editor.open(i.player()))));
         root.then(literal("workshop")
                 .then(literal("enter").executes(action(i -> Workshop.enter(i.player()))))
@@ -173,6 +174,35 @@ public final class TrainCommand {
                 .executes(action(i -> board(i, i.number("car"))))));
         root.then(literal("leave").executes(action(i -> Workshop.leaveTrain(i.player()))));
         dispatcher.register(root);
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> power() {
+        var root = literal("power");
+        root.then(literal("panel").executes(action(i -> PowerService.action(i.player(), i.data, "", 0, List.of()))));
+        root.then(literal("status").executes(action(i -> i.say(PowerService.status(SideService.live(i.data))))));
+        root.then(literal("enable").executes(action(i -> setPower(i, "enable", ""))));
+        root.then(literal("preset").then(choice("value", "travel", "all", "unload", "fast", "off")
+                .executes(action(i -> setPower(i, "preset", i.text("value"))))));
+        for (String name : List.of("passengers", "reserve", "outage")) {
+            root.then(literal(name).then(choice("value", "true", "false")
+                    .executes(action(i -> setPower(i, name, i.text("value"))))));
+        }
+        root.then(literal("device").then(argument("car", IntegerArgumentType.integer(1, 32))
+                .then(argument("device", StringArgumentType.word()).then(choice("op", "cut", "connect", "fail", "fix")
+                        .executes(action(i -> {
+                            TrainRun run = SideService.live(i.data);
+                            PowerGrid g = PowerService.grid(run);
+                            g.configure(g.index(i.number("car"), i.text("device")), i.text("op"));
+                            PowerService.update(i.world, run);
+                            i.say(PowerService.status(run));
+                        }))))));
+        return root;
+    }
+
+    private static void setPower(Input i, String name, String value) {
+        TrainRun run = SideService.live(i.data);
+        PowerService.configure(i.world, run, name, value);
+        i.say(PowerService.status(run));
     }
 
     private static LiteralArgumentBuilder<CommandSourceStack> side() {

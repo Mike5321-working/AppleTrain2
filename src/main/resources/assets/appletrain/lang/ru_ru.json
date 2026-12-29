@@ -311,6 +311,7 @@
   "itemGroup.appletrain.building": "TMM: Строительные блоки",
   "itemGroup.appletrain.decoration": "TMM: Декорации и Функционал",
   "itemGroup.appletrain.equipment": "TMM: Снаряжение",
+  "key.appletrain.power": "Train power dispatch",
   "key.appletrain.editor": "Train workshop",
   "key.appletrain.instinct": "Инстинкт",
   "lobby.autostart.active": "Игра начнётся, когда в поезде будет 6+ игроков",
