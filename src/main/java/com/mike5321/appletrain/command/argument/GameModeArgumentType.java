@@ -20,10 +20,7 @@ import java.util.stream.Stream;
 
 public class GameModeArgumentType implements ArgumentType<ResourceLocation> {
     private static final Collection<String> EXAMPLES = Stream.of(
-                    ModGameModes.MURDER,
-                    ModGameModes.DISCOVERY,
-                    ModGameModes.LOOSE_ENDS,
-                    ModGameModes.SECRET_MURDER
+                    ModGameModes.MURDER
             )
             .map(mode -> mode.identifier.toString())
             .toList();

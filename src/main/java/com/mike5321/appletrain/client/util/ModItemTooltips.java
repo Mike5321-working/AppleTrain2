@@ -1,14 +1,10 @@
 package com.mike5321.appletrain.client.util;
 
-import com.mike5321.appletrain.client.state.ClientStateCache;
-import com.mike5321.appletrain.item.SkinnedItem;
-import com.mike5321.appletrain.registry.ModCosmetics;
 import com.mike5321.appletrain.registry.ModItems;
 import com.mike5321.appletrain.util.TooltipTextUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemCooldowns;
@@ -18,7 +14,7 @@ import org.jetbrains.annotations.NotNull;
 import java.util.List;
 
 /**
- * Appends cooldown timers, item descriptions, and weapon skin information to item tooltips.
+ * Appends cooldown timers and item descriptions to item tooltips.
  */
 public final class ModItemTooltips {
     public static final int COOLDOWN_COLOR = 0xC90000;
@@ -36,14 +32,12 @@ public final class ModItemTooltips {
         addCooldownText(ModItems.LOCKPICK.get(), tooltipList, itemStack);
         addCooldownText(ModItems.CROWBAR.get(), tooltipList, itemStack);
         addCooldownText(ModItems.BODY_BAG.get(), tooltipList, itemStack);
-        addCooldownText(ModItems.PSYCHO_MODE.get(), tooltipList, itemStack);
         addCooldownText(ModItems.BLACKOUT.get(), tooltipList, itemStack);
 
         addTooltipForItem(ModItems.KNIFE.get(), itemStack, tooltipList);
         addTooltipForItem(ModItems.REVOLVER.get(), itemStack, tooltipList);
         addTooltipForItem(ModItems.DERRINGER.get(), itemStack, tooltipList);
         addTooltipForItem(ModItems.GRENADE.get(), itemStack, tooltipList);
-        addTooltipForItem(ModItems.PSYCHO_MODE.get(), itemStack, tooltipList);
         addTooltipForItem(ModItems.POISON_VIAL.get(), itemStack, tooltipList);
         addTooltipForItem(ModItems.SCORPION.get(), itemStack, tooltipList);
         addTooltipForItem(ModItems.FIRECRACKER.get(), itemStack, tooltipList);
@@ -69,21 +63,6 @@ public final class ModItemTooltips {
             return;
         }
         tooltipList.addAll(TooltipTextUtil.getTooltipForItem(item, Style.EMPTY.withColor(REGULAR_TOOLTIP_COLOR)));
-
-        if (item instanceof SkinnedItem itemWithSkin) {
-            ModCosmetics.ItemSkinsManager.Skin skin = ModCosmetics.getSkin(itemWithSkin.getSkinManager(), itemStack);
-            if (skin != null) {
-                MutableComponent skinLine = Component.translatable("tip.skin")
-                        .withStyle(style -> style.withColor(0xFF404040))
-                        .append(Component.literal(TooltipTextUtil.formatValueString(skin.tooltipName))
-                                .withStyle(style -> style.withColor(skin.getColor())));
-                if (ClientStateCache.isAllowFreeWeaponSkins()) {
-                    skinLine.append(Component.translatable("tip.change_skin")
-                            .withStyle(style -> style.withColor(0xFF404040)));
-                }
-                tooltipList.add(skinLine);
-            }
-        }
     }
 
     private static void addCooldownText(Item item, List<Component> tooltipList, @NotNull ItemStack itemStack) {

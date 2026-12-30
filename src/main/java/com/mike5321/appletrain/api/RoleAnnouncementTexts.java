@@ -20,7 +20,6 @@ public final class RoleAnnouncementTexts {
     public static final RoleAnnouncementText CIVILIAN = registerRoleAnnouncementText(new RoleAnnouncementText("civilian", 0x36E51B));
     public static final RoleAnnouncementText VIGILANTE = registerRoleAnnouncementText(new RoleAnnouncementText("vigilante", 0x1B8AE5));
     public static final RoleAnnouncementText KILLER = registerRoleAnnouncementText(new RoleAnnouncementText("killer", 0xC13838));
-    public static final RoleAnnouncementText LOOSE_END = registerRoleAnnouncementText(new RoleAnnouncementText("loose_end", 0x9F0000));
 
     private RoleAnnouncementTexts() {
     }
@@ -77,8 +76,6 @@ public final class RoleAnnouncementTexts {
                 case NONE -> null;
                 case PASSENGERS, TIME -> this == KILLER ? this.getLoseText() : this.winText;
                 case KILLERS -> this == KILLER ? this.winText : this.getLoseText();
-                case LOOSE_END -> Component.translatable("announcement.win." + LOOSE_END.name.toLowerCase(Locale.ROOT), winner)
-                        .withColor(LOOSE_END.colour);
             };
         }
     }

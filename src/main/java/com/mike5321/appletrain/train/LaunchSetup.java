@@ -120,10 +120,7 @@ record LaunchSetup(String selected, PosWithOrientation lobby, AABB ready, AABB p
         String issue = problem(world, data, plan);
         if (!issue.isEmpty()) throw new IllegalStateException(issue);
         var mode = switch (args.get(0)) {
-            case "discovery" -> ModGameModes.DISCOVERY;
-            case "loose_ends" -> ModGameModes.LOOSE_ENDS;
             case "murder" -> ModGameModes.MURDER;
-            case "secret_murder" -> ModGameModes.SECRET_MURDER;
             default -> throw new IllegalArgumentException("请选择有效玩法");
         };
         var effect = switch (args.get(1)) {

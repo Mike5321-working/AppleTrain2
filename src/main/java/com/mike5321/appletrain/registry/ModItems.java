@@ -14,7 +14,6 @@ import com.mike5321.appletrain.item.LockpickItem;
 import com.mike5321.appletrain.item.NoteItem;
 import com.mike5321.appletrain.item.RevolverItem;
 import com.mike5321.appletrain.item.TrainToolItem;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.food.Foods;
 import net.minecraft.world.item.AxeItem;
 import net.minecraft.world.item.Item;
@@ -74,7 +73,6 @@ public final class ModItems {
     public static final DeferredItem<Item> BODY_BAG = registerEquipment("body_bag", () -> new BodyBagItem(new Item.Properties().stacksTo(1)));
     public static final DeferredItem<Item> LETTER = registerEquipment("letter", () -> new Item(new Item.Properties().stacksTo(1)));
     public static final DeferredItem<Item> BLACKOUT = register("blackout", () -> new Item(new Item.Properties().stacksTo(1)));
-    public static final DeferredItem<Item> PSYCHO_MODE = register("psycho_mode", () -> new Item(new Item.Properties().stacksTo(1)));
     public static final DeferredItem<Item> POISON_VIAL = registerEquipment("poison_vial", () -> new Item(new Item.Properties().stacksTo(1)));
     public static final DeferredItem<Item> SCORPION = registerEquipment("scorpion", () -> new Item(new Item.Properties().stacksTo(1)));
     public static final DeferredItem<Item> OLD_FASHIONED = registerEquipment("old_fashioned", () -> new CocktailItem(new Item.Properties().stacksTo(1).food(Foods.HONEY_BOTTLE)));
@@ -85,19 +83,14 @@ public final class ModItems {
     public static final DeferredItem<Item> NOTE = registerEquipment("note", () -> new NoteItem(new Item.Properties().stacksTo(4)));
 
     static {
-        ResourceLocation navyDoorId = AppleTrainMod.id("navy_steel_door");
-        ITEMS.addAlias(AppleTrainMod.id("small_train_door"), navyDoorId);
-        ITEMS.addAlias(ResourceLocation.fromNamespaceAndPath("wathe", "small_train_door"), navyDoorId);
-        ITEMS.addAlias(ResourceLocation.fromNamespaceAndPath("trainmurdermystery", "small_train_door"), navyDoorId);
+        ITEMS.addAlias(AppleTrainMod.id("small_train_door"), AppleTrainMod.id("navy_steel_door"));
     }
 
     private ModItems() {
     }
 
     public static <T extends Item> DeferredItem<T> register(String name, Supplier<T> supplier) {
-        DeferredItem<T> item = ITEMS.register(name, supplier);
-        addLegacyAliases(name);
-        return item;
+        return ITEMS.register(name, supplier);
     }
 
     private static <T extends Item> DeferredItem<T> registerEquipment(String name, Supplier<T> supplier) {
@@ -114,12 +107,6 @@ public final class ModItems {
 
     public static boolean isWorkshopSelectionTool(ItemStack stack) {
         return stack.is(TRAIN_CONTROLLER.get()) || stack.is(COMPONENT_MARKER.get());
-    }
-
-    public static void addLegacyAliases(String path) {
-        ResourceLocation target = AppleTrainMod.id(path);
-        ITEMS.addAlias(ResourceLocation.fromNamespaceAndPath("wathe", path), target);
-        ITEMS.addAlias(ResourceLocation.fromNamespaceAndPath("trainmurdermystery", path), target);
     }
 
     public static void register(IEventBus modEventBus) {

@@ -7,7 +7,6 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import org.jetbrains.annotations.NotNull;
@@ -95,26 +94,6 @@ public final class GameplayHooks {
         handler.killPlayer(victim, spawnBody, killer, reason);
     }
 
-    public static void onPlayerDrankCocktail(@NotNull Player player) {
-        handler.onPlayerDrankCocktail(player);
-    }
-
-    public static int getPsychoTicks(@NotNull Player player) {
-        return handler.getPsychoTicks(player);
-    }
-
-    public static void toggleCreativePsycho(@NotNull Player player) {
-        handler.toggleCreativePsycho(player);
-    }
-
-    public static @NotNull String getWeaponSkinName(@NotNull ItemStack stack) {
-        return handler.getWeaponSkinName(stack);
-    }
-
-    public static void setWeaponSkinName(@NotNull Player player, @NotNull ItemStack stack, @NotNull String skinName) {
-        handler.setWeaponSkinName(player, stack, skinName);
-    }
-
     public static String[] getPlayerNoteLines(@NotNull Player player) {
         return handler.getPlayerNoteLines(player);
     }
@@ -198,23 +177,6 @@ public final class GameplayHooks {
 
         default void killPlayer(@NotNull Player victim, boolean spawnBody, @Nullable Player killer, @NotNull ResourceLocation reason) {
             victim.kill();
-        }
-
-        default void onPlayerDrankCocktail(@NotNull Player player) {
-        }
-
-        default int getPsychoTicks(@NotNull Player player) {
-            return 0;
-        }
-
-        default void toggleCreativePsycho(@NotNull Player player) {
-        }
-
-        default @NotNull String getWeaponSkinName(@NotNull ItemStack stack) {
-            return "default";
-        }
-
-        default void setWeaponSkinName(@NotNull Player player, @NotNull ItemStack stack, @NotNull String skinName) {
         }
 
         default String[] getPlayerNoteLines(@NotNull Player player) {

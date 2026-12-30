@@ -1,12 +1,8 @@
 package com.mike5321.appletrain.state;
 
 import com.mike5321.appletrain.AppleTrainMod;
-import com.mike5321.appletrain.state.player.PlayerMoodState;
 import com.mike5321.appletrain.state.player.PlayerNoteState;
 import com.mike5321.appletrain.state.player.PlayerPoisonState;
-import com.mike5321.appletrain.state.player.PlayerPsychoState;
-import com.mike5321.appletrain.state.player.PlayerShopState;
-import com.mike5321.appletrain.state.player.PlayerSkinState;
 import com.mike5321.appletrain.state.player.PlayerVarsState;
 import com.mike5321.appletrain.state.world.AutoStartState;
 import com.mike5321.appletrain.state.world.BlackoutState;
@@ -25,8 +21,7 @@ import net.neoforged.neoforge.registries.DeferredRegister;
 import net.neoforged.neoforge.registries.NeoForgeRegistries;
 
 /**
- * Registers all NeoForge Data AttachmentTypes replacing Wathe's 14 world/player CCA components
- * plus the native {@link PlayerSkinState} attachment (replaces DataSync weapon skins).
+ * Registers all NeoForge Data AttachmentTypes for world and player gameplay states.
  */
 public final class ModAttachments {
     public static final DeferredRegister<AttachmentType<?>> ATTACHMENT_TYPES =
@@ -54,30 +49,15 @@ public final class ModAttachments {
     public static final DeferredHolder<AttachmentType<?>, AttachmentType<RoundEndState>> ROUND_END =
             ATTACHMENT_TYPES.register("round_end", () -> AttachmentType.serializable(holder -> new RoundEndState(requireLevel(holder))).build());
 
-    // ---- 6 Gameplay Player-level Attachments (NEVER_COPY on death) ----
-    public static final DeferredHolder<AttachmentType<?>, AttachmentType<PlayerMoodState>> PLAYER_MOOD =
-            ATTACHMENT_TYPES.register("player_mood", () -> AttachmentType.serializable(holder -> new PlayerMoodState(requirePlayer(holder))).build());
-
-    public static final DeferredHolder<AttachmentType<?>, AttachmentType<PlayerShopState>> PLAYER_SHOP =
-            ATTACHMENT_TYPES.register("player_shop", () -> AttachmentType.serializable(holder -> new PlayerShopState(requirePlayer(holder))).build());
-
+    // ---- 3 Gameplay Player-level Attachments (NEVER_COPY on death) ----
     public static final DeferredHolder<AttachmentType<?>, AttachmentType<PlayerPoisonState>> PLAYER_POISON =
             ATTACHMENT_TYPES.register("player_poison", () -> AttachmentType.serializable(holder -> new PlayerPoisonState(requirePlayer(holder))).build());
-
-    public static final DeferredHolder<AttachmentType<?>, AttachmentType<PlayerPsychoState>> PLAYER_PSYCHO =
-            ATTACHMENT_TYPES.register("player_psycho", () -> AttachmentType.serializable(holder -> new PlayerPsychoState(requirePlayer(holder))).build());
 
     public static final DeferredHolder<AttachmentType<?>, AttachmentType<PlayerNoteState>> PLAYER_NOTE =
             ATTACHMENT_TYPES.register("player_note", () -> AttachmentType.serializable(holder -> new PlayerNoteState(requirePlayer(holder))).build());
 
     public static final DeferredHolder<AttachmentType<?>, AttachmentType<PlayerVarsState>> PLAYER_VARS =
             ATTACHMENT_TYPES.register("player_vars", () -> AttachmentType.serializable(holder -> new PlayerVarsState(requirePlayer(holder))).build());
-
-    // ---- 1 Persistent Cosmetic Player-level Attachment (copyOnDeath enabled) ----
-    public static final DeferredHolder<AttachmentType<?>, AttachmentType<PlayerSkinState>> PLAYER_SKIN =
-            ATTACHMENT_TYPES.register("player_skin", () -> AttachmentType.serializable(holder -> new PlayerSkinState(requirePlayer(holder)))
-                    .copyOnDeath()
-                    .build());
 
     private ModAttachments() {
     }

@@ -1,6 +1,5 @@
 package com.mike5321.appletrain.item;
 
-import com.mike5321.appletrain.game.GameplayHooks;
 import net.minecraft.advancements.CriteriaTriggers;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvent;
@@ -28,7 +27,6 @@ public class CocktailItem extends Item {
         if (livingEntity instanceof ServerPlayer serverPlayer) {
             CriteriaTriggers.CONSUME_ITEM.trigger(serverPlayer, stack);
             serverPlayer.awardStat(Stats.ITEM_USED.get(this));
-            GameplayHooks.onPlayerDrankCocktail(serverPlayer);
         }
         return stack;
     }

@@ -43,16 +43,12 @@ final class ModSoundsProvider extends SoundDefinitionsProvider {
         single(ITEM_CROWBAR_PRY, "item/crowbar_pry");
         single(ITEM_GRENADE_THROW, "item/grenade_throw");
         single(ITEM_GRENADE_EXPLODE, "item/grenade_explode");
-        single(ITEM_PSYCHO_ARMOUR, "item/psycho_armour");
 
         single(AMBIENT_TRAIN_INSIDE, "ambient/train_inside");
         single(AMBIENT_TRAIN_OUTSIDE, "ambient/train_outside");
-        single(AMBIENT_PSYCHO_DRONE, "ambient/psycho_drone");
         single(AMBIENT_BLACKOUT, "ambient/blackout");
         single(AMBIENT_TRAIN_HORN, "ambient/train_horn");
 
-        single(UI_SHOP_BUY, "ui/shop_buy");
-        single(UI_SHOP_BUY_FAIL, "ui/shop_buy_fail");
         single(UI_PIANO, "ui/piano");
         single(UI_PIANO_WIN, "ui/piano_win");
         single(UI_PIANO_LOSE, "ui/piano_lose");

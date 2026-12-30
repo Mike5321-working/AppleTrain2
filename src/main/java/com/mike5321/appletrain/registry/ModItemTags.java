@@ -7,7 +7,6 @@ import net.minecraft.world.item.Item;
 
 public final class ModItemTags {
     public static final TagKey<Item> GUNS = create("guns");
-    public static final TagKey<Item> PSYCHOSIS_ITEMS = create("psychosis_items");
 
     private ModItemTags() {
     }

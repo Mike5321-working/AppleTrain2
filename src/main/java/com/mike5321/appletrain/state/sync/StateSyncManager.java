@@ -2,8 +2,6 @@ package com.mike5321.appletrain.state.sync;
 
 import com.mike5321.appletrain.config.ServerConfig;
 import com.mike5321.appletrain.state.ModAttachments;
-import com.mike5321.appletrain.state.player.PlayerMoodState;
-import com.mike5321.appletrain.state.player.PlayerSkinState;
 import com.mike5321.appletrain.state.world.GameState;
 import com.mike5321.appletrain.train.TrainRun;
 import com.mike5321.appletrain.train.TrainService;
@@ -17,9 +15,8 @@ import net.neoforged.neoforge.network.PacketDistributor;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * Central explicit synchronization pipeline replacing Cardinal Components API's AutoSyncedComponent.
- * Dispatches world states to dimension players, private player states to self only,
- * public player states to tracking players + self, and weapon skins to all connected players.
+ * Central explicit synchronization pipeline dispatching world states to dimension players,
+ * private player states to self only, and public player states to tracking players + self.
  */
 public final class StateSyncManager {
     private StateSyncManager() {
@@ -50,8 +47,6 @@ public final class StateSyncManager {
                 // Do not fade the screen, mute audio or switch hotbar slots for an unrelated player.
                 tag.putString("GameStatus", GameState.GameStatus.INACTIVE.name());
                 tag.putInt("Fade", 0);
-                tag.putInt("PsychosActive", 0);
-                tag.remove("LooseEndWinner");
             }
         }
         PacketDistributor.sendToPlayer(viewer, new SyncWorldStatePayload(WorldStateKind.GAME, tag));
@@ -73,14 +68,6 @@ public final class StateSyncManager {
         if (!(player instanceof ServerPlayer serverPlayer)) {
             return;
         }
-        if (kind == PlayerStateKind.MOOD) {
-            PlayerMoodState mood = serverPlayer.getData(ModAttachments.PLAYER_MOOD);
-            PacketDistributor.sendToPlayer(serverPlayer, new SyncPlayerStatePayload(
-                    serverPlayer.getId(), PlayerStateKind.MOOD, mood.writeSyncTag(true)));
-            PacketDistributor.sendToPlayersTrackingEntity(serverPlayer, new SyncPlayerStatePayload(
-                    serverPlayer.getId(), PlayerStateKind.MOOD, mood.writeSyncTag(false)));
-            return;
-        }
 
         CompoundTag tag = serializePlayerStateForSync(serverPlayer, kind, true);
         SyncPlayerStatePayload payload = new SyncPlayerStatePayload(serverPlayer.getId(), kind, tag);
@@ -96,8 +83,6 @@ public final class StateSyncManager {
             CompoundTag tag = serializePlayerStateForSync(player, kind, true);
             PacketDistributor.sendToPlayer(player, new SyncPlayerStatePayload(player.getId(), kind, tag));
         }
-        PlayerSkinState skinState = player.getData(ModAttachments.PLAYER_SKIN);
-        PacketDistributor.sendToPlayer(player, new SyncPlayerSkinsPayload(player.getUUID(), skinState.getAllSkins()));
     }
 
     public static void syncPublicPlayerStatesToViewer(@NotNull ServerPlayer target, @NotNull ServerPlayer viewer) {
@@ -108,16 +93,6 @@ public final class StateSyncManager {
             CompoundTag tag = serializePlayerStateForSync(target, kind, false);
             PacketDistributor.sendToPlayer(viewer, new SyncPlayerStatePayload(target.getId(), kind, tag));
         }
-        PlayerSkinState skinState = target.getData(ModAttachments.PLAYER_SKIN);
-        PacketDistributor.sendToPlayer(viewer, new SyncPlayerSkinsPayload(target.getUUID(), skinState.getAllSkins()));
-    }
-
-    public static void syncPlayerSkins(@NotNull Player player) {
-        if (!(player instanceof ServerPlayer serverPlayer)) {
-            return;
-        }
-        PlayerSkinState skinState = serverPlayer.getData(ModAttachments.PLAYER_SKIN);
-        PacketDistributor.sendToAllPlayers(new SyncPlayerSkinsPayload(serverPlayer.getUUID(), skinState.getAllSkins()));
     }
 
     public static void syncServerConfigToPlayer(@NotNull ServerPlayer player) {
@@ -136,19 +111,6 @@ public final class StateSyncManager {
         syncAllWorldStatesToPlayer(joiningPlayer);
         syncAllSelfStates(joiningPlayer);
 
-        MinecraftServer server = joiningPlayer.server;
-        // Broadcast joining player's skins to everyone else and send all existing players' skins to joining player.
-        PlayerSkinState joiningSkins = joiningPlayer.getData(ModAttachments.PLAYER_SKIN);
-        SyncPlayerSkinsPayload joiningSkinsPayload = new SyncPlayerSkinsPayload(joiningPlayer.getUUID(), joiningSkins.getAllSkins());
-        for (ServerPlayer other : server.getPlayerList().getPlayers()) {
-            if (other == joiningPlayer) {
-                continue;
-            }
-            PacketDistributor.sendToPlayer(other, joiningSkinsPayload);
-            PlayerSkinState otherSkins = other.getData(ModAttachments.PLAYER_SKIN);
-            PacketDistributor.sendToPlayer(joiningPlayer, new SyncPlayerSkinsPayload(other.getUUID(), otherSkins.getAllSkins()));
-        }
-
         // Sync public states bidirectionally for players in the same dimension.
         for (ServerPlayer other : joiningPlayer.serverLevel().players()) {
             if (other != joiningPlayer) {
@@ -159,10 +121,7 @@ public final class StateSyncManager {
     }
 
     private static SyncServerConfigPayload createServerConfigPayload() {
-        return new SyncServerConfigPayload(
-                ServerConfig.isEnforceGameplayRestrictions(),
-                ServerConfig.isAllowFreeWeaponSkins()
-        );
+        return new SyncServerConfigPayload(ServerConfig.isEnforceGameplayRestrictions());
     }
 
     public static CompoundTag serializeWorldStateForSync(@NotNull ServerLevel level, @NotNull WorldStateKind kind) {
@@ -181,10 +140,7 @@ public final class StateSyncManager {
     public static CompoundTag serializePlayerStateForSync(@NotNull ServerPlayer player, @NotNull PlayerStateKind kind, boolean includePrivate) {
         var provider = player.registryAccess();
         return switch (kind) {
-            case MOOD -> player.getData(ModAttachments.PLAYER_MOOD).writeSyncTag(includePrivate);
-            case SHOP -> player.getData(ModAttachments.PLAYER_SHOP).serializeNBT(provider);
             case POISON -> player.getData(ModAttachments.PLAYER_POISON).writeSyncTag();
-            case PSYCHO -> player.getData(ModAttachments.PLAYER_PSYCHO).serializeNBT(provider);
             case NOTE -> player.getData(ModAttachments.PLAYER_NOTE).serializeNBT(provider);
             case PLAYER_VARS -> player.getData(ModAttachments.PLAYER_VARS).serializeNBT(provider);
         };

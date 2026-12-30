@@ -9,7 +9,6 @@ import com.mike5321.appletrain.blockentity.SprinklerBlockEntity;
 import com.mike5321.appletrain.blockentity.TrimmedBedBlockEntity;
 import com.mike5321.appletrain.blockentity.WheelBlockEntity;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.neoforged.bus.api.IEventBus;
@@ -138,10 +137,7 @@ public final class ModBlockEntities {
     );
 
     static {
-        ResourceLocation navyDoorId = AppleTrainMod.id("navy_steel_door");
-        BLOCK_ENTITIES.addAlias(AppleTrainMod.id("small_train_door"), navyDoorId);
-        BLOCK_ENTITIES.addAlias(ResourceLocation.fromNamespaceAndPath("wathe", "small_train_door"), navyDoorId);
-        BLOCK_ENTITIES.addAlias(ResourceLocation.fromNamespaceAndPath("trainmurdermystery", "small_train_door"), navyDoorId);
+        BLOCK_ENTITIES.addAlias(AppleTrainMod.id("small_train_door"), AppleTrainMod.id("navy_steel_door"));
     }
 
     private ModBlockEntities() {
@@ -150,10 +146,7 @@ public final class ModBlockEntities {
     private static <T extends BlockEntity> DeferredHolder<BlockEntityType<?>, BlockEntityType<T>> register(
             String name, Supplier<BlockEntityType<T>> supplier
     ) {
-        DeferredHolder<BlockEntityType<?>, BlockEntityType<T>> holder = BLOCK_ENTITIES.register(name, supplier);
-        BLOCK_ENTITIES.addAlias(ResourceLocation.fromNamespaceAndPath("wathe", name), AppleTrainMod.id(name));
-        BLOCK_ENTITIES.addAlias(ResourceLocation.fromNamespaceAndPath("trainmurdermystery", name), AppleTrainMod.id(name));
-        return holder;
+        return BLOCK_ENTITIES.register(name, supplier);
     }
 
     public static void register(IEventBus modEventBus) {

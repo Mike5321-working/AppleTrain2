@@ -7,7 +7,6 @@ import com.mike5321.appletrain.client.state.ClientStateCache;
 import com.mike5321.appletrain.client.util.EasingUtil;
 import com.mike5321.appletrain.entity.PlayerBodyEntity;
 import com.mike5321.appletrain.game.GameConstants;
-import com.mike5321.appletrain.state.player.PlayerMoodState;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
@@ -26,8 +25,7 @@ import net.minecraft.util.Mth;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * Renders dead player corpses with timed decomposition into a skeleton
- * and low-mood depression fade-out.
+ * Renders dead player corpses with timed decomposition into a skeleton.
  */
 public class PlayerBodyEntityRenderer extends LivingEntityRenderer<PlayerBodyEntity, PlayerModel<PlayerBodyEntity>> {
     public static final ResourceLocation DEFAULT_TEXTURE = AppleTrainMod.id("textures/entity/player_body_default.png");
@@ -44,9 +42,6 @@ public class PlayerBodyEntityRenderer extends LivingEntityRenderer<PlayerBodyEnt
     public void render(@NotNull PlayerBodyEntity playerBodyEntity, float entityYaw, float partialTicks, @NotNull PoseStack poseStack, @NotNull MultiBufferSource bufferSource, int packedLight) {
         this.setModelPose();
 
-        PlayerMoodState mood = ClientStateCache.getLocalMood();
-        boolean lowerThanDepressed = mood != null && mood.isLowerThanDepressed();
-
         poseStack.pushPose();
         float clamp = Mth.clamp(
                 (float) (playerBodyEntity.tickCount - GameConstants.TIME_TO_DECOMPOSITION) / GameConstants.DECOMPOSING_TIME,
@@ -56,14 +51,11 @@ public class PlayerBodyEntityRenderer extends LivingEntityRenderer<PlayerBodyEnt
         float ease = EasingUtil.CUBIC_IN.ease(clamp, 0f, -1f, 1f);
         if (ease > -1f) {
             poseStack.translate(0f, ease, 0f);
-            float alpha = lowerThanDepressed
-                    ? Mth.lerp(Mth.clamp(EasingUtil.SINE_IN.ease(Math.min(1f, (float) playerBodyEntity.tickCount / 100f), 0f, 1f, 1f), 0f, 1f), 1f, 0f)
-                    : 1f;
-            this.renderBody(playerBodyEntity, entityYaw, partialTicks, poseStack, bufferSource, packedLight, alpha);
+            this.renderBody(playerBodyEntity, entityYaw, partialTicks, poseStack, bufferSource, packedLight, 1f);
         }
         poseStack.popPose();
 
-        this.renderSkeleton(playerBodyEntity, entityYaw, partialTicks, poseStack, bufferSource, packedLight, lowerThanDepressed ? 0f : 1f);
+        this.renderSkeleton(playerBodyEntity, entityYaw, partialTicks, poseStack, bufferSource, packedLight, 1f);
     }
 
     public void renderBody(PlayerBodyEntity livingEntity, float entityYaw, float partialTicks, PoseStack poseStack, MultiBufferSource bufferSource, int packedLight, float alpha) {

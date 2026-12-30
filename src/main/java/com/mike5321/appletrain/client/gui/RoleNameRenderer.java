@@ -5,7 +5,6 @@ import com.mike5321.appletrain.entity.NoteEntity;
 import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.world.GameState;
-import net.minecraft.ChatFormatting;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -58,11 +57,6 @@ public final class RoleNameRenderer {
             target = targetPlayer;
             nametag = targetPlayer.getDisplayName();
             targetRole = game.canUseKillerFeatures(targetPlayer) ? TrainRole.KILLER : TrainRole.BYSTANDER;
-            boolean shouldObfuscate = targetPlayer.getData(ModAttachments.PLAYER_PSYCHO).getPsychoTicks() > 0;
-            if (shouldObfuscate) {
-                nametag = Component.literal("urscrewed" + "X".repeat(player.getRandom().nextInt(8)))
-                        .withStyle(ChatFormatting.OBFUSCATED, ChatFormatting.DARK_RED);
-            }
         } else {
             nametagAlpha = Mth.lerp(delta / 4f, nametagAlpha, 0f);
             if (nametagAlpha <= 0.05f || (target != null && target.isRemoved())) {

@@ -7,7 +7,6 @@ import com.mike5321.appletrain.entity.NoteEntity;
 import com.mike5321.appletrain.entity.PlayerBodyEntity;
 import com.mike5321.appletrain.entity.SeatEntity;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobCategory;
@@ -68,10 +67,7 @@ public final class ModEntities {
     }
 
     private static <T extends Entity> DeferredHolder<EntityType<?>, EntityType<T>> register(String name, Supplier<EntityType<T>> supplier) {
-        DeferredHolder<EntityType<?>, EntityType<T>> holder = ENTITIES.register(name, supplier);
-        ENTITIES.addAlias(ResourceLocation.fromNamespaceAndPath("wathe", name), AppleTrainMod.id(name));
-        ENTITIES.addAlias(ResourceLocation.fromNamespaceAndPath("trainmurdermystery", name), AppleTrainMod.id(name));
-        return holder;
+        return ENTITIES.register(name, supplier);
     }
 
     public static void register(IEventBus modEventBus) {

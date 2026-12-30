@@ -1,6 +1,5 @@
 package com.mike5321.appletrain.client.gui;
 
-import com.mike5321.appletrain.api.ModGameModes;
 import com.mike5321.appletrain.api.RoleAnnouncementTexts;
 import com.mike5321.appletrain.api.WinStatus;
 import com.mike5321.appletrain.client.state.ClientStateCache;
@@ -22,7 +21,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundSource;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.entity.SkullBlockEntity;
 import org.jetbrains.annotations.NotNull;
 
@@ -58,7 +56,6 @@ public final class RoundTextRenderer {
     @SuppressWarnings("IntegerDivisionInFloatingPointContext")
     public static void renderHud(@NotNull Font font, @NotNull LocalPlayer player, @NotNull GuiGraphics guiGraphics) {
         GameState game = player.level().getData(ModAttachments.GAME_STATE);
-        boolean isLooseEnds = game.getGameMode() == ModGameModes.LOOSE_ENDS;
 
         if (welcomeTime > 0) {
             guiGraphics.pose().pushPose();
@@ -66,39 +63,36 @@ public final class RoundTextRenderer {
 
             guiGraphics.pose().pushPose();
             guiGraphics.pose().scale(2.6f, 2.6f, 1f);
-            int color = isLooseEnds ? 0x9F0000 : 0xFFFFFF;
             if (welcomeTime <= 180) {
-                Component welcomeText = isLooseEnds ? Component.translatable("announcement.loose_ends.welcome") : role.welcomeText;
-                guiGraphics.drawString(font, welcomeText, -font.width(welcomeText) / 2, -12, color);
+                Component welcomeText = role.welcomeText;
+                guiGraphics.drawString(font, welcomeText, -font.width(welcomeText) / 2, -12, 0xFFFFFF);
             }
             guiGraphics.pose().popPose();
 
             guiGraphics.pose().pushPose();
             guiGraphics.pose().scale(1.2f, 1.2f, 1f);
             if (welcomeTime <= 120) {
-                Component premiseText = isLooseEnds ? Component.translatable("announcement.loose_ends.premise") : role.premiseText.apply(killers);
-                guiGraphics.drawString(font, premiseText, -font.width(premiseText) / 2, 0, color);
+                Component premiseText = role.premiseText.apply(killers);
+                guiGraphics.drawString(font, premiseText, -font.width(premiseText) / 2, 0, 0xFFFFFF);
             }
             guiGraphics.pose().popPose();
 
             guiGraphics.pose().pushPose();
             guiGraphics.pose().scale(1f, 1f, 1f);
             if (welcomeTime <= 60) {
-                Component goalText = isLooseEnds ? Component.translatable("announcement.loose_ends.goal") : role.goalText.apply(targets);
-                guiGraphics.drawString(font, goalText, -font.width(goalText) / 2, 14, color);
+                Component goalText = role.goalText.apply(targets);
+                guiGraphics.drawString(font, goalText, -font.width(goalText) / 2, 14, 0xFFFFFF);
             }
             guiGraphics.pose().popPose();
             guiGraphics.pose().popPose();
         }
 
-        if (endTime > 0 && endTime < END_DURATION - (GameConstants.FADE_TIME * 2) && !game.isRunning() && game.getGameMode() != ModGameModes.DISCOVERY) {
+        if (endTime > 0 && endTime < END_DURATION - (GameConstants.FADE_TIME * 2) && !game.isRunning()) {
             RoundEndState roundEnd = player.level().getData(ModAttachments.ROUND_END);
             if (roundEnd.getWinStatus() == WinStatus.NONE) {
                 return;
             }
-            UUID winnerId = game.getLooseEndWinner();
-            Player winner = winnerId != null ? player.level().getPlayerByUUID(winnerId) : null;
-            Component endText = role.getEndText(roundEnd.getWinStatus(), winner == null ? Component.empty() : winner.getDisplayName());
+            Component endText = role.getEndText(roundEnd.getWinStatus(), Component.empty());
             if (endText == null) {
                 return;
             }
@@ -117,50 +111,37 @@ public final class RoundTextRenderer {
             guiGraphics.drawString(font, winMessage, -font.width(winMessage) / 2, -4, 0xFFFFFF);
             guiGraphics.pose().popPose();
 
-            if (isLooseEnds) {
-                guiGraphics.drawString(font, RoleAnnouncementTexts.LOOSE_END.titleText, -font.width(RoleAnnouncementTexts.LOOSE_END.titleText) / 2, 14, 0xFFFFFF);
-                int looseEnds = 0;
-                for (RoundEndState.RoundEndData entry : roundEnd.getPlayers()) {
-                    guiGraphics.pose().pushPose();
-                    guiGraphics.pose().scale(2f, 2f, 1f);
-                    guiGraphics.pose().translate((float) (((looseEnds % 6) - 3.5) * 12), 14 + (looseEnds / 6) * 12, 0f);
-                    looseEnds++;
-                    renderPlayerHeadEntry(font, guiGraphics, entry, false);
-                    guiGraphics.pose().popPose();
+            int vigilanteTotal = 1;
+            for (RoundEndState.RoundEndData entry : roundEnd.getPlayers()) {
+                if (entry.role() == RoleAnnouncementTexts.VIGILANTE) {
+                    vigilanteTotal += 1;
                 }
-            } else {
-                int vigilanteTotal = 1;
-                for (RoundEndState.RoundEndData entry : roundEnd.getPlayers()) {
-                    if (entry.role() == RoleAnnouncementTexts.VIGILANTE) {
-                        vigilanteTotal += 1;
-                    }
+            }
+            guiGraphics.drawString(font, RoleAnnouncementTexts.CIVILIAN.titleText, -font.width(RoleAnnouncementTexts.CIVILIAN.titleText) / 2 - 60, 14, 0xFFFFFF);
+            guiGraphics.drawString(font, RoleAnnouncementTexts.VIGILANTE.titleText, -font.width(RoleAnnouncementTexts.VIGILANTE.titleText) / 2 + 50, 14, 0xFFFFFF);
+            guiGraphics.drawString(font, RoleAnnouncementTexts.KILLER.titleText, -font.width(RoleAnnouncementTexts.KILLER.titleText) / 2 + 50, 14 + 16 + 24 * (vigilanteTotal / 2), 0xFFFFFF);
+
+            int civilians = 0;
+            int vigilantes = 0;
+            int killerCount = 0;
+            for (RoundEndState.RoundEndData entry : roundEnd.getPlayers()) {
+                guiGraphics.pose().pushPose();
+                guiGraphics.pose().scale(2f, 2f, 1f);
+
+                if (entry.role() == RoleAnnouncementTexts.CIVILIAN) {
+                    guiGraphics.pose().translate(-60 + (civilians % 4) * 12, 14 + (civilians / 4) * 12, 0f);
+                    civilians++;
+                } else if (entry.role() == RoleAnnouncementTexts.VIGILANTE) {
+                    guiGraphics.pose().translate(7 + (vigilantes % 2) * 12, 14 + (vigilantes / 2) * 12, 0f);
+                    vigilantes++;
+                } else if (entry.role() == RoleAnnouncementTexts.KILLER) {
+                    guiGraphics.pose().translate(0, 8 + (vigilanteTotal / 2) * 12, 0f);
+                    guiGraphics.pose().translate(7 + (killerCount % 2) * 12, 14 + (killerCount / 2) * 12, 0f);
+                    killerCount++;
                 }
-                guiGraphics.drawString(font, RoleAnnouncementTexts.CIVILIAN.titleText, -font.width(RoleAnnouncementTexts.CIVILIAN.titleText) / 2 - 60, 14, 0xFFFFFF);
-                guiGraphics.drawString(font, RoleAnnouncementTexts.VIGILANTE.titleText, -font.width(RoleAnnouncementTexts.VIGILANTE.titleText) / 2 + 50, 14, 0xFFFFFF);
-                guiGraphics.drawString(font, RoleAnnouncementTexts.KILLER.titleText, -font.width(RoleAnnouncementTexts.KILLER.titleText) / 2 + 50, 14 + 16 + 24 * (vigilanteTotal / 2), 0xFFFFFF);
 
-                int civilians = 0;
-                int vigilantes = 0;
-                int killerCount = 0;
-                for (RoundEndState.RoundEndData entry : roundEnd.getPlayers()) {
-                    guiGraphics.pose().pushPose();
-                    guiGraphics.pose().scale(2f, 2f, 1f);
-
-                    if (entry.role() == RoleAnnouncementTexts.CIVILIAN) {
-                        guiGraphics.pose().translate(-60 + (civilians % 4) * 12, 14 + (civilians / 4) * 12, 0f);
-                        civilians++;
-                    } else if (entry.role() == RoleAnnouncementTexts.VIGILANTE) {
-                        guiGraphics.pose().translate(7 + (vigilantes % 2) * 12, 14 + (vigilantes / 2) * 12, 0f);
-                        vigilantes++;
-                    } else if (entry.role() == RoleAnnouncementTexts.KILLER) {
-                        guiGraphics.pose().translate(0, 8 + (vigilanteTotal / 2) * 12, 0f);
-                        guiGraphics.pose().translate(7 + (killerCount % 2) * 12, 14 + (killerCount / 2) * 12, 0f);
-                        killerCount++;
-                    }
-
-                    renderPlayerHeadEntry(font, guiGraphics, entry, true);
-                    guiGraphics.pose().popPose();
-                }
+                renderPlayerHeadEntry(font, guiGraphics, entry, true);
+                guiGraphics.pose().popPose();
             }
             guiGraphics.pose().popPose();
         }
@@ -198,7 +179,7 @@ public final class RoundTextRenderer {
 
     public static void tick() {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.level != null && mc.level.getData(ModAttachments.GAME_STATE).getGameMode() != ModGameModes.DISCOVERY) {
+        if (mc.level != null) {
             LocalPlayer player = mc.player;
             if (welcomeTime > 0) {
                 if (player != null) {

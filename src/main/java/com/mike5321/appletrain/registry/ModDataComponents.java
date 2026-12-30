@@ -10,16 +10,11 @@ import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
 /**
- * Custom item DataComponentTypes for AppleTrain (owner UUID, poisoner UUID, single-use spent flag).
+ * Custom item DataComponentTypes for AppleTrain (poisoner UUID, single-use spent flag).
  */
 public final class ModDataComponents {
     public static final DeferredRegister.DataComponents DATA_COMPONENTS =
             DeferredRegister.createDataComponents(Registries.DATA_COMPONENT_TYPE, AppleTrainMod.MOD_ID);
-
-    public static final DeferredHolder<DataComponentType<?>, DataComponentType<String>> OWNER =
-            DATA_COMPONENTS.registerComponentType("owner", builder -> builder
-                    .persistent(Codec.STRING)
-                    .networkSynchronized(ByteBufCodecs.STRING_UTF8));
 
     public static final DeferredHolder<DataComponentType<?>, DataComponentType<String>> POISONER =
             DATA_COMPONENTS.registerComponentType("poisoner", builder -> builder

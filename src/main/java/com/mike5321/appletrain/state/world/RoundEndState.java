@@ -64,8 +64,6 @@ public class RoundEndState implements INBTSerializable<CompoundTag> {
                 role = RoleAnnouncementTexts.KILLER;
             } else if (assigned == ModRoles.VIGILANTE) {
                 role = RoleAnnouncementTexts.VIGILANTE;
-            } else if (assigned == ModRoles.LOOSE_END) {
-                role = RoleAnnouncementTexts.LOOSE_END;
             } else {
                 role = RoleAnnouncementTexts.CIVILIAN;
             }
@@ -86,7 +84,6 @@ public class RoundEndState implements INBTSerializable<CompoundTag> {
             return switch (this.winStatus) {
                 case KILLERS -> detail.role == RoleAnnouncementTexts.KILLER;
                 case PASSENGERS, TIME -> detail.role != RoleAnnouncementTexts.KILLER;
-                case LOOSE_END -> uuid.equals(this.level.getData(ModAttachments.GAME_STATE).getLooseEndWinner());
                 default -> false;
             };
         }

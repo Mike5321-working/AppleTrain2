@@ -4,7 +4,6 @@ import com.mike5321.appletrain.api.GameMode;
 import com.mike5321.appletrain.api.ModRoles;
 import com.mike5321.appletrain.api.RoleAnnouncementTexts;
 import com.mike5321.appletrain.api.WinStatus;
-import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.train.TrainGame;
 import com.mike5321.appletrain.network.AnnounceWelcomePayload;
@@ -77,14 +76,6 @@ public class MurderGameMode extends GameMode {
 
         boolean civilianAlive = false;
         for (ServerPlayer player : TrainGame.participants(serverLevel)) {
-            // Passive killer income
-            if (gameState.canUseKillerFeatures(player)) {
-                Integer balanceToAdd = GameConstants.PASSIVE_MONEY_TICKER.apply(serverLevel.getGameTime());
-                if (balanceToAdd > 0) {
-                    player.getData(ModAttachments.PLAYER_SHOP).addToBalance(balanceToAdd);
-                }
-            }
-
             // Check if any innocent civilians remain alive
             if (gameState.isInnocent(player) && !GameFunctions.isPlayerEliminated(player)) {
                 civilianAlive = true;

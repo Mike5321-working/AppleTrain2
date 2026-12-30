@@ -244,12 +244,10 @@ public final class Phase6CompatGameTests {
         ChannelAttributes.getOrCreateAdHocChannels(connection).addAll(java.util.Set.of(
                 com.mike5321.appletrain.state.sync.SyncWorldStatePayload.TYPE.id(),
                 com.mike5321.appletrain.state.sync.SyncPlayerStatePayload.TYPE.id(),
-                com.mike5321.appletrain.state.sync.SyncPlayerSkinsPayload.TYPE.id(),
                 com.mike5321.appletrain.state.sync.SyncServerConfigPayload.TYPE.id(),
                 com.mike5321.appletrain.network.ShootMuzzleS2CPayload.TYPE.id(),
                 com.mike5321.appletrain.network.PoisonOverlayPayload.TYPE.id(),
                 com.mike5321.appletrain.network.GunDropPayload.TYPE.id(),
-                com.mike5321.appletrain.network.TaskCompletePayload.TYPE.id(),
                 com.mike5321.appletrain.network.AnnounceWelcomePayload.TYPE.id(),
                 com.mike5321.appletrain.network.AnnounceEndingPayload.TYPE.id()
         ));
@@ -284,13 +282,15 @@ public final class Phase6CompatGameTests {
             GameState gameState = level.getData(ModAttachments.GAME_STATE);
             MapVariablesState mapVars = level.getData(ModAttachments.MAP_VARIABLES);
             var savedMap = mapVars.serializeNBT(level.registryAccess());
-            ServerPlayer readyA = null;
-            ServerPlayer readyB = null;
+            java.util.List<ServerPlayer> readyPlayers = new java.util.ArrayList<>();
             ServerPlayer nonReadySpectator = null;
             try {
                 mapVars.setReadyArea(new AABB(-10, 50, -10, 10, 80, 10));
-                readyA = connectDummyPlayer(level, "P6VoiceReadyA", new Vec3(0, 64, 0));
-                readyB = connectDummyPlayer(level, "P6VoiceReadyB", new Vec3(2, 64, 0));
+                for (int i = 0; i < 6; i++) {
+                    readyPlayers.add(connectDummyPlayer(level, "P6VoiceReady" + i, new Vec3(i, 64, 0)));
+                }
+                ServerPlayer readyA = readyPlayers.get(0);
+                ServerPlayer readyB = readyPlayers.get(1);
                 nonReadySpectator = connectDummyPlayer(level, "P6VoiceSpec", new Vec3(50, 64, 50));
 
                 VoicechatConnection initialConnA = realApi.getConnectionOf(readyA.getUUID());
@@ -310,7 +310,7 @@ public final class Phase6CompatGameTests {
                 mapVars.setResetTemplateArea(new AABB(template.getCenter(), template.getCenter()));
                 mapVars.setResetPasteOffset(new net.minecraft.core.Vec3i(2, 0, 0));
                 mapVars.setPlayArea(new AABB(template.east(2)));
-                GameFunctions.startGame(level, ModGameModes.DISCOVERY, ModMapEffects.HARPY_EXPRESS_DAY, 1200);
+                GameFunctions.startGame(level, ModGameModes.MURDER, ModMapEffects.HARPY_EXPRESS_DAY, 1200);
                 GameFunctions.initializeGame(level);
                 assertTrue(helper, gameState.isRunning(), "Voice test round must be active");
 
@@ -350,11 +350,10 @@ public final class Phase6CompatGameTests {
             } finally {
                 gameState.cancelPendingMapReset();
                 mapVars.deserializeNBT(level.registryAccess(), savedMap);
-                if (readyA != null && !readyA.isRemoved()) {
-                    level.getServer().getPlayerList().remove(readyA);
-                }
-                if (readyB != null && !readyB.isRemoved()) {
-                    level.getServer().getPlayerList().remove(readyB);
+                for (ServerPlayer p : readyPlayers) {
+                    if (p != null && !p.isRemoved()) {
+                        level.getServer().getPlayerList().remove(p);
+                    }
                 }
                 if (nonReadySpectator != null && !nonReadySpectator.isRemoved()) {
                     level.getServer().getPlayerList().remove(nonReadySpectator);

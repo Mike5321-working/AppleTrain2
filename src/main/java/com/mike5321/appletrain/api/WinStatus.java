@@ -7,6 +7,5 @@ public enum WinStatus {
     NONE,
     KILLERS,
     PASSENGERS,
-    TIME,
-    LOOSE_END
+    TIME
 }

@@ -7,19 +7,14 @@ import com.mike5321.appletrain.config.ServerConfig;
 import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.game.GameplayHooks;
-import com.mike5321.appletrain.registry.ModDataComponents;
 import com.mike5321.appletrain.state.player.PlayerNoteState;
-import com.mike5321.appletrain.state.player.PlayerPsychoState;
-import com.mike5321.appletrain.state.saved.LegacyCcaImporter;
 import com.mike5321.appletrain.state.sync.StateSyncManager;
 import com.mike5321.appletrain.state.world.GameState;
-import com.mike5321.appletrain.util.ClientHooks;
 import com.mike5321.appletrain.train.TrainGame;
 import com.mike5321.appletrain.train.TrainRun;
 import com.mike5321.appletrain.train.TrainService;
 import com.mike5321.appletrain.train.Workshop;
 import com.mike5321.appletrain.train.Yard;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.dedicated.DedicatedServer;
@@ -27,14 +22,12 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.event.config.ModConfigEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
-import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
@@ -42,11 +35,9 @@ import net.neoforged.neoforge.server.ServerLifecycleHooks;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.UUID;
-
 /**
  * Common event handler driving world/player state ticking, join/dimension/respawn/tracking sync,
- * legacy Wathe CCA world import, server config resync, and full {@link GameplayHooks} binding.
+ * server config resync, and full {@link GameplayHooks} binding.
  */
 public final class StateEventHandler {
     private StateEventHandler() {
@@ -61,7 +52,6 @@ public final class StateEventHandler {
         modEventBus.addListener(StateEventHandler::onConfigReloading);
 
         NeoForge.EVENT_BUS.addListener(StateEventHandler::onServerStarted);
-        NeoForge.EVENT_BUS.addListener(StateEventHandler::onLevelLoad);
         NeoForge.EVENT_BUS.addListener(StateEventHandler::onLevelTickPost);
         NeoForge.EVENT_BUS.addListener(StateEventHandler::onPlayerTickPost);
         NeoForge.EVENT_BUS.addListener(StateEventHandler::onPlayerLoggedIn);
@@ -108,12 +98,6 @@ public final class StateEventHandler {
         }
     }
 
-    private static void onLevelLoad(final LevelEvent.Load event) {
-        if (event.getLevel() instanceof ServerLevel serverLevel && !Workshop.is(serverLevel) && !Yard.isolated(serverLevel)) {
-            LegacyCcaImporter.tryImportOnLevelLoad(serverLevel);
-        }
-    }
-
     private static void onLevelTickPost(final LevelTickEvent.Post event) {
         if (event.getLevel() instanceof ServerLevel serverLevel) {
             // LevelTickEvent.Post also fires during /tick freeze. Advance only on actual world ticks.
@@ -138,13 +122,9 @@ public final class StateEventHandler {
         }
         if (TrainService.relaxed(player) || !player.level().tickRateManager().runsNormally()) return;
         if (player.level().isClientSide) {
-            player.getData(ModAttachments.PLAYER_MOOD).clientTick();
             player.getData(ModAttachments.PLAYER_POISON).clientTick();
-            player.getData(ModAttachments.PLAYER_PSYCHO).clientTick();
         } else {
-            player.getData(ModAttachments.PLAYER_MOOD).serverTick();
             player.getData(ModAttachments.PLAYER_POISON).serverTick();
-            player.getData(ModAttachments.PLAYER_PSYCHO).serverTick();
         }
     }
 
@@ -163,13 +143,9 @@ public final class StateEventHandler {
                 return;
             }
             GameState gameState = serverLevel.getData(ModAttachments.GAME_STATE);
-            PlayerPsychoState psycho = serverPlayer.getData(ModAttachments.PLAYER_PSYCHO);
 
             if (!gameState.isRunning()) {
-                // Player reconnected after a round ended: sanitize stale psycho/poison without altering world count
-                if (psycho.getPsychoTicks() > 0) {
-                    psycho.clearWithoutDecrementingWorldCount();
-                }
+                // Player reconnected after a round ended: sanitize stale poison
                 if (serverPlayer.getData(ModAttachments.PLAYER_POISON).poisonTicks > -1) {
                     serverPlayer.getData(ModAttachments.PLAYER_POISON).reset();
                 }
@@ -179,10 +155,7 @@ public final class StateEventHandler {
                 if (GameFunctions.isPlayerAliveAndSurvival(serverPlayer)) {
                     serverPlayer.setGameMode(net.minecraft.world.level.GameType.SPECTATOR);
                     serverPlayer.getInventory().clearContent();
-                    serverPlayer.getData(ModAttachments.PLAYER_MOOD).reset();
-                    serverPlayer.getData(ModAttachments.PLAYER_SHOP).reset();
                     serverPlayer.getData(ModAttachments.PLAYER_POISON).reset();
-                    psycho.clearWithoutDecrementingWorldCount();
                     serverPlayer.getData(ModAttachments.PLAYER_VARS).reset();
                     serverPlayer.getData(ModAttachments.PLAYER_NOTE).reset();
                     var specPos = serverLevel.getData(ModAttachments.MAP_VARIABLES).getSpectatorSpawnPos();
@@ -191,17 +164,8 @@ public final class StateEventHandler {
                 if (serverPlayer.isSpectator()) {
                     com.mike5321.appletrain.compat.VoiceChatCompat.addPlayer(serverPlayer.getUUID());
                 }
-            } else {
-                if (psycho.getPsychoTicks() > 0) {
-                    // Mid-round reconnect of an active psycho participant: restore world psycho count & snap bat slot
-                    gameState.setPsychosActive(gameState.getPsychosActive() + 1);
-                    if (GameFunctions.isPlayerAliveAndSurvival(serverPlayer)) {
-                        psycho.selectBatHotbarSlot();
-                    }
-                }
-                if (serverPlayer.isSpectator()) {
-                    com.mike5321.appletrain.compat.VoiceChatCompat.addPlayer(serverPlayer.getUUID());
-                }
+            } else if (serverPlayer.isSpectator()) {
+                com.mike5321.appletrain.compat.VoiceChatCompat.addPlayer(serverPlayer.getUUID());
             }
 
             StateSyncManager.syncAllToPlayerOnJoin(serverPlayer);
@@ -211,11 +175,6 @@ public final class StateEventHandler {
     private static void onPlayerLoggedOut(final PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer serverPlayer) {
             TrainService.disconnect(serverPlayer);
-            PlayerPsychoState psycho = serverPlayer.getData(ModAttachments.PLAYER_PSYCHO);
-            if (psycho.getPsychoTicks() > 0) {
-                GameState gameState = serverPlayer.serverLevel().getData(ModAttachments.GAME_STATE);
-                gameState.setPsychosActive(gameState.getPsychosActive() - 1);
-            }
         }
     }
 
@@ -240,7 +199,6 @@ public final class StateEventHandler {
             StateSyncManager.syncServerConfigToPlayer(serverPlayer);
             StateSyncManager.syncAllWorldStatesToPlayer(serverPlayer);
             StateSyncManager.syncAllSelfStates(serverPlayer);
-            StateSyncManager.syncPlayerSkins(serverPlayer);
         }
     }
 
@@ -339,73 +297,6 @@ public final class StateEventHandler {
         @Override
         public void killPlayer(@NotNull Player victim, boolean spawnBody, @Nullable Player killer, @NotNull ResourceLocation reason) {
             GameFunctions.killPlayer(victim, spawnBody, killer, reason);
-        }
-
-        @Override
-        public void onPlayerDrankCocktail(@NotNull Player player) {
-            player.getData(ModAttachments.PLAYER_MOOD).drinkCocktail();
-        }
-
-        @Override
-        public int getPsychoTicks(@NotNull Player player) {
-            return player.getData(ModAttachments.PLAYER_PSYCHO).getPsychoTicks();
-        }
-
-        @Override
-        public void toggleCreativePsycho(@NotNull Player player) {
-            if (!player.level().isClientSide) {
-                PlayerPsychoState psycho = player.getData(ModAttachments.PLAYER_PSYCHO);
-                if (psycho.getPsychoTicks() > 0) {
-                    psycho.stopPsycho();
-                    psycho.sync();
-                } else {
-                    psycho.startPsycho();
-                }
-            }
-        }
-
-        @Override
-        public @NotNull String getWeaponSkinName(@NotNull ItemStack stack) {
-            String ownerRaw = stack.get(ModDataComponents.OWNER.get());
-            if (ownerRaw == null || ownerRaw.isEmpty()) {
-                return "default";
-            }
-            UUID ownerUuid;
-            try {
-                ownerUuid = UUID.fromString(ownerRaw);
-            } catch (IllegalArgumentException ignored) {
-                return "default";
-            }
-            String itemPath = BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath();
-
-            String clientSkin = ClientHooks.getClientWeaponSkin(ownerUuid, itemPath);
-            if (clientSkin != null) {
-                return clientSkin;
-            }
-            MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
-            if (server != null) {
-                ServerPlayer owner = server.getPlayerList().getPlayer(ownerUuid);
-                if (owner != null) {
-                    return owner.getData(ModAttachments.PLAYER_SKIN).getSkin(itemPath);
-                }
-            }
-            return "default";
-        }
-
-        @Override
-        public void setWeaponSkinName(@NotNull Player player, @NotNull ItemStack stack, @NotNull String skinName) {
-            String itemPath = BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath();
-            if (player.level().isClientSide) {
-                if (!ClientHooks.isAllowFreeWeaponSkins()) {
-                    return;
-                }
-                ClientHooks.sendSetWeaponSkin(itemPath, skinName);
-            } else {
-                if (!ServerConfig.isAllowFreeWeaponSkins()) {
-                    return;
-                }
-                player.getData(ModAttachments.PLAYER_SKIN).setSkin(itemPath, skinName);
-            }
         }
 
         @Override

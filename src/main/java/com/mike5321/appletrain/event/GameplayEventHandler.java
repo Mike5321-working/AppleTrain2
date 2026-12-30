@@ -3,7 +3,6 @@ package com.mike5321.appletrain.event;
 import com.mike5321.appletrain.api.event.AllowPlayerPunchingEvent;
 import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.game.GameFunctions;
-import com.mike5321.appletrain.item.CocktailItem;
 import com.mike5321.appletrain.registry.ModDataComponents;
 import com.mike5321.appletrain.registry.ModItemTags;
 import com.mike5321.appletrain.registry.ModItems;
@@ -106,7 +105,6 @@ public final class GameplayEventHandler {
 
     /**
      * Replaces PlayerEntityMixin.eatFood hooks:
-     * - Eating non-cocktail food fulfills the Eat mood task.
      * - Consuming any food/cocktail tagged with POISONER poisons the consumer on the server.
      */
     private static void onItemUseFinish(final LivingEntityUseItemEvent.Finish event) {
@@ -116,10 +114,6 @@ public final class GameplayEventHandler {
         ItemStack consumed = event.getItem();
         if (consumed.getFoodProperties(player) == null) {
             return;
-        }
-
-        if (!(consumed.getItem() instanceof CocktailItem)) {
-            player.getData(ModAttachments.PLAYER_MOOD).eatFood();
         }
 
         if (player instanceof ServerPlayer serverPlayer) {

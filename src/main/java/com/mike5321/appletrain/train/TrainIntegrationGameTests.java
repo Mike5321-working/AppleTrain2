@@ -254,10 +254,8 @@ public final class TrainIntegrationGameTests {
                     .thenWaitUntil(this::idle)
                     .thenExecute(this::connect);
             abortBoarding();
-            round(ModGameModes.DISCOVERY, "demo", 1);
-            round(ModGameModes.LOOSE_ENDS, "short", 2);
-            round(ModGameModes.MURDER, "demo", 6);
-            round(ModGameModes.SECRET_MURDER, "short", 6);
+            round(ModGameModes.MURDER, "demo", 6, true);
+            round(ModGameModes.MURDER, "short", 6, false);
             publishedCoachRound();
             steps.thenExecute(this::checkAfterGames)
                     .thenWaitUntil(this::ready)
@@ -504,7 +502,6 @@ public final class TrainIntegrationGameTests {
             map.setReadyArea(AABB.encapsulatingFullBlocks(lobby.east(2), lobby.offset(10, 3, 2)));
             map.setPlayArea(AABB.encapsulatingFullBlocks(head.offset(-16, -6, -12), head.offset(100, 12, 12)));
             map.setSpectatorSpawnPos(new MapVariablesState.PosWithOrientation(Vec3.atBottomCenterOf(head.above()), 0, 0));
-            game.setSecretMurderRoundChance(0);
             data.plans.put("short", new TrainPlan("short", 1, head, data.plan("demo").move(4, 0).move(2, 0).slots(), ""));
             for (int i = 0; i < 7; i++) {
                 TestClient client = Phase5MultiplayerGameTests.connectTestClient(level, UUID.randomUUID(), "TrainTest" + i,
@@ -526,9 +523,11 @@ public final class TrainIntegrationGameTests {
                 data.selected = "demo";
                 ServerPlayer rider = clients.getFirst().player();
                 rider.addItem(new ItemStack(Items.EMERALD, 3));
-                Vec3 feet = Vec3.atBottomCenterOf(lobby.east(3));
-                rider.teleportTo(feet.x, feet.y, feet.z);
-                test.assertTrue(GameFunctions.startGame(level, ModGameModes.DISCOVERY,
+                for (int i = 0; i < 6; i++) {
+                    Vec3 feet = Vec3.atBottomCenterOf(lobby.east(i + 3));
+                    clients.get(i).player().teleportTo(feet.x, feet.y, feet.z);
+                }
+                test.assertTrue(GameFunctions.startGame(level, ModGameModes.MURDER,
                         ModMapEffects.HARPY_EXPRESS_DAY, 6000), "Start request rejected");
             }).thenWaitUntil(this::ready).thenExecute(() -> {
                 test.assertTrue(game.getGameStatus() == GameState.GameStatus.STARTING, "Missing start fade");
@@ -547,6 +546,10 @@ public final class TrainIntegrationGameTests {
         }
 
         void round(GameMode mode, String plan, int count) {
+            round(mode, plan, count, false);
+        }
+
+        void round(GameMode mode, String plan, int count, boolean checkReconnect) {
             steps.thenExecute(() -> {
                 data.selected = plan;
                 daytime = level.getDayTime();
@@ -594,14 +597,14 @@ public final class TrainIntegrationGameTests {
                             PowerService.enable(level, run);
                             run.grid.configure(run.grid.index(4, "lamp"), "cut");
                         }
-                        if (mode == ModGameModes.DISCOVERY) verifyReconnect(run);
+                        if (checkReconnect) verifyReconnect(run);
                         checkUnrelated();
                         GameFunctions.finalizeGame(level);
                     })
                     .thenWaitUntil(this::idle)
                     .thenExecute(() -> {
                         test.assertTrue(game.getRoles().isEmpty() && !game.isRunning(), "Leftover roles");
-                        if (mode == ModGameModes.DISCOVERY) verifyObserverReturn();
+                        if (checkReconnect) verifyObserverReturn();
                         for (int i = 0; i < count; i++) {
                             ServerPlayer p = clients.get(i).player();
                             test.assertTrue(p.blockPosition().equals(lobby) && p.getInventory().isEmpty(), "Missing lobby cleanup");

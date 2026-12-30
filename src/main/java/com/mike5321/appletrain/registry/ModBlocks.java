@@ -2,7 +2,6 @@ package com.mike5321.appletrain.registry;
 
 import com.mike5321.appletrain.AppleTrainMod;
 import com.mike5321.appletrain.block.*;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.Item;
@@ -538,10 +537,7 @@ public final class ModBlocks {
             new Item.Properties().rarity(Rarity.EPIC));
 
     static {
-        ResourceLocation navyDoorId = AppleTrainMod.id("navy_steel_door");
-        BLOCKS.addAlias(AppleTrainMod.id("small_train_door"), navyDoorId);
-        BLOCKS.addAlias(ResourceLocation.fromNamespaceAndPath("wathe", "small_train_door"), navyDoorId);
-        BLOCKS.addAlias(ResourceLocation.fromNamespaceAndPath("trainmurdermystery", "small_train_door"), navyDoorId);
+        BLOCKS.addAlias(AppleTrainMod.id("small_train_door"), AppleTrainMod.id("navy_steel_door"));
     }
 
     private ModBlocks() {
@@ -552,9 +548,7 @@ public final class ModBlocks {
     }
 
     private static <T extends Block> DeferredBlock<T> registerBlockOnly(String name, Supplier<T> supplier) {
-        DeferredBlock<T> block = BLOCKS.register(name, supplier);
-        addLegacyBlockAliases(name);
-        return block;
+        return BLOCKS.register(name, supplier);
     }
 
     private static <T extends Block> DeferredBlock<T> registerBuilding(String name, Supplier<T> supplier) {
@@ -586,12 +580,6 @@ public final class ModBlocks {
         DeferredItem<BlockItem> item = ModItems.register(name, () -> new BlockItem(block.get(), itemProperties));
         creativeTabBucket.add(item);
         return block;
-    }
-
-    private static void addLegacyBlockAliases(String path) {
-        ResourceLocation target = AppleTrainMod.id(path);
-        BLOCKS.addAlias(ResourceLocation.fromNamespaceAndPath("wathe", path), target);
-        BLOCKS.addAlias(ResourceLocation.fromNamespaceAndPath("trainmurdermystery", path), target);
     }
 
     public static void initStrippedBranches() {

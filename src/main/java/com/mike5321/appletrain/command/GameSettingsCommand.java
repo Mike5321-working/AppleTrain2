@@ -107,17 +107,6 @@ public final class GameSettingsCommand {
                                                 })
                                         )
                                 )
-                                .then(Commands.literal("secretMurderRoundChance")
-                                        .then(Commands.argument("chance", FloatArgumentType.floatArg(0, 1))
-                                                .executes(context -> {
-                                                    float chance = FloatArgumentType.getFloat(context, "chance");
-                                                    context.getSource().getLevel().getData(ModAttachments.GAME_STATE)
-                                                            .setSecretMurderRoundChance(chance);
-                                                    context.getSource().sendSuccess(() -> Component.literal("Set secretMurderRoundChance = " + chance), true);
-                                                    return 1;
-                                                })
-                                        )
-                                )
                                 .then(Commands.literal("roleDividend")
                                         .then(Commands.literal("killer")
                                                 .then(Commands.argument("dividend", IntegerArgumentType.integer(3))
@@ -180,7 +169,6 @@ public final class GameSettingsCommand {
                         + "\n  weightsEnabled=" + game.areWeightsEnabled()
                         + "\n  autoStartSeconds=" + (autoStart.getStartTime() / 20)
                         + "\n  backfireChancePerInnocentKill=" + game.getBackfireChancePerInnocentKill()
-                        + "\n  secretMurderRoundChance=" + game.getSecretMurderRoundChance()
                         + "\n  killerDividend=" + game.getKillerDividend()
                         + ", vigilanteDividend=" + game.getVigilanteDividend()
                         + "\n  bounds=" + game.isBound()

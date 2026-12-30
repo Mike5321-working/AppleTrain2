@@ -1,13 +1,10 @@
 package com.mike5321.appletrain.mixin.client.items;
 
-import com.mike5321.appletrain.client.state.ClientStateCache;
 import com.mike5321.appletrain.registry.ModItemTags;
-import com.mike5321.appletrain.state.player.PlayerMoodState;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.item.ItemStack;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -17,7 +14,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Raises the player's main arm into a gun-aiming pose when holding a gun (or hallucinated gun).
+ * Raises the player's main arm into a gun-aiming pose when holding a gun.
  */
 @Mixin(HumanoidModel.class)
 public class BipedGunPoseMixin<T extends LivingEntity> {
@@ -49,13 +46,6 @@ public class BipedGunPoseMixin<T extends LivingEntity> {
 
     @Unique
     private boolean appletrain$isHoldingGun(T entity) {
-        PlayerMoodState localMood = ClientStateCache.getLocalMood();
-        if (localMood != null && localMood.isLowerThanMid()) {
-            ItemStack psychosisItem = localMood.getPsychosisItems().get(entity.getUUID());
-            if (psychosisItem != null) {
-                return psychosisItem.is(ModItemTags.GUNS);
-            }
-        }
         return entity.getMainHandItem().is(ModItemTags.GUNS);
     }
 

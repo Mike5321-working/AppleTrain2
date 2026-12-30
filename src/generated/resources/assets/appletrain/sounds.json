@@ -5,12 +5,6 @@
     ],
     "subtitle": "subtitles.ambient.blackout"
   },
-  "ambient.psycho_drone": {
-    "sounds": [
-      "appletrain:ambient/psycho_drone"
-    ],
-    "subtitle": "subtitles.ambient.psycho_drone"
-  },
   "ambient.train.horn": {
     "sounds": [
       "appletrain:ambient/train_horn"
@@ -182,12 +176,6 @@
     ],
     "subtitle": "subtitles.item.lockpick.door"
   },
-  "item.psycho.armour": {
-    "sounds": [
-      "appletrain:item/psycho_armour"
-    ],
-    "subtitle": "subtitles.item.psycho.armour"
-  },
   "item.revolver.click": {
     "sounds": [
       "appletrain:item/revolver_click"
@@ -229,17 +217,5 @@
       "appletrain:ui/riser"
     ],
     "subtitle": "subtitles.ui.riser"
-  },
-  "ui.shop.buy": {
-    "sounds": [
-      "appletrain:ui/shop_buy"
-    ],
-    "subtitle": "subtitles.ui.shop.buy"
-  },
-  "ui.shop.buy_fail": {
-    "sounds": [
-      "appletrain:ui/shop_buy_fail"
-    ],
-    "subtitle": "subtitles.ui.shop.buy_fail"
   }
 }

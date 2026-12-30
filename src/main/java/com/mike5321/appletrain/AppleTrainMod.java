@@ -12,7 +12,6 @@ import com.mike5321.appletrain.network.ModNetwork;
 import com.mike5321.appletrain.registry.ModArgumentTypes;
 import com.mike5321.appletrain.registry.ModBlockEntities;
 import com.mike5321.appletrain.registry.ModBlocks;
-import com.mike5321.appletrain.registry.ModCosmetics;
 import com.mike5321.appletrain.registry.ModCreativeTabs;
 import com.mike5321.appletrain.registry.ModDataComponents;
 import com.mike5321.appletrain.registry.ModEntities;
@@ -89,7 +88,6 @@ public class AppleTrainMod {
     private void onCommonSetup(final FMLCommonSetupEvent event) {
         event.enqueueWork(() -> {
             GameConstants.init();
-            ModCosmetics.initialize();
             ModBlocks.initStrippedBranches();
             LOGGER.info("AppleTrain common setup initialized ({} blocks, {} items, {} block entities, {} entities, {} attachments).",
                     ModBlocks.BLOCKS.getEntries().size(),

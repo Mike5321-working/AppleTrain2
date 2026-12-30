@@ -55,18 +55,14 @@ public final class ModSounds {
     public static final DeferredHolder<SoundEvent, SoundEvent> ITEM_CROWBAR_PRY = register("item.crowbar.pry");
     public static final DeferredHolder<SoundEvent, SoundEvent> ITEM_GRENADE_THROW = register("item.grenade.throw");
     public static final DeferredHolder<SoundEvent, SoundEvent> ITEM_GRENADE_EXPLODE = register("item.grenade.explode");
-    public static final DeferredHolder<SoundEvent, SoundEvent> ITEM_PSYCHO_ARMOUR = register("item.psycho.armour");
 
     // Ambience
     public static final DeferredHolder<SoundEvent, SoundEvent> AMBIENT_TRAIN_INSIDE = register("ambient.train.inside");
     public static final DeferredHolder<SoundEvent, SoundEvent> AMBIENT_TRAIN_OUTSIDE = register("ambient.train.outside");
-    public static final DeferredHolder<SoundEvent, SoundEvent> AMBIENT_PSYCHO_DRONE = register("ambient.psycho_drone");
     public static final DeferredHolder<SoundEvent, SoundEvent> AMBIENT_BLACKOUT = register("ambient.blackout");
     public static final DeferredHolder<SoundEvent, SoundEvent> AMBIENT_TRAIN_HORN = register("ambient.train.horn");
 
     // UI
-    public static final DeferredHolder<SoundEvent, SoundEvent> UI_SHOP_BUY = register("ui.shop.buy");
-    public static final DeferredHolder<SoundEvent, SoundEvent> UI_SHOP_BUY_FAIL = register("ui.shop.buy_fail");
     public static final DeferredHolder<SoundEvent, SoundEvent> UI_PIANO = register("ui.piano");
     public static final DeferredHolder<SoundEvent, SoundEvent> UI_PIANO_WIN = register("ui.piano_win");
     public static final DeferredHolder<SoundEvent, SoundEvent> UI_PIANO_LOSE = register("ui.piano_lose");

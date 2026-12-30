@@ -3,7 +3,6 @@ package com.mike5321.appletrain.mixin.client.scenery;
 import com.mike5321.appletrain.AppleTrainMod;
 import com.mike5321.appletrain.client.state.ClientStateCache;
 import com.mike5321.appletrain.config.ClientConfig;
-import com.mike5321.appletrain.state.player.PlayerMoodState;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -30,10 +29,7 @@ public class CameraShakeMixin {
             return;
         }
         Camera camera = (Camera) (Object) this;
-        PlayerMoodState moodState = ClientStateCache.getLocalMood();
-        float mood = moodState != null ? moodState.getMood() : 1.0f;
-
-        float v = (1f + (1f - mood)) * 2.5f;
+        float v = 2.5f;
         float amplitude = 0.0025f;
         float strength = 0.5f;
         if (AppleTrainMod.isSkyVisibleAdjacent(player)) {

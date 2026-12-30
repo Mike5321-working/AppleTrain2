@@ -4,10 +4,8 @@ import com.mike5321.appletrain.AppleTrainMod;
 import com.mike5321.appletrain.api.ModRoles;
 import com.mike5321.appletrain.client.gui.CrosshairRenderer;
 import com.mike5321.appletrain.client.gui.LobbyPlayersRenderer;
-import com.mike5321.appletrain.client.gui.MoodRenderer;
 import com.mike5321.appletrain.client.gui.RoleNameRenderer;
 import com.mike5321.appletrain.client.gui.RoundTextRenderer;
-import com.mike5321.appletrain.client.gui.StoreRenderer;
 import com.mike5321.appletrain.client.gui.TimeRenderer;
 import com.mike5321.appletrain.client.screen.LimitedInventoryScreen;
 import com.mike5321.appletrain.client.state.ClientStateCache;
@@ -159,12 +157,8 @@ public final class ClientEventHandler {
         }
         Font font = client.font;
         float partialTick = deltaTracker.getGameTimeDeltaPartialTick(true);
-        MoodRenderer.renderHud(player, font, guiGraphics, deltaTracker);
         RoleNameRenderer.renderHud(font, player, guiGraphics, deltaTracker);
         RoundTextRenderer.renderHud(font, player, guiGraphics);
-        if (client.screen == null) {
-            StoreRenderer.renderHud(font, player, guiGraphics, partialTick);
-        }
         TimeRenderer.renderHud(font, player, guiGraphics, partialTick);
         LobbyPlayersRenderer.renderHud(font, player, guiGraphics);
     }
@@ -208,7 +202,6 @@ public final class ClientEventHandler {
         if (minecraft.level != null && !minecraft.isPaused()) {
             ClientStateCache.tickWorldStates(minecraft.level);
             if (minecraft.player != null) {
-                StoreRenderer.tick();
                 TimeRenderer.tick();
             }
         }
@@ -220,10 +213,8 @@ public final class ClientEventHandler {
 
     private static void onClientLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
         ClientStateCache.clear();
-        MoodRenderer.reset();
         RoleNameRenderer.reset();
         RoundTextRenderer.reset();
-        StoreRenderer.reset();
         TimeRenderer.reset();
     }
 

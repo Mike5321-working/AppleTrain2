@@ -4,7 +4,6 @@ import com.google.common.collect.Lists;
 import com.mike5321.appletrain.AppleTrainMod;
 import com.mike5321.appletrain.api.GameMode;
 import com.mike5321.appletrain.api.MapEffect;
-import com.mike5321.appletrain.api.ModGameModes;
 import com.mike5321.appletrain.api.event.AllowPlayerDeathEvent;
 import com.mike5321.appletrain.api.event.GameLifecycleEvent;
 import com.mike5321.appletrain.api.event.ShouldDropOnDeathEvent;
@@ -25,7 +24,6 @@ import com.mike5321.appletrain.train.TrainRun;
 import com.mike5321.appletrain.train.TrainService;
 import com.mike5321.appletrain.train.Workshop;
 import com.mike5321.appletrain.game.mapeffect.HarpyExpressTrainMapEffect;
-import com.mike5321.appletrain.state.player.PlayerPsychoState;
 import com.mike5321.appletrain.state.world.GameState;
 import com.mike5321.appletrain.state.world.MapVariablesState;
 import com.mike5321.appletrain.state.world.TrainState;
@@ -113,11 +111,7 @@ public final class GameFunctions {
         }
         game.cancelPendingMapReset();
         level.getData(ModAttachments.ROUND_END).clear();
-        game.setLooseEndWinner(null);
         game.setGameMode(gameMode);
-        if (gameMode == ModGameModes.MURDER && level.random.nextFloat() < game.getSecretMurderRoundChance()) {
-            game.selectRoundMode(ModGameModes.SECRET_MURDER);
-        }
         game.setMapEffect(mapEffect);
         level.getData(ModAttachments.GAME_TIME).setResetTime(timeTicks);
         if (!modular) {
@@ -246,10 +240,7 @@ public final class GameFunctions {
         // Clear items, reset player state attachments, voice chat group, and clear cooldowns
         for (ServerPlayer player : players) {
             player.getInventory().clearContent();
-            player.getData(ModAttachments.PLAYER_MOOD).reset();
-            player.getData(ModAttachments.PLAYER_SHOP).reset();
             player.getData(ModAttachments.PLAYER_POISON).reset();
-            player.getData(ModAttachments.PLAYER_PSYCHO).reset();
             player.getData(ModAttachments.PLAYER_VARS).reset();
             player.getData(ModAttachments.PLAYER_NOTE).reset();
             VoiceChatCompat.resetPlayer(player.getUUID());
@@ -261,7 +252,6 @@ public final class GameFunctions {
         }
 
         gameState.clearRoleMap();
-        gameState.setLooseEndWinner(null);
         serverLevel.getData(ModAttachments.GAME_TIME).reset();
 
         gameState.cancelPendingMapReset();
@@ -336,10 +326,7 @@ public final class GameFunctions {
         PacketDistributor.sendToPlayer(player, AnnounceEndingPayload.INSTANCE);
         player.stopRiding();
         player.getInventory().clearContent();
-        player.getData(ModAttachments.PLAYER_MOOD).reset();
-        player.getData(ModAttachments.PLAYER_SHOP).reset();
         player.getData(ModAttachments.PLAYER_POISON).reset();
-        player.getData(ModAttachments.PLAYER_PSYCHO).reset();
         player.getData(ModAttachments.PLAYER_VARS).reset();
         player.getData(ModAttachments.PLAYER_NOTE).reset();
 
@@ -382,26 +369,6 @@ public final class GameFunctions {
             return;
         }
 
-        PlayerPsychoState psycho = victim.getData(ModAttachments.PLAYER_PSYCHO);
-        if (psycho.getPsychoTicks() > 0) {
-            if (psycho.getArmour() > 0) {
-                psycho.setArmour(psycho.getArmour() - 1);
-                if (victim instanceof ServerPlayer serverVictim) {
-                    serverVictim.connection.send(new ClientboundSoundPacket(
-                            ModSounds.ITEM_PSYCHO_ARMOUR,
-                            SoundSource.MASTER,
-                            serverVictim.getX(), serverVictim.getY(), serverVictim.getZ(),
-                            5.0f, 1.0f,
-                            serverVictim.getRandom().nextLong()
-                    ));
-                }
-                return;
-            } else {
-                psycho.stopPsycho();
-                psycho.sync();
-            }
-        }
-
         if (victim instanceof ServerPlayer serverVictim && isPlayerAliveAndSurvival(serverVictim)) {
             serverVictim.setGameMode(GameType.SPECTATOR);
         } else {
@@ -409,10 +376,6 @@ public final class GameFunctions {
         }
 
         if (killer != null) {
-            if (killer.level().getData(ModAttachments.GAME_STATE).canUseKillerFeatures(killer)) {
-                killer.getData(ModAttachments.PLAYER_SHOP).addToBalance(GameConstants.MONEY_PER_KILL);
-            }
-
             // Replenish any used derringers in killer's inventory
             for (List<ItemStack> compartment : killer.getInventory().compartments) {
                 for (ItemStack stack : compartment) {
@@ -433,7 +396,6 @@ public final class GameFunctions {
             }
         }
 
-        victim.getData(ModAttachments.PLAYER_MOOD).reset();
         victim.getData(ModAttachments.PLAYER_POISON).reset();
 
         if (spawnBody) {

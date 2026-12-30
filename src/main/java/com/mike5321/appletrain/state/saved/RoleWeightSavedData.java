@@ -2,9 +2,7 @@ package com.mike5321.appletrain.state.saved;
 
 import com.mike5321.appletrain.api.ModRoles;
 import com.mike5321.appletrain.api.RoleAnnouncementTexts;
-import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.registry.ModItems;
-import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.world.GameState;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
@@ -193,10 +191,6 @@ public class RoleWeightSavedData extends SavedData {
 
         for (UUID killerUuid : killers) {
             gameState.addRole(killerUuid, ModRoles.KILLER);
-            Player killer = level.getPlayerByUUID(killerUuid);
-            if (killer != null) {
-                killer.getData(ModAttachments.PLAYER_SHOP).setBalance(GameConstants.MONEY_START);
-            }
         }
         this.setDirty();
         return killers.size();
@@ -274,12 +268,6 @@ public class RoleWeightSavedData extends SavedData {
         for (UUID uuid : this.vigilanteRounds.keySet()) {
             this.vigilanteRounds.put(uuid, this.vigilanteRounds.get(uuid) - minimum);
         }
-    }
-
-    public void importLegacyWeights(@NotNull CompoundTag tag) {
-        readRoundMap(tag, "killerRounds", this.killerRounds);
-        readRoundMap(tag, "vigilanteRounds", this.vigilanteRounds);
-        this.setDirty();
     }
 
     @Override

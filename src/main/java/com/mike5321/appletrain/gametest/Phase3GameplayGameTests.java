@@ -29,16 +29,12 @@ import com.mike5321.appletrain.network.GunDropPayload;
 import com.mike5321.appletrain.network.GunShootPayload;
 import com.mike5321.appletrain.network.PoisonOverlayPayload;
 import com.mike5321.appletrain.network.ShootMuzzleS2CPayload;
-import com.mike5321.appletrain.network.TaskCompletePayload;
 import com.mike5321.appletrain.registry.ModBlocks;
 import com.mike5321.appletrain.registry.ModDataComponents;
 import com.mike5321.appletrain.registry.ModEntities;
 import com.mike5321.appletrain.registry.ModItems;
 import com.mike5321.appletrain.state.ModAttachments;
-import com.mike5321.appletrain.state.player.PlayerMoodState;
 import com.mike5321.appletrain.state.player.PlayerPoisonState;
-import com.mike5321.appletrain.state.player.PlayerPsychoState;
-import com.mike5321.appletrain.state.sync.SyncPlayerSkinsPayload;
 import com.mike5321.appletrain.state.sync.SyncPlayerStatePayload;
 import com.mike5321.appletrain.state.sync.SyncServerConfigPayload;
 import com.mike5321.appletrain.state.sync.SyncWorldStatePayload;
@@ -60,7 +56,6 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.Connection;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.protocol.PacketFlow;
-import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -107,7 +102,7 @@ import java.util.function.Consumer;
 /**
  * End-to-end NeoForge GameTest verification suite for Phase 3:
  * core Mixins, NeoForge native event replacements, 6 extension events,
- * weapon/item/poison/blackout/psycho loops, all 4 game modes, and hot train reset.
+ * weapon/item/poison/blackout loops, Murder game mode, and hot train reset.
  */
 @GameTestHolder(AppleTrainMod.MOD_ID)
 @PrefixGameTestTemplate(false)
@@ -130,12 +125,10 @@ public final class Phase3GameplayGameTests {
         ChannelAttributes.getOrCreateAdHocChannels(connection).addAll(Set.of(
                 SyncWorldStatePayload.TYPE.id(),
                 SyncPlayerStatePayload.TYPE.id(),
-                SyncPlayerSkinsPayload.TYPE.id(),
                 SyncServerConfigPayload.TYPE.id(),
                 ShootMuzzleS2CPayload.TYPE.id(),
                 PoisonOverlayPayload.TYPE.id(),
                 GunDropPayload.TYPE.id(),
-                TaskCompletePayload.TYPE.id(),
                 AnnounceWelcomePayload.TYPE.id(),
                 AnnounceEndingPayload.TYPE.id()
         ));
@@ -198,25 +191,12 @@ public final class Phase3GameplayGameTests {
             helper.assertTrue(Math.abs(p1.getSpeed() - 0.1f) < 0.001f, "Sprinting speed should be 0.1f");
             p1.setSprinting(false);
 
-            // 3. EntityMixin: players collide while game is running
+            // 3. Player collision enforcement removed: players should not collide even when active
             GameState game = level.getData(ModAttachments.GAME_STATE);
             game.setGameStatus(GameState.GameStatus.INACTIVE);
             helper.assertFalse(p1.canCollideWith(p2), "Players should not collide when game is inactive");
             game.setGameStatus(GameState.GameStatus.ACTIVE);
-            helper.assertTrue(p1.canCollideWith(p2), "Players should collide when game is active");
-
-            // 4. InventoryMixin + ServerGamePacketListenerImplMixin: lock Bat slot in Psycho Mode
-            p1.getInventory().clearContent();
-            PlayerPsychoState psycho = p1.getData(ModAttachments.PLAYER_PSYCHO);
-            helper.assertTrue(psycho.startPsycho(), "startPsycho should insert bat into hotbar");
-            p1.getInventory().selected = 0;
-            helper.assertTrue(p1.getInventory().getItem(0).is(ModItems.BAT.get()), "Slot 0 should hold Bat");
-            p1.getInventory().swapPaint(-1.0);
-            helper.assertTrue(p1.getInventory().selected == 0, "InventoryMixin should prevent scrolling off Bat during psycho");
-
-            p1.connection.handleSetCarriedItem(new ServerboundSetCarriedItemPacket(3));
-            helper.assertTrue(p1.getInventory().selected == 0, "ServerGamePacketListenerImplMixin should block switching off Bat during psycho");
-            psycho.stopPsycho();
+            helper.assertFalse(p1.canCollideWith(p2), "Players should not collide when game is active");
 
             helper.succeed();
         } catch (ClassNotFoundException e) {
@@ -294,19 +274,10 @@ public final class Phase3GameplayGameTests {
             GameFunctions.killPlayer(victim, true, killer, GameConstants.DeathReasons.GENERIC);
             helper.assertTrue(GameFunctions.isPlayerAliveAndSurvival(victim), "Canceled AllowPlayerDeathEvent should prevent death");
 
-            // Psycho armour absorbs first lethal hit
-            PlayerPsychoState victimPsycho = victim.getData(ModAttachments.PLAYER_PSYCHO);
-            victimPsycho.startPsycho();
-            helper.assertTrue(victimPsycho.getArmour() == GameConstants.PSYCHO_MODE_ARMOUR, "Psycho mode should grant armour");
-            GameFunctions.killPlayer(victim, true, killer, GameConstants.DeathReasons.KNIFE);
-            helper.assertTrue(GameFunctions.isPlayerAliveAndSurvival(victim), "Psycho armour should absorb first kill");
-            helper.assertTrue(victimPsycho.getArmour() == 0, "Psycho armour should decrement to 0");
-
             // Equip killer with used Derringer, victim with Revolver + custom drop item
             ItemStack usedDerringer = new ItemStack(ModItems.DERRINGER.get());
             usedDerringer.set(ModDataComponents.USED.get(), true);
             killer.getInventory().setItem(0, usedDerringer);
-            killer.getData(ModAttachments.PLAYER_SHOP).setBalance(50);
 
             victim.getInventory().setItem(1, new ItemStack(ModItems.REVOLVER.get()));
             victim.getInventory().setItem(2, new ItemStack(ModItems.KEY.get()));
@@ -317,13 +288,10 @@ public final class Phase3GameplayGameTests {
             listeners.add(dropListener);
 
             int timeBeforeKill = timeState.getTime();
-            // Second kill breaks through psycho (armour == 0) and eliminates victim
+            // Eliminate victim
             GameFunctions.killPlayer(victim, true, killer, GameConstants.DeathReasons.KNIFE);
 
             helper.assertTrue(victim.isSpectator(), "Victim should become spectator on death");
-            helper.assertTrue(victimPsycho.getPsychoTicks() == 0, "Victim psycho should stop on death");
-            helper.assertTrue(killer.getData(ModAttachments.PLAYER_SHOP).getBalance() == 50 + GameConstants.MONEY_PER_KILL,
-                    "Killer should earn MONEY_PER_KILL");
             helper.assertFalse(Boolean.TRUE.equals(usedDerringer.get(ModDataComponents.USED.get())),
                     "Killer's used Derringer should replenish on kill");
             helper.assertTrue(timeState.getTime() == timeBeforeKill + GameConstants.TIME_ON_CIVILIAN_KILL,
@@ -389,9 +357,7 @@ public final class Phase3GameplayGameTests {
             NeoForge.EVENT_BUS.post(forcedSpawn);
             helper.assertFalse(forcedSpawn.isCanceled(), "Forced /spawnpoint should still be allowed");
 
-            // 2. Poisoned food & EatTask via LivingEntityUseItemEvent.Finish
-            PlayerMoodState mood = victim.getData(ModAttachments.PLAYER_MOOD);
-            mood.tasks.put(PlayerMoodState.Task.EAT, new PlayerMoodState.EatTask());
+            // 2. Poisoned food via LivingEntityUseItemEvent.Finish
             ItemStack poisonedApple = new ItemStack(Items.APPLE);
             poisonedApple.set(ModDataComponents.POISONER.get(), killer.getStringUUID());
             RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), level.registryAccess());
@@ -422,7 +388,6 @@ public final class Phase3GameplayGameTests {
             helper.assertTrue(poison.serializeNBT(level.registryAccess()).hasUUID("poisoner")
                             && !poison.writeSyncTag().contains("poisoner"),
                     "Poison credit is server-only");
-            helper.assertTrue(mood.tasks.get(PlayerMoodState.Task.EAT).isFulfilled(victim), "Eating apple should fulfill EatTask");
 
             // 3. Bed scorpion sting preserves killer UUID
             poison.reset();
@@ -573,7 +538,7 @@ public final class Phase3GameplayGameTests {
     }
 
     @GameTest(template = "empty", batch = "phase3_modes")
-    public static void allFourGameModesAndHotTrainReset(GameTestHelper helper) {
+    public static void murderGameModeAndHotTrainReset(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         List<ServerPlayer> players = new ArrayList<>();
         List<Object> listeners = new ArrayList<>();
@@ -639,7 +604,7 @@ public final class Phase3GameplayGameTests {
             NeoForge.EVENT_BUS.addListener(onFinishFinal);
             listeners.addAll(List.of(onStart, onFinishInit, onStop, onFinishFinal));
 
-            // Spawn 6 ready players for testing all 4 modes
+            // Spawn 6 ready players for Murder rounds
             for (int i = 0; i < 6; i++) {
                 players.add(spawnRealTestPlayer(level, "P" + i, readyCenter, GameType.ADVENTURE));
             }
@@ -649,8 +614,7 @@ public final class Phase3GameplayGameTests {
             RoundEndState roundEnd = level.getData(ModAttachments.ROUND_END);
             TrainState train = level.getData(ModAttachments.TRAIN_STATE);
 
-            // --- Mode 1: MURDER ---
-            game.setSecretMurderRoundChance(0f);
+            // --- Round 1: MURDER (Passengers win by eliminating killer) ---
             GameFunctions.startGame(level, ModGameModes.MURDER, ModMapEffects.HARPY_EXPRESS_NIGHT, GameConstants.getInTicks(5, 0));
             helper.assertTrue(game.getGameStatus() == GameState.GameStatus.STARTING, "Murder should enter STARTING");
             GameFunctions.initializeGame(level);
@@ -658,7 +622,6 @@ public final class Phase3GameplayGameTests {
             helper.assertTrue(train.getSpeed() == 130, "Harpy Express map effect should set speed=130");
             helper.assertTrue(game.getAllKillerTeamPlayers().size() == 1, "6 players with dividend 5 should yield 1 killer");
             helper.assertTrue(game.getAllWithRole(ModRoles.VIGILANTE).size() == 1, "6 players with dividend 5 should yield 1 vigilante");
-            // Eliminate killer -> Passengers Win
             UUID killerId = game.getAllKillerTeamPlayers().getFirst();
             ServerPlayer killerPlayer = level.getServer().getPlayerList().getPlayer(killerId);
             helper.assertTrue(killerPlayer != null, "Killer player should exist");
@@ -669,44 +632,31 @@ public final class Phase3GameplayGameTests {
             GameFunctions.finalizeGame(level);
             helper.assertTrue(game.getGameStatus() == GameState.GameStatus.INACTIVE, "Finalize should return to INACTIVE");
 
-            // --- Mode 2: SECRET_MURDER ---
-            GameFunctions.startGame(level, ModGameModes.SECRET_MURDER, ModMapEffects.HARPY_EXPRESS_DAY, GameConstants.getInTicks(5, 0));
+            // --- Round 2: MURDER (Killers win by eliminating all innocents) ---
+            GameFunctions.startGame(level, ModGameModes.MURDER, ModMapEffects.HARPY_EXPRESS_DAY, GameConstants.getInTicks(5, 0));
             GameFunctions.initializeGame(level);
-            helper.assertTrue(game.getAllWithRole(ModRoles.SECRET_KILLER).size() == 6, "Secret Murder should assign all 6 players as SECRET_KILLER");
-            for (int i = 0; i < 5; i++) {
-                GameFunctions.killPlayer(players.get(i), false, players.get(5), GameConstants.DeathReasons.KNIFE);
+            UUID killerId2 = game.getAllKillerTeamPlayers().getFirst();
+            ServerPlayer killerPlayer2 = level.getServer().getPlayerList().getPlayer(killerId2);
+            for (ServerPlayer p : players) {
+                if (game.isInnocent(p)) {
+                    GameFunctions.killPlayer(p, false, killerPlayer2, GameConstants.DeathReasons.KNIFE);
+                }
             }
-            ModGameModes.SECRET_MURDER.tickServerGameLoop(level, game);
-            helper.assertTrue(roundEnd.getWinStatus() == WinStatus.LOOSE_END, "Last survivor in Secret Murder should win LOOSE_END");
-            helper.assertTrue(players.get(5).getUUID().equals(game.getLooseEndWinner()), "Winner UUID should be last standing player");
+            ModGameModes.MURDER.tickServerGameLoop(level, game);
+            helper.assertTrue(roundEnd.getWinStatus() == WinStatus.KILLERS, "Eliminating all innocents should result in KILLERS win");
             GameFunctions.finalizeGame(level);
 
-            // --- Mode 3: LOOSE_ENDS ---
-            GameFunctions.startGame(level, ModGameModes.LOOSE_ENDS, ModMapEffects.HARPY_EXPRESS_SUNDOWN, GameConstants.getInTicks(5, 0));
+            // --- Round 3: MURDER (Passengers win by running out the clock) ---
+            GameFunctions.startGame(level, ModGameModes.MURDER, ModMapEffects.HARPY_EXPRESS_SUNDOWN, GameConstants.getInTicks(5, 0));
             GameFunctions.initializeGame(level);
-            helper.assertTrue(game.getAllWithRole(ModRoles.LOOSE_END).size() == 6, "Loose Ends should assign all 6 players as LOOSE_END");
-            helper.assertTrue(players.getFirst().getInventory().contains(s -> s.is(ModItems.DERRINGER.get())), "Loose Ends should give Derringer");
-            helper.assertTrue(players.getFirst().getInventory().contains(s -> s.is(ModItems.KNIFE.get())), "Loose Ends should give Knife");
-            helper.assertTrue(players.getFirst().getInventory().contains(s -> s.is(ModItems.CROWBAR.get())), "Loose Ends should give Crowbar");
-            helper.assertTrue(players.getFirst().getCooldowns().isOnCooldown(ModItems.DERRINGER.get()), "Loose Ends should put initial cooldown on Derringer");
-            for (int i = 1; i < 6; i++) {
-                GameFunctions.killPlayer(players.get(i), false, players.getFirst(), GameConstants.DeathReasons.GUN);
-            }
-            ModGameModes.LOOSE_ENDS.tickServerGameLoop(level, game);
-            helper.assertTrue(roundEnd.getWinStatus() == WinStatus.LOOSE_END, "Last survivor in Loose Ends should win");
-            GameFunctions.finalizeGame(level);
-
-            // --- Mode 4: DISCOVERY ---
-            GameFunctions.startGame(level, ModGameModes.DISCOVERY, ModMapEffects.GENERIC, GameConstants.getInTicks(5, 0));
-            GameFunctions.initializeGame(level);
-            helper.assertTrue(game.getAllWithRole(ModRoles.DISCOVERY_CIVILIAN).size() == 6, "Discovery should assign DISCOVERY_CIVILIAN");
             timeState.setTime(0);
-            ModGameModes.DISCOVERY.tickServerGameLoop(level, game);
-            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.STOPPING, "Discovery should stop when timer runs out");
+            ModGameModes.MURDER.tickServerGameLoop(level, game);
+            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.STOPPING, "Murder should stop when timer runs out");
+            helper.assertTrue(roundEnd.getWinStatus() == WinStatus.TIME, "Win status should be TIME when timer runs out");
             GameFunctions.finalizeGame(level);
 
-            helper.assertTrue(startCount.get() == 4 && finishInitCount.get() == 4
-                    && stopCount.get() == 4 && finishFinalizeCount.get() == 4,
+            helper.assertTrue(startCount.get() == 3 && finishInitCount.get() == 3
+                    && stopCount.get() == 3 && finishFinalizeCount.get() == 3,
                     "All 4 GameLifecycleEvents should fire once per round");
 
             helper.succeed();
@@ -907,61 +857,8 @@ public final class Phase3GameplayGameTests {
         }
     }
 
-    @GameTest(template = "empty", batch = "shop_and_psycho")
-    public static void failedPurchasesAndNaturalPsychoExpiry(GameTestHelper helper) {
-        ServerLevel level = helper.getLevel();
-        GameState game = level.getData(ModAttachments.GAME_STATE);
-        List<ServerPlayer> players = new ArrayList<>();
-        try {
-            Vec3 base = helper.absolutePos(new BlockPos(2, 2, 2)).getCenter();
-            ServerPlayer first = spawnRealTestPlayer(level, "Buyer", base, GameType.ADVENTURE);
-            ServerPlayer second = spawnRealTestPlayer(level, "OtherBuyer", base, GameType.ADVENTURE);
-            players.addAll(List.of(first, second));
-            game.setGameStatus(GameState.GameStatus.ACTIVE);
-            game.addRole(first, ModRoles.KILLER);
-            game.addRole(second, ModRoles.KILLER);
-            var shop = first.getData(ModAttachments.PLAYER_SHOP);
-            shop.setBalance(99);
-            shop.tryBuy(0);
-            helper.assertTrue(shop.getBalance() == 99 && first.getInventory().isEmpty(), "No free dev balance");
-            shop.setBalance(100);
-            first.getCooldowns().addCooldown(ModItems.KNIFE.get(), 10);
-            shop.tryBuy(0);
-            helper.assertTrue(shop.getBalance() == 100 && first.getInventory().isEmpty(), "Failed cooldown purchase");
-            first.getCooldowns().removeCooldown(ModItems.KNIFE.get());
-            for (int i = 0; i < 9; i++) first.getInventory().setItem(i, new ItemStack(Items.APPLE));
-            shop.tryBuy(0);
-            helper.assertTrue(shop.getBalance() == 100, "Full hotbar must not cost money");
-            shop.setBalance(300);
-            shop.tryBuy(3);
-            helper.assertTrue(shop.getBalance() == 300 && !first.getCooldowns().isOnCooldown(ModItems.PSYCHO_MODE.get())
-                    && !game.isPsychoActive(), "Failed psycho purchase must not cost money or trigger cooldown");
-            first.getInventory().clearContent();
-
-            var a = first.getData(ModAttachments.PLAYER_PSYCHO);
-            var b = second.getData(ModAttachments.PLAYER_PSYCHO);
-            helper.assertTrue(a.startPsycho(), "First psycho");
-            a.serverTick();
-            helper.assertTrue(b.startPsycho() && game.getPsychosActive() == 2, "Two active psychos");
-            for (int t = 1; t < GameConstants.PSYCHO_TIMER; t++) {
-                a.serverTick();
-                b.serverTick();
-            }
-            helper.assertTrue(a.getPsychoTicks() == 0 && b.getPsychoTicks() == 1 && game.getPsychosActive() == 1,
-                    "Exactly one psycho left after first expiry");
-            a.stopPsycho();
-            helper.assertTrue(game.getPsychosActive() == 1, "Repeated stop cannot decrement again");
-            b.serverTick();
-            helper.assertTrue(!game.isPsychoActive() && second.getInventory().isEmpty(), "Last expiry clears drone and bat");
-            helper.succeed();
-        } finally {
-            removeTestPlayers(level, players);
-            resetWorldState(level);
-        }
-    }
-
     @GameTest(template = "empty", batch = "phase3_weapons")
-    public static void weaponsShopAndSprintStamina(GameTestHelper helper) {
+    public static void weaponsAndSprintStamina(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         List<ServerPlayer> players = new ArrayList<>();
         try {
@@ -1001,21 +898,14 @@ public final class Phase3GameplayGameTests {
             double knifeKb = killer.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.ATTACK_KNOCKBACK);
             helper.assertTrue(knifeKb >= 0.5 - 1e-4, "Holding Knife should grant +0.5 ATTACK_KNOCKBACK attribute modifier");
 
-            // 3. Killer shop purchase grants item and deducts balance
-            killer.getInventory().clearContent();
-            killer.getData(ModAttachments.PLAYER_SHOP).setBalance(500);
-            killer.getData(ModAttachments.PLAYER_SHOP).tryBuy(0); // Knife (100)
-            helper.assertTrue(killer.getData(ModAttachments.PLAYER_SHOP).getBalance() == 400, "Buying Knife should deduct 100");
-            helper.assertTrue(killer.getInventory().contains(s -> s.is(ModItems.KNIFE.get())), "Bought Knife should be placed in hotbar");
-
-            // 4. Sprint stamina drains and stops sprinting for Civilian role (200 ticks max)
+            // 3. Sprint stamina drains and stops sprinting for Civilian role (200 ticks max)
             vigi.setSprinting(true);
             for (int t = 0; t < 205; t++) {
                 vigi.aiStep();
             }
             helper.assertFalse(vigi.isSprinting(), "Civilian/Vigilante sprint should stop once stamina drains");
 
-            // 5. GrenadeEntity detonation kills nearby alive survival player
+            // 4. GrenadeEntity detonation kills nearby alive survival player
             GrenadeEntity grenade = new GrenadeEntity(level);
             grenade.setOwner(killer);
             grenade.setPos(civ2.getX(), civ2.getY(), civ2.getZ());

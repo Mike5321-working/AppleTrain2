@@ -13,19 +13,14 @@ import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.item.RevolverItem;
 import com.mike5321.appletrain.network.ClientNetworkHooks;
 import com.mike5321.appletrain.network.GunShootPayload;
-import com.mike5321.appletrain.registry.ModCosmetics;
 import com.mike5321.appletrain.registry.ModDataComponents;
 import com.mike5321.appletrain.registry.ModItemTags;
 import com.mike5321.appletrain.registry.ModParticles;
 import com.mike5321.appletrain.state.ModAttachments;
-import com.mike5321.appletrain.state.player.PlayerMoodState;
 import com.mike5321.appletrain.state.player.PlayerNoteState;
 import com.mike5321.appletrain.state.player.PlayerPoisonState;
-import com.mike5321.appletrain.state.player.PlayerPsychoState;
-import com.mike5321.appletrain.state.player.PlayerShopState;
 import com.mike5321.appletrain.state.player.PlayerVarsState;
 import com.mike5321.appletrain.state.sync.PlayerStateKind;
-import com.mike5321.appletrain.state.sync.SetWeaponSkinPayload;
 import com.mike5321.appletrain.state.sync.WorldStateKind;
 import com.mike5321.appletrain.state.world.AutoStartState;
 import com.mike5321.appletrain.state.world.BlackoutState;
@@ -63,15 +58,12 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 
-import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Null-safe client state mirror, S2C payload receiver, and client VFX/HUD state store.
- * Prevents join-frame and dimension-switch NPEs that occurred with raw static fields in WatheClient,
- * and caches synced weapon skins, player skin infos, and server config values across render distances.
  */
 public final class ClientStateCache {
     public static final ResourceLocation GUNSHOT_TEXTURE = AppleTrainMod.id("textures/particle/gunshot.png");
@@ -94,11 +86,8 @@ public final class ClientStateCache {
     private static float masterSoundLevel = 1.0f;
     private static boolean prevGameRunning = false;
 
-    private static final Map<UUID, Map<String, String>> PLAYER_SKINS_CACHE = new ConcurrentHashMap<>();
     private static volatile boolean enforceGameplayRestrictions = true;
-    private static volatile boolean allowFreeWeaponSkins = true;
 
-    private static volatile Runnable onTaskCompleteCallback = () -> {};
     private static volatile WelcomeCallback onWelcomeCallback = (role, killers, targets) -> {};
     private static volatile Runnable onEndingCallback = () -> {};
     private static volatile Runnable openNoteScreenCallback = () -> {};
@@ -112,19 +101,16 @@ public final class ClientStateCache {
     }
 
     public static void setUiCallbacks(
-            @NotNull Runnable taskComplete,
             @NotNull WelcomeCallback welcome,
             @NotNull Runnable ending,
             @NotNull Runnable openNoteScreen
     ) {
-        onTaskCompleteCallback = taskComplete;
         onWelcomeCallback = welcome;
         onEndingCallback = ending;
         openNoteScreenCallback = openNoteScreen;
     }
 
     public static void clear() {
-        PLAYER_SKINS_CACHE.clear();
         PLAYER_ENTRIES_CACHE.clear();
         PENDING_PLAYER_STATES.clear();
         HAND_PARTICLE_MANAGER.clear();
@@ -133,7 +119,6 @@ public final class ClientStateCache {
         instinctLightLevel = -0.04f;
         prevGameRunning = false;
         enforceGameplayRestrictions = true;
-        allowFreeWeaponSkins = true;
 
         Minecraft mc = Minecraft.getInstance();
         if (mc != null && mc.options != null && mc.getSoundManager() != null) {
@@ -145,10 +130,6 @@ public final class ClientStateCache {
 
     public static boolean isEnforceGameplayRestrictions() {
         return enforceGameplayRestrictions;
-    }
-
-    public static boolean isAllowFreeWeaponSkins() {
-        return allowFreeWeaponSkins;
     }
 
     public static boolean shouldEnforceRestrictionsForLocalPlayer() {
@@ -202,24 +183,9 @@ public final class ClientStateCache {
         return level != null ? level.getData(ModAttachments.ROUND_END) : null;
     }
 
-    public static @Nullable PlayerMoodState getLocalMood() {
-        LocalPlayer player = getLocalPlayer();
-        return player != null ? player.getData(ModAttachments.PLAYER_MOOD) : null;
-    }
-
-    public static @Nullable PlayerShopState getLocalShop() {
-        LocalPlayer player = getLocalPlayer();
-        return player != null ? player.getData(ModAttachments.PLAYER_SHOP) : null;
-    }
-
     public static @Nullable PlayerPoisonState getLocalPoison() {
         LocalPlayer player = getLocalPlayer();
         return player != null ? player.getData(ModAttachments.PLAYER_POISON) : null;
-    }
-
-    public static @Nullable PlayerPsychoState getLocalPsycho() {
-        LocalPlayer player = getLocalPlayer();
-        return player != null ? player.getData(ModAttachments.PLAYER_PSYCHO) : null;
     }
 
     public static @Nullable PlayerNoteState getLocalNote() {
@@ -289,34 +255,12 @@ public final class ClientStateCache {
             }
             // Unlisted players include both civilians and vigilantes. Never infer killer from absence.
             if (game.getRole(player) == null || game.isInnocent(player)) {
-                float mood = player.getData(ModAttachments.PLAYER_MOOD).getMood();
-                if (mood < GameConstants.DEPRESSIVE_MOOD_THRESHOLD) {
-                    return 0x171DC6;
-                } else if (mood < GameConstants.MID_MOOD_THRESHOLD) {
-                    return 0x1FAFAF;
-                } else {
-                    return 0x4EDD35;
-                }
+                return 0x4EDD35;
             } else {
                 return 0xDD0000;
             }
         }
         return -1;
-    }
-
-    public static @NotNull String getWeaponSkin(@NotNull UUID ownerUuid, @NotNull String itemPath) {
-        Map<String, String> map = PLAYER_SKINS_CACHE.get(ownerUuid);
-        if (map != null) {
-            return map.getOrDefault(itemPath.toLowerCase(Locale.ROOT), "default");
-        }
-        ClientLevel level = getClientLevel();
-        if (level != null) {
-            Player player = level.getPlayerByUUID(ownerUuid);
-            if (player != null) {
-                return player.getData(ModAttachments.PLAYER_SKIN).getSkin(itemPath);
-            }
-        }
-        return "default";
     }
 
     public static void tickWorldStates(@NotNull ClientLevel level) {
@@ -350,11 +294,8 @@ public final class ClientStateCache {
         }
 
         LocalPlayer localPlayer = minecraft.player;
-        if (!prevGameRunning && gameState.isRunning() && localPlayer != null) {
-            boolean isPsycho = localPlayer.getData(ModAttachments.PLAYER_PSYCHO).getPsychoTicks() > 0;
-            if (!isPsycho && gameState.getFade() > 0) {
-                localPlayer.getInventory().selected = 8;
-            }
+        if (!prevGameRunning && gameState.isRunning() && localPlayer != null && gameState.getFade() > 0) {
+            localPlayer.getInventory().selected = 8;
         }
         prevGameRunning = gameState.isRunning();
 
@@ -401,10 +342,7 @@ public final class ClientStateCache {
             @NotNull net.minecraft.core.HolderLookup.Provider provider
     ) {
         switch (kind) {
-            case MOOD -> player.getData(ModAttachments.PLAYER_MOOD).readSyncTag(data);
-            case SHOP -> player.getData(ModAttachments.PLAYER_SHOP).deserializeNBT(provider, data);
             case POISON -> player.getData(ModAttachments.PLAYER_POISON).deserializeNBT(provider, data);
-            case PSYCHO -> player.getData(ModAttachments.PLAYER_PSYCHO).deserializeNBT(provider, data);
             case NOTE -> player.getData(ModAttachments.PLAYER_NOTE).deserializeNBT(provider, data);
             case PLAYER_VARS -> player.getData(ModAttachments.PLAYER_VARS).deserializeNBT(provider, data);
         }
@@ -454,24 +392,8 @@ public final class ClientStateCache {
         }
 
         @Override
-        public void onSyncPlayerSkins(@NotNull UUID playerId, @NotNull Map<String, String> skins) {
-            Map<String, String> copy = new ConcurrentHashMap<>();
-            skins.forEach((k, v) -> copy.put(k.toLowerCase(Locale.ROOT), v.toLowerCase(Locale.ROOT)));
-            PLAYER_SKINS_CACHE.put(playerId, copy);
-
-            ClientLevel level = getClientLevel();
-            if (level != null) {
-                Player player = level.getPlayerByUUID(playerId);
-                if (player != null) {
-                    player.getData(ModAttachments.PLAYER_SKIN).replaceAll(copy);
-                }
-            }
-        }
-
-        @Override
-        public void onSyncServerConfig(boolean enforceRestrictions, boolean freeWeaponSkins) {
+        public void onSyncServerConfig(boolean enforceRestrictions) {
             enforceGameplayRestrictions = enforceRestrictions;
-            allowFreeWeaponSkins = freeWeaponSkins;
         }
 
         @Override
@@ -516,11 +438,6 @@ public final class ClientStateCache {
                         s -> s.is(ModItemTags.GUNS), 1, player.inventoryMenu.getCraftSlots()
                 );
             }
-        }
-
-        @Override
-        public void onTaskComplete() {
-            onTaskCompleteCallback.run();
         }
 
         @Override
@@ -575,13 +492,9 @@ public final class ClientStateCache {
             if (used) {
                 return;
             }
-            Vec3 flashOffset;
-            if (kind == ClientHooks.GunKind.DERRINGER) {
-                flashOffset = new Vec3(0.1f, 0.2f, -0.2f);
-            } else {
-                ModCosmetics.ItemSkinsManager.Skin skin = ModCosmetics.getSkin(ModCosmetics.REVOLVER_SKINS_MANAGER, stack);
-                flashOffset = (skin != null && skin.flashOffset != null) ? skin.flashOffset : RevolverItem.DEFAULT_FLASH_OFFSET;
-            }
+            Vec3 flashOffset = kind == ClientHooks.GunKind.DERRINGER
+                    ? new Vec3(0.1f, 0.2f, -0.2f)
+                    : RevolverItem.DEFAULT_FLASH_OFFSET;
             HandParticle handParticle = new HandParticle()
                     .setTexture(GUNSHOT_TEXTURE)
                     .setPos((float) flashOffset.x(), (float) flashOffset.y(), (float) flashOffset.z())
@@ -593,21 +506,6 @@ public final class ClientStateCache {
                     .setYRot(player.getRandom().nextFloat() * 360f)
                     .setRenderType(ModRenderTypes::additive);
             HAND_PARTICLE_MANAGER.spawn(handParticle);
-        }
-
-        @Override
-        public @NotNull String getClientWeaponSkin(@NotNull UUID ownerUuid, @NotNull String itemPath) {
-            return ClientStateCache.getWeaponSkin(ownerUuid, itemPath);
-        }
-
-        @Override
-        public void sendSetWeaponSkin(@NotNull String itemPath, @NotNull String skinName) {
-            PacketDistributor.sendToServer(new SetWeaponSkinPayload(itemPath, skinName));
-        }
-
-        @Override
-        public boolean isAllowFreeWeaponSkins() {
-            return ClientStateCache.isAllowFreeWeaponSkins();
         }
     }
 }

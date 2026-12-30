@@ -1,8 +1,6 @@
 package com.mike5321.appletrain.network;
 
-import com.mike5321.appletrain.state.sync.SetWeaponSkinPayload;
 import com.mike5321.appletrain.train.TrainNetwork;
-import com.mike5321.appletrain.state.sync.SyncPlayerSkinsPayload;
 import com.mike5321.appletrain.state.sync.SyncPlayerStatePayload;
 import com.mike5321.appletrain.state.sync.SyncServerConfigPayload;
 import com.mike5321.appletrain.state.sync.SyncWorldStatePayload;
@@ -25,7 +23,7 @@ public final class ModNetwork {
         final PayloadRegistrar registrar = event.registrar(PROTOCOL_VERSION);
         TrainNetwork.register(registrar);
 
-        // ---- State, Skin & Server Config Sync Payloads ----
+        // ---- State & Server Config Sync Payloads ----
         registrar.playToClient(
                 SyncWorldStatePayload.TYPE,
                 SyncWorldStatePayload.STREAM_CODEC,
@@ -37,22 +35,12 @@ public final class ModNetwork {
                 SyncPlayerStatePayload::handleClient
         );
         registrar.playToClient(
-                SyncPlayerSkinsPayload.TYPE,
-                SyncPlayerSkinsPayload.STREAM_CODEC,
-                SyncPlayerSkinsPayload::handleClient
-        );
-        registrar.playToClient(
                 SyncServerConfigPayload.TYPE,
                 SyncServerConfigPayload.STREAM_CODEC,
                 SyncServerConfigPayload::handleClient
         );
-        registrar.playToServer(
-                SetWeaponSkinPayload.TYPE,
-                SetWeaponSkinPayload.STREAM_CODEC,
-                SetWeaponSkinPayload::handleServer
-        );
 
-        // ---- 6 Original Gameplay S2C Payloads ----
+        // ---- Gameplay S2C Payloads ----
         registrar.playToClient(
                 ShootMuzzleS2CPayload.TYPE,
                 ShootMuzzleS2CPayload.STREAM_CODEC,
@@ -69,11 +57,6 @@ public final class ModNetwork {
                 GunDropPayload::handleClient
         );
         registrar.playToClient(
-                TaskCompletePayload.TYPE,
-                TaskCompletePayload.STREAM_CODEC,
-                TaskCompletePayload::handleClient
-        );
-        registrar.playToClient(
                 AnnounceWelcomePayload.TYPE,
                 AnnounceWelcomePayload.STREAM_CODEC,
                 AnnounceWelcomePayload::handleClient
@@ -84,7 +67,7 @@ public final class ModNetwork {
                 AnnounceEndingPayload::handleClient
         );
 
-        // ---- 5 Original Gameplay C2S Payloads ----
+        // ---- Gameplay C2S Payloads ----
         registrar.playToServer(
                 KnifeStabPayload.TYPE,
                 KnifeStabPayload.STREAM_CODEC,
@@ -94,11 +77,6 @@ public final class ModNetwork {
                 GunShootPayload.TYPE,
                 GunShootPayload.STREAM_CODEC,
                 GunShootPayload::handleServer
-        );
-        registrar.playToServer(
-                StoreBuyPayload.TYPE,
-                StoreBuyPayload.STREAM_CODEC,
-                StoreBuyPayload::handleServer
         );
         registrar.playToServer(
                 NoteEditPayload.TYPE,

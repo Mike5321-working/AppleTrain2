@@ -2,10 +2,9 @@ package com.mike5321.appletrain;
 
 import com.mike5321.appletrain.api.RoleAnnouncementTexts;
 import com.mike5321.appletrain.client.event.ClientEventHandler;
-import com.mike5321.appletrain.client.gui.MoodRenderer;
 import com.mike5321.appletrain.client.gui.RoundTextRenderer;
 import com.mike5321.appletrain.client.model.ModModelLayers;
-import com.mike5321.appletrain.client.model.item.WeaponSkinModelLoader;
+import com.mike5321.appletrain.client.model.item.WeaponPerspectiveModelLoader;
 import com.mike5321.appletrain.client.particle.BlackSmokeParticle;
 import com.mike5321.appletrain.client.particle.FlashParticle;
 import com.mike5321.appletrain.client.particle.PoisonParticle;
@@ -29,7 +28,6 @@ import com.mike5321.appletrain.registry.ModBlocks;
 import com.mike5321.appletrain.registry.ModEntities;
 import com.mike5321.appletrain.registry.ModParticles;
 import com.mike5321.appletrain.registry.ModSounds;
-import com.mike5321.appletrain.state.world.GameState;
 import net.minecraft.client.CloudStatus;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ItemBlockRenderTypes;
@@ -56,7 +54,7 @@ import java.util.List;
 /**
  * Client-only entrypoint for AppleTrain.
  * Registers the native NeoForge config screen, block render layers, keybinds, particles,
- * entity/block-entity renderers, dynamic weapon skin models, GUI layers, ambience, and client events.
+ * entity/block-entity renderers, weapon perspective models, GUI layers, ambience, and client events.
  */
 @Mod(value = AppleTrainMod.MOD_ID, dist = Dist.CLIENT)
 public class AppleTrainClient {
@@ -65,7 +63,6 @@ public class AppleTrainClient {
         ClientStateCache.installClientHandlers();
         TrainClient.register(modEventBus);
         ClientStateCache.setUiCallbacks(
-                () -> MoodRenderer.arrowProgress = 1f,
                 (roleIndex, killers, targets) -> {
                     if (roleIndex >= 0 && roleIndex < RoleAnnouncementTexts.ROLE_ANNOUNCEMENT_TEXTS.size()) {
                         RoundTextRenderer.startWelcome(RoleAnnouncementTexts.ROLE_ANNOUNCEMENT_TEXTS.get(roleIndex), killers, targets);
@@ -82,8 +79,8 @@ public class AppleTrainClient {
         modEventBus.addListener(this::onRegisterParticleProviders);
         modEventBus.addListener(ModModelLayers::onRegisterLayerDefinitions);
         modEventBus.addListener(this::onRegisterRenderers);
-        modEventBus.addListener(WeaponSkinModelLoader::onRegisterAdditional);
-        modEventBus.addListener(WeaponSkinModelLoader::onModifyBakingResult);
+        modEventBus.addListener(WeaponPerspectiveModelLoader::onRegisterAdditional);
+        modEventBus.addListener(WeaponPerspectiveModelLoader::onModifyBakingResult);
         modEventBus.addListener(ClientEventHandler::onRegisterGuiLayers);
 
         ClientEventHandler.registerGameEvents();
@@ -170,14 +167,6 @@ public class AppleTrainClient {
         BackgroundAmbienceManager.register(
                 ModSounds.AMBIENT_TRAIN_OUTSIDE,
                 player -> ClientStateCache.isTrainMoving() && AppleTrainMod.isSkyVisibleAdjacent(player),
-                20
-        );
-        BackgroundAmbienceManager.register(
-                ModSounds.AMBIENT_PSYCHO_DRONE,
-                player -> {
-                    GameState game = ClientStateCache.getGameState();
-                    return game != null && game.isPsychoActive();
-                },
                 20
         );
     }

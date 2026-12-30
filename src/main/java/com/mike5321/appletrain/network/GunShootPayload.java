@@ -105,7 +105,6 @@ public record GunShootPayload(int target) implements CustomPacketPayload {
                             dropped.setThrower(player);
                         }
                         PacketDistributor.sendToPlayer(player, GunDropPayload.INSTANCE);
-                        player.getData(ModAttachments.PLAYER_MOOD).setMood(0f);
                     }, 4);
 
                     if (game.isInnocent(player)) {

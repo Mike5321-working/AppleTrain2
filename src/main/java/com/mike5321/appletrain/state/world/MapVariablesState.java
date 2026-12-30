@@ -28,8 +28,6 @@ public class MapVariablesState implements INBTSerializable<CompoundTag> {
     private AABB resetTemplateArea = new AABB(-57, 64, -531, 177, 74, -541);
     private Vec3i resetPasteOffset = new Vec3i(0, 55, 0);
 
-    private boolean legacyCcaImported = false;
-
     public MapVariablesState(Level level) {
         this.level = level;
     }
@@ -101,17 +99,6 @@ public class MapVariablesState implements INBTSerializable<CompoundTag> {
         this.sync();
     }
 
-    public boolean isLegacyCcaImported() {
-        return this.legacyCcaImported;
-    }
-
-    public void setLegacyCcaImported(boolean legacyCcaImported) {
-        this.legacyCcaImported = legacyCcaImported;
-    }
-
-    /**
-     * Reads all map coordinate fields from a Wathe/AppleTrain NBT tag without resetting legacyCcaImported.
-     */
     public void readCoordinatesFromNbt(@NotNull CompoundTag tag) {
         if (tag.contains("spawnPosX")) {
             this.spawnPos = getPosWithOrientationFromNbt(tag, "spawnPos");
@@ -146,16 +133,12 @@ public class MapVariablesState implements INBTSerializable<CompoundTag> {
         writeBoxToNbt(tag, this.playArea, "playArea");
         writeBoxToNbt(tag, this.resetTemplateArea, "resetTemplateArea");
         writeVec3iToNbt(tag, this.resetPasteOffset, "resetPasteOffset");
-        tag.putBoolean("legacyCcaImported", this.legacyCcaImported);
         return tag;
     }
 
     @Override
     public void deserializeNBT(HolderLookup.@NotNull Provider provider, @NotNull CompoundTag tag) {
         this.readCoordinatesFromNbt(tag);
-        if (tag.contains("legacyCcaImported")) {
-            this.legacyCcaImported = tag.getBoolean("legacyCcaImported");
-        }
     }
 
     public static class PosWithOrientation {

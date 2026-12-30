@@ -154,7 +154,6 @@ public final class MapVariablesCommand {
                         + "\n  playArea=" + vars.getPlayArea()
                         + "\n  resetTemplateArea=" + vars.getResetTemplateArea()
                         + "\n  resetPasteOffset=" + vars.getResetPasteOffset().toShortString()
-                        + "\n  legacyCcaImported=" + vars.isLegacyCcaImported()
         ), false);
         return 1;
     }

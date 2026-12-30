@@ -41,18 +41,6 @@ public final class ClientHooks {
         handler.onPistolShootClient(player, stack, kind, targetEntityId);
     }
 
-    public static @Nullable String getClientWeaponSkin(@NotNull UUID ownerUuid, @NotNull String itemPath) {
-        return handler.getClientWeaponSkin(ownerUuid, itemPath);
-    }
-
-    public static void sendSetWeaponSkin(@NotNull String itemPath, @NotNull String skinName) {
-        handler.sendSetWeaponSkin(itemPath, skinName);
-    }
-
-    public static boolean isAllowFreeWeaponSkins() {
-        return handler.isAllowFreeWeaponSkins();
-    }
-
     public enum GunKind {
         PISTOL,
         REVOLVER,
@@ -72,17 +60,6 @@ public final class ClientHooks {
         }
 
         default void onPistolShootClient(@NotNull Player player, @NotNull ItemStack stack, GunKind kind, int targetEntityId) {
-        }
-
-        default @Nullable String getClientWeaponSkin(@NotNull UUID ownerUuid, @NotNull String itemPath) {
-            return null;
-        }
-
-        default void sendSetWeaponSkin(@NotNull String itemPath, @NotNull String skinName) {
-        }
-
-        default boolean isAllowFreeWeaponSkins() {
-            return true;
         }
     }
 }

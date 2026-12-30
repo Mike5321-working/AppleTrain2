@@ -44,16 +44,6 @@ public final class ModMapEffects {
     }
 
     public static @Nullable MapEffect fromId(@Nullable ResourceLocation id) {
-        if (id == null) {
-            return null;
-        }
-        MapEffect direct = MAP_EFFECTS.get(id);
-        if (direct != null) {
-            return direct;
-        }
-        if ("wathe".equals(id.getNamespace()) || "trainmurdermystery".equals(id.getNamespace())) {
-            return MAP_EFFECTS.get(AppleTrainMod.id(id.getPath()));
-        }
-        return null;
+        return id != null ? MAP_EFFECTS.get(id) : null;
     }
 }
