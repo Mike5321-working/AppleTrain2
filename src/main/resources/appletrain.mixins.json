@@ -19,6 +19,7 @@
     "client.LivingEntityPsychoFeatureMixin",
     "client.MinecraftInstinctMixin",
     "client.PlayerPsychoSkinMixin",
+    "client.StartupOverlayMixin",
     "client.TrueDarknessLightTextureMixin",
     "client.items.BipedGunPoseMixin",
     "client.items.HeldItemPsychosisMixin",
