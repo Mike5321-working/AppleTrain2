@@ -49,12 +49,13 @@ final class TrainEditor {
         List<String> report = List.of();
         List<String> health = List.of();
         String result = "";
-        boolean failed;
+        boolean failed, checkedAll;
         int[] thumbnail = new int[0];
         String caption = "";
         String target = "";
         @Nullable BlockPos targetBlock;
         void reset() {
+            checkedAll = false;
             report = List.of();
             rooms = Map.of();
             checked = Map.of();
@@ -78,12 +79,6 @@ final class TrainEditor {
         Session s = sessions.computeIfAbsent(player.getUUID(), unused -> new Session());
         var mine = owned(player.getUUID());
         if (s.current.isEmpty() && !mine.isEmpty()) s.current = mine.keySet().iterator().next();
-        if (s.current.isEmpty() && !data.plans.isEmpty()) {
-            s.current = data.plans.keySet().iterator().next();
-            mine.put(s.current, PlanDraft.open(data, s.current));
-            s.checked = releasedSources.getOrDefault(s.current, Map.of());
-            data.setDirty();
-        }
         send(player, s, true);
     }
 
@@ -113,6 +108,7 @@ final class TrainEditor {
                 case "library" -> s.page = Math.clamp(Integer.parseInt(args.getFirst()), 0, data.templates.size() / 64);
                 case "focus" -> focus(p, s, args.getFirst());
                 case "corner" -> s.result = Workshop.selectHere(p);
+                case "frame", "blankFrame", "clearFrame", "selectFrame" -> frame(p, s, op, args);
                 case "guide" -> {
                     String kind = args.get(0);
                     String id = args.get(1);
@@ -149,6 +145,7 @@ final class TrainEditor {
                     mine.put(name, created);
                     s.current = name;
                     s.reset();
+                    s.result = "已创建私人草稿 " + name + "，修改会自动保存";
                 }
                 case "load", "reload" -> {
                     String name = args.getFirst();
@@ -179,6 +176,7 @@ final class TrainEditor {
                     s.result = "已恢复上版到草稿。请检查当前工地与历史版本的差异";
                 }
                 case "check", "seams", "publish" -> {
+                    s.checkedAll = false;
                     require(d);
                     d.validate(data);
                     if (job != null) throw new IllegalStateException("已有其他地图正在检查");
@@ -204,7 +202,7 @@ final class TrainEditor {
                 case "select" -> {
                     require(d);
                     d.validate(data);
-                    if (d.base == null || !d.base.equals(d.plan) || !Objects.equals(d.baseLine, d.line)) {
+                    if (!d.matchesRelease(data)) {
                         throw new IllegalStateException("请先发布草稿");
                     }
                     data.selected = s.current;
@@ -215,7 +213,9 @@ final class TrainEditor {
                     if (op.equals("route") && !Objects.equals(s.lines.get(args.getFirst()), data.routes.get(args.getFirst()))) {
                         throw new IllegalArgumentException("线路已更新，请重新选择");
                     }
+                    if (op.equals("loop")) current(s, args.get(1));
                     d.edit(data, op, args);
+                    if (op.equals("loop")) s.result = "循环线路已加入草稿，可以检查整列车了";
                     s.reset();
                 }
             }
@@ -283,7 +283,8 @@ final class TrainEditor {
             }
             if (!changes.isEmpty()) {
                 task.report.add("原作与上次记录不同 " + changes);
-                if (task.operation.equals("publish")) throw new IllegalStateException("原作有改建 " + changes + "，请查看差异后再发布");
+                if (task.operation.equals("publish")) throw new IllegalStateException("原建筑发生变化，请核对 "
+                        + String.join("、", changes) + "，点「检查全部」后再发布");
             }
             if (partial) {
                 s.result = "相邻接缝检查通过 · 未检查整列、线路与场地";
@@ -295,6 +296,7 @@ final class TrainEditor {
                 owned(task.author).put(s.current, fresh);
                 s.result = "已发布 " + s.current + " v" + fresh.plan.revision() + " · 当前行程保持原版";
             } else {
+                s.checkedAll = true;
                 s.result = changes.isEmpty() ? "检查通过 · 已复核所有候选与线路" : "检查通过 · 原作有改建 " + changes;
             }
         } catch (RuntimeException e) {
@@ -333,9 +335,44 @@ final class TrainEditor {
         return template;
     }
 
+    private void frame(ServerPlayer player, Session s, String op, List<String> args) {
+        Workshop.Selection selection = Workshop.selection(player); // OP in the shared workshop only
+        UUID owner = player.getUUID();
+        ServerLevel level = player.serverLevel();
+        if (op.equals("clearFrame")) {
+            WorkshopFrame.clear(level, data, owner);
+            s.result = "已清理自己的羊毛边框，建筑与选区保留";
+            return;
+        }
+        TrainBox box;
+        if (op.equals("selectFrame")) {
+            WorkshopFrame frame = data.frames.get(owner);
+            if (frame == null) throw new IllegalStateException("请先放置羊毛边框");
+            box = frame.interior();
+        } else if (op.equals("blankFrame")) {
+            int length = Integer.parseInt(args.get(0)), height = Integer.parseInt(args.get(1)), width = Integer.parseInt(args.get(2));
+            if (length < 1 || length > 96 || height < 1 || height > 32 || width < 1 || width > 48) {
+                throw new IllegalArgumentException("空白范围长 1–96、高 1–32、宽 1–48 格");
+            }
+            BlockPos start = WorkshopGuide.findEmptyOrigin(level, data, player.blockPosition(), length + 2, height, width + 2).offset(1, 0, 1);
+            box = new TrainBox(start, start.offset(length - 1, height - 1, width - 1));
+            WorkshopFrame.place(level, data, owner, box);
+        } else {
+            box = args.getFirst().isEmpty() ? selection.box() : current(s, args.getFirst()).box();
+            if (!args.getFirst().isEmpty()) data.yard.editable(args.getFirst());
+            WorkshopFrame.place(level, data, owner, box);
+            s.result = "已放置羊毛边框，范围内不含羊毛 @" + box.min().toShortString();
+            return;
+        }
+        Workshop.select(player, new Workshop.Selection(box.min(), box.max(), Workshop.ToolMode.SELECT, "", 0, null));
+        s.result = "已选中羊毛边框内侧 @" + box.min().toShortString() + "，建好后保存为模板";
+    }
+
     private static void ensureController(ServerPlayer p) {
         if (!p.getInventory().contains(stack -> stack.is(ModItems.TRAIN_CONTROLLER))) {
-            p.addItem(new ItemStack(ModItems.TRAIN_CONTROLLER.get()));
+            if (!p.addItem(new ItemStack(ModItems.TRAIN_CONTROLLER.get()))) {
+                p.sendSystemMessage(Component.literal("背包已满。请腾出一格，在模板管理中领取控制器。"));
+            }
         }
     }
 
@@ -344,6 +381,7 @@ final class TrainEditor {
             case "enter" -> {
                 Workshop.enter(p);
                 ensureController(p);
+                p.sendSystemMessage(Component.literal("已进入建造区 · 打开列车管理中心生成车厢，或手持控制器右键建筑的两个对角。"));
             }
             case "return" -> Workshop.leave(p);
             case "tool" -> {
@@ -455,10 +493,14 @@ final class TrainEditor {
         }
         data.yard.editable(changed.name());
         changed.box().checkWorld(data.service.source(p.server.overworld()), changed.name());
+        WorkshopFrame.checkSelection(data, changed.box());
         data.templates.put(changed.name(), changed);
         data.setDirty();
         s.templates = Map.copyOf(data.templates);
         focus(p, s, changed.name());
+        if (op.startsWith("save") || op.equals("reselect")) {
+            Workshop.mark(p, changed, Workshop.ToolMode.SELECT, null);
+        }
     }
 
     private static TrainTemplate.Scenery scene(List<String> a) {
@@ -620,6 +662,8 @@ final class TrainEditor {
         packet.putBoolean("Busy", job != null && job.author.equals(p.getUUID()));
         packet.putString("Selected", data.selected);
         packet.putBoolean("Workshop", Workshop.is(p.level()));
+        var frame = data.frames.get(p.getUUID());
+        if (frame != null) packet.put("Frame", frame.interior().save());
         packet.putBoolean("Boarded", data.boarding.containsKey(p.getUUID()));
         packet.putString("Target", s.target);
         packet.putString("Name", s.current);
@@ -632,6 +676,10 @@ final class TrainEditor {
         }
         if (d != null) {
             packet.put("Draft", d.save());
+            var changed = d.changedTemplates(data);
+            packet.put("ChangedTemplates", TrainTags.strings(changed));
+            packet.putBoolean("Released", changed.isEmpty() && d.matchesRelease(data));
+            packet.putBoolean("CheckedAll", changed.isEmpty() && s.checkedAll);
             CompoundTag rooms = new CompoundTag();
             s.rooms.forEach(rooms::putInt);
             packet.put("Rooms", rooms);
@@ -646,7 +694,9 @@ final class TrainEditor {
         packet.put("Drafts", TrainTags.strings(mine.keySet()));
         packet.put("Routes", TrainTags.strings(data.routes.keySet()));
         Workshop.Selection selection = data.selections.get(p.getUUID());
-        if (selection != null && selection.second() != null) packet.put("Box", selection.box().save());
+        // A template preview also draws a box, but is not an unsaved selection.
+        if (selection != null && !selection.template().isEmpty()) packet.putString("Viewing", selection.template());
+        else if (selection != null && selection.second() != null) packet.put("Box", selection.box().save());
         else if (selection != null && selection.first() != null) packet.putString("FirstCorner", selection.first().toShortString());
         int carCount = 0, markedCarCount = 0, sceneryCount = 0;
         Set<String> seams = new LinkedHashSet<>();
@@ -672,6 +722,7 @@ final class TrainEditor {
         packet.putInt("Last", last);
         var page = data.templates.values().stream().skip(s.page * 64L).limit(64).toList();
         var shown = new java.util.LinkedHashSet<>(page);
+        if (data.templates.containsKey(s.focus)) shown.add(data.templates.get(s.focus));
         if (d != null) {
             for (String id : d.references()) if (data.templates.containsKey(id)) shown.add(data.templates.get(id));
         }

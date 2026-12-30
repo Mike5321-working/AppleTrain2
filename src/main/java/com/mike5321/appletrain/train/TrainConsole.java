@@ -17,6 +17,11 @@ final class TrainConsole {
         if (!data.available()) throw new IllegalStateException("列车存档处于只读保护状态");
         boolean admin = !Yard.isolated(player.level()) && Workshop.allowed(player);
         CompoundTag header = new CompoundTag();
+        // Both the hotkey and a controller click should resume construction in the workshop.
+        if (admin && Workshop.is(player.level()) && (anchor.isEmpty() || anchor.equals("edit"))) {
+            anchor = "edit";
+            if (Workshop.selection(player).mode() != Workshop.ToolMode.SELECT) header.putInt("Page", 1);
+        }
         header.putString("Anchor", anchor);
         header.putBoolean("Admin", admin);
         header.putBoolean("Private", Yard.isolated(player.level()));

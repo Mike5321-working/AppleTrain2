@@ -53,6 +53,7 @@ public final class TrainCommand {
         }
         void template(TrainTemplate t) {
             data.yard.editable(t.name());
+            WorkshopFrame.checkSelection(data, t.box());
             data.templates.put(t.name(), t);
             changed(t.name() + " v" + t.revision() + " " + t.box() + " " + t.box().dimensions());
         }

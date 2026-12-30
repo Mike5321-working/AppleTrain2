@@ -85,6 +85,7 @@ final class TrainProtection {
             event.setCanceled(true);
             return;
         }
+        if (Workshop.is(level)) WorkshopFrame.release(TrainData.get(level), pos);
         // BreakEvent precedes the actual break. Check the world again after vanilla has finished.
         TrainRun run = TrainService.active(level);
         if (run != null && run.body.owns(pos)) run.pendingBreaks.add(pos.immutable());
@@ -104,6 +105,9 @@ final class TrainProtection {
                 event.setCanceled(true);
                 return;
             }
+        }
+        if (Workshop.is(level)) {
+            for (var snapshot : snapshots) WorkshopFrame.release(TrainData.get(level), snapshot.getPos());
         }
         if (run != null) {
             for (var snapshot : snapshots) {

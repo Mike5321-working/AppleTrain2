@@ -29,6 +29,7 @@ public final class TrainData extends SavedData {
     final Map<String, TrainTemplate> templates = new LinkedHashMap<>();
     final Map<String, TrainPlan> plans = new LinkedHashMap<>();
     final Map<String, RoutePlan> routes = new LinkedHashMap<>();
+    final Map<UUID, WorkshopFrame> frames = new LinkedHashMap<>();
     final Map<UUID, Workshop.ReturnPoint> boarding = new HashMap<>();
     final Map<UUID, Workshop.ReturnPoint> returns = new HashMap<>();
     final Set<UUID> pendingLobby = new LinkedHashSet<>();
@@ -103,6 +104,7 @@ public final class TrainData extends SavedData {
         tag.put("Editor", editor.save());
         if (active != null) tag.put("Active", active.save());
         if (unfinishedDemo != null) tag.put("UnfinishedDemo", unfinishedDemo.save());
+        tag.put("Frames", TrainTags.write(frames.entrySet(), entry -> entry.getValue().save(entry.getKey())));
         tag.put("Returns", TrainTags.write(returns.entrySet(), e -> {
             CompoundTag point = e.getValue().save();
             point.putUUID("Player", e.getKey());
@@ -131,6 +133,9 @@ public final class TrainData extends SavedData {
             for (TrainTemplate t : TrainTags.read(tag, "Templates", TrainTemplate::load)) result.templates.put(t.name(), t);
             for (TrainPlan p : TrainTags.read(tag, "Plans", TrainPlan::load)) result.plans.put(p.name(), p);
             for (RoutePlan r : TrainTags.read(tag, "Routes", RoutePlan::load)) result.routes.put(r.name(), r);
+            for (CompoundTag frame : TrainTags.read(tag, "Frames", t -> t)) {
+                result.frames.put(frame.getUUID("Owner"), WorkshopFrame.load(frame));
+            }
             result.selected = tag.getString("Selected");
             result.yard.load(tag.getCompound("Yard"));
             result.editor.load(tag.getCompound("Editor"));

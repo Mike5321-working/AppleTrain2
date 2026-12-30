@@ -19,6 +19,42 @@ import static com.mike5321.appletrain.train.ModularTrainGameTests.rejects;
 public final class YardGameTests {
     private YardGameTests() {}
 
+    @GameTest(template = "empty", templateNamespace = AppleTrainMod.MOD_ID, batch = "player_yard")
+    public static void sharedWorkshopFrameRespectsBuildingsAndOwnership(GameTestHelper test) {
+        var level = test.getLevel();
+        var data = new TrainData(l -> l);
+        var owner = UUID.randomUUID();
+        var other = UUID.randomUUID();
+        var start = test.absolutePos(new BlockPos(32, 110, 24));
+        var interior = new TrainBox(start, start.offset(15, 6, 8));
+        var west = start.west();
+        var east = start.offset(16, 6, 8);
+        var side = start.north();
+        level.setBlock(start, Blocks.STONE.defaultBlockState(), BlockJournal.FLAGS);
+        level.setBlock(east, Blocks.GLASS.defaultBlockState(), BlockJournal.FLAGS);
+        rejects(test, () -> WorkshopFrame.place(level, data, owner, interior), "occupied edge");
+        test.assertTrue(level.isEmptyBlock(west) && data.frames.isEmpty(), "partial frame on conflict");
+        level.setBlock(east, Blocks.AIR.defaultBlockState(), BlockJournal.FLAGS);
+        data.templates.put("inside", TrainTemplate.car("inside", interior));
+        data.templates.put("neighbor", TrainTemplate.car("neighbor", new TrainBox(west, west)));
+        rejects(test, () -> WorkshopFrame.place(level, data, owner, interior), "neighbor template");
+        data.templates.remove("neighbor");
+        WorkshopFrame.place(level, data, owner, interior);
+        WorkshopFrame.checkSelection(data, interior);
+        rejects(test, () -> WorkshopFrame.checkSelection(data, new TrainBox(west, interior.max())), "wool inside template");
+        test.assertTrue(level.getBlockState(west).is(Blocks.LIME_WOOL) && level.getBlockState(east).is(Blocks.YELLOW_WOOL)
+                && level.getBlockState(side).is(Blocks.LIGHT_BLUE_WOOL), "wrong wool legend");
+        var loaded = TrainData.read(data.save(new CompoundTag(), level.registryAccess()), l -> l);
+        rejects(test, () -> WorkshopFrame.clear(level, loaded, other), "other builder clearing frame");
+        level.setBlock(west, Blocks.GLASS.defaultBlockState(), BlockJournal.FLAGS);
+        WorkshopFrame.release(loaded, east); // a player replaced this marker with wool of the same colour
+        WorkshopFrame.clear(level, loaded, owner);
+        test.assertTrue(loaded.frames.isEmpty() && level.isEmptyBlock(side) && level.getBlockState(start).is(Blocks.STONE)
+                && level.getBlockState(west).is(Blocks.GLASS) && level.getBlockState(east).is(Blocks.YELLOW_WOOL), "unsafe cleanup");
+        for (BlockPos pos : List.of(west, east, start)) level.setBlock(pos, Blocks.AIR.defaultBlockState(), BlockJournal.FLAGS);
+        test.succeed();
+    }
+
     @GameTest(template = "empty", templateNamespace = AppleTrainMod.MOD_ID, batch = "player_yard", timeoutTicks = 300)
     public static void windowTestsRunWithoutPublishedTemplates(GameTestHelper test) {
         var level = test.getLevel();
@@ -170,6 +206,30 @@ public final class YardGameTests {
                 && transInRes.template() != null && transOutRes.template() != null && stationRes.template() != null,
                 "missing auto-registered guide template");
         test.assertTrue(!carRes.box().bounds().intersects(raw.box().bounds()), "overlapped existing skeleton");
+
+        // Generated scenery must retain its block-state fingerprint while the builder tests the train.
+        for (var scene : List.of(straightRes, transInRes, transOutRes, stationRes)) {
+            for (BlockPos pos : scene.box().positions()) {
+                if (level.getBlockState(pos).isRandomlyTicking()) {
+                    test.fail("unstable generated scenery at " + pos + ": " + level.getBlockState(pos));
+                    return;
+                }
+            }
+        }
+        PlanDraft draft = PlanDraft.create("starter", plot);
+        draft.edit(data, "slot", List.of("1", "g_car"));
+        rejects(test, () -> draft.edit(data, "loop", List.of("loop", "g_tin")), "unclosed loop");
+        rejects(test, () -> draft.edit(data, "loop", List.of("loop", "g_station")), "station shortcut");
+        test.assertTrue(draft.line == null && draft.plan.route().isEmpty(), "failed loop changed draft");
+        draft.edit(data, "loop", List.of("loop", "g_straight"));
+        draft.validate(data);
+        test.assertTrue(draft.line.resolve(data.templates, 42).loops() && data.routes.isEmpty(), "loop not private");
+        rejects(test, () -> draft.edit(data, "loop", List.of("another", "g_straight")), "replacing an existing route");
+        data.editor.publish(draft, Map.of());
+        PlanDraft next = PlanDraft.open(data, "starter");
+        test.assertTrue(next.matchesRelease(data), "published loop not recognized");
+        next.edit(data, "mode", List.of("FIXED"));
+        test.assertTrue(!next.matchesRelease(data), "route-only edit shown as published");
 
         // 3. Instant inspection should pass on clean skeletons and flag intrusion/fluid issues when mutated.
         var carHealth = TrainEditor.inspect(level, carRes.template(), null);

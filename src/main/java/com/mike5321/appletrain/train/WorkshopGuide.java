@@ -105,6 +105,13 @@ final class WorkshopGuide {
             }
             case "straight" -> {
                 buildStraight(blocks, start, len);
+                // Give the first test run a visible reference at window height on either side.
+                for (int z : new int[]{4, 20}) {
+                    int x = z == 4 ? 8 : 24;
+                    for (int y = 2; y < 6; y++) put(blocks, start, x, y, z, Blocks.POLISHED_DEEPSLATE);
+                    put(blocks, start, x, 6, z, Blocks.OCHRE_FROGLIGHT);
+                    put(blocks, start, x, 7, z, Blocks.DEEPSLATE_TILES);
+                }
                 if (register) {
                     template = new TrainTemplate(name, 1, box, null, List.of(), List.of(),
                             new TrainTemplate.Scenery(TrainTemplate.Layer.TRACK, 4, 12, "open", "open", 0, null));
@@ -156,7 +163,7 @@ final class WorkshopGuide {
         return new Result(box, template, summary);
     }
 
-    private static BlockPos findEmptyOrigin(ServerLevel workshop, TrainData data, BlockPos around, int len, int h, int w) {
+    static BlockPos findEmptyOrigin(ServerLevel workshop, TrainData data, BlockPos around, int len, int h, int w) {
         int baseY = Math.clamp(around.getY() < 75 ? 80 : around.getY(), workshop.getMinBuildHeight() + 8, workshop.getMaxBuildHeight() - h - 8);
         int baseX = around.getX() + 4;
         int baseZ = around.getZ() + 4;
@@ -177,6 +184,9 @@ final class WorkshopGuide {
     }
 
     private static boolean overlapsAny(TrainData data, TrainBox box) {
+        for (WorkshopFrame frame : data.frames.values()) {
+            if (frame.interior().bounds().intersects(box.bounds())) return true;
+        }
         for (TrainTemplate other : data.templates.values()) {
             if (!data.yard.reserved(other.name()) && box.bounds().intersects(other.box().bounds())) return true;
         }
@@ -229,23 +239,24 @@ final class WorkshopGuide {
     }
 
     private static void buildStraight(Map<BlockPos, BlockState> blocks, BlockPos base, int length) {
+        // Grass buried under the embankment decays between validation and publication.
         int center = 12;
         for (int x = 0; x < length; x++) {
             for (int z = 0; z < 25; z++) {
                 int lateral = Math.abs(z - center);
                 Block surface = lateral <= 4
                         ? (x % 2 == 0 ? Blocks.SPRUCE_PLANKS : Blocks.ANDESITE)
-                        : Blocks.GRASS_BLOCK;
+                        : Blocks.MOSS_BLOCK;
                 put(blocks, base, x, 0, z, surface);
                 if (lateral == 3) put(blocks, base, x, 1, z, Blocks.POLISHED_ANDESITE);
-                if (lateral >= 7) put(blocks, base, x, 1, z, lateral >= 10 ? Blocks.STONE : Blocks.GRASS_BLOCK);
-                if (lateral >= 10) put(blocks, base, x, 2, z, Blocks.GRASS_BLOCK);
+                if (lateral >= 7) put(blocks, base, x, 1, z, lateral >= 10 ? Blocks.STONE : Blocks.MOSS_BLOCK);
+                if (lateral >= 10) put(blocks, base, x, 2, z, Blocks.MOSS_BLOCK);
             }
         }
-        // Subtle corner posts outside clearance (|z-12|=6): lime on +X entry, light blue on -X exit.
+        // Subtle corner posts outside clearance (|z-12|=6): yellow on +X entry, lime on -X exit.
         for (int z : new int[]{6, 18}) {
-            put(blocks, base, length - 1, 1, z, Blocks.LIME_CONCRETE);
-            put(blocks, base, 0, 1, z, Blocks.LIGHT_BLUE_CONCRETE);
+            put(blocks, base, length - 1, 1, z, Blocks.YELLOW_CONCRETE);
+            put(blocks, base, 0, 1, z, Blocks.LIME_CONCRETE);
         }
     }
 
@@ -276,7 +287,7 @@ final class WorkshopGuide {
             for (int z = 0; z < 6; z++) {
                 Block floor = z == 5 ? (x == 12 ? Blocks.LIME_CONCRETE : Blocks.YELLOW_CONCRETE) : Blocks.SMOOTH_STONE;
                 put(blocks, base, x, 0, z, floor);
-                put(blocks, base, x, 5, z, z == 3 && x % 8 == 0 ? Blocks.SEA_LANTERN : Blocks.CUT_COPPER);
+                put(blocks, base, x, 5, z, z == 3 && x % 8 == 0 ? Blocks.SEA_LANTERN : Blocks.WAXED_CUT_COPPER);
             }
             if (x % 8 == 0) {
                 for (int y = 1; y < 5; y++) put(blocks, base, x, y, 0, Blocks.POLISHED_ANDESITE);

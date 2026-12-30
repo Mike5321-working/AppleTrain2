@@ -362,14 +362,14 @@ public final class TrainClient {
             if (mode.equals("SELECT")) {
                 if (first == null) {
                     stepLine = "① 右键方块定第 1 角  ·  右键空气 / 按 " + EDIT_KEY.getTranslatedKeyMessage().getString() + " 打开面板";
-                    detailLine = "虚空里无方块可点时，可在面板点“以脚下位置定角”";
+                    detailLine = "虚空中可在模板管理新建空白羊毛框，或用脚下位置定角";
                 } else if (second == null) {
                     stepLine = "② 移动准星查看范围，右键对角方块定第 2 角  ·  潜行右键取消";
                     detailLine = box == null ? "" : "当前预览 " + box.dimensions();
                 } else {
-                    stepLine = "③ 已锁定选区 " + (box == null ? "" : box.dimensions()) + "  ·  右键空气或按 "
-                            + EDIT_KEY.getTranslatedKeyMessage().getString() + " 保存为车厢/景物";
-                    detailLine = marked != null ? "正在查看模板: " + marked.name() + "  ·  潜行右键重选" : "潜行右键取消重选";
+                    stepLine = marked == null ? "③ 已锁定选区 " + (box == null ? "" : box.dimensions()) + "  ·  右键空气或按 "
+                            + EDIT_KEY.getTranslatedKeyMessage().getString() + " 保存为车厢/景物" : "正在查看 " + marked.name() + " · " + marked.box().dimensions();
+                    detailLine = marked != null ? "右键重新选角 · 打开模板管理可放置羊毛边框" : "潜行右键取消 · 在模板管理可给选区加羊毛边框";
                 }
             } else {
                 stepLine = Component.translatable("appletrain.controller." + mode.toLowerCase(Locale.ROOT)).getString();

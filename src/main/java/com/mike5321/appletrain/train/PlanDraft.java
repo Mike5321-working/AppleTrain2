@@ -69,6 +69,18 @@ final class PlanDraft {
         }
     }
 
+    boolean matchesRelease(TrainData data) {
+        return plan.equals(base) && plan.equals(data.plans.get(plan.name()))
+                && Objects.equals(line, baseLine) && (line == null || line.equals(data.routes.get(line.name())));
+    }
+
+    List<String> changedTemplates(TrainData data) {
+        return references().stream().filter(id -> {
+            TrainTemplate t = data.templates.get(id);
+            return t == null || !Objects.equals(watched.get(id), t.save().hashCode());
+        }).toList();
+    }
+
     void validate(TrainData data) {
         if (!Objects.equals(base, data.plans.get(plan.name()))) {
             throw new IllegalStateException("发布冲突 · 方案 " + plan.name() + " 已变化。草稿已保留，请另存或重新加载");
@@ -77,11 +89,9 @@ final class PlanDraft {
             throw new IllegalStateException("发布冲突 · 线路 " + line.name() + " 已变化。请另存线路或重新选线");
         }
         data.yard.validate(plan);
-        for (String id : references()) {
-            TrainTemplate t = data.templates.get(id);
-            if (t == null || !Objects.equals(watched.get(id), t.save().hashCode())) {
-                throw new IllegalStateException("发布冲突 · 模板 " + id + " 已变化。请核对后重读原作");
-            }
+        var changed = changedTemplates(data);
+        if (!changed.isEmpty()) {
+            throw new IllegalStateException("模板 " + changed.getFirst() + " 已变化。请在试车与发布核对并刷新模板");
         }
     }
 
@@ -91,6 +101,19 @@ final class PlanDraft {
     }
 
     void editLine(TrainData data, String action, List<String> args) {
+        if (action.equals("loop")) {
+            if (line != null) throw new IllegalStateException("已有线路，请在“线路编辑”中修改");
+            String id = TrainTemplate.id(args.getFirst());
+            if (data.routes.containsKey(id)) throw new IllegalArgumentException("已有同名线路 " + id);
+            TrainTemplate scene = data.template(args.get(1), false);
+            if (scene.scenery().station()) throw new IllegalArgumentException("站台请在“线路编辑”中加入");
+            // Validate the complete loop before changing the draft or its watched templates.
+            RoutePlan loop = new RoutePlan(id, RoutePlan.Mode.INFINITE, List.of(scene.name()));
+            loop.resolve(data.templates, seed);
+            bind(loop);
+            baseLine = null;
+            return;
+        }
         if (action.equals("route")) {
             bind(args.getFirst().isEmpty() ? null : data.route(args.getFirst()));
             return;

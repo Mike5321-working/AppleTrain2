@@ -352,7 +352,11 @@ public final class Workshop {
         data.setDirty();
         if (selection.mode == ToolMode.SPAWN) mark(player, changed, ToolMode.SPAWN, null);
         else select(player, Selection.empty());
-        return template.name() + " " + selection.mode + " @" + local.toShortString() + " · 出生点 " + changed.spawns().size();
+        return template.name() + " · " + switch (selection.mode) {
+            case ANCHOR -> "已设地板基准，回到组件标记添加出生点";
+            case SPAWN -> "已保存 " + changed.spawns().size() + " 个出生点，可继续右键地板或潜行右键结束";
+            default -> "已保存标记 @" + local.toShortString();
+        };
     }
 
     static TrainTemplate applySceneAlign(TrainTemplate template, BlockPos worldPos) {

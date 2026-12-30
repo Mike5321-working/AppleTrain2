@@ -35,16 +35,17 @@ final class DispatchPanel extends ControlPanel {
                 line(g, "正在准备或核对场地，请稍候…", GOLD);
                 return;
             }
+            if (screen.editor() != null) screen.editor().startHere(g, this);
             samples(g);
             List<String> plans = strings(data, "Plans");
             gap();
             section(g, "主世界列车", plans.isEmpty() ? "暂无已发布的方案" : "准备列车 → 上车 → 发车");
             if (plans.isEmpty()) {
-                paragraph(g, "创建演示车会在建造区保留一套模板。只想看窗景时，直接选上方的试车场景。", DIM);
+                paragraph(g, "演示车会在建造区生成一套可改建的样例。上方的窗景体验只生成临时列车。", DIM);
                 row(g, act("创建演示车", () -> form("创建演示车 · 两处都需要留出空地", a -> send("demo", a),
                         new Field("建造区 X", 0), new Field("建造区 Y", 80), new Field("建造区 Z", 0),
                         new Field("车头 X", 0), new Field("地板 Y", 100), new Field("中线 Z", 64))),
-                        act("新建或打开方案", () -> screen.jump("edit", 2)));
+                        act("查看车厢与景物模板", () -> screen.jump("edit", 0)));
             } else {
                 String selected = plans.contains(data.getString("Selected")) ? data.getString("Selected") : plans.getFirst();
                 row(g, good("准备列车", () -> form("准备列车 · 就绪后可上车", a -> send("run", a),
@@ -75,6 +76,21 @@ final class DispatchPanel extends ControlPanel {
         };
         int speed = data.getInt("Cruise");
         section(g, state, summary() + (end == Long.MAX_VALUE ? "    已完成 " + data.getLong("Lap") + " 圈" : "    终点 " + end + " m"));
+        if (data.getBoolean("Ready") && !data.getString("Mode").equals("GAME")) {
+            boolean underway = data.getLong("Metres") > 0 || data.getInt("Target") > 0;
+            if (data.getBoolean("Boarded")) {
+                paragraph(g, data.getBoolean("Ended") ? "已到终点。离车后重新打开面板，确认全员离开再回收。" :
+                        underway ? "关闭面板检查走廊、车门和窗景。试完点「离车并返回」，再回收列车。"
+                                : "已上车。点「发车」，关闭面板检查走廊、车门和窗景。", DIM);
+            } else if (data.getBoolean("Overworld")) {
+                paragraph(g, data.getBoolean("Ended") ? "已到终点。确认全员离车后，点「结束并回收」。"
+                        : underway ? "点「直接上车」查看车内。试车结束后，确认全员离车再点「结束并回收」。"
+                                : "点「直接上车」前往空闲出生点，再打开面板发车。", MINT);
+            } else if (screen.editor() != null && screen.editor().data.getBoolean("Workshop")) {
+                paragraph(g, "列车在主世界。离开建造区后再打开面板上车。", GOLD);
+                row(g, good("离开建造区", () -> screen.editor().leaveWorkshop()));
+            } else paragraph(g, "请先回主世界上车。", GOLD);
+        }
         if (data.getBoolean("Ready") && !data.getBoolean("Ended")) {
             boolean moving = data.getInt("Target") > 0 && data.getString("Station").equals("NONE");
             row(g, moving ? call("暂停行驶", "speed", run, "0")

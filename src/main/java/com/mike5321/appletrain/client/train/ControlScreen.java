@@ -1,6 +1,7 @@
 package com.mike5321.appletrain.client.train;
 
 import com.mike5321.appletrain.train.TrainControl;
+import com.mike5321.appletrain.train.TrainTemplate;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
@@ -59,6 +60,7 @@ final class ControlScreen extends Screen {
     private int beforeGuide;
     private String tooltip = "";
     private Form dialog;
+    private String formError = "";
     private final List<EditBox> inputs = new ArrayList<>();
     private Hit drag;
     private int grabY;
@@ -67,7 +69,24 @@ final class ControlScreen extends Screen {
         boolean over(double px, double py) { return px >= x && px < x + w && py >= y && py < y + h; }
     }
     record Action(String title, int colour, Runnable run) {}
-    record Field(String name, String value, List<String> choices, boolean translated, boolean editable) {
+    private enum Input { TEXT, ID, INTEGER }
+    record Field(String name, String value, List<String> choices, boolean translated, boolean editable, Input input) {
+        Field(String name, String value, List<String> choices, boolean translated, boolean editable) {
+            this(name, value, choices, translated, editable, Input.TEXT);
+        }
+        static Field id(String name, String value) { return new Field(name, value, List.of(), false, false, Input.ID); }
+        static Field number(String name, int value) {
+            return new Field(name, Integer.toString(value), List.of(), false, false, Input.INTEGER);
+        }
+        String error(String raw) {
+            try {
+                if (input == Input.ID) TrainTemplate.id(raw);
+                if (input == Input.INTEGER) Integer.parseInt(raw);
+                return "";
+            } catch (IllegalArgumentException invalid) {
+                return name + (input == Input.ID ? "：用小写字母、数字或 _ 开头，可含 . 和 -，最多 48 位" : "：请输入整数");
+            }
+        }
         Field(String name, Object value) { this(name, value.toString(), List.of(), false, false); }
         Field(String name, String value, List<String> choices) { this(name, value, choices, false, false); }
         Field(String name, String value, List<String> choices, boolean translated) { this(name, value, choices, translated, false); }
@@ -93,6 +112,7 @@ final class ControlScreen extends Screen {
         admin = header.getBoolean("Admin");
         isolated = header.getBoolean("Private");
         requested = header.getString("Anchor");
+        requestedPage = header.getInt("Page");
         if (requested.isEmpty() && admin) requested = "dispatch";
     }
 
@@ -139,10 +159,15 @@ final class ControlScreen extends Screen {
     }
 
     void submitted(ControlPanel panel) { submitting = panel; }
-    void tour(String name) {
+    EditorPanel editor() { return editor; }
+    boolean running() { return dispatch != null && (dispatch.data.contains("Run") || dispatch.data.getBoolean("Busy")); }
+    void editThen(int page, String op, String... args) {
         if (editor == null || editor.pending) return;
-        afterEdit = () -> jump("edit", 3);
-        editor.send("tour", name);
+        afterEdit = () -> editor.change(page);
+        editor.send(op, args);
+    }
+    void tour(String name) {
+        editThen(3, "tour", name);
     }
 
     void preview() {
@@ -362,13 +387,18 @@ final class ControlScreen extends Screen {
         if (dialog == null || dialog.warning.isEmpty()) return 0;
         return font.split(Component.literal(dialog.warning), formWidth() - 20).size() * 10 + 8;
     }
-    private int formHeight() { return 62 + warningHeight() + dialog.fields.size() * 20; }
+    private int fieldStride() {
+        int count = dialog.fields.size();
+        return count == 0 ? 20 : Math.clamp((height - 66 - warningHeight()) / count, 18, 20);
+    }
+    private int formHeight() { return 62 + warningHeight() + dialog.fields.size() * fieldStride(); }
 
     private void show(Form form) {
         clearWidgets();
         setFocused(null);
         inputs.clear();
         dialog = form;
+        formError = "";
         drag = null;
         if (form == null) return;
         int fw = formWidth();
@@ -382,7 +412,7 @@ final class ControlScreen extends Screen {
             box.setValue(f.value);
             if (f.choices.isEmpty() || f.editable) addRenderableWidget(box);
             inputs.add(box);
-            b += 20;
+            b += fieldStride();
         }
         if (!children().isEmpty()) setInitialFocus(children().getFirst());
     }
@@ -393,18 +423,18 @@ final class ControlScreen extends Screen {
         g.fill(0, 0, width, height, 0xb000080d);
         g.fill(a - 1, b - 1, a + fw + 1, b + fh + 1, GOLD);
         g.fill(a, b, a + fw, b + fh, PANEL);
-        put(g, dialog.title, a + 10, b + 9, fw - 20, GOLD);
+        put(g, formError.isEmpty() ? dialog.title : formError, a + 10, b + 9, fw - 20, formError.isEmpty() ? GOLD : RED);
         if (!dialog.warning.isEmpty()) {
             g.drawWordWrap(font, Component.literal(dialog.warning), a + 10, b + 25, fw - 20, DIM);
         }
         int fieldTop = b + 25 + wh;
         for (int i = 0; i < dialog.fields.size(); i++) {
             Field f = dialog.fields.get(i);
-            put(g, f.name, a + 10, fieldTop + 5 + i * 20, 81, DIM);
+            put(g, f.name, a + 10, fieldTop + 5 + i * fieldStride(), 81, DIM);
             if (!f.choices.isEmpty()) {
                 EditBox box = inputs.get(i);
                 int n = f.choices.indexOf(box.getValue());
-                int row = fieldTop - 1 + i * 20;
+                int row = fieldTop - 1 + i * fieldStride();
                 if (f.editable) {
                     button(g, a + fw - 46, row, 36, 17, good("常用 ›",
                             () -> box.setValue(f.choices.get((n + 1) % f.choices.size()))), false);
@@ -424,6 +454,13 @@ final class ControlScreen extends Screen {
     private void commit() {
         Form f = dialog;
         String[] args = values();
+        for (int i = 0; i < args.length; i++) {
+            formError = f.fields.get(i).error(args[i]);
+            if (!formError.isEmpty()) {
+                setFocused(inputs.get(i));
+                return;
+            }
+        }
         show(null);
         f.confirm.accept(args);
     }
