@@ -326,7 +326,16 @@ public final class Phase6CompatGameTests {
                                 && TrainVoicePlugin.SPECTATOR_GROUP_NAME.equals(specGroupAfterInit.getName()),
                         "Non-ready spectator must be placed into 'Train Spectators' group on round start");
 
-                // Kill readyA: must automatically join hidden 'Train Spectators' voice group
+                // Down readyA first: must NOT join spectator group (can still hear others), while outgoing mic is muted
+                GameFunctions.killPlayer(readyA, true, readyB);
+                assertTrue(helper, GameFunctions.isPlayerDowned(readyA), "First hit must down readyA");
+                assertTrue(helper, realApi.getConnectionOf(readyA.getUUID()).getGroup() == null,
+                        "Downed player must remain out of spectator voice group so they can still hear nearby players");
+                assertTrue(helper, TrainVoicePlugin.shouldMuteOutgoingVoice(readyA)
+                                && !TrainVoicePlugin.shouldMuteOutgoingVoice(readyB),
+                        "Downed player outgoing microphone must be muted while standing players can speak");
+
+                // Finish readyA: must automatically join hidden 'Train Spectators' voice group
                 GameFunctions.killPlayer(readyA, false, readyB);
                 Group groupAAfterKill = realApi.getConnectionOf(readyA.getUUID()).getGroup();
                 assertTrue(helper, groupAAfterKill != null

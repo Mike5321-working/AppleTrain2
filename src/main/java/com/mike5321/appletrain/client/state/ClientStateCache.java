@@ -83,6 +83,20 @@ public final class ClientStateCache {
             "category." + AppleTrainMod.MOD_ID + ".keybinds"
     );
 
+    public static final KeyMapping REVIVE_KEY = new KeyMapping(
+            "key." + AppleTrainMod.MOD_ID + ".revive",
+            InputConstants.Type.KEYSYM,
+            GLFW.GLFW_KEY_F,
+            "category." + AppleTrainMod.MOD_ID + ".keybinds"
+    );
+
+    public static final KeyMapping DRAG_KEY = new KeyMapping(
+            "key." + AppleTrainMod.MOD_ID + ".drag",
+            InputConstants.Type.KEYSYM,
+            GLFW.GLFW_KEY_G,
+            "category." + AppleTrainMod.MOD_ID + ".keybinds"
+    );
+
     public static float prevInstinctLightLevel = -0.04f;
     public static float instinctLightLevel = -0.04f;
 
@@ -202,6 +216,16 @@ public final class ClientStateCache {
     public static @Nullable PlayerVarsState getLocalVars() {
         LocalPlayer player = getLocalPlayer();
         return player != null ? player.getData(ModAttachments.PLAYER_VARS) : null;
+    }
+
+    public static @Nullable com.mike5321.appletrain.state.player.PlayerDownedState getLocalDowned() {
+        LocalPlayer player = getLocalPlayer();
+        return player != null ? player.getData(ModAttachments.PLAYER_DOWNED) : null;
+    }
+
+    public static boolean isLocalPlayerDowned() {
+        var d = getLocalDowned();
+        return d != null && d.isDowned();
     }
 
     public static float getTrainSpeed() {
@@ -358,6 +382,7 @@ public final class ClientStateCache {
             case POISON -> player.getData(ModAttachments.PLAYER_POISON).deserializeNBT(provider, data);
             case NOTE -> player.getData(ModAttachments.PLAYER_NOTE).deserializeNBT(provider, data);
             case PLAYER_VARS -> player.getData(ModAttachments.PLAYER_VARS).deserializeNBT(provider, data);
+            case DOWNED -> player.getData(ModAttachments.PLAYER_DOWNED).deserializeNBT(provider, data);
         }
     }
 

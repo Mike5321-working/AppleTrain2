@@ -171,7 +171,9 @@ public final class BackgroundAmbienceManager {
             }
 
             float ratio = (float) this.progress / (float) this.ambience.fadeTicks();
-            this.volume = Mth.clamp(ratio, 0.0F, 1.0F) * this.ambience.maxVolume();
+            float baseVol = Mth.clamp(ratio, 0.0F, 1.0F) * this.ambience.maxVolume();
+            this.volume = baseVol * com.mike5321.appletrain.client.downed.DownedClientController.getAmbienceVolumeMultiplier();
+            this.pitch = com.mike5321.appletrain.client.downed.DownedClientController.getAmbiencePitchMultiplier();
         }
 
         private void forceStop() {

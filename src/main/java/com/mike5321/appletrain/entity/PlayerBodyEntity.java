@@ -26,6 +26,8 @@ import java.util.UUID;
 public class PlayerBodyEntity extends LivingEntity {
     private static final EntityDataAccessor<Optional<UUID>> PLAYER =
             SynchedEntityData.defineId(PlayerBodyEntity.class, EntityDataSerializers.OPTIONAL_UUID);
+    private static final EntityDataAccessor<Boolean> ALREADY_PRONE =
+            SynchedEntityData.defineId(PlayerBodyEntity.class, EntityDataSerializers.BOOLEAN);
     private static final UUID DEFAULT_BODY_UUID = UUID.fromString("25adae11-cd98-48f4-990b-9fe1b2ee0886");
 
     public PlayerBodyEntity(EntityType<? extends LivingEntity> entityType, Level level) {
@@ -36,6 +38,7 @@ public class PlayerBodyEntity extends LivingEntity {
     protected void defineSynchedData(SynchedEntityData.Builder builder) {
         super.defineSynchedData(builder);
         builder.define(PLAYER, Optional.empty());
+        builder.define(ALREADY_PRONE, false);
     }
 
     @Override
@@ -63,6 +66,14 @@ public class PlayerBodyEntity extends LivingEntity {
 
     public UUID getPlayerUuid() {
         return this.entityData.get(PLAYER).orElse(DEFAULT_BODY_UUID);
+    }
+
+    public void setAlreadyProne(boolean alreadyProne) {
+        this.entityData.set(ALREADY_PRONE, alreadyProne);
+    }
+
+    public boolean isAlreadyProne() {
+        return this.entityData.get(ALREADY_PRONE);
     }
 
     @Override
@@ -93,6 +104,7 @@ public class PlayerBodyEntity extends LivingEntity {
         if (this.getPlayerUuid() != null) {
             tag.putUUID("Player", this.getPlayerUuid());
         }
+        tag.putBoolean("AlreadyProne", this.isAlreadyProne());
     }
 
     @Override
@@ -108,5 +120,6 @@ public class PlayerBodyEntity extends LivingEntity {
         if (uuid != null) {
             this.setPlayerUuid(uuid);
         }
+        this.setAlreadyProne(tag.getBoolean("AlreadyProne"));
     }
 }

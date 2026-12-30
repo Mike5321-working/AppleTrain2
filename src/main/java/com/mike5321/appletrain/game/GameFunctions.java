@@ -254,6 +254,7 @@ public final class GameFunctions {
             player.getData(ModAttachments.PLAYER_POISON).reset();
             player.getData(ModAttachments.PLAYER_VARS).reset();
             player.getData(ModAttachments.PLAYER_NOTE).reset();
+            player.getData(ModAttachments.PLAYER_DOWNED).reset();
             VoiceChatCompat.resetPlayer(player.getUUID());
 
             HashSet<Item> cooldownItems = new HashSet<>(player.getCooldowns().cooldowns.keySet());
@@ -341,6 +342,7 @@ public final class GameFunctions {
         player.getData(ModAttachments.PLAYER_POISON).reset();
         player.getData(ModAttachments.PLAYER_VARS).reset();
         player.getData(ModAttachments.PLAYER_NOTE).reset();
+        player.getData(ModAttachments.PLAYER_DOWNED).reset();
 
         HashSet<Item> cooldownItems = new HashSet<>(player.getCooldowns().cooldowns.keySet());
         for (Item item : cooldownItems) {
@@ -368,6 +370,16 @@ public final class GameFunctions {
         return player != null && !player.isSpectator() && !player.isCreative();
     }
 
+    public static boolean isPlayerDowned(@Nullable Player player) {
+        return player != null
+                && player.hasData(ModAttachments.PLAYER_DOWNED)
+                && player.getData(ModAttachments.PLAYER_DOWNED).isDowned();
+    }
+
+    public static boolean isPlayerStandingAndAlive(@Nullable Player player) {
+        return isPlayerAliveAndSurvival(player) && !isPlayerDowned(player);
+    }
+
     public static boolean isPlayerSpectatingOrCreative(@Nullable Player player) {
         return player != null && (player.isSpectator() || player.isCreative());
     }
@@ -376,25 +388,79 @@ public final class GameFunctions {
         killPlayer(victim, spawnBody, killer, GameConstants.DeathReasons.GENERIC);
     }
 
+    /**
+     * Entry point for all lethal attacks during a round.
+     * Fatal hits (knife, gun, bat, poison, grenade) down a standing victim first;
+     * hitting an already-downed victim (finisher), falling off the train, or spawnBody=false executes final death.
+     */
     public static void killPlayer(@NotNull Player victim, boolean spawnBody, @Nullable Player killer, @NotNull ResourceLocation deathReason) {
         if (!AllowPlayerDeathEvent.check(victim, killer, deathReason)) {
             return;
         }
-
-        if (victim instanceof ServerPlayer serverVictim && isPlayerAliveAndSurvival(serverVictim)) {
-            serverVictim.setGameMode(GameType.SPECTATOR);
-        } else {
+        if (!(victim instanceof ServerPlayer serverVictim) || !isPlayerAliveAndSurvival(serverVictim)) {
             return;
         }
 
-        if (killer != null) {
+        boolean alreadyDowned = isPlayerDowned(serverVictim);
+        boolean instantDeath = !spawnBody
+                || GameConstants.DeathReasons.FELL_OUT_OF_TRAIN.equals(deathReason)
+                || alreadyDowned;
+
+        if (!instantDeath) {
+            downPlayer(serverVictim, killer, deathReason);
+            return;
+        }
+
+        finishKillPlayer(serverVictim, spawnBody, killer, deathReason);
+    }
+
+    /**
+     * Transitions a standing player into the near-death downed state (30s bleedout, auto-gasp, crawling, F-revive/drag).
+     */
+    public static void downPlayer(@NotNull ServerPlayer victim, @Nullable Player attacker, @NotNull ResourceLocation reason) {
+        if (!isPlayerAliveAndSurvival(victim) || isPlayerDowned(victim)) {
+            return;
+        }
+        victim.stopSleeping();
+        victim.stopRiding();
+        victim.stopUsingItem();
+        victim.closeContainer();
+        victim.getData(ModAttachments.PLAYER_POISON).reset();
+        victim.getData(ModAttachments.PLAYER_DOWNED).enterDowned(attacker, reason);
+        // Trigger authentic vanilla red damage flash for witnesses
+        victim.level().broadcastEntityEvent(victim, (byte) 2);
+    }
+
+    /**
+     * Completes final elimination: spectator transition, corpse spawn, item drops, civilian kill time bonus, and voice isolation.
+     */
+    public static void finishKillPlayer(@NotNull Player victim, boolean spawnBody, @Nullable Player killer, @NotNull ResourceLocation deathReason) {
+        if (!(victim instanceof ServerPlayer serverVictim) || !isPlayerAliveAndSurvival(serverVictim)) {
+            return;
+        }
+
+        var downedState = serverVictim.getData(ModAttachments.PLAYER_DOWNED);
+        boolean wasAlreadyProne = downedState.isDowned() && downedState.isProne();
+        float bodyYaw = downedState.isDowned() ? downedState.getFallYaw() : serverVictim.getYHeadRot();
+        Player creditedKiller = killer;
+        if (creditedKiller == null && downedState.getLastAttacker() != null) {
+            creditedKiller = serverVictim.level().getPlayerByUUID(downedState.getLastAttacker());
+        }
+
+        downedState.reset();
+        serverVictim.stopSleeping();
+        serverVictim.stopRiding();
+        serverVictim.closeContainer();
+        serverVictim.setGameMode(GameType.SPECTATOR);
+
+        if (creditedKiller != null) {
             // Replenish any used derringers in killer's inventory
-            for (List<ItemStack> compartment : killer.getInventory().compartments) {
+            for (List<ItemStack> compartment : creditedKiller.getInventory().compartments) {
                 for (ItemStack stack : compartment) {
                     Boolean used = stack.get(ModDataComponents.USED.get());
                     if (stack.is(ModItems.DERRINGER.get()) && Boolean.TRUE.equals(used)) {
                         stack.set(ModDataComponents.USED.get(), false);
-                        if (killer instanceof ServerPlayer serverKiller) {
+                        if (creditedKiller instanceof ServerPlayer serverKiller) {
                             serverKiller.connection.send(new ClientboundSoundPacket(
                                     ModSounds.ITEM_DERRINGER_RELOAD,
                                     SoundSource.PLAYERS,
@@ -408,36 +474,38 @@ public final class GameFunctions {
             }
         }
 
-        victim.getData(ModAttachments.PLAYER_POISON).reset();
+        serverVictim.getData(ModAttachments.PLAYER_POISON).reset();
 
         if (spawnBody) {
-            PlayerBodyEntity body = ModEntities.PLAYER_BODY.get().create(victim.level());
+            PlayerBodyEntity body = ModEntities.PLAYER_BODY.get().create(serverVictim.level());
             if (body != null) {
-                body.setPlayerUuid(victim.getUUID());
-                Vec3 spawnPos = victim.position().add(victim.getLookAngle().normalize());
-                body.moveTo(spawnPos.x, victim.getY(), spawnPos.z, victim.getYHeadRot(), 0f);
-                body.setYRot(victim.getYHeadRot());
-                body.setYHeadRot(victim.getYHeadRot());
-                victim.level().addFreshEntity(body);
+                body.setPlayerUuid(serverVictim.getUUID());
+                body.setAlreadyProne(wasAlreadyProne);
+                body.moveTo(serverVictim.getX(), serverVictim.getY(), serverVictim.getZ(), bodyYaw, 0f);
+                body.setYRot(bodyYaw);
+                body.yBodyRot = bodyYaw;
+                body.yBodyRotO = bodyYaw;
+                body.setYHeadRot(bodyYaw);
+                serverVictim.level().addFreshEntity(body);
             }
         }
 
-        for (List<ItemStack> compartment : victim.getInventory().compartments) {
+        for (List<ItemStack> compartment : serverVictim.getInventory().compartments) {
             for (int i = 0; i < compartment.size(); i++) {
                 ItemStack stack = compartment.get(i);
-                if (shouldDropOnDeath(stack, victim)) {
-                    victim.drop(stack, true, false);
+                if (shouldDropOnDeath(stack, serverVictim)) {
+                    serverVictim.drop(stack, true, false);
                     compartment.set(i, ItemStack.EMPTY);
                 }
             }
         }
 
-        GameState gameState = victim.level().getData(ModAttachments.GAME_STATE);
-        if (gameState.isInnocent(victim)) {
-            victim.level().getData(ModAttachments.GAME_TIME).addTime(GameConstants.TIME_ON_CIVILIAN_KILL);
+        GameState gameState = serverVictim.level().getData(ModAttachments.GAME_STATE);
+        if (gameState.isInnocent(serverVictim)) {
+            serverVictim.level().getData(ModAttachments.GAME_TIME).addTime(GameConstants.TIME_ON_CIVILIAN_KILL);
         }
 
-        VoiceChatCompat.addPlayer(victim.getUUID());
+        VoiceChatCompat.addPlayer(serverVictim.getUUID());
     }
 
     public static boolean shouldDropOnDeath(@NotNull ItemStack stack, @NotNull Player victim) {

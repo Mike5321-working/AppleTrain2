@@ -17,15 +17,41 @@ import org.spongepowered.asm.mixin.injection.At;
 public abstract class KeyMappingRestrictionMixin {
     @Unique
     private boolean appletrain$shouldSuppressKey() {
-        if (!ClientStateCache.shouldEnforceRestrictionsForLocalPlayer()) {
-            return false;
-        }
         Minecraft mc = Minecraft.getInstance();
         if (mc == null || mc.options == null) {
             return false;
         }
         Options options = mc.options;
         Object self = this;
+
+        // While downed: block inventory, item use/attack/drop/swap, jump, sprint, chat, commands
+        if (ClientStateCache.isLocalPlayerDowned()) {
+            if (self == options.keyInventory
+                    || self == options.keyDrop
+                    || self == options.keySwapOffhand
+                    || self == options.keyAttack
+                    || self == options.keyUse
+                    || self == options.keyJump
+                    || self == options.keySprint
+                    || self == options.keyShift
+                    || self == options.keyChat
+                    || self == options.keyCommand) {
+                return true;
+            }
+        }
+
+        // Prevent vanilla offhand swap [F] from firing when hovering or actively rescuing a downed player
+        if (self == options.keySwapOffhand) {
+            var localDowned = ClientStateCache.getLocalDowned();
+            if ((localDowned != null && localDowned.isRescuingSomeone())
+                    || com.mike5321.appletrain.client.downed.DownedClientController.getHoveredDownedTarget() != null) {
+                return true;
+            }
+        }
+
+        if (!ClientStateCache.shouldEnforceRestrictionsForLocalPlayer()) {
+            return false;
+        }
         return self == options.keySwapOffhand
                 || self == options.keyChat
                 || self == options.keyCommand

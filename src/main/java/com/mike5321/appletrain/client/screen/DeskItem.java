@@ -29,10 +29,11 @@ final class DeskItem {
         stack = option.stack();
         model = new LuggageModel(stack, option);
         home = switch (option) {
-            case NOTE -> new Pose(243, 182, 124, -16);
-            case MOJITO -> new Pose(426, 181, 155, 24);
-            case CHAMPAGNE -> new Pose(228, 333, 161, -32);
-            case FIRECRACKER -> new Pose(420, 326, 148, 11);
+            case NOTE -> new Pose(218, 174, 118, -16);
+            case MOJITO -> new Pose(388, 174, 146, 22);
+            case CHAMPAGNE -> new Pose(204, 336, 152, -30);
+            case FIRECRACKER -> new Pose(360, 336, 138, 11);
+            case MEDKIT -> new Pose(486, 256, 132, -8);
         };
         from = to = target(mask, scattered);
     }

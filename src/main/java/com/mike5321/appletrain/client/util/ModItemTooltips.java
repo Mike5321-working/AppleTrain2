@@ -44,6 +44,7 @@ public final class ModItemTooltips {
         addTooltipForItem(ModItems.LOCKPICK.get(), itemStack, tooltipList);
         addTooltipForItem(ModItems.CROWBAR.get(), itemStack, tooltipList);
         addTooltipForItem(ModItems.BODY_BAG.get(), itemStack, tooltipList);
+        addTooltipForItem(ModItems.MEDKIT.get(), itemStack, tooltipList);
         addTooltipForItem(ModItems.BLACKOUT.get(), itemStack, tooltipList);
         addTooltipForItem(ModItems.NOTE.get(), itemStack, tooltipList);
         addTooltipForItem(ModItems.WORKSHOP_PASS.get(), itemStack, tooltipList);

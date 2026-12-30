@@ -91,5 +91,10 @@ public final class ModNetwork {
                 AttackUsePayload.STREAM_CODEC,
                 AttackUsePayload::handleServer
         );
+        registrar.playToServer(
+                DownedActionPayload.TYPE,
+                DownedActionPayload.STREAM_CODEC,
+                DownedActionPayload::handleServer
+        );
     }
 }

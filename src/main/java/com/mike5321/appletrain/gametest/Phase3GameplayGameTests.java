@@ -289,10 +289,21 @@ public final class Phase3GameplayGameTests {
             listeners.add(dropListener);
 
             int timeBeforeKill = timeState.getTime();
-            // Eliminate victim
+            // First lethal hit downs victim without immediately eliminating or dropping items
+            GameFunctions.killPlayer(victim, true, killer, GameConstants.DeathReasons.KNIFE);
+            helper.assertTrue(GameFunctions.isPlayerDowned(victim) && !victim.isSpectator(),
+                    "First lethal hit should down victim instead of instant spectator");
+            helper.assertTrue(Boolean.TRUE.equals(usedDerringer.get(ModDataComponents.USED.get())),
+                    "Derringer should not reload until confirmed elimination");
+            helper.assertTrue(timeState.getTime() == timeBeforeKill,
+                    "Civilian kill time bonus should apply on final death, not initial down");
+            helper.assertTrue(level.getEntities(ModEntities.PLAYER_BODY.get(), e -> e.getPlayerUuid().equals(victim.getUUID())).isEmpty(),
+                    "Corpse entity should not spawn while victim is still downed");
+
+            // Finisher hit eliminates downed victim
             GameFunctions.killPlayer(victim, true, killer, GameConstants.DeathReasons.KNIFE);
 
-            helper.assertTrue(victim.isSpectator(), "Victim should become spectator on death");
+            helper.assertTrue(victim.isSpectator(), "Victim should become spectator on finisher death");
             helper.assertFalse(Boolean.TRUE.equals(usedDerringer.get(ModDataComponents.USED.get())),
                     "Killer's used Derringer should replenish on kill");
             helper.assertTrue(timeState.getTime() == timeBeforeKill + GameConstants.TIME_ON_CIVILIAN_KILL,
@@ -406,10 +417,14 @@ public final class Phase3GameplayGameTests {
             helper.assertTrue(killer.getUUID().equals(poison.poisoner), "Bed scorpion should credit original poisoner UUID");
             victim.stopSleeping();
 
-            // 4. Poison countdown kills victim
+            // 4. Poison countdown downs victim (and subsequent bleedout/finisher eliminates)
             poison.setPoisonTicks(1, killer.getUUID());
             poison.serverTick();
-            helper.assertTrue(victim.isSpectator(), "Poison reaching 0 ticks should eliminate victim");
+            helper.assertTrue(GameFunctions.isPlayerDowned(victim) && !victim.isSpectator(),
+                    "Poison reaching 0 ticks should down victim");
+            helper.assertTrue(poison.poisonTicks == -1, "Poison ticks should clear upon downing");
+            GameFunctions.killPlayer(victim, true, killer, GameConstants.DeathReasons.POISON);
+            helper.assertTrue(victim.isSpectator(), "Finishing poisoned downed victim should eliminate them");
 
             helper.succeed();
         } finally {
@@ -697,48 +712,53 @@ public final class Phase3GameplayGameTests {
             shooter.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ModItems.REVOLVER.get()));
             var shot = new GunShootPayload(target.getId());
             shot.fire(shooter);
-            helper.assertFalse(target.isSpectator(), "Target beyond 15 blocks must not be hit");
+            helper.assertFalse(GameFunctions.isPlayerDowned(target) || target.isSpectator(), "Target beyond 15 blocks must not be hit");
             helper.assertTrue(shooter.getCooldowns().isOnCooldown(ModItems.REVOLVER.get()), "Miss consumes cooldown");
 
             target.teleportTo(base.x, base.y, base.z + 5);
             shot.fire(shooter);
-            helper.assertFalse(target.isSpectator(), "Cannot refire on cooldown");
+            helper.assertFalse(GameFunctions.isPlayerDowned(target) || target.isSpectator(), "Cannot refire on cooldown");
             shooter.getCooldowns().removeCooldown(ModItems.REVOLVER.get());
             shooter.setYRot(90);
             shot.fire(shooter);
-            helper.assertFalse(target.isSpectator(), "Cannot hit an off-axis target");
+            helper.assertFalse(GameFunctions.isPlayerDowned(target) || target.isSpectator(), "Cannot hit an off-axis target");
             shooter.setYRot(0);
             BlockPos wall = BlockPos.containing(shooter.getEyePosition()).south(1);
             level.setBlock(wall, Blocks.STONE.defaultBlockState(), Block.UPDATE_ALL);
             shooter.getCooldowns().removeCooldown(ModItems.REVOLVER.get());
             shot.fire(shooter);
-            helper.assertFalse(target.isSpectator(), "Solid block must stop a bullet");
+            helper.assertFalse(GameFunctions.isPlayerDowned(target) || target.isSpectator(), "Solid block must stop a bullet");
             level.setBlock(wall, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
             front.teleportTo(base.x, base.y, base.z + 2);
             shooter.getCooldowns().removeCooldown(ModItems.REVOLVER.get());
             shot.fire(shooter);
-            helper.assertTrue(!front.isSpectator() && !target.isSpectator(), "Cannot select a target behind a player");
+            helper.assertTrue(!GameFunctions.isPlayerDowned(front) && !GameFunctions.isPlayerDowned(target),
+                    "Cannot select a target behind a player");
 
             shooter.getCooldowns().removeCooldown(ModItems.REVOLVER.get());
             game.setGameStatus(GameState.GameStatus.STOPPING);
             new GunShootPayload(front.getId()).fire(shooter);
-            helper.assertFalse(front.isSpectator(), "Cannot fire during settlement");
+            helper.assertFalse(GameFunctions.isPlayerDowned(front), "Cannot fire during settlement");
             game.setGameStatus(GameState.GameStatus.ACTIVE);
             shooter.setGameMode(GameType.SPECTATOR);
             new GunShootPayload(front.getId()).fire(shooter);
-            helper.assertFalse(front.isSpectator(), "Spectators cannot shoot");
+            helper.assertFalse(GameFunctions.isPlayerDowned(front), "Spectators cannot shoot");
             shooter.setGameMode(GameType.ADVENTURE);
             new GunShootPayload(front.getId()).fire(shooter);
-            helper.assertTrue(front.isSpectator(), "First visible player should be hit");
+            helper.assertTrue(GameFunctions.isPlayerDowned(front), "First visible player should be downed");
 
             ItemStack derringer = new ItemStack(ModItems.DERRINGER.get());
             shooter.setItemInHand(InteractionHand.MAIN_HAND, derringer);
             new GunShootPayload(-1).fire(shooter);
             shot.fire(shooter);
-            helper.assertTrue(!target.isSpectator() && derringer.getOrDefault(ModDataComponents.USED.get(), false),
+            helper.assertTrue(!GameFunctions.isPlayerDowned(target) && !target.isSpectator()
+                            && derringer.getOrDefault(ModDataComponents.USED.get(), false),
                     "Derringer miss spends the round and prevents another shot");
             derringer.set(ModDataComponents.USED.get(), false);
             shot.fire(shooter);
+            helper.assertTrue(GameFunctions.isPlayerDowned(target) && derringer.getOrDefault(ModDataComponents.USED.get(), false),
+                    "First Derringer hit should down target and wait for confirmed elimination to reload");
+            GameFunctions.killPlayer(target, true, shooter, GameConstants.DeathReasons.GUN);
             helper.assertTrue(target.isSpectator() && !derringer.getOrDefault(ModDataComponents.USED.get(), false),
                     "A confirmed derringer kill should reload it");
             helper.succeed();
@@ -779,18 +799,18 @@ public final class Phase3GameplayGameTests {
         new GunShootPayload(first.getId()).fire(shooter);
         helper.runAfterDelay(6, () -> {
             try {
-                helper.assertTrue(first.isSpectator() && !shooter.isSpectator()
+                helper.assertTrue(GameFunctions.isPlayerDowned(first) && !GameFunctions.isPlayerDowned(shooter) && !shooter.isSpectator()
                         && shooter.getData(ModAttachments.PLAYER_VARS).getInnocentKills() == 1,
-                        "First innocent kill must count without backfiring");
+                        "First innocent shot must down target and count without backfiring");
                 helper.assertTrue(shooter.getMainHandItem().isEmpty()
                         && level.getEntitiesOfClass(ItemEntity.class, map.getPlayArea(),
                         item -> item.getItem().is(revolver) && shooter.equals(item.getOwner())).size() == 1,
-                        "Innocent kill must drop exactly one revolver with its thrower");
+                        "Innocent hit must drop exactly one revolver with its thrower");
                 shooter.getCooldowns().removeCooldown(revolver);
                 shooter.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(revolver));
                 new GunShootPayload(next.getId()).fire(shooter);
-                helper.assertTrue(shooter.isSpectator() && !next.isSpectator(),
-                        "Guaranteed backfire must eliminate only the shooter");
+                helper.assertTrue(GameFunctions.isPlayerDowned(shooter) && !GameFunctions.isPlayerDowned(next) && !next.isSpectator(),
+                        "Guaranteed backfire must down only the shooter");
                 helper.succeed();
             } finally {
                 game.setBackfireChancePerInnocentKill(chance);
@@ -826,31 +846,37 @@ public final class Phase3GameplayGameTests {
             killer.setXRot(0);
             killer.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ModItems.KNIFE.get()));
             releaseKnife(killer, 10);
-            helper.assertFalse(victim.isSpectator(), "Early release must not stab");
+            helper.assertFalse(GameFunctions.isPlayerDowned(victim) || victim.isSpectator(), "Early release must not stab");
             BlockPos wall = BlockPos.containing(killer.getEyePosition()).south(1);
             level.setBlock(wall, Blocks.STONE.defaultBlockState(), Block.UPDATE_ALL);
             releaseKnife(killer, 12);
-            helper.assertFalse(victim.isSpectator(), "Knife cannot stab through a wall");
+            helper.assertFalse(GameFunctions.isPlayerDowned(victim) || victim.isSpectator(), "Knife cannot stab through a wall");
             level.setBlock(wall, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
             victim.teleportTo(base.x, base.y, base.z + 4);
             releaseKnife(killer, 12);
-            helper.assertFalse(victim.isSpectator(), "Knife cannot stab beyond three blocks");
+            helper.assertFalse(GameFunctions.isPlayerDowned(victim) || victim.isSpectator(), "Knife cannot stab beyond three blocks");
             victim.teleportTo(base.x, base.y, base.z + 2.5);
             killer.getCooldowns().addCooldown(ModItems.KNIFE.get(), 60);
             releaseKnife(killer, 12);
-            helper.assertFalse(victim.isSpectator(), "Knife cooldown must be enforced");
+            helper.assertFalse(GameFunctions.isPlayerDowned(victim) || victim.isSpectator(), "Knife cooldown must be enforced");
             killer.getCooldowns().removeCooldown(ModItems.KNIFE.get());
             game.setGameStatus(GameState.GameStatus.STOPPING);
             releaseKnife(killer, 12);
-            helper.assertFalse(victim.isSpectator(), "Charged knife cannot kill during settlement");
+            helper.assertFalse(GameFunctions.isPlayerDowned(victim) || victim.isSpectator(), "Charged knife cannot kill during settlement");
             game.setGameStatus(GameState.GameStatus.ACTIVE);
             killer.setYRot(90);
             releaseKnife(killer, 12);
-            helper.assertFalse(victim.isSpectator(), "A charged knife still requires aim");
+            helper.assertFalse(GameFunctions.isPlayerDowned(victim) || victim.isSpectator(), "A charged knife still requires aim");
             killer.setYRot(0);
             releaseKnife(killer, 11);
-            helper.assertTrue(victim.isSpectator() && killer.getCooldowns().isOnCooldown(ModItems.KNIFE.get()),
-                    "Charged server release must stab the visible victim and start cooldown");
+            helper.assertTrue(GameFunctions.isPlayerDowned(victim) && !victim.isSpectator()
+                            && killer.getCooldowns().isOnCooldown(ModItems.KNIFE.get()),
+                    "Charged server release must down the visible victim and start cooldown");
+            // Second charged stab aimed down at prone victim executes them
+            killer.getCooldowns().removeCooldown(ModItems.KNIFE.get());
+            killer.setXRot(28f);
+            releaseKnife(killer, 11);
+            helper.assertTrue(victim.isSpectator(), "Second charged knife stab must execute downed victim");
             helper.succeed();
         } finally {
             removeTestPlayers(level, players);
@@ -877,13 +903,13 @@ public final class Phase3GameplayGameTests {
             game.addRole(civ2, ModRoles.CIVILIAN);
             game.addRole(vigi, ModRoles.VIGILANTE);
 
-            // 1. Bat uncharged swing does not kill; full-charge swing eliminates target via AttackEntityEvent
+            // 1. Bat uncharged swing does not down; full-charge swing downs then finisher executes via AttackEntityEvent
             killer.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ModItems.BAT.get()));
             killer.doTick();
             killer.resetAttackStrengthTicker();
             AttackEntityEvent unchargedBat = new AttackEntityEvent(killer, civ1);
             NeoForge.EVENT_BUS.post(unchargedBat);
-            helper.assertTrue(GameFunctions.isPlayerAliveAndSurvival(civ1), "Uncharged Bat swing should not eliminate target");
+            helper.assertTrue(GameFunctions.isPlayerStandingAndAlive(civ1), "Uncharged Bat swing should not down target");
 
             for (int t = 0; t < 30; t++) {
                 killer.doTick();
@@ -891,7 +917,14 @@ public final class Phase3GameplayGameTests {
             AttackEntityEvent batAttack = new AttackEntityEvent(killer, civ1);
             NeoForge.EVENT_BUS.post(batAttack);
             helper.assertTrue(batAttack.isCanceled(), "Bat full-charge attack should cancel vanilla damage");
-            helper.assertTrue(civ1.isSpectator(), "Bat full-charge attack should eliminate target");
+            helper.assertTrue(GameFunctions.isPlayerDowned(civ1) && !civ1.isSpectator(),
+                    "Bat full-charge attack should down target first");
+            for (int t = 0; t < 30; t++) {
+                killer.doTick();
+            }
+            AttackEntityEvent batFinisher = new AttackEntityEvent(killer, civ1);
+            NeoForge.EVENT_BUS.post(batFinisher);
+            helper.assertTrue(civ1.isSpectator(), "Second Bat full-charge attack should execute downed target");
 
             // 2. KnifeItem attribute modifier adds +0.5 ATTACK_KNOCKBACK
             killer.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ModItems.KNIFE.get()));
@@ -906,19 +939,29 @@ public final class Phase3GameplayGameTests {
             }
             helper.assertFalse(vigi.isSprinting(), "Civilian/Vigilante sprint should stop once stamina drains");
 
-            // 4. GrenadeEntity detonation kills nearby alive survival player
+            // 4. GrenadeEntity detonation downs then executes nearby alive survival player
+            level.setBlock(civ2.blockPosition().below(), Blocks.STONE.defaultBlockState(), Block.UPDATE_ALL);
             GrenadeEntity grenade = new GrenadeEntity(level);
             grenade.setOwner(killer);
             grenade.setPos(civ2.getX(), civ2.getY(), civ2.getZ());
             level.addFreshEntity(grenade);
             grenade.setDeltaMovement(0, -1, 0);
-            // Force ground hit
-            level.setBlock(civ2.blockPosition().below(), Blocks.STONE.defaultBlockState(), Block.UPDATE_ALL);
             for (int t = 0; t < 10 && !grenade.isRemoved(); t++) {
                 grenade.tick();
             }
             helper.assertTrue(grenade.isRemoved(), "Grenade should detonate and discard on impact");
-            helper.assertTrue(civ2.isSpectator(), "Grenade blast should eliminate nearby survival player");
+            helper.assertTrue(GameFunctions.isPlayerDowned(civ2) && !civ2.isSpectator(),
+                    "First grenade blast should down nearby survival player");
+
+            GrenadeEntity grenade2 = new GrenadeEntity(level);
+            grenade2.setOwner(killer);
+            grenade2.setPos(civ2.getX(), civ2.getY(), civ2.getZ());
+            level.addFreshEntity(grenade2);
+            grenade2.setDeltaMovement(0, -1, 0);
+            for (int t = 0; t < 10 && !grenade2.isRemoved(); t++) {
+                grenade2.tick();
+            }
+            helper.assertTrue(civ2.isSpectator(), "Second grenade blast should execute downed player");
 
             helper.succeed();
         } finally {

@@ -54,6 +54,20 @@ final class ModSoundsProvider extends SoundDefinitionsProvider {
         single(UI_PIANO_LOSE, "ui/piano_lose");
         single(UI_PIANO_STINGER, "ui/piano_stinger");
         single(UI_RISER, "ui/riser");
+
+        variants(DOWNED_BODY_FALL_1P, "downed.body_fall", "downed/body_fall_", 3);
+        variants(DOWNED_BODY_FALL_3P, "downed.body_fall", "downed/body_fall_3p_", 3);
+        variants(DOWNED_GASP_WEAK, "downed.gasp_weak", "downed/gasp_weak_", 4);
+        variants(DOWNED_HEARTBEAT_EARLY, "downed.heartbeat", "downed/heartbeat_early_", 3);
+        variants(DOWNED_HEARTBEAT_DEEP, "downed.heartbeat", "downed/heartbeat_deep_", 3);
+        variants(DOWNED_TINNITUS_ONSET, "downed.tinnitus", "downed/tinnitus_onset_", 2);
+        variants(DOWNED_DRAG_GRAB, "downed.drag_grab", "downed/drag_grab_", 3);
+        variants(DOWNED_DRAG_PULL_1P, "downed.drag_pull", "downed/drag_pull_", 4);
+        variants(DOWNED_DRAG_PULL_3P, "downed.drag_pull", "downed/drag_pull_3p_", 4);
+        variants(DOWNED_DRAGGER_STEP, "downed.dragger_step", "downed/dragger_step_", 4);
+        variants(DOWNED_DRAG_DROP, "downed.drag_drop", "downed/drag_drop_", 3);
+        variants(DOWNED_RESCUE_WRAP, "downed.rescue_wrap", "downed/rescue_wrap_", 3);
+        variants(DOWNED_RESCUE_UP, "downed.rescue_up", "downed/rescue_up_", 2);
     }
 
     private void single(DeferredHolder<SoundEvent, SoundEvent> event, String path) {

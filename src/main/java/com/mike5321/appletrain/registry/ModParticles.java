@@ -21,6 +21,9 @@ public final class ModParticles {
     public static final DeferredHolder<ParticleType<?>, SimpleParticleType> BIG_EXPLOSION = registerSimple("big_explosion");
     public static final DeferredHolder<ParticleType<?>, SimpleParticleType> POISON = registerSimple("poison");
     public static final DeferredHolder<ParticleType<?>, SimpleParticleType> BLACK_SMOKE = registerSimple("black_smoke");
+    public static final DeferredHolder<ParticleType<?>, SimpleParticleType> DUST_PUFF = registerSimple("dust_puff");
+    public static final DeferredHolder<ParticleType<?>, SimpleParticleType> DUST_MOTE = registerSimple("dust_mote");
+    public static final DeferredHolder<ParticleType<?>, SimpleParticleType> HEAL_SPARK = registerSimple("heal_spark");
 
     private ModParticles() {
     }

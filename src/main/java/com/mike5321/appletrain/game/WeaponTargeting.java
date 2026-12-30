@@ -15,6 +15,12 @@ public final class WeaponTargeting {
     public static boolean canFight(Player player) {
         GameState game = player.level().getData(ModAttachments.GAME_STATE);
         return game.getGameStatus() == GameState.GameStatus.ACTIVE && !player.isRemoved() && game.getRole(player) != null
+                && !GameFunctions.isPlayerEliminated(player) && !GameFunctions.isPlayerDowned(player);
+    }
+
+    public static boolean canBeTargeted(Player player) {
+        GameState game = player.level().getData(ModAttachments.GAME_STATE);
+        return game.getGameStatus() == GameState.GameStatus.ACTIVE && !player.isRemoved() && game.getRole(player) != null
                 && !GameFunctions.isPlayerEliminated(player);
     }
 
@@ -25,7 +31,7 @@ public final class WeaponTargeting {
         var block = user.level().clip(new ClipContext(eye, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, user));
         var hit = ProjectileUtil.getEntityHitResult(user.level(), user, eye, block.getLocation(),
                 user.getBoundingBox().expandTowards(end.subtract(eye)).inflate(1),
-                entity -> entity instanceof Player target && !GameFunctions.isPlayerEliminated(target), 0f);
+                entity -> entity instanceof Player target && !GameFunctions.isPlayerEliminated(target), 0.15f);
         return hit == null ? block : hit;
     }
 }

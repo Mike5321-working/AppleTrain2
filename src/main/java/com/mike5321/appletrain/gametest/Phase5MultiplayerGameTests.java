@@ -822,6 +822,7 @@ public final class Phase5MultiplayerGameTests {
                     level.addFreshEntity(seat);
                 }
                 GameFunctions.killPlayer(p1, true, p0, GameConstants.DeathReasons.BAT);
+                GameFunctions.killPlayer(p1, true, p0, GameConstants.DeathReasons.BAT);
 
                 // Finalize round and verify zero entity/state leaks
                 GameFunctions.stopGame(level);
@@ -848,6 +849,8 @@ public final class Phase5MultiplayerGameTests {
                             "All inventories must be cleared after finalize");
                     helper.assertTrue(sp.getData(ModAttachments.PLAYER_POISON).poisonTicks == -1,
                             "All poison states must be reset after finalize");
+                    helper.assertFalse(GameFunctions.isPlayerDowned(sp),
+                            "All downed states must be reset after finalize");
                 }
             }
 

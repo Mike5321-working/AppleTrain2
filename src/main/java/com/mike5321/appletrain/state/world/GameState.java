@@ -342,6 +342,7 @@ public class GameState implements INBTSerializable<CompoundTag> {
                             player.getData(ModAttachments.PLAYER_POISON).reset();
                             player.getData(ModAttachments.PLAYER_VARS).reset();
                             player.getData(ModAttachments.PLAYER_NOTE).reset();
+                            player.getData(ModAttachments.PLAYER_DOWNED).reset();
                         }
                     }
                 }

@@ -78,6 +78,7 @@ final class LuggageModel {
             case CHAMPAGNE -> y > 12 ? 1.65f : y > 8 ? 1.24f : 3.12f - .46f * Math.abs(x - 8);
             case FIRECRACKER -> y < 5 || (rgb & 255) >= (rgb >> 16) ? 1.1f
                     : Math.max(2.2f, 3.8f - .4f * Math.max(0, Math.abs(x + y - 16.5f) - 1.5f));
+            case MEDKIT -> y < 4 ? 1.4f : 3.4f;
         };
     }
 

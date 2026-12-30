@@ -98,6 +98,8 @@ public class AppleTrainClient {
 
     private void onRegisterKeyMappings(final RegisterKeyMappingsEvent event) {
         event.register(ClientStateCache.INSTINCT_KEY);
+        event.register(ClientStateCache.REVIVE_KEY);
+        event.register(ClientStateCache.DRAG_KEY);
     }
 
     private void onRegisterParticleProviders(final RegisterParticleProvidersEvent event) {
@@ -107,6 +109,9 @@ public class AppleTrainClient {
         event.registerSpriteSet(ModParticles.BIG_EXPLOSION.get(), FlashParticle.BigExplosionProvider::new);
         event.registerSpriteSet(ModParticles.POISON.get(), PoisonParticle.Provider::new);
         event.registerSpriteSet(ModParticles.BLACK_SMOKE.get(), BlackSmokeParticle.Provider::new);
+        event.registerSpriteSet(ModParticles.DUST_PUFF.get(), com.mike5321.appletrain.client.particle.DownedSoftParticle.DustPuffProvider::new);
+        event.registerSpriteSet(ModParticles.DUST_MOTE.get(), com.mike5321.appletrain.client.particle.DownedSoftParticle.DustMoteProvider::new);
+        event.registerSpriteSet(ModParticles.HEAL_SPARK.get(), com.mike5321.appletrain.client.particle.DownedSoftParticle.HealSparkProvider::new);
     }
 
     private void onRegisterRenderers(final EntityRenderersEvent.RegisterRenderers event) {

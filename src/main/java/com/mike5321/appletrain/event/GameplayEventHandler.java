@@ -8,6 +8,7 @@ import com.mike5321.appletrain.registry.ModItemTags;
 import com.mike5321.appletrain.registry.ModItems;
 import com.mike5321.appletrain.registry.ModSounds;
 import com.mike5321.appletrain.state.ModAttachments;
+import com.mike5321.appletrain.state.player.PlayerDownedState;
 import com.mike5321.appletrain.state.world.GameState;
 import com.mike5321.appletrain.util.AdventureUsable;
 import com.mike5321.appletrain.util.PoisonUtils;
@@ -15,6 +16,7 @@ import com.mike5321.appletrain.util.Scheduler;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.stats.Stats;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.ItemInteractionResult;
 import net.minecraft.world.entity.Entity;
@@ -24,13 +26,16 @@ import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.util.TriState;
 import net.neoforged.neoforge.event.EventHooks;
+import net.neoforged.neoforge.event.ServerChatEvent;
 import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
+import net.neoforged.neoforge.event.entity.item.ItemTossEvent;
 import net.neoforged.neoforge.event.entity.living.LivingEntityUseItemEvent;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.event.entity.player.CanContinueSleepingEvent;
 import net.neoforged.neoforge.event.entity.player.CanPlayerSleepEvent;
 import net.neoforged.neoforge.event.entity.player.ItemEntityPickupEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerSetSpawnEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerWakeUpEvent;
 import net.neoforged.neoforge.event.entity.player.UseItemOnBlockEvent;
@@ -67,16 +72,25 @@ public final class GameplayEventHandler {
         NeoForge.EVENT_BUS.addListener(GameplayEventHandler::onPlayerWakeUp);
         NeoForge.EVENT_BUS.addListener(GameplayEventHandler::onPlayerLoggedOut);
         NeoForge.EVENT_BUS.addListener(GameplayEventHandler::onUseItemOnBlock);
+        NeoForge.EVENT_BUS.addListener(GameplayEventHandler::onRightClickItem);
+        NeoForge.EVENT_BUS.addListener(GameplayEventHandler::onEntityInteract);
+        NeoForge.EVENT_BUS.addListener(GameplayEventHandler::onItemToss);
+        NeoForge.EVENT_BUS.addListener(GameplayEventHandler::onServerChat);
         NeoForge.EVENT_BUS.addListener(GameplayEventHandler::onServerStopping);
     }
 
     /**
      * Replaces PlayerEntityMixin.attack:
-     * - Full-charge Bat swings eliminate target players immediately.
+     * - Downed players cannot attack.
+     * - Full-charge Bat swings eliminate/down target players immediately.
      * - Alive survival/adventure players cannot punch unless holding a Knife or permitted by AllowPlayerPunchingEvent.
      */
     private static void onAttackEntity(final AttackEntityEvent event) {
         Player attacker = event.getEntity();
+        if (GameFunctions.isPlayerDowned(attacker)) {
+            event.setCanceled(true);
+            return;
+        }
         if (com.mike5321.appletrain.train.TrainService.relaxed(attacker)) return;
         Entity target = event.getTarget();
 
@@ -132,10 +146,15 @@ public final class GameplayEventHandler {
 
     /**
      * Replaces ItemEntityMixin:
-     * Only creative players or innocent players who did not drop the gun and do not already carry a gun may pick up guns.
+     * - Downed players cannot pick up items.
+     * - Only creative players or innocent players who did not drop the gun and do not already carry a gun may pick up guns.
      */
     private static void onItemEntityPickupPre(final ItemEntityPickupEvent.Pre event) {
         Player player = event.getPlayer();
+        if (GameFunctions.isPlayerDowned(player)) {
+            event.setCanPickup(TriState.FALSE);
+            return;
+        }
         ItemEntity itemEntity = event.getItemEntity();
         if (com.mike5321.appletrain.train.TrainService.relaxed(player)) return;
         if (player.isCreative() || !itemEntity.getItem().is(ModItemTags.GUNS)) {
@@ -225,10 +244,14 @@ public final class GameplayEventHandler {
      * even when the player is in Adventure mode ({@code !mayBuild}).
      */
     private static void onUseItemOnBlock(final UseItemOnBlockEvent event) {
+        Player player = event.getPlayer();
+        if (player != null && GameFunctions.isPlayerDowned(player)) {
+            event.cancelWithResult(ItemInteractionResult.FAIL);
+            return;
+        }
         if (event.getUsePhase() != UseItemOnBlockEvent.UsePhase.ITEM_AFTER_BLOCK) {
             return;
         }
-        Player player = event.getPlayer();
         ItemStack stack = event.getItemStack();
         if (player == null || player.getAbilities().mayBuild || !(stack.getItem() instanceof AdventureUsable)) {
             return;
@@ -243,6 +266,53 @@ public final class GameplayEventHandler {
             player.awardStat(Stats.ITEM_USED.get(stack.getItem()));
         }
         event.cancelWithResult(toItemInteractionResult(result));
+    }
+
+    private static void onRightClickItem(final PlayerInteractEvent.RightClickItem event) {
+        if (GameFunctions.isPlayerDowned(event.getEntity())) {
+            event.setCancellationResult(InteractionResult.FAIL);
+            event.setCanceled(true);
+        }
+    }
+
+    private static void onEntityInteract(final PlayerInteractEvent.EntityInteract event) {
+        Player player = event.getEntity();
+        if (GameFunctions.isPlayerDowned(player)) {
+            event.setCancellationResult(InteractionResult.FAIL);
+            event.setCanceled(true);
+            return;
+        }
+        // Sneak + Right-Click a downed player toggles dragging (unless holding BodyBag or weapons)
+        if (event.getHand() == InteractionHand.MAIN_HAND
+                && player.isShiftKeyDown()
+                && event.getTarget() instanceof ServerPlayer target
+                && GameFunctions.isPlayerDowned(target)
+                && player instanceof ServerPlayer serverActor) {
+            ItemStack held = player.getMainHandItem();
+            if (!held.is(ModItems.BODY_BAG.get())
+                    && !held.is(ModItems.KNIFE.get())
+                    && !held.is(ModItemTags.GUNS)) {
+                PlayerDownedState.toggleDrag(serverActor, target);
+                event.setCancellationResult(InteractionResult.SUCCESS);
+                event.setCanceled(true);
+            }
+        }
+    }
+
+    private static void onItemToss(final ItemTossEvent event) {
+        Player player = event.getPlayer();
+        if (GameFunctions.isPlayerDowned(player)) {
+            event.setCanceled(true);
+            if (!player.level().isClientSide) {
+                player.getInventory().add(event.getEntity().getItem());
+            }
+        }
+    }
+
+    private static void onServerChat(final ServerChatEvent event) {
+        if (GameFunctions.isPlayerDowned(event.getPlayer())) {
+            event.setCanceled(true);
+        }
     }
 
     private static ItemInteractionResult toItemInteractionResult(InteractionResult result) {

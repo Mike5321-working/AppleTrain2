@@ -81,7 +81,7 @@ public record GunShootPayload(int target) implements CustomPacketPayload {
         // A stale or mismatched client hint counts as a miss, including ammo and cooldown.
         if (PistolItem.getGunTarget(player) instanceof EntityHitResult hit
                 && hit.getEntity() instanceof Player target && target.getId() == this.target()
-                && WeaponTargeting.canFight(target)) {
+                && WeaponTargeting.canBeTargeted(target)) {
             GameState game = player.level().getData(ModAttachments.GAME_STATE);
             Item revolver = ModItems.REVOLVER.get();
             boolean backfire = false;

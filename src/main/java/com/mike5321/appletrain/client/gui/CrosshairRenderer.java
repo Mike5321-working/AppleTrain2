@@ -32,7 +32,8 @@ public final class CrosshairRenderer {
     }
 
     public static void renderCrosshair(@NotNull Minecraft client, @NotNull LocalPlayer player, @NotNull GuiGraphics guiGraphics, @NotNull DeltaTracker deltaTracker) {
-        if (!client.options.getCameraType().isFirstPerson()) {
+        if (!client.options.getCameraType().isFirstPerson()
+                || com.mike5321.appletrain.client.state.ClientStateCache.isLocalPlayerDowned()) {
             return;
         }
         float partialTick = deltaTracker.getGameTimeDeltaPartialTick(true);

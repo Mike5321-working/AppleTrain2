@@ -69,6 +69,21 @@ public final class ModSounds {
     public static final DeferredHolder<SoundEvent, SoundEvent> UI_PIANO_STINGER = register("ui.piano_stinger");
     public static final DeferredHolder<SoundEvent, SoundEvent> UI_RISER = register("ui.riser");
 
+    // Downed / Near-Death / Drag / Rescue (V8 FSD50K perspective-separated SFX)
+    public static final DeferredHolder<SoundEvent, SoundEvent> DOWNED_BODY_FALL_1P = register("downed.body_fall_1p");
+    public static final DeferredHolder<SoundEvent, SoundEvent> DOWNED_BODY_FALL_3P = register("downed.body_fall_3p");
+    public static final DeferredHolder<SoundEvent, SoundEvent> DOWNED_GASP_WEAK = register("downed.gasp_weak");
+    public static final DeferredHolder<SoundEvent, SoundEvent> DOWNED_HEARTBEAT_EARLY = register("downed.heartbeat_early");
+    public static final DeferredHolder<SoundEvent, SoundEvent> DOWNED_HEARTBEAT_DEEP = register("downed.heartbeat_deep");
+    public static final DeferredHolder<SoundEvent, SoundEvent> DOWNED_TINNITUS_ONSET = register("downed.tinnitus_onset");
+    public static final DeferredHolder<SoundEvent, SoundEvent> DOWNED_DRAG_GRAB = register("downed.drag_grab");
+    public static final DeferredHolder<SoundEvent, SoundEvent> DOWNED_DRAG_PULL_1P = register("downed.drag_pull_1p");
+    public static final DeferredHolder<SoundEvent, SoundEvent> DOWNED_DRAG_PULL_3P = register("downed.drag_pull_3p");
+    public static final DeferredHolder<SoundEvent, SoundEvent> DOWNED_DRAGGER_STEP = register("downed.dragger_step");
+    public static final DeferredHolder<SoundEvent, SoundEvent> DOWNED_DRAG_DROP = register("downed.drag_drop");
+    public static final DeferredHolder<SoundEvent, SoundEvent> DOWNED_RESCUE_WRAP = register("downed.rescue_wrap");
+    public static final DeferredHolder<SoundEvent, SoundEvent> DOWNED_RESCUE_UP = register("downed.rescue_up");
+
     private ModSounds() {
     }
 

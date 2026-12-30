@@ -59,6 +59,9 @@ public final class ModAttachments {
     public static final DeferredHolder<AttachmentType<?>, AttachmentType<PlayerVarsState>> PLAYER_VARS =
             ATTACHMENT_TYPES.register("player_vars", () -> AttachmentType.serializable(holder -> new PlayerVarsState(requirePlayer(holder))).build());
 
+    public static final DeferredHolder<AttachmentType<?>, AttachmentType<com.mike5321.appletrain.state.player.PlayerDownedState>> PLAYER_DOWNED =
+            ATTACHMENT_TYPES.register("player_downed", () -> AttachmentType.serializable(holder -> new com.mike5321.appletrain.state.player.PlayerDownedState(requirePlayer(holder))).build());
+
     private ModAttachments() {
     }
 

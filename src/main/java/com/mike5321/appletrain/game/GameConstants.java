@@ -34,6 +34,15 @@ public final class GameConstants {
     public static final int BLACKOUT_MAX_DURATION = getInTicks(0, 20);
     public static final int TIME_ON_CIVILIAN_KILL = getInTicks(1, 0);
 
+    // Downed / Revive / Drag (aligned with V8 prototype timings)
+    public static final int DOWNED_FALL_TICKS = 17;              // ~0.86s weighted forward collapse
+    public static final int DOWNED_BLEEDOUT_TICKS = getInTicks(0, 30); // 30s bleedout limit
+    public static final int DOWNED_GASP_INTERVAL_TICKS = 80;     // ~4.0s auto-gasp cadence
+    public static final int RESCUE_NORMAL_TICKS = 100;           // 5.0s barehanded F-hold rescue
+    public static final int RESCUE_MEDKIT_TICKS = 40;            // 2.0s medkit F-hold rescue
+    public static final int RESCUE_RISE_TICKS = 27;              // ~1.35s smooth stand-up animation
+    public static final int RESCUE_WEAKNESS_TICKS = 80;          // 4.0s post-revive weakness sway
+
     private static boolean initialized = false;
 
     private GameConstants() {

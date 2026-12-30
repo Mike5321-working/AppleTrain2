@@ -123,8 +123,10 @@ public final class StateEventHandler {
         if (TrainService.relaxed(player) || !player.level().tickRateManager().runsNormally()) return;
         if (player.level().isClientSide) {
             player.getData(ModAttachments.PLAYER_POISON).clientTick();
+            player.getData(ModAttachments.PLAYER_DOWNED).clientTick();
         } else {
             player.getData(ModAttachments.PLAYER_POISON).serverTick();
+            player.getData(ModAttachments.PLAYER_DOWNED).serverTick();
         }
     }
 
@@ -145,10 +147,11 @@ public final class StateEventHandler {
             GameState gameState = serverLevel.getData(ModAttachments.GAME_STATE);
 
             if (!gameState.isRunning()) {
-                // Player reconnected after a round ended: sanitize stale poison
+                // Player reconnected after a round ended: sanitize stale poison & downed state
                 if (serverPlayer.getData(ModAttachments.PLAYER_POISON).poisonTicks > -1) {
                     serverPlayer.getData(ModAttachments.PLAYER_POISON).reset();
                 }
+                serverPlayer.getData(ModAttachments.PLAYER_DOWNED).reset();
                 com.mike5321.appletrain.compat.VoiceChatCompat.resetPlayer(serverPlayer.getUUID());
             } else if (gameState.getRole(serverPlayer) == null) {
                 // Late joiner (or reconnect into a new round they aren't part of): clean stale state & spectate
@@ -158,6 +161,7 @@ public final class StateEventHandler {
                     serverPlayer.getData(ModAttachments.PLAYER_POISON).reset();
                     serverPlayer.getData(ModAttachments.PLAYER_VARS).reset();
                     serverPlayer.getData(ModAttachments.PLAYER_NOTE).reset();
+                    serverPlayer.getData(ModAttachments.PLAYER_DOWNED).reset();
                     var specPos = serverLevel.getData(ModAttachments.MAP_VARIABLES).getSpectatorSpawnPos();
                     serverPlayer.teleportTo(serverLevel, specPos.pos.x, specPos.pos.y, specPos.pos.z, specPos.yaw, specPos.pitch);
                 }
@@ -165,6 +169,7 @@ public final class StateEventHandler {
                     com.mike5321.appletrain.compat.VoiceChatCompat.addPlayer(serverPlayer.getUUID());
                 }
             } else if (serverPlayer.isSpectator()) {
+                serverPlayer.getData(ModAttachments.PLAYER_DOWNED).reset();
                 com.mike5321.appletrain.compat.VoiceChatCompat.addPlayer(serverPlayer.getUUID());
             }
 
@@ -185,6 +190,7 @@ public final class StateEventHandler {
 
     private static void onPlayerLoggedOut(final PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer serverPlayer) {
+            serverPlayer.getData(ModAttachments.PLAYER_DOWNED).releaseAllInteractions();
             TrainService.disconnect(serverPlayer);
         }
     }

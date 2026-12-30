@@ -1,6 +1,7 @@
 package com.mike5321.appletrain.compat;
 
 import com.mike5321.appletrain.AppleTrainMod;
+import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.world.GameState;
 import de.maxhenkel.voicechat.api.ForgeVoicechatPlugin;
@@ -13,6 +14,7 @@ import de.maxhenkel.voicechat.api.events.EventRegistration;
 import de.maxhenkel.voicechat.api.events.GroupEvent;
 import de.maxhenkel.voicechat.api.events.JoinGroupEvent;
 import de.maxhenkel.voicechat.api.events.LeaveGroupEvent;
+import de.maxhenkel.voicechat.api.events.MicrophonePacketEvent;
 import de.maxhenkel.voicechat.api.events.PlayerConnectedEvent;
 import de.maxhenkel.voicechat.api.events.VoicechatServerStartedEvent;
 import de.maxhenkel.voicechat.api.events.VoicechatServerStoppedEvent;
@@ -24,8 +26,9 @@ import java.util.UUID;
 
 /**
  * NeoForge Simple Voice Chat plugin isolating eliminated players and spectators into a hidden
- * persistent {@value #SPECTATOR_GROUP_NAME} voice group during active rounds, and removing them
- * when rounds reset or restart.
+ * persistent {@value #SPECTATOR_GROUP_NAME} voice group during active rounds, muting outgoing
+ * microphone audio from downed players while letting them still hear nearby players, and
+ * resetting isolation when rounds end.
  */
 @ForgeVoicechatPlugin
 public class TrainVoicePlugin implements VoicechatPlugin {
@@ -92,9 +95,25 @@ public class TrainVoicePlugin implements VoicechatPlugin {
             GROUP = null;
         });
         registration.registerEvent(PlayerConnectedEvent.class, this::onVoicechatPlayerConnected);
+        registration.registerEvent(MicrophonePacketEvent.class, TrainVoicePlugin::onMicrophonePacket);
         registration.registerEvent(JoinGroupEvent.class, TrainVoicePlugin::guardGroupChange);
         registration.registerEvent(CreateGroupEvent.class, TrainVoicePlugin::guardGroupChange);
         registration.registerEvent(LeaveGroupEvent.class, TrainVoicePlugin::guardGroupChange);
+    }
+
+    // Downed players cannot speak over voice chat, but remain in proximity audio so they can still hear others.
+    public static boolean shouldMuteOutgoingVoice(@Nullable ServerPlayer player) {
+        return GameFunctions.isPlayerDowned(player);
+    }
+
+    private static void onMicrophonePacket(MicrophonePacketEvent event) {
+        VoicechatConnection sender = event.getSenderConnection();
+        if (sender == null || sender.getPlayer() == null) {
+            return;
+        }
+        if (sender.getPlayer().getPlayer() instanceof ServerPlayer player && shouldMuteOutgoingVoice(player)) {
+            event.cancel();
+        }
     }
 
     // The voice chat UI allows leaving even a hidden group. Keep spectators isolated until reset.

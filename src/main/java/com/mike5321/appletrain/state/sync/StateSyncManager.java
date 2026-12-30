@@ -143,6 +143,7 @@ public final class StateSyncManager {
             case POISON -> player.getData(ModAttachments.PLAYER_POISON).writeSyncTag();
             case NOTE -> player.getData(ModAttachments.PLAYER_NOTE).serializeNBT(provider);
             case PLAYER_VARS -> player.getData(ModAttachments.PLAYER_VARS).serializeNBT(provider);
+            case DOWNED -> player.getData(ModAttachments.PLAYER_DOWNED).writeSyncTag();
         };
     }
 }

@@ -2,12 +2,16 @@ package com.mike5321.appletrain.client.event;
 
 import com.mike5321.appletrain.AppleTrainMod;
 import com.mike5321.appletrain.api.ModRoles;
+import com.mike5321.appletrain.client.downed.DownedClientController;
+import com.mike5321.appletrain.client.downed.DownedOverlayRenderer;
+import com.mike5321.appletrain.client.downed.DownedWorldEffects;
 import com.mike5321.appletrain.client.gui.CrosshairRenderer;
 import com.mike5321.appletrain.client.gui.LobbyPlayersRenderer;
 import com.mike5321.appletrain.client.gui.RoleNameRenderer;
 import com.mike5321.appletrain.client.gui.RoundTextRenderer;
 import com.mike5321.appletrain.client.gui.TimeRenderer;
 import com.mike5321.appletrain.client.screen.LimitedInventoryScreen;
+import com.mike5321.appletrain.client.screen.NoteScreen;
 import com.mike5321.appletrain.client.state.ClientStateCache;
 import com.mike5321.appletrain.client.util.BackgroundAmbienceManager;
 import com.mike5321.appletrain.client.util.ClientOptionLocker;
@@ -18,6 +22,7 @@ import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.item.AttackUseItem;
 import com.mike5321.appletrain.network.AttackUsePayload;
 import com.mike5321.appletrain.state.ModAttachments;
+import com.mike5321.appletrain.state.player.PlayerDownedState;
 import com.mike5321.appletrain.state.player.PlayerPoisonState;
 import com.mike5321.appletrain.state.world.GameState;
 import com.mike5321.appletrain.state.world.TrainState;
@@ -27,6 +32,7 @@ import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -68,8 +74,10 @@ public final class ClientEventHandler {
     private static final int TOOLTIP_BORDER_END = 0xFF815A15;
 
     private static final ResourceLocation LAYER_SLEEP_OVERLAY = AppleTrainMod.id("sleep_overlay");
+    private static final ResourceLocation LAYER_DOWNED_POSTFX = AppleTrainMod.id("downed_postfx");
     private static final ResourceLocation LAYER_CROSSHAIR = AppleTrainMod.id("crosshair");
     private static final ResourceLocation LAYER_MAIN_HUD = AppleTrainMod.id("main_hud");
+    private static final ResourceLocation LAYER_DOWNED_HUD = AppleTrainMod.id("downed_hud");
     private static final ResourceLocation LAYER_GAME_FADE = AppleTrainMod.id("game_fade");
 
     private static final Set<ResourceLocation> SURVIVAL_HIDDEN_LAYERS = Set.of(
@@ -103,15 +111,20 @@ public final class ClientEventHandler {
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onMovementInputUpdate);
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onScreenOpening);
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onRenderGuiLayerPre);
+        NeoForge.EVENT_BUS.addListener(DownedWorldEffects::onRenderLevelStage);
     }
 
     public static void onRegisterGuiLayers(RegisterGuiLayersEvent event) {
         // Sleep overlay below HUD elements (replaces InGameHudMixin.renderMiscOverlays)
         event.registerBelow(VanillaGuiLayers.CROSSHAIR, LAYER_SLEEP_OVERLAY, ClientEventHandler::renderSleepOverlay);
+        // Victim 1P near-death screen effects below crosshair & HUD
+        event.registerBelow(VanillaGuiLayers.CROSSHAIR, LAYER_DOWNED_POSTFX, DownedOverlayRenderer::renderPostFx);
         // Custom dynamic crosshair replacing vanilla crosshair for survival/adventure players
         event.registerAbove(VanillaGuiLayers.CROSSHAIR, LAYER_CROSSHAIR, ClientEventHandler::renderCustomCrosshair);
         // Main AppleTrain HUD suite above the hotbar
         event.registerAbove(VanillaGuiLayers.HOTBAR, LAYER_MAIN_HUD, ClientEventHandler::renderMainHud);
+        // Downed bleedout bar, circular rescue ring, dragger banner & bystander prompt above HUD
+        event.registerAbove(LAYER_MAIN_HUD, LAYER_DOWNED_HUD, DownedOverlayRenderer::renderHud);
         // Full-screen black game start/stop fade on top of every other layer
         event.registerAboveAll(LAYER_GAME_FADE, ClientEventHandler::renderGameFade);
     }
@@ -141,6 +154,10 @@ public final class ClientEventHandler {
         }
         LocalPlayer player = client.player;
         if (player != null) {
+            PlayerDownedState downed = player.getData(ModAttachments.PLAYER_DOWNED);
+            if (downed.isDowned() || downed.isRescuingSomeone()) {
+                return;
+            }
             CrosshairRenderer.renderCrosshair(client, player, guiGraphics, deltaTracker);
         }
     }
@@ -189,6 +206,13 @@ public final class ClientEventHandler {
             event.setCanceled(true);
             return;
         }
+        if (ClientStateCache.isLocalPlayerDowned()
+                && (VanillaGuiLayers.CROSSHAIR.equals(layer)
+                || VanillaGuiLayers.HOTBAR.equals(layer)
+                || SURVIVAL_HIDDEN_LAYERS.contains(layer))) {
+            event.setCanceled(true);
+            return;
+        }
         if (ClientStateCache.shouldEnforceRestrictionsForLocalPlayer()
                 && (VanillaGuiLayers.CHAT.equals(layer)
                 || VanillaGuiLayers.DEBUG_OVERLAY.equals(layer)
@@ -201,6 +225,8 @@ public final class ClientEventHandler {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.level != null && !minecraft.isPaused()) {
             ClientStateCache.tickWorldStates(minecraft.level);
+            DownedClientController.tick(minecraft);
+            DownedWorldEffects.tick(minecraft.level);
             if (minecraft.player != null) {
                 TimeRenderer.tick();
             }
@@ -213,6 +239,8 @@ public final class ClientEventHandler {
 
     private static void onClientLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
         ClientStateCache.clear();
+        DownedClientController.clear();
+        DownedWorldEffects.clear();
         RoleNameRenderer.reset();
         RoundTextRenderer.reset();
         TimeRenderer.reset();
@@ -225,6 +253,11 @@ public final class ClientEventHandler {
     }
 
     private static void onInteractionKeyTriggered(InputEvent.InteractionKeyMappingTriggered event) {
+        if (ClientStateCache.isLocalPlayerDowned()) {
+            event.setSwingHand(false);
+            event.setCanceled(true);
+            return;
+        }
         if (!event.isAttack()) {
             return;
         }
@@ -257,6 +290,9 @@ public final class ClientEventHandler {
         }
         PlayerPoisonState poisonState = player.getData(ModAttachments.PLAYER_POISON);
         float mult = PoisonUtils.getFovMultiplier(1f, poisonState);
+        if (player instanceof LocalPlayer local) {
+            mult *= DownedClientController.computeFovMultiplier(local);
+        }
         if (mult != 1f) {
             event.setNewFovModifier(event.getNewFovModifier() * mult);
         }
@@ -282,16 +318,34 @@ public final class ClientEventHandler {
     }
 
     private static void onComputeCameraAngles(ViewportEvent.ComputeCameraAngles event) {
-        if (!ClientStateCache.isTrainMoving() || ClientConfig.isScreenShakeDisabled()) {
-            return;
-        }
         LocalPlayer player = ClientStateCache.getLocalPlayer();
         ClientLevel level = ClientStateCache.getClientLevel();
         if (player == null || level == null) {
             return;
         }
+        float partialTick = (float) event.getPartialTick();
+
+        // 1. V8 Downed / Drag / Rescue / Rising / Weakness camera yaw, roll & pitch choreography
+        if (Minecraft.getInstance().options.getCameraType().isFirstPerson()) {
+            float yawOff = DownedClientController.computeCameraYawOffsetDegrees(player, partialTick);
+            float roll = DownedClientController.computeCameraRollDegrees(player, partialTick);
+            float pitchOff = DownedClientController.computeCameraPitchOffsetDegrees(player, partialTick);
+            if (yawOff != 0f) {
+                event.setYaw(event.getYaw() + yawOff);
+            }
+            if (roll != 0f) {
+                event.setRoll(event.getRoll() + roll);
+            }
+            if (pitchOff != 0f) {
+                event.setPitch(Mth.clamp(event.getPitch() + pitchOff, -89.0F, 89.0F));
+            }
+        }
+
+        // 2. Existing Train Wind Camera Shake
+        if (!ClientStateCache.isTrainMoving() || ClientConfig.isScreenShakeDisabled()) {
+            return;
+        }
         if (AppleTrainMod.isSkyVisibleAdjacent(player) && AppleTrainMod.isExposedToWind(player)) {
-            float partialTick = (float) event.getPartialTick();
             float yawOffset = 1.5f * sampleWindNoise(level, partialTick, 10);
             float pitchOffset = 1.5f * sampleWindNoise(level, partialTick, -10);
             event.setYaw(event.getYaw() + yawOffset);
@@ -323,15 +377,46 @@ public final class ClientEventHandler {
 
     private static void onMovementInputUpdate(MovementInputUpdateEvent event) {
         Player player = event.getEntity();
+        Input input = event.getInput();
+        PlayerDownedState downed = player.getData(ModAttachments.PLAYER_DOWNED);
+        if (downed.isDowned()) {
+            input.jumping = false;
+            input.shiftKeyDown = false;
+            if (!downed.canCrawl()) {
+                input.forwardImpulse = 0.0F;
+                input.leftImpulse = 0.0F;
+            }
+            return;
+        }
+        if (downed.isRising()) {
+            input.jumping = false;
+            input.shiftKeyDown = false;
+            input.forwardImpulse = 0.0F;
+            input.leftImpulse = 0.0F;
+            return;
+        }
+        if (downed.isDraggingSomeone()) {
+            input.jumping = false;
+        }
         if (player.isUsingItem() && !player.isPassenger()) {
             // Compensate for LocalPlayer.aiStep()'s 0.2F slowdown multiplier while eating/drinking/charging knife
-            Input input = event.getInput();
             input.leftImpulse *= 5.0F;
             input.forwardImpulse *= 5.0F;
         }
     }
 
     private static void onScreenOpening(ScreenEvent.Opening event) {
+        LocalPlayer player = ClientStateCache.getLocalPlayer();
+        if (player != null && ClientStateCache.isLocalPlayerDowned()) {
+            if (event.getNewScreen() instanceof InventoryScreen
+                    || event.getNewScreen() instanceof CreativeModeInventoryScreen
+                    || event.getNewScreen() instanceof LimitedInventoryScreen
+                    || event.getNewScreen() instanceof AbstractContainerScreen<?>
+                    || event.getNewScreen() instanceof NoteScreen) {
+                event.setCanceled(true);
+                return;
+            }
+        }
         if (!(event.getNewScreen() instanceof InventoryScreen)
                 && !(event.getNewScreen() instanceof CreativeModeInventoryScreen)) {
             return;
@@ -341,7 +426,6 @@ public final class ClientEventHandler {
             event.setCanceled(true);
             return;
         }
-        LocalPlayer player = ClientStateCache.getLocalPlayer();
         if (player != null && ClientStateCache.shouldEnforceRestrictionsForLocalPlayer()) {
             event.setNewScreen(new LimitedInventoryScreen(player));
         }

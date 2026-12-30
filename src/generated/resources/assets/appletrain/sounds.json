@@ -119,6 +119,112 @@
     ],
     "subtitle": "subtitles.block.generic.footsteps"
   },
+  "downed.body_fall_1p": {
+    "sounds": [
+      "appletrain:downed/body_fall_1",
+      "appletrain:downed/body_fall_2",
+      "appletrain:downed/body_fall_3"
+    ],
+    "subtitle": "subtitles.downed.body_fall"
+  },
+  "downed.body_fall_3p": {
+    "sounds": [
+      "appletrain:downed/body_fall_3p_1",
+      "appletrain:downed/body_fall_3p_2",
+      "appletrain:downed/body_fall_3p_3"
+    ],
+    "subtitle": "subtitles.downed.body_fall"
+  },
+  "downed.drag_drop": {
+    "sounds": [
+      "appletrain:downed/drag_drop_1",
+      "appletrain:downed/drag_drop_2",
+      "appletrain:downed/drag_drop_3"
+    ],
+    "subtitle": "subtitles.downed.drag_drop"
+  },
+  "downed.drag_grab": {
+    "sounds": [
+      "appletrain:downed/drag_grab_1",
+      "appletrain:downed/drag_grab_2",
+      "appletrain:downed/drag_grab_3"
+    ],
+    "subtitle": "subtitles.downed.drag_grab"
+  },
+  "downed.drag_pull_1p": {
+    "sounds": [
+      "appletrain:downed/drag_pull_1",
+      "appletrain:downed/drag_pull_2",
+      "appletrain:downed/drag_pull_3",
+      "appletrain:downed/drag_pull_4"
+    ],
+    "subtitle": "subtitles.downed.drag_pull"
+  },
+  "downed.drag_pull_3p": {
+    "sounds": [
+      "appletrain:downed/drag_pull_3p_1",
+      "appletrain:downed/drag_pull_3p_2",
+      "appletrain:downed/drag_pull_3p_3",
+      "appletrain:downed/drag_pull_3p_4"
+    ],
+    "subtitle": "subtitles.downed.drag_pull"
+  },
+  "downed.dragger_step": {
+    "sounds": [
+      "appletrain:downed/dragger_step_1",
+      "appletrain:downed/dragger_step_2",
+      "appletrain:downed/dragger_step_3",
+      "appletrain:downed/dragger_step_4"
+    ],
+    "subtitle": "subtitles.downed.dragger_step"
+  },
+  "downed.gasp_weak": {
+    "sounds": [
+      "appletrain:downed/gasp_weak_1",
+      "appletrain:downed/gasp_weak_2",
+      "appletrain:downed/gasp_weak_3",
+      "appletrain:downed/gasp_weak_4"
+    ],
+    "subtitle": "subtitles.downed.gasp_weak"
+  },
+  "downed.heartbeat_deep": {
+    "sounds": [
+      "appletrain:downed/heartbeat_deep_1",
+      "appletrain:downed/heartbeat_deep_2",
+      "appletrain:downed/heartbeat_deep_3"
+    ],
+    "subtitle": "subtitles.downed.heartbeat"
+  },
+  "downed.heartbeat_early": {
+    "sounds": [
+      "appletrain:downed/heartbeat_early_1",
+      "appletrain:downed/heartbeat_early_2",
+      "appletrain:downed/heartbeat_early_3"
+    ],
+    "subtitle": "subtitles.downed.heartbeat"
+  },
+  "downed.rescue_up": {
+    "sounds": [
+      "appletrain:downed/rescue_up_1",
+      "appletrain:downed/rescue_up_2"
+    ],
+    "subtitle": "subtitles.downed.rescue_up"
+  },
+  "downed.rescue_wrap": {
+    "sounds": [
+      "appletrain:downed/rescue_wrap_1",
+      "appletrain:downed/rescue_wrap_2",
+      "appletrain:downed/rescue_wrap_3"
+    ],
+    "subtitle": "subtitles.downed.rescue_wrap"
+  },
+  "downed.tinnitus_onset": {
+    "sounds": [
+      "appletrain:downed/tinnitus_onset_1",
+      "appletrain:downed/tinnitus_onset_2"
+    ],
+    "subtitle": "subtitles.downed.tinnitus"
+  },
   "item.bat.hit": {
     "sounds": [
       "appletrain:item/bat_hit_1",

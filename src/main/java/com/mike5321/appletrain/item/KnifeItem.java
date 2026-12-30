@@ -61,7 +61,7 @@ public class KnifeItem extends Item {
             return;
         }
         if (getKnifeTarget(attacker) instanceof EntityHitResult hit && hit.getEntity() instanceof Player target
-                && WeaponTargeting.canFight(target)) {
+                && WeaponTargeting.canBeTargeted(target)) {
             GameplayHooks.killPlayer(target, true, attacker, GameConstants.DeathReasons.KNIFE);
             level.playSound(null, target.getX(), target.getEyeY(), target.getZ(),
                     ModSounds.ITEM_KNIFE_STAB.get(), SoundSource.PLAYERS, 1.0f, 1.0f);

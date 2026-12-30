@@ -126,6 +126,31 @@ public class PlayerBodyEntityRenderer extends LivingEntityRenderer<PlayerBodyEnt
         model.prepareMobModel(livingEntity, limbSwing, limbSwingAmount, partialTicks);
         model.setupAnim(livingEntity, limbSwing, limbSwingAmount, bob, netHeadYaw, headPitch);
 
+        // Apply V8 face-down prone sprawl limbs matching the live downed player pose
+        float fallU = livingEntity.isAlreadyProne()
+                ? 1.0f
+                : Mth.clamp((livingEntity.tickCount + partialTicks) / 17.0f, 0f, 1f);
+        float wSlam = Mth.clamp((fallU - 0.55f) / 0.45f, 0f, 1f);
+        wSlam = wSlam * wSlam * (3f - 2f * wSlam);
+        model.head.xRot = 0.34f * wSlam;
+        model.head.yRot = 0.44f * wSlam;
+        model.head.zRot = 0.22f * wSlam;
+        model.hat.copyFrom(model.head);
+        model.leftArm.xRot = -2.55f * wSlam;
+        model.rightArm.xRot = -2.82f * wSlam;
+        model.leftArm.zRot = -0.42f * wSlam;
+        model.rightArm.zRot = 0.18f * wSlam;
+        model.leftLeg.xRot = 0.05f;
+        model.rightLeg.xRot = -0.04f;
+        model.leftLeg.zRot = -0.16f * wSlam;
+        model.rightLeg.zRot = 0.06f * wSlam;
+        if (model instanceof PlayerModel<PlayerBodyEntity> pm) {
+            pm.leftSleeve.copyFrom(pm.leftArm);
+            pm.rightSleeve.copyFrom(pm.rightArm);
+            pm.leftPants.copyFrom(pm.leftLeg);
+            pm.rightPants.copyFrom(pm.rightLeg);
+        }
+
         Minecraft minecraft = Minecraft.getInstance();
         boolean bodyVisible = this.isBodyVisible(livingEntity);
         boolean translucent = !bodyVisible && !livingEntity.isInvisibleTo(minecraft.player);
@@ -174,15 +199,26 @@ public class PlayerBodyEntityRenderer extends LivingEntityRenderer<PlayerBodyEnt
 
     @Override
     protected void setupRotations(@NotNull PlayerBodyEntity entity, @NotNull PoseStack poseStack, float bob, float yBodyRot, float partialTick, float scale) {
-        int animTickEnd = 20;
-        float t = Math.min(entity.tickCount + partialTick, animTickEnd) / animTickEnd;
-        float animProgress = EasingUtil.BOUNCE_OUT.ease(t, 0f, 1f, 1f);
+        float u = entity.isAlreadyProne()
+                ? 1.0f
+                : Mth.clamp((entity.tickCount + partialTick) / 17.2f, 0f, 1f);
+        float tDrop = Mth.clamp((u - 0.16f) / 0.62f, 0f, 1f);
+        float wDrop = (float) Math.pow(tDrop * tDrop * (3f - 2f * tDrop), 1.48);
+        float bounce = (!entity.isAlreadyProne() && u > 0.78f && u < 0.99f)
+                ? Mth.sin(((u - 0.78f) / 0.21f) * Mth.PI) * (1f - (u - 0.78f) / 0.21f) * 0.062f
+                : 0f;
 
-        poseStack.mulPose(Axis.YP.rotationDegrees(90f - yBodyRot));
-        poseStack.translate(1.0F, 0.0F, 0.0F);
-        poseStack.translate(0.0F, animProgress * 0.15F, 0.0F);
-        poseStack.mulPose(Axis.ZP.rotationDegrees(animProgress * this.getFlipDegrees(entity)));
-        poseStack.mulPose(Axis.YP.rotationDegrees(90.0F));
+        float pitchRad = Mth.lerp((float) Math.pow(wDrop, 0.88), 0.04f, 1.54f) - bounce * 1.15f;
+        float pelvisY = Mth.lerp(wDrop, com.mike5321.appletrain.client.downed.DownedPoseMath.LEG_L, 0.135f) + bounce * 0.48f;
+        float rootY = Math.max(0.0f, pelvisY - com.mike5321.appletrain.client.downed.DownedPoseMath.LEG_L * Mth.cos(pitchRad));
+        float backShift = wDrop * com.mike5321.appletrain.client.downed.DownedPoseMath.PRONE_CENTER_SHIFT;
+        float lateralX = wDrop * 0.02f;
+
+        poseStack.mulPose(Axis.YP.rotationDegrees(180.0F - yBodyRot));
+        poseStack.translate(lateralX, rootY, backShift);
+        poseStack.mulPose(Axis.YP.rotationDegrees(2.86F * wDrop));
+        poseStack.mulPose(Axis.XP.rotationDegrees(-pitchRad * Mth.RAD_TO_DEG));
+        poseStack.mulPose(Axis.ZP.rotationDegrees(4.0F * wDrop));
     }
 
     @Override

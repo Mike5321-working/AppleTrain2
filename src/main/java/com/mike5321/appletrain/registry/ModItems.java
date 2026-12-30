@@ -71,6 +71,7 @@ public final class ModItems {
     public static final DeferredItem<Item> REVOLVER = registerEquipment("revolver", () -> new RevolverItem(new Item.Properties().stacksTo(1)));
     public static final DeferredItem<Item> DERRINGER = registerEquipment("derringer", () -> new DerringerItem(new Item.Properties().stacksTo(1)));
     public static final DeferredItem<Item> BODY_BAG = registerEquipment("body_bag", () -> new BodyBagItem(new Item.Properties().stacksTo(1)));
+    public static final DeferredItem<Item> MEDKIT = registerEquipment("medkit", () -> new com.mike5321.appletrain.item.MedkitItem(new Item.Properties().stacksTo(1)));
     public static final DeferredItem<Item> LETTER = registerEquipment("letter", () -> new Item(new Item.Properties().stacksTo(1)));
     public static final DeferredItem<Item> BLACKOUT = register("blackout", () -> new Item(new Item.Properties().stacksTo(1)));
     public static final DeferredItem<Item> POISON_VIAL = registerEquipment("poison_vial", () -> new Item(new Item.Properties().stacksTo(1)));

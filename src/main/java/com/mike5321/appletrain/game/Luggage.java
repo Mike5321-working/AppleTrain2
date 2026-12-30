@@ -12,7 +12,8 @@ public enum Luggage {
     NOTE(ModItems.NOTE, 1),
     MOJITO(ModItems.MOJITO, 1),
     CHAMPAGNE(ModItems.CHAMPAGNE, 1),
-    FIRECRACKER(ModItems.FIRECRACKER, 2);
+    FIRECRACKER(ModItems.FIRECRACKER, 2),
+    MEDKIT(ModItems.MEDKIT, 2);
 
     public static final int BUDGET = 3;
     public static final List<Luggage> OPTIONS = List.of(values());

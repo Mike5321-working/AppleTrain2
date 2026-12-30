@@ -13,6 +13,7 @@ import com.mike5321.appletrain.state.world.GameState;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Player;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.jetbrains.annotations.NotNull;
 
@@ -74,24 +75,27 @@ public class MurderGameMode extends GameMode {
             winStatus = WinStatus.TIME;
         }
 
-        boolean civilianAlive = false;
+        boolean civilianStanding = false;
         for (ServerPlayer player : TrainGame.participants(serverLevel)) {
-            // Check if any innocent civilians remain alive
-            if (gameState.isInnocent(player) && !GameFunctions.isPlayerEliminated(player)) {
-                civilianAlive = true;
+            // At least one standing innocent is required to stay in the round (all downed/eliminated loses)
+            if (gameState.isInnocent(player)
+                    && !GameFunctions.isPlayerEliminated(player)
+                    && !GameFunctions.isPlayerDowned(player)) {
+                civilianStanding = true;
             }
         }
 
-        // Killer win condition: all civilians eliminated
-        if (!civilianAlive) {
+        // Killer win condition: all civilians eliminated or downed
+        if (!civilianStanding) {
             winStatus = WinStatus.KILLERS;
         }
 
-        // Passenger win condition: all killers eliminated
+        // Passenger win condition: all killers eliminated or downed
         if (winStatus == WinStatus.NONE) {
             winStatus = WinStatus.PASSENGERS;
             for (UUID killerUuid : gameState.getAllKillerTeamPlayers()) {
-                if (!GameFunctions.isPlayerEliminated(serverLevel.getPlayerByUUID(killerUuid))) {
+                Player killerPlayer = serverLevel.getPlayerByUUID(killerUuid);
+                if (!GameFunctions.isPlayerEliminated(killerPlayer) && !GameFunctions.isPlayerDowned(killerPlayer)) {
                     winStatus = WinStatus.NONE;
                     break;
                 }
