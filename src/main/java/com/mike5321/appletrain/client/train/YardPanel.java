@@ -48,8 +48,8 @@ final class YardPanel extends ControlPanel {
             paragraph(g, "个人车间可以制作车厢、试跑和提交审核。请联系管理员为你开通工位。", TEXT);
             paragraph(g, "地图组制作整列车和窗景需要 OP 2 权限。获得权限后，在主世界重新打开管理中心，点「新建我的列车」。", DIM);
             gap();
-            line(g, "管理员指令", DIM);
-            line(g, "/appletrain:train yard grant <玩家>", MINT);
+            paragraph(g, "管理员可在「专业编辑模式 → 管理工具 → 玩家与车间」授权。", MINT);
+            if (screen.editor() != null) row(g, act("打开管理工具", () -> screen.jump("create", 2)));
         } else if (tab == 0) {
             bays(g);
         } else if (tab == headings.length - 1) {

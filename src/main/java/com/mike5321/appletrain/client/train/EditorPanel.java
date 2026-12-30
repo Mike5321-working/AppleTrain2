@@ -44,7 +44,7 @@ final class EditorPanel extends ControlPanel {
     private Function<String, String> optionLabel;
     private Consumer<String> pick;
     private String prompt;
-    private boolean showWizard = true, showSpecs = false, scenePresetPicker = false;
+    private boolean showWizard = false, showSpecs = false, scenePresetPicker = false;
     private int pickerPage;
 
     EditorPanel(ControlScreen screen, CompoundTag tag) {
@@ -107,6 +107,11 @@ final class EditorPanel extends ControlPanel {
                 + (data.getBoolean("Released") ? "  ·  已发布" : "  ·  有改动"));
     }
 
+    boolean picking() { return options != null || scenePresetPicker; }
+    TrainPlan plan() { return plan; }
+    TrainTemplate focus() { return focus; }
+    boolean linked() { return route != null; }
+    boolean hasSpawn() { return chosen.stream().anyMatch(id -> places.getOrDefault(id, 0) > 0); }
     void cancelPicker() {
         options = null;
         optionLabel = null;
@@ -154,7 +159,7 @@ final class EditorPanel extends ControlPanel {
         form(title, args -> send(action, args), Field.id("新 ID", action.startsWith("line") ? unusedId("line_", strings(data, "Routes")) : unusedId("train_", plans())));
     }
 
-    private void position(boolean create) {
+    void position(boolean create) {
         var pos = create ? new BlockPos(0, 100, 64) : plan.origin();
         List<Field> fields = new ArrayList<>();
         if (create) fields.add(Field.id("方案 ID", unusedId("train_", plans())));
@@ -176,7 +181,7 @@ final class EditorPanel extends ControlPanel {
             row(g, act("‹ 返回", () -> { cancelPicker(); home(); }));
             if (options.isEmpty()) {
                 paragraph(g, "本页没有符合条件的模板。可在模板管理里生成建筑或框选保存，模板较多时也可以切换库页。", GOLD);
-                row(g, good("前往模板管理", () -> change(0)));
+                row(g, good("前往模板管理", () -> { cancelPicker(); screen.professional("edit", 0); }));
             }
             for (String id : options) {
                 String rightText = optionLabel.apply(id);
@@ -189,7 +194,8 @@ final class EditorPanel extends ControlPanel {
             }
             return;
         }
-        wizard(g);
+        if (showWizard) wizard(g);
+        else row(g, act("展开建车向导", () -> showWizard = true));
         switch (tab) {
             case 0 -> library(g);
             case 1 -> markers(g);
@@ -211,7 +217,7 @@ final class EditorPanel extends ControlPanel {
         return prefix + number;
     }
 
-    private void openPlan() {
+    void openPlan() {
         choose(2, "打开方案 · 优先继续同名草稿", plans(), id ->
                 strings(data, "Drafts").contains(id) ? "我的草稿" : "从发布版创建草稿", id -> send("load", id));
     }
@@ -245,17 +251,17 @@ final class EditorPanel extends ControlPanel {
         } else send("return");
     }
 
-    private void carFrame() {
+    void carFrame() {
         skeletonForm("car", "生成车厢 · 宽 9 格，高 7 格",
                 "在附近空地生成可装修的车厢。自动登记会同时设好地板、两个出生点和北侧门标记。", "car", true, false);
     }
 
-    private void landscape() {
+    void landscape() {
         skeletonForm("straight", "生成直道窗景 · 32 × 14 × 25",
                 "生成轨道、路基和两侧的路灯。可在红框外加树木、路牌。两端接缝都是 open，可循环播放。", "straight", false, false);
     }
 
-    private void loop(String scene) {
+    void loop(String scene) {
         form("用 " + scene + " 新建循环线路", "这一段窗景会反复经过车窗。确认后加入当前草稿，还能在「线路编辑」中添加其他景物。",
                 a -> screen.editThen(4, "loop", a[0], scene),
                 Field.id("线路 ID", unusedId("line_", strings(data, "Routes"))));
@@ -268,10 +274,6 @@ final class EditorPanel extends ControlPanel {
     }
 
     private void wizard(GuiGraphics g) {
-        if (!showWizard) {
-            row(g, act("展开建车向导", () -> showWizard = true));
-            return;
-        }
         row(g, tab, act("车厢", () -> change(0)), act("标记", () -> change(1)),
                 act("编组", () -> change(2)), act("窗景", () -> change(3)),
                 act("试车", () -> change(4)), act("收起", () -> showWizard = false));
@@ -347,10 +349,10 @@ final class EditorPanel extends ControlPanel {
         gap();
     }
 
-    private void saveCar() { form("保存车厢 · 车头朝西", "保存后请为这节车厢设置地板基准和出生点。",
+    void saveCar() { form("保存车厢 · 车头朝西", "保存后请为这节车厢设置地板基准和出生点。",
             a -> screen.editThen(1, "saveCar", a), Field.id("车厢 ID", suggestId("car"))); }
-    private void saveScene() { change(0); scenePresetPicker = true; }
-    private void appendCar() {
+    void saveScene() { change(0); scenePresetPicker = true; }
+    void appendCar() {
         chooseTemplate(plan.slots().size() + 1, "选择要加到车尾的车厢", id -> {
             nextSlot = plan.slots().size();
             send("slot", "" + (nextSlot + 1), id);
@@ -373,7 +375,7 @@ final class EditorPanel extends ControlPanel {
         return b.length() + "×" + b.height() + "×" + b.width();
     }
 
-    private String suggestId(String prefix) {
+    String suggestId(String prefix) {
         for (int i = 1; i < 999; i++) {
             String candidate = prefix + "_" + i;
             if (!index.containsKey(candidate)) return candidate;
@@ -435,21 +437,21 @@ final class EditorPanel extends ControlPanel {
         }
     }
 
-    private void woolFrame(GuiGraphics g, TrainBox selection) {
+    void woolFrame(ControlPanel panel, GuiGraphics g, TrainBox selection) {
         TrainBox frame = data.contains("Frame") ? TrainBox.load(data.getCompound("Frame")) : null;
-        section(g, "羊毛边框", frame == null ? "真实方块 · 所有人可见 · 每人一组" : frame.dimensions() + "  @" + frame.min().toShortString());
-        int third = w / 3;
+        panel.section(g, "羊毛边框", frame == null ? "真实方块 · 所有人可见 · 每人一组" : frame.dimensions() + "  @" + frame.min().toShortString());
+        int third = panel.w / 3;
         String[] labels = {"西 · 车头 / 出口", "东 · 车尾 / 入口", "南北 · 两侧"};
         int[] colors = {0xff89c936, 0xffffd345, 0xff58bde9};
         for (int i = 0; i < 3; i++) {
-            int left = x + i * third;
-            g.fill(left, y + 3, left + 9, y + 12, colors[i]);
-            put(g, labels[i], left + 13, y + 4, third - 15, TEXT);
+            int left = panel.x + i * third;
+            g.fill(left, panel.y + 3, left + 9, panel.y + 12, colors[i]);
+            panel.put(g, labels[i], left + 13, panel.y + 4, third - 15, TEXT);
         }
-        y += 18;
+        panel.y += 18;
         if (frame != null) {
-            paragraph(g, "在上下两圈羊毛之间、四面边框以内搭建。边框不计入尺寸，离开后仍保留。", DIM);
-            row(g, good("选中边框内侧", () -> send("selectFrame")),
+            panel.paragraph(g, "在上下两圈羊毛之间、四面边框以内搭建。边框不计入尺寸，离开后仍保留。", DIM);
+            panel.row(g, good("选中边框内侧", () -> send("selectFrame")),
                     warn("清理我的羊毛边框", () -> confirm("清理羊毛边框", "只回收你在 " + frame.min().toShortString()
                             + " 周围生成的羊毛，保留内部建筑和选区。", () -> send("clearFrame"))));
         } else {
@@ -465,7 +467,7 @@ final class EditorPanel extends ControlPanel {
             actions.add(act("新建空白羊毛框", () -> form("从零搭建 · 框内尺寸",
                     "在附近空地放置真实羊毛并选中内侧。默认可搭标准车厢。直道窗景可填 32、14、25。原选区会被替换。",
                     a -> send("blankFrame", a), Field.number("长 X · 1–96", 16), Field.number("高 Y · 1–32", 7), Field.number("宽 Z · 1–48", 9))));
-            row(g, actions.toArray(Action[]::new));
+            panel.row(g, actions.toArray(Action[]::new));
         }
     }
 
@@ -487,7 +489,7 @@ final class EditorPanel extends ControlPanel {
             if (box != null && !showWizard) {
                 row(g, good("保存为车厢", this::saveCar), good("保存为景物", this::saveScene));
             }
-            woolFrame(g, box);
+            woolFrame(this, g, box);
             section(g, "生成可改建的建筑", "默认自动登记为模板");
             row(g, good("生成车厢", this::carFrame), act("生成直道窗景", this::landscape),
                     act("过渡场景", () -> skeletonForm("transition", "生成隧道过渡骨架 (32×14×25)",
@@ -1002,11 +1004,11 @@ final class EditorPanel extends ControlPanel {
         }
     }
 
-    private void refreshSources() {
+    void refreshSources() {
         confirm("刷新模板", "请先核对原建筑。确认后草稿会采用最新模板，需重新检查车厢与线路。", () -> send("refreshSources"));
     }
 
-    private void publish() {
+    void publish() {
         var draft = data.getCompound("Draft");
         var refs = strings(data, "LineRefs");
         boolean shared = !refs.isEmpty() && !Objects.equals(draft.get("BaseLine"), draft.get("Line"));
@@ -1049,7 +1051,7 @@ final class EditorPanel extends ControlPanel {
         }
         section(g, "3  发布与使用", "发布后可自由运行，开推理局需另选地图");
         if (data.getBoolean("Released")) {
-            row(g, good("前往行车控制", () -> screen.jump("dispatch", 0)),
+            row(g, good("地图与开局", () -> screen.jump("create", 1)), act("前往行车控制", () -> screen.jump("dispatch", 0)),
                     act("选为下一局", () -> confirm("下一局使用 " + plan.name(), "请先按 F1 核对大厅、准备区和活动范围。此操作只切换选图，不会立即开局。", () -> send("select"))));
         } else if (ready && !data.getBoolean("Busy")) {
             row(g, good("发布草稿", this::publish));

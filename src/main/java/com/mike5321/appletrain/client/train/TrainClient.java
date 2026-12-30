@@ -55,6 +55,12 @@ public final class TrainClient {
     private @Nullable TrainBox envelope;
     private String mode = "SELECT";
     private boolean erasing, placing;
+    private static int readyGuideTicks;
+
+    static void showReadyZone() {
+        readyGuideTicks = 20 * 30;
+        Minecraft.getInstance().setScreen(null);
+    }
 
     private TrainClient() {}
 
@@ -80,6 +86,7 @@ public final class TrainClient {
         envelope = null;
         marked = null;
         erasing = placing = false;
+        readyGuideTicks = 0;
         mode = "SELECT";
         scenery.clear();
         side.clear();
@@ -182,6 +189,7 @@ public final class TrainClient {
 
     private void tick(ClientTickEvent.Post event) {
         Minecraft mc = Minecraft.getInstance();
+        if (readyGuideTicks > 0) readyGuideTicks--;
         if (!mc.options.keyAttack.isDown()) erasing = false;
         if (!mc.options.keyUse.isDown()) placing = false;
         while (FIRE_KEY.consumeClick()) {
@@ -234,6 +242,16 @@ public final class TrainClient {
             buffers.endBatch(RenderType.lines());
         } else if (mc.level != null && Yard.railway(mc.level)) {
             TrainView view = view();
+            var map = ClientStateCache.getMapVariables();
+            if (readyGuideTicks > 0 && view == null && map != null && mc.level.dimension() == net.minecraft.world.level.Level.OVERWORLD) {
+                Vec3 eye = event.getCamera().getPosition();
+                var box = map.getReadyArea();
+                var buffers = mc.renderBuffers().bufferSource();
+                LevelRenderer.renderLineBox(event.getPoseStack(), buffers.getBuffer(RenderType.lines()),
+                        box.move(eye.scale(-1)), .45f, 1f, .75f, 1f);
+                buffers.endBatch(RenderType.lines());
+                drawLabel(mc, event, box.getCenter(), eye, "准备区 · 冒险模式站进绿框", 0xff78dfbe);
+            }
             if (view != null && view.nearby(event.getCamera().getPosition(), 96)) scenery.render(event, mc.level, view, side);
         }
     }

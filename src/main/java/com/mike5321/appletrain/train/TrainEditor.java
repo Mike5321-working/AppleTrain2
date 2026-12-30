@@ -5,6 +5,7 @@ import com.mike5321.appletrain.block.SmallDoorBlock;
 import com.mike5321.appletrain.block.TrainDoorBlock;
 import com.mike5321.appletrain.blockentity.SmallDoorBlockEntity;
 import com.mike5321.appletrain.registry.ModItems;
+import com.mike5321.appletrain.state.ModAttachments;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
@@ -32,9 +33,10 @@ import java.util.UUID;
 final class TrainEditor {
     private final TrainData data;
     private final Map<UUID, Session> sessions = new HashMap<>();
-    private final Map<UUID, Map<String, PlanDraft>> drafts = new LinkedHashMap<>();
+    private final Map<UUID, LinkedHashMap<String, PlanDraft>> drafts = new LinkedHashMap<>();
     private final Map<String, Archive> history = new LinkedHashMap<>();
     private final Map<String, Map<String, Long>> releasedSources = new LinkedHashMap<>();
+    private final Set<UUID> professional = new LinkedHashSet<>();
     private @Nullable Survey job;
 
     private static final class Session {
@@ -49,13 +51,18 @@ final class TrainEditor {
         List<String> report = List.of();
         List<String> health = List.of();
         String result = "";
-        boolean failed, checkedAll;
+        boolean failed, checkedAll, boardedPreview;
+        UUID preview;
+        LaunchSetup map, proposal;
         int[] thumbnail = new int[0];
         String caption = "";
         String target = "";
         @Nullable BlockPos targetBlock;
         void reset() {
             checkedAll = false;
+            preview = null;
+            boardedPreview = false;
+            proposal = null;
             report = List.of();
             rooms = Map.of();
             checked = Map.of();
@@ -70,8 +77,15 @@ final class TrainEditor {
 
     TrainEditor(TrainData data) { this.data = data; }
 
-    private Map<String, PlanDraft> owned(UUID id) {
+    private LinkedHashMap<String, PlanDraft> owned(UUID id) {
         return drafts.computeIfAbsent(id, unused -> new LinkedHashMap<>());
+    }
+
+    boolean professional(UUID owner) { return professional.contains(owner); }
+
+    void boarded(ServerPlayer player, TrainRun run) {
+        Session s = sessions.get(player.getUUID());
+        if (s != null && run.id.equals(s.preview)) s.boardedPreview = true;
     }
 
     void open(ServerPlayer player) {
@@ -105,6 +119,53 @@ final class TrainEditor {
             ServerLevel world = p.server.overworld();
             switch (op) {
                 case "refresh" -> {}
+                case "mode" -> {
+                    if ("professional".equals(args.getFirst())) professional.add(owner);
+                    else professional.remove(owner);
+                }
+                case "mapPreview", "mapApply", "mapStart" -> {
+                    if (p.level() != world) throw new IllegalStateException("请先回到主世界");
+                    LaunchSetup.idle(world);
+                    require(d).validate(data);
+                    if (!d.matchesRelease(data)) throw new IllegalStateException("请先发布当前方案");
+                    if (!LaunchSetup.read(world, data).equals(s.map)) {
+                        s.proposal = null;
+                        throw new IllegalStateException("其他管理员已更改地图设置，请重新核对");
+                    }
+                    if (op.equals("mapPreview")) {
+                        s.proposal = LaunchSetup.suggest(data, d.plan, p.blockPosition(), p.getYRot());
+                        s.result = "已预览推荐范围，尚未修改地图";
+                    } else if (op.equals("mapApply")) {
+                        if (s.proposal == null || !s.current.equals(s.proposal.selected()))
+                            throw new IllegalStateException("请先预览地图设置");
+                        if (world.getData(ModAttachments.AUTO_START).isAutoStartActive())
+                            throw new IllegalStateException("请先关闭自动开局，以免换图时触发倒计时");
+                        s.proposal.apply(world, data, d.plan);
+                        s.proposal = null;
+                        s.result = "地图已保存，下一局使用 " + s.current;
+                    } else {
+                        s.map.start(world, data, d.plan, args);
+                        s.result = "正在检查和拼装正式列车。请留在准备区，等待上车。";
+                    }
+                }
+                case "mapCancel" -> s.proposal = null;
+                case "buildMode" -> {
+                    if (p.level() != world || p.isSpectator() || TrainService.inRound(p))
+                        throw new IllegalStateException("请在对局结束后回到主世界并退出旁观模式");
+                    LaunchSetup.idle(world);
+                    p.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
+                    s.result = "已恢复创造模式。可进入建造世界继续编辑。";
+                }
+                case "playMode" -> {
+                    if (p.level() != world || !p.isCreative() || !s.current.equals(data.selected) || data.selected.isEmpty())
+                        throw new IllegalStateException("请先回到主世界，确认下一局方案");
+                    LaunchSetup.idle(world);
+                    if (world.getData(ModAttachments.AUTO_START).isAutoStartActive())
+                        throw new IllegalStateException("请先关闭自动开局，以免切换到冒险时立即触发倒计时");
+                    if (!TemplateSnapshot.safe(world, p.blockPosition())) throw new IllegalStateException("请先降落到安全地面");
+                    p.setGameMode(net.minecraft.world.level.GameType.ADVENTURE);
+                    s.result = "你已切换到冒险模式。进入准备区后核对人数。";
+                }
                 case "library" -> s.page = Math.clamp(Integer.parseInt(args.getFirst()), 0, data.templates.size() / 64);
                 case "focus" -> focus(p, s, args.getFirst());
                 case "corner" -> s.result = Workshop.selectHere(p);
@@ -142,8 +203,9 @@ final class TrainEditor {
                     PlanDraft created = op.equals("new") ? PlanDraft.create(name, PlanDraft.origin(args.subList(1, 4)))
                             : op.equals("tour") ? DemoTrain.tour(data, name) : require(d).fork(name);
                     new TrainBox(created.plan.origin(), created.plan.origin()).checkWorld(world, name);
-                    mine.put(name, created);
+                    mine.putFirst(name, created);
                     s.current = name;
+                    if (!Workshop.is(p.level())) s.focus = "";
                     s.reset();
                     s.result = "已创建私人草稿 " + name + "，修改会自动保存";
                 }
@@ -154,6 +216,7 @@ final class TrainEditor {
                         if (!Objects.equals(data.plans.get(name), s.plans.get(name))) throw new IllegalStateException("方案又有更新，请确认");
                         mine.put(name, PlanDraft.open(data, name));
                     }
+                    mine.putFirst(name, mine.get(name)); // Resume the last opened draft after reconnect.
                     s.current = name;
                     s.reset();
                     s.checked = releasedSources.getOrDefault(name, Map.of());
@@ -193,13 +256,20 @@ final class TrainEditor {
                     require(d);
                     d.validate(data);
                     s.result = "正在准备预览…";
-                    data.service.preview(world, d.release(), d.line, d.seed, d.picks, m -> progress(p, m));
+                    data.service.preview(world, d.release(), d.line, d.seed, d.picks, m -> {
+                        if (m.startsWith("列车就绪") && data.active != null && owned(owner).get(s.current) == d
+                                && data.active.plan.equals(d.release())) s.preview = data.active.id;
+                        progress(p, m);
+                    });
                 }
                 case "retract" -> {
                     data.service.end(world, Journey.Mode.PREVIEW);
                     s.result = "正在回收预览";
                 }
                 case "select" -> {
+                    LaunchSetup.idle(world);
+                    if (world.getData(ModAttachments.AUTO_START).isAutoStartActive())
+                        throw new IllegalStateException("换图前请先关闭自动开局");
                     require(d);
                     d.validate(data);
                     if (!d.matchesRelease(data)) {
@@ -656,6 +726,11 @@ final class TrainEditor {
         }
         CompoundTag packet = new CompoundTag();
         packet.putBoolean("Open", open);
+        packet.putBoolean("Professional", professional(p.getUUID()));
+        packet.putBoolean("BoardedPreview", s.boardedPreview);
+        packet.putString("Feet", p.blockPosition().toShortString());
+        var back = data.returns.get(p.getUUID());
+        packet.putBoolean("BackHome", back == null || back.dimension() == net.minecraft.world.level.Level.OVERWORLD);
         packet.putLong("Token", ++s.token);
         packet.putString("Status", s.result);
         packet.putBoolean("Failed", s.failed);
@@ -678,7 +753,22 @@ final class TrainEditor {
             packet.put("Draft", d.save());
             var changed = d.changedTemplates(data);
             packet.put("ChangedTemplates", TrainTags.strings(changed));
-            packet.putBoolean("Released", changed.isEmpty() && d.matchesRelease(data));
+            boolean released = changed.isEmpty() && d.matchesRelease(data);
+            packet.putBoolean("Released", released);
+            if (released && p.level() == p.server.overworld()) {
+                ServerLevel world = p.server.overworld();
+                var currentMap = LaunchSetup.read(world, data);
+                if (!currentMap.equals(s.map)) s.proposal = null;
+                s.map = currentMap;
+                var shownMap = s.proposal == null ? s.map : s.proposal;
+                packet.putBoolean("Proposed", s.proposal != null);
+                shownMap.describe(packet);
+                try {
+                    packet.putString("MapIssue", shownMap.problem(world, data, d.plan));
+                } catch (IllegalStateException | IllegalArgumentException ex) {
+                    packet.putString("MapIssue", TrainControl.message(ex));
+                }
+            }
             packet.putBoolean("CheckedAll", changed.isEmpty() && s.checkedAll);
             CompoundTag rooms = new CompoundTag();
             s.rooms.forEach(rooms::putInt);
@@ -760,6 +850,7 @@ final class TrainEditor {
             if (!work.isEmpty()) users.put(id.toString(), TrainTags.write(work.values(), PlanDraft::save));
         });
         tag.put("Users", users);
+        tag.put("Professional", TrainTags.write(professional, net.minecraft.nbt.NbtUtils::createUUID));
         tag.put("History", TrainTags.write(history.values(), record -> {
             CompoundTag old = record.plan.save();
             if (record.line != null) old.put("OldLine", record.line.save());
@@ -785,6 +876,7 @@ final class TrainEditor {
     }
 
     void load(CompoundTag tag) {
+        tag.getList("Professional", net.minecraft.nbt.Tag.TAG_INT_ARRAY).forEach(id -> professional.add(net.minecraft.nbt.NbtUtils.loadUUID(id)));
         CompoundTag users = tag.getCompound("Users");
         for (String key : users.getAllKeys()) {
             Map<String, PlanDraft> mine = owned(UUID.fromString(key));

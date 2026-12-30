@@ -490,6 +490,16 @@ public final class TrainIntegrationGameTests {
             for (BlockPos p : BlockPos.betweenClosed(lobby.offset(-3, -1, -1), lobby.offset(12, -1, 2))) {
                 level.setBlock(p, Blocks.SMOOTH_STONE.defaultBlockState(), BlockJournal.FLAGS);
             }
+            var recommended = LaunchSetup.suggest(data, data.plan("demo"), lobby, 0);
+            var before = LaunchSetup.read(level, data);
+            test.assertTrue(!recommended.play().intersects(recommended.ready()) && recommended.ready().contains(lobby.east(4).getCenter())
+                    && !recommended.ready().contains(lobby.getCenter()) && recommended.play().contains(head.east(83).getCenter())
+                    && recommended.play().contains(head.offset(-12, 0, -10).getCenter()), "Suggested map misses car or platform");
+            var invalid = LaunchSetup.suggest(data, data.plan("demo"), lobby.above(4), 0);
+            rejects(test, () -> invalid.apply(level, data, data.plan("demo")), "unsafe lobby");
+            test.assertTrue(LaunchSetup.read(level, data).equals(before), "Invalid proposal changed global settings");
+            recommended.apply(level, data, data.plan("demo"));
+            test.assertTrue(LaunchSetup.read(level, data).equals(recommended), "Suggested settings not applied");
             map.setSpawnPos(new MapVariablesState.PosWithOrientation(Vec3.atBottomCenterOf(lobby), 0, 0));
             map.setReadyArea(AABB.encapsulatingFullBlocks(lobby.east(2), lobby.offset(10, 3, 2)));
             map.setPlayArea(AABB.encapsulatingFullBlocks(head.offset(-16, -6, -12), head.offset(100, 12, 12)));
@@ -545,7 +555,12 @@ public final class TrainIntegrationGameTests {
                     clients.get(i).player().teleportTo(feet.x, feet.y, feet.z);
                 }
                 test.assertTrue(GameFunctions.getReadyPlayerCount(level) == count, "Wrong ready count");
-                GameFunctions.startGame(level, mode, ModMapEffects.HARPY_EXPRESS_NIGHT, 6000);
+                var launch = LaunchSetup.read(level, data);
+                String key = mode.identifier.getPath();
+                rejects(test, () -> launch.start(level, data, data.plan(plan), List.of(key, "night", "5", "0")), "stale headcount");
+                rejects(test, () -> launch.start(level, data, data.plan(plan), List.of(key, "night", "0", "" + count)), "invalid duration");
+                launch.start(level, data, data.plan(plan), List.of(key, "night", "5", "" + count));
+                rejects(test, () -> launch.start(level, data, data.plan(plan), List.of(key, "night", "5", "" + count)), "duplicate game launch");
                 test.assertTrue(!game.isRunning(), "Gameplay started during preparation");
             }).thenWaitUntil(() -> test.assertTrue(game.isRunning(), "Game did not start " + mode.identifier))
                     .thenIdle(14)

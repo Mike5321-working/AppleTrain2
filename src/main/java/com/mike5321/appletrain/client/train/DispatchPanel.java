@@ -36,6 +36,7 @@ final class DispatchPanel extends ControlPanel {
                 return;
             }
             if (screen.editor() != null) screen.editor().startHere(g, this);
+            if (!"INACTIVE".equals(data.getString("Round"))) new ConsoleTools(this).stop(g);
             samples(g);
             List<String> plans = strings(data, "Plans");
             gap();
@@ -58,6 +59,16 @@ final class DispatchPanel extends ControlPanel {
                 }
             }
             return;
+        }
+        if (screen.beginner() && data.getString("Mode").equals("PREVIEW")) CreatorArt.progress(this, g, 6);
+        if (data.getString("Mode").equals("GAME")) {
+            if (screen.beginner()) CreatorArt.progress(this, g, data.getString("Round").equals("ACTIVE") ? 10 : 9);
+            paragraph(g, switch (data.getString("Round")) {
+                case "ACTIVE" -> "正式对局已开始。玩家已按出生点上车并分配角色。";
+                case "STOPPING" -> "正在结算。请等玩家离场并完成回收。";
+                default -> "正在准备正式对局，请留在准备区，等待上车。";
+            }, MINT);
+            new ConsoleTools(this).stop(g);
         }
         long end = data.getLong("End");
         String state = switch (data.getString("Station")) {
@@ -91,7 +102,8 @@ final class DispatchPanel extends ControlPanel {
                 row(g, good("离开建造区", () -> screen.editor().leaveWorkshop()));
             } else paragraph(g, "请先回主世界上车。", GOLD);
         }
-        if (data.getBoolean("Ready") && !data.getBoolean("Ended")) {
+        boolean boardFirst = screen.beginner() && data.getString("Mode").equals("PREVIEW") && !data.getBoolean("Boarded");
+        if (!boardFirst && data.getBoolean("Ready") && !data.getBoolean("Ended")) {
             boolean moving = data.getInt("Target") > 0 && data.getString("Station").equals("NONE");
             row(g, moving ? call("暂停行驶", "speed", run, "0")
                             : good((data.getLong("Metres") == 0 ? "发车 " : "继续行驶 ") + speed + " km/h", () -> send("resume", run)),
@@ -104,7 +116,7 @@ final class DispatchPanel extends ControlPanel {
                 row(g, act("离车并返回", screen::leaveTrain));
                 line(g, "要回收列车，请先离车，再打开管理中心。", DIM);
             } else if (data.getBoolean("Ready") && data.getBoolean("Overworld")) {
-                row(g, good("直接上车", () -> send("board", run, "0")),
+                row(g, boardFirst ? (screen.editor().data.getBoolean("BoardedPreview") ? 2 : 0) : -1, good("直接上车", () -> send("board", run, "0")),
                         act("选择车厢", () -> form("选择第 1–" + data.getInt("Cars") + " 节车厢",
                                 a -> send("board", run, a[0]), new Field("车厢号", 1))), endRide);
             } else row(g, endRide);

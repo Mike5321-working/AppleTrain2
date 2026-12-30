@@ -24,6 +24,7 @@ final class TrainConsole {
         }
         header.putString("Anchor", anchor);
         header.putBoolean("Admin", admin);
+        header.putBoolean("Professional", data.editor.professional(player.getUUID()));
         header.putBoolean("Private", Yard.isolated(player.level()));
         TrainControl.reply(player, "Console", header);
         if (admin) {
@@ -105,6 +106,7 @@ final class TrainConsole {
         tag.putString("Status", message);
         tag.putBoolean("Failed", failed);
         tag.putBoolean("Refresh", refresh);
+        LaunchSetup.status(p, tag);
         tag.putBoolean("Power", PowerService.visible(p, data));
         tag.putBoolean("Boarded", data.boarding.containsKey(p.getUUID()));
         tag.putBoolean("Overworld", p.level().dimension() == Level.OVERWORLD);

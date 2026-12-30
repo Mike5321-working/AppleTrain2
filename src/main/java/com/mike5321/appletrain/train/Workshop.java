@@ -106,6 +106,7 @@ public final class Workshop {
                 teleport(player, world, Vec3.atBottomCenterOf(feet), spawn.yaw(), 0);
                 if (player.level() != world) throw new IllegalStateException("无法进入列车所在的主世界");
                 TrainData data = TrainData.get(world);
+                data.editor.boarded(player, run);
                 data.boarding.putIfAbsent(player.getUUID(), origin);
                 data.setDirty();
                 return;
