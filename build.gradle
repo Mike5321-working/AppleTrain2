@@ -110,10 +110,16 @@ def cleanGameTestWorld = tasks.register("cleanGameTestWorld", Delete) {
 }
 tasks.named("runGameTestServer") { dependsOn(cleanGameTestWorld) }
 
+sourceSets {
+    early
+}
+
 sourceSets.main.resources {
     srcDir 'src/generated/resources'
     exclude '.cache/**'
 }
+
+neoForge.addModdingDependenciesTo(sourceSets.early)
 
 configurations {
     runtimeClasspath.extendsFrom localRuntime
@@ -142,7 +148,34 @@ if (providers.gradleProperty('verifyCompat').map(Boolean::parseBoolean).getOrEls
     }
 }
 
+var earlyJar = tasks.register('earlyJar', Jar) {
+    archiveBaseName = "${mod_id}-early"
+    archiveVersion = ''
+    destinationDirectory = layout.buildDirectory.dir('tmp/appletrain-early')
+    from sourceSets.early.output
+    from('src/main/resources/assets/appletrain/startup') {
+        into 'META-INF/appletrain-startup'
+    }
+    from('src/main/resources/assets/appletrain/icon.png') {
+        into 'META-INF/appletrain-startup'
+    }
+    manifest {
+        attributes('Automatic-Module-Name': "${mod_id}_early")
+    }
+}
+
+tasks.matching { it.name in ['runClient', 'runServer', 'runGameTestServer', 'runData'] }.configureEach {
+    dependsOn(earlyJar)
+}
+
 dependencies {
+    // Allow GAME-layer overlay classes to reference SERVICE-layer StartupScene/AppleTrainEarlyWindow
+    // at compile time without duplicating SERVICE classes into the GAME layer.
+    compileOnly sourceSets.early.output
+    additionalRuntimeClasspath files(earlyJar.flatMap { it.archiveFile }) {
+        builtBy(earlyJar)
+    }
+
     // Phase 6 optional ecosystem integrations (compile-only so zero required third-party mods)
     compileOnly "net.caffeinemc:sodium-neoforge-mod:${sodium_version}"
     compileOnly "maven.modrinth:iris:${iris_version}"
@@ -189,6 +222,40 @@ var generateModMetadata = tasks.register("generateModMetadata", ProcessResources
 
 sourceSets.main.resources.srcDir generateModMetadata
 neoForge.ideSyncTask generateModMetadata
+
+// Inner GAME-layer mod archive loaded by AppleTrainModLocator from the single production JAR.
+var modJar = tasks.register('modJar', Jar) {
+    archiveFileName = 'appletrain-mod.jar'
+    destinationDirectory = layout.buildDirectory.dir('tmp/appletrain-mod')
+    from sourceSets.main.output
+    manifest {
+        attributes('Automatic-Module-Name': mod_id)
+    }
+}
+
+// Single distributable JAR: SERVICE-layer early display + embedded inner mod JAR + launcher metadata.
+tasks.named('jar', Jar).configure {
+    mainSpec.sourcePaths.clear()
+    mainSpec.children.clear()
+    dependsOn modJar, generateModMetadata
+    from sourceSets.early.output
+    from('src/main/resources/assets/appletrain/startup') {
+        into 'META-INF/appletrain-startup'
+    }
+    from('src/main/resources/assets/appletrain/icon.png') {
+        into 'META-INF/appletrain-startup'
+    }
+    from('src/main/resources/assets/appletrain/icon.png') {
+        into 'assets/appletrain'
+    }
+    from(generateModMetadata)
+    from(modJar) {
+        into 'META-INF/appletrain-mod'
+    }
+    manifest {
+        attributes('Automatic-Module-Name': "${mod_id}_early")
+    }
+}
 
 publishing {
     publications {
