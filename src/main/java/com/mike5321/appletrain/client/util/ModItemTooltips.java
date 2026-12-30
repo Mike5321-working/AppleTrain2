@@ -52,6 +52,7 @@ public final class ModItemTooltips {
         addTooltipForItem(ModItems.BODY_BAG.get(), itemStack, tooltipList);
         addTooltipForItem(ModItems.BLACKOUT.get(), itemStack, tooltipList);
         addTooltipForItem(ModItems.NOTE.get(), itemStack, tooltipList);
+        addTooltipForItem(ModItems.TRAIN_CONTROLLER.get(), itemStack, tooltipList);
     }
 
     private static void addTooltipForItem(Item item, @NotNull ItemStack itemStack, List<Component> tooltipList) {

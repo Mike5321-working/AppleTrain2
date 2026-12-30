@@ -46,7 +46,7 @@ final class YardPanel {
             case SELECT -> session.first == null ? "选择第一角" : "选择第二角";
             case ANCHOR -> "标记地板基准";
             case SPAWN -> "标记出生点下方地板";
-            case MARKER -> "";
+            case MARKER, SCENE_ALIGN, SCENE_STOP -> "";
         };
         tag.putString("Mode", "工位 " + a.selected + " · " + label);
         if (session.first != null) tag.putLong("First", session.first.asLong());
@@ -194,7 +194,9 @@ final class YardPanel {
             }
             case "tool" -> {
                 var next = Workshop.ToolMode.valueOf(args.getFirst());
-                if (next == Workshop.ToolMode.MARKER) throw new IllegalArgumentException("接点由车间登记");
+                if (next != Workshop.ToolMode.SELECT && next != Workshop.ToolMode.ANCHOR && next != Workshop.ToolMode.SPAWN) {
+                    throw new IllegalArgumentException("接点由车间登记");
+                }
                 tool = next;
                 first = null;
                 return true;

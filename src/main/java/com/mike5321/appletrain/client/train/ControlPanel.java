@@ -82,6 +82,7 @@ abstract class ControlPanel {
         screen.put(g, text, a, b, available, colour);
     }
     void form(String title, Consumer<String[]> confirm, Field... fields) { screen.form(title, confirm, fields); }
+    void form(String title, String hint, Consumer<String[]> confirm, Field... fields) { screen.form(title, hint, confirm, fields); }
     void confirm(String title, String warning, Runnable confirm) { screen.confirm(title, warning, confirm); }
 
     void line(GuiGraphics g, String text, int colour) { put(g, text, x, y + 3, w, colour); y += 15; }

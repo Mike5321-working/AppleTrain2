@@ -67,12 +67,16 @@ final class ControlScreen extends Screen {
         boolean over(double px, double py) { return px >= x && px < x + w && py >= y && py < y + h; }
     }
     record Action(String title, int colour, Runnable run) {}
-    record Field(String name, String value, List<String> choices, boolean translated) {
-        Field(String name, Object value) { this(name, value.toString(), List.of(), false); }
-        Field(String name, String value, List<String> choices) { this(name, value, choices, false); }
-        Field(String name, String value, String... choices) { this(name, value, List.of(choices), false); }
+    record Field(String name, String value, List<String> choices, boolean translated, boolean editable) {
+        Field(String name, Object value) { this(name, value.toString(), List.of(), false, false); }
+        Field(String name, String value, List<String> choices) { this(name, value, choices, false, false); }
+        Field(String name, String value, List<String> choices, boolean translated) { this(name, value, choices, translated, false); }
+        Field(String name, String value, String... choices) { this(name, value, List.of(choices), false, false); }
         static Field options(String name, String value, String... choices) {
-            return new Field(name, value, List.of(choices), true);
+            return new Field(name, value, List.of(choices), true, false);
+        }
+        static Field editable(String name, String value, List<String> suggestions) {
+            return new Field(name, value, suggestions, false, true);
         }
         String display(String raw) {
             if (raw.isEmpty()) return "—";
@@ -347,11 +351,18 @@ final class ControlScreen extends Screen {
     void form(String title, Consumer<String[]> confirm, Field... fields) {
         show(new Form(title, "", List.of(fields), confirm));
     }
+    void form(String title, String hint, Consumer<String[]> confirm, Field... fields) {
+        show(new Form(title, hint, List.of(fields), confirm));
+    }
     void confirm(String title, String warning, Runnable confirm) {
         show(new Form(title, warning, List.of(), unused -> confirm.run()));
     }
-    private int formWidth() { return Math.min(350, width - 26); }
-    private int formHeight() { return 62 + (dialog.warning.isEmpty() ? 0 : 27) + dialog.fields.size() * 20; }
+    private int formWidth() { return Math.min(368, width - 24); }
+    private int warningHeight() {
+        if (dialog == null || dialog.warning.isEmpty()) return 0;
+        return font.split(Component.literal(dialog.warning), formWidth() - 20).size() * 10 + 8;
+    }
+    private int formHeight() { return 62 + warningHeight() + dialog.fields.size() * 20; }
 
     private void show(Form form) {
         clearWidgets();
@@ -360,14 +371,16 @@ final class ControlScreen extends Screen {
         dialog = form;
         drag = null;
         if (form == null) return;
-        int a = (width - formWidth()) / 2 + 97;
-        int b = (height - formHeight()) / 2 + 25;
+        int fw = formWidth();
+        int a = (width - fw) / 2 + 97;
+        int b = (height - formHeight()) / 2 + 25 + warningHeight();
         for (Field f : form.fields) {
-            EditBox box = new EditBox(font, a, b, formWidth() - 109, 16, Component.literal(f.name));
+            int boxW = f.editable && !f.choices.isEmpty() ? fw - 147 : fw - 109;
+            EditBox box = new EditBox(font, a, b, boxW, 16, Component.literal(f.name));
             box.setMaxLength(64);
             box.setFilter(v -> !v.contains("\t"));
             box.setValue(f.value);
-            if (f.choices.isEmpty()) addRenderableWidget(box);
+            if (f.choices.isEmpty() || f.editable) addRenderableWidget(box);
             inputs.add(box);
             b += 20;
         }
@@ -375,25 +388,32 @@ final class ControlScreen extends Screen {
     }
 
     private void drawForm(GuiGraphics g) {
-        int fw = formWidth(), fh = formHeight();
+        int fw = formWidth(), fh = formHeight(), wh = warningHeight();
         int a = (width - fw) / 2, b = (height - fh) / 2;
         g.fill(0, 0, width, height, 0xb000080d);
         g.fill(a - 1, b - 1, a + fw + 1, b + fh + 1, GOLD);
         g.fill(a, b, a + fw, b + fh, PANEL);
         put(g, dialog.title, a + 10, b + 9, fw - 20, GOLD);
         if (!dialog.warning.isEmpty()) {
-            g.drawWordWrap(font, Component.literal(dialog.warning), a + 10, b + 27, fw - 20, TEXT);
+            g.drawWordWrap(font, Component.literal(dialog.warning), a + 10, b + 25, fw - 20, DIM);
         }
+        int fieldTop = b + 25 + wh;
         for (int i = 0; i < dialog.fields.size(); i++) {
             Field f = dialog.fields.get(i);
-            put(g, f.name, a + 10, b + 30 + i * 20, 81, DIM);
+            put(g, f.name, a + 10, fieldTop + 5 + i * 20, 81, DIM);
             if (!f.choices.isEmpty()) {
                 EditBox box = inputs.get(i);
                 int n = f.choices.indexOf(box.getValue());
-                int col = a + 96, row = b + 24 + i * 20;
-                button(g, col, row, 20, 17, act("‹", () -> box.setValue(f.choices.get(Math.floorMod(n - 1, f.choices.size())))), false);
-                String val = f.display(box.getValue());
-                button(g, col + 23, row, fw - 131, 17, good(val + "  ›", () -> box.setValue(f.choices.get((n + 1) % f.choices.size()))), false);
+                int row = fieldTop - 1 + i * 20;
+                if (f.editable) {
+                    button(g, a + fw - 46, row, 36, 17, good("常用 ›",
+                            () -> box.setValue(f.choices.get((n + 1) % f.choices.size()))), false);
+                } else {
+                    int col = a + 96;
+                    button(g, col, row, 20, 17, act("‹", () -> box.setValue(f.choices.get(Math.floorMod(n - 1, f.choices.size())))), false);
+                    String val = f.display(box.getValue());
+                    button(g, col + 23, row, fw - 131, 17, good(val + "  ›", () -> box.setValue(f.choices.get((n + 1) % f.choices.size()))), false);
+                }
             }
         }
         button(g, a + 10, b + fh - 26, fw / 2 - 12, 18, act("取消", () -> show(null)), false);

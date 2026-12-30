@@ -1,6 +1,9 @@
 package com.mike5321.appletrain.train;
 
 import com.mike5321.appletrain.AppleTrainMod;
+import com.mike5321.appletrain.block.SmallDoorBlock;
+import com.mike5321.appletrain.block.TrainDoorBlock;
+import com.mike5321.appletrain.blockentity.SmallDoorBlockEntity;
 import com.mike5321.appletrain.registry.ModItems;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -9,14 +12,20 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.block.RenderShape;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /** Server-side editor. A view is disposable, a draft is private SavedData, a release is the command catalogue. */
@@ -38,6 +47,7 @@ final class TrainEditor {
         Map<String, Long> checked = Map.of();
         Map<String, Integer> rooms = Map.of();
         List<String> report = List.of();
+        List<String> health = List.of();
         String result = "";
         boolean failed;
         int[] thumbnail = new int[0];
@@ -102,12 +112,26 @@ final class TrainEditor {
                 case "refresh" -> {}
                 case "library" -> s.page = Math.clamp(Integer.parseInt(args.getFirst()), 0, data.templates.size() / 64);
                 case "focus" -> focus(p, s, args.getFirst());
-                case "enter", "return", "tool", "board", "leave", "locate", "locateFault", "anchor", "spawn", "marker" -> {
+                case "corner" -> s.result = Workshop.selectHere(p);
+                case "guide" -> {
+                    String kind = args.get(0);
+                    String id = args.get(1);
+                    int len = Integer.parseInt(args.get(2));
+                    boolean register = Boolean.parseBoolean(args.get(3));
+                    var res = WorkshopGuide.build(p, data, kind, id, len, register);
+                    s.reset();
+                    s.templates = Map.copyOf(data.templates);
+                    if (res.template() != null) focus(p, s, res.template().name());
+                    s.result = res.summary();
+                    p.displayClientMessage(Component.literal(res.summary()), true);
+                }
+                case "enter", "return", "tool", "board", "leave", "locate", "locateFault",
+                        "anchor", "spawn", "marker", "sceneAlign", "sceneStop" -> {
                     executeInWorld(p, s, op, args);
                     return;
                 }
                 case "saveCar", "saveScene", "reselect", "copyTemplate", "removeSpawn", "removePoint",
-                        "clearAnchor", "scene", "deleteTemplate" -> {
+                        "clearAnchor", "scene", "sceneCenter", "deleteTemplate" -> {
                     template(p, s, op, args);
                     s.reset();
                     if (d != null && !s.focus.isEmpty() && d.watched.containsKey(s.focus)) {
@@ -309,9 +333,18 @@ final class TrainEditor {
         return template;
     }
 
+    private static void ensureController(ServerPlayer p) {
+        if (!p.getInventory().contains(stack -> stack.is(ModItems.TRAIN_CONTROLLER))) {
+            p.addItem(new ItemStack(ModItems.TRAIN_CONTROLLER.get()));
+        }
+    }
+
     private void executeInWorld(ServerPlayer p, Session s, String op, List<String> a) {
         switch (op) {
-            case "enter" -> Workshop.enter(p);
+            case "enter" -> {
+                Workshop.enter(p);
+                ensureController(p);
+            }
             case "return" -> Workshop.leave(p);
             case "tool" -> {
                 Workshop.selection(p);
@@ -341,18 +374,33 @@ final class TrainEditor {
                         if (mark >= 0) pos = t.box().world(t.markers().get(mark).pos());
                     }
                     if (!Workshop.is(p.level())) Workshop.enter(p);
+                    ensureController(p);
                     Workshop.locate(p, t, pos);
                 } else {
                     Workshop.selection(p);
-                    if (!p.isHolding(ModItems.TRAIN_CONTROLLER.get())) throw new IllegalStateException("请先手持控制器");
-                    if (!t.isCar() && !op.equals("marker")) throw new IllegalArgumentException("请选择车厢");
-                    Workshop.ToolMode mode = op.equals("anchor") ? Workshop.ToolMode.ANCHOR :
-                            op.equals("spawn") ? Workshop.ToolMode.SPAWN : Workshop.ToolMode.MARKER;
-                    TrainTemplate.Marker marker = mode != Workshop.ToolMode.MARKER ? null : new TrainTemplate.Marker(
-                            a.get(1), TrainTemplate.Purpose.valueOf(a.get(2)), BlockPos.ZERO, Direction.valueOf(a.get(3)),
-                            Integer.parseInt(a.get(4)), Integer.parseInt(a.get(5)), Integer.parseInt(a.get(6)));
-                    Workshop.mark(p, t, mode, marker);
-                    p.displayClientMessage(Component.literal("右键目标方块，潜行右键取消"), true);
+                    ensureController(p);
+                    if (op.equals("sceneAlign") || op.equals("sceneStop")) {
+                        if (t.isCar()) throw new IllegalArgumentException("请选择景物模板");
+                        Workshop.ToolMode mode = op.equals("sceneAlign") ? Workshop.ToolMode.SCENE_ALIGN : Workshop.ToolMode.SCENE_STOP;
+                        Workshop.mark(p, t, mode, null);
+                        p.displayClientMessage(Component.literal(mode == Workshop.ToolMode.SCENE_ALIGN
+                                ? "请手持控制器右键【轨道中心且与地板齐平】的方块（可点框外），潜行右键取消"
+                                : "请手持控制器右键【车头停靠位置】的方块设定停车线，潜行右键取消"), true);
+                    } else {
+                        if (!t.isCar() && !op.equals("marker")) throw new IllegalArgumentException("请选择车厢");
+                        Workshop.ToolMode mode = op.equals("anchor") ? Workshop.ToolMode.ANCHOR :
+                                op.equals("spawn") ? Workshop.ToolMode.SPAWN : Workshop.ToolMode.MARKER;
+                        TrainTemplate.Marker marker = mode != Workshop.ToolMode.MARKER ? null : new TrainTemplate.Marker(
+                                a.get(1), TrainTemplate.Purpose.valueOf(a.get(2)), BlockPos.ZERO, Direction.valueOf(a.get(3)),
+                                Integer.parseInt(a.get(4)), Integer.parseInt(a.get(5)), Integer.parseInt(a.get(6)));
+                        Workshop.mark(p, t, mode, marker);
+                        String hint = switch (mode) {
+                            case ANCHOR -> "请手持控制器右键【走廊地板】设定基准，潜行右键取消";
+                            case SPAWN -> "请手持控制器依次右键【可站立地板】添加出生点，潜行右键结束";
+                            default -> "请手持控制器右键目标方块放置标记，潜行右键取消";
+                        };
+                        p.displayClientMessage(Component.literal(hint), true);
+                    }
                 }
             }
         }
@@ -388,11 +436,18 @@ final class TrainEditor {
                     changed = t.edit(t.anchor(), t.spawns(), markers);
                 }
                 case "scene" -> changed = t.scene(scene(a));
+                case "sceneCenter" -> {
+                    if (t.isCar()) throw new IllegalArgumentException("请选择景物模板");
+                    TrainTemplate.Scenery sc = t.scenery();
+                    changed = t.scene(new TrainTemplate.Scenery(sc.layer(), sc.baseY(), t.box().width() / 2,
+                            sc.entry(), sc.exit(), sc.stopLine(), sc.side()));
+                }
                 case "deleteTemplate" -> {
                     var refs = data.references(id);
                     if (!refs.isEmpty()) throw new IllegalStateException("仍被引用 " + refs);
                     data.templates.remove(id);
                     s.focus = "";
+                    s.health = List.of();
                     return;
                 }
                 default -> throw new IllegalArgumentException("未知模板操作");
@@ -412,7 +467,7 @@ final class TrainEditor {
                 Integer.parseInt(a.get(6)), a.get(7).isEmpty() ? null : Direction.valueOf(a.get(7)));
     }
 
-    /** A side elevation made from map colours. No block entity tags or inventories cross the wire. */
+    /** A side elevation made from map colours plus a quick static health check. */
     private void focus(ServerPlayer p, Session s, String name) {
         TrainTemplate t = current(s, name);
         s.focus = name;
@@ -423,6 +478,7 @@ final class TrainEditor {
         var edition = data.yard.editions.get(name);
         if (edition == null && (!source.hasChunksAt(box.min(), box.max()) || box.volume() > 65_536)) {
             if (box.volume() > 65_536) s.caption = "大模板请使用世界预览";
+            s.health = basicHealth(t, edition != null, box.volume() > 65_536);
             return;
         }
         int[] pixels = new int[box.length() * box.height()];
@@ -436,6 +492,113 @@ final class TrainEditor {
         }
         s.thumbnail = pixels;
         s.caption = edition == null ? "工地侧视 · " + box.dimensions() : "审核副本 · " + edition.summary();
+        s.health = inspect(source, t, edition);
+    }
+
+    private static List<String> basicHealth(TrainTemplate t, boolean readOnly, boolean tooLarge) {
+        List<String> lines = new ArrayList<>();
+        if (t.isCar()) {
+            lines.add(t.anchor() != null ? "+已设地板基准 Y=" + t.anchor().getY() : "!未设地板基准（默认取最低非空气方块，含车轮）");
+            lines.add(t.spawns().isEmpty() ? "-尚未设置出生点（上车和对局必需）" : "+已设 " + t.spawns().size() + " 个出生点");
+        } else {
+            var sc = t.scenery();
+            lines.add("i接缝 [" + sc.entry() + " → " + sc.exit() + "] · 基准 Y=" + sc.baseY() + " · 中心 Z=" + sc.centerZ());
+        }
+        if (!readOnly) lines.add(tooLarge ? "i模板体积超过 65,536 格，请用“检查全部”完整体检" : "i定位到原建筑后可自动扫描方块体检");
+        return List.copyOf(lines);
+    }
+
+    static List<String> inspect(ServerLevel source, TrainTemplate t, @Nullable YardBook.Edition edition) {
+        List<String> lines = new ArrayList<>();
+        TrainBox box = t.box();
+        BlockGetter getter = edition == null ? source : edition.snapshot;
+        if (t.isCar()) {
+            lines.add(t.anchor() != null ? "+地板基准已设（局部 Y=" + t.anchor().getY() + "）" : "!未设地板基准（默认取最低方块，若有车轮建议点选走廊地板）");
+            lines.add(t.spawns().isEmpty() ? "-尚未设置出生点（试车上车与对局必需）" : "+已设 " + t.spawns().size() + " 个出生点");
+            int frontOpen = 0, rearOpen = 0, northDoors = 0, southDoors = 0, roomDoors = 0;
+            boolean frontAny = false, rearAny = false;
+            int len = box.length(), h = box.height(), w = box.width();
+            for (int y = 0; y < h; y++) {
+                for (int z = 0; z < w; z++) {
+                    BlockPos frontLocal = new BlockPos(0, y, z);
+                    BlockPos rearLocal = new BlockPos(len - 1, y, z);
+                    BlockPos fQuery = edition == null ? box.world(frontLocal) : frontLocal;
+                    BlockPos rQuery = edition == null ? box.world(rearLocal) : rearLocal;
+                    if (!getter.getBlockState(fQuery).isAir()) frontAny = true;
+                    if (!getter.getBlockState(rQuery).isAir()) rearAny = true;
+                    if (y >= 1 && y < h - 1) {
+                        if (TemplateSnapshot.safe(getter, fQuery)) frontOpen++;
+                        if (TemplateSnapshot.safe(getter, rQuery)) rearOpen++;
+                    }
+                }
+            }
+            for (BlockPos pos : box.positions()) {
+                BlockPos local = box.local(pos);
+                BlockPos query = edition == null ? pos : local;
+                BlockState state = getter.getBlockState(query);
+                if (!(state.getBlock() instanceof SmallDoorBlock) || state.getValue(SmallDoorBlock.HALF) != DoubleBlockHalf.LOWER) continue;
+                if (state.getBlock() instanceof TrainDoorBlock) {
+                    Direction face = state.getValue(SmallDoorBlock.FACING);
+                    if (face == Direction.NORTH && local.getZ() == 0) northDoors++;
+                    else if (face == Direction.SOUTH && local.getZ() == w - 1) southDoors++;
+                } else if (edition == null && source.getBlockEntity(pos) instanceof SmallDoorBlockEntity be && !be.getKeyName().isBlank()) {
+                    roomDoors++;
+                }
+            }
+            if (!frontAny) lines.add("!前端面 (-X) 全为空气，请勿多框空气以免无法与前节连通");
+            if (!rearAny) lines.add("!后端面 (+X) 全为空气，请勿多框空气以免无法与后节连通");
+            if (frontOpen > 0 && rearOpen > 0) lines.add("+端面通道：前端 " + frontOpen + " 处 · 后端 " + rearOpen + " 处");
+            else if (rearOpen == 0 && frontOpen == 0) lines.add("-两端均无贯通口（至少需 1 格宽、2 格高净空及稳固地板）");
+            else lines.add("!端面通道：前端 " + frontOpen + " 处 · 后端 " + rearOpen + " 处（车头可仅开后端，车尾可仅开前端）");
+            if (northDoors > 0 || southDoors > 0) lines.add("+靠边列车外门：北侧 " + northDoors + " · 南侧 " + southDoors);
+            else lines.add("!未检测到贴边列车外门（若要停靠站台上下车，请在 Z 最外侧放列车外门）");
+            if (roomDoors > 0) lines.add("i客房锁门 " + roomDoors + " 扇");
+        } else {
+            TrainTemplate.Scenery sc = t.scenery();
+            lines.add("i接缝 [" + sc.entry() + " → " + sc.exit() + "] · 基准 Y=" + sc.baseY() + " · 中心 Z=" + sc.centerZ());
+            int intrude = 0, wrongSide = 0, nonAir = 0;
+            Set<String> specialNames = new LinkedHashSet<>();
+            for (BlockPos pos : box.positions()) {
+                BlockPos local = box.local(pos);
+                BlockPos query = edition == null ? pos : local;
+                BlockState state = getter.getBlockState(query);
+                if (state.isAir()) continue;
+                nonAir++;
+                int ry = local.getY() - sc.baseY();
+                int rz = local.getZ() - sc.centerZ();
+                // Standard 9-wide x 7-high train envelope: z in [-4, 4], y in [-2, 4] relative to floor Y=0.
+                if (ry >= -2 && ry <= 4 && rz >= -4 && rz <= 4) intrude++;
+                if ((sc.layer() == TrainTemplate.Layer.LEFT || sc.layer() == TrainTemplate.Layer.FAR_LEFT) && rz <= 4
+                        || (sc.layer() == TrainTemplate.Layer.RIGHT || sc.layer() == TrainTemplate.Layer.FAR_RIGHT) && rz >= -4) {
+                    wrongSide++;
+                }
+                if (!sc.station() && (state.getRenderShape() != RenderShape.MODEL || !state.getFluidState().isEmpty())
+                        && specialNames.size() < 4) {
+                    specialNames.add(state.getBlock().getName().getString());
+                }
+            }
+            if (nonAir == 0) lines.add("-选区内全为空气，请先建造方块再使用");
+            else {
+                if (intrude > 0) lines.add("-有 " + intrude + " 格方块侵入标准车体净空（9×7），请移开方块或点选对齐基准");
+                else lines.add("+未侵入标准车体净空（宽 9 高 7）");
+                if (wrongSide > 0) lines.add("-有 " + wrongSide + " 格方块落在当前图层的相反侧，请核对图层与轨道中心 Z");
+                if (!specialNames.isEmpty()) {
+                    lines.add("!含特殊渲染或流体方块（普通窗景不显示流体与动态渲染）：" + String.join("、", specialNames));
+                }
+            }
+            if (sc.station()) {
+                int stop = sc.stopLine();
+                if (stop < 0 || stop >= box.length()) {
+                    lines.add("-停车线 X=" + stop + " 超出长度 0–" + (box.length() - 1));
+                } else {
+                    lines.add("+站台开门侧：" + (sc.side() == Direction.NORTH ? "北" : "南") + " · 停靠可用长度 " + (box.length() - stop) + " 格");
+                }
+                int expectedDelta = sc.side() == Direction.NORTH ? (box.width() - 1 - sc.centerZ()) - (-5) : (-sc.centerZ()) - 5;
+                if (expectedDelta == 0) lines.add("+按 9 宽标准车厢计，站台边沿已紧贴车体");
+                else lines.add("!按 9 宽标准车厢计，站台边沿偏离车体 " + Math.abs(expectedDelta) + " 格（请用“点选轨道中线”或调整中心 Z）");
+            }
+        }
+        return List.copyOf(lines);
     }
 
     private void send(ServerPlayer p, Session s, boolean open) {
@@ -444,11 +607,11 @@ final class TrainEditor {
         PlanDraft d = mine.get(s.current);
         s.plans = Map.copyOf(data.plans);
         s.lines = Map.copyOf(data.routes);
-        if (!Objects.equals(s.templates.get(s.focus), data.templates.get(s.focus))) {
-            s.thumbnail = new int[0];
-            s.caption = "原作已更新，点击刷新";
-        }
+        boolean focusChanged = !Objects.equals(s.templates.get(s.focus), data.templates.get(s.focus));
         s.templates = Map.copyOf(data.templates);
+        if (!s.focus.isEmpty() && data.templates.containsKey(s.focus) && (focusChanged || (open && s.health.isEmpty()))) {
+            focus(p, s, s.focus);
+        }
         CompoundTag packet = new CompoundTag();
         packet.putBoolean("Open", open);
         packet.putLong("Token", ++s.token);
@@ -484,6 +647,25 @@ final class TrainEditor {
         packet.put("Routes", TrainTags.strings(data.routes.keySet()));
         Workshop.Selection selection = data.selections.get(p.getUUID());
         if (selection != null && selection.second() != null) packet.put("Box", selection.box().save());
+        else if (selection != null && selection.first() != null) packet.putString("FirstCorner", selection.first().toShortString());
+        int carCount = 0, markedCarCount = 0, sceneryCount = 0;
+        Set<String> seams = new LinkedHashSet<>();
+        seams.add("open");
+        seams.add("bore");
+        for (TrainTemplate tmpl : data.templates.values()) {
+            if (tmpl.isCar()) {
+                carCount++;
+                if (!tmpl.spawns().isEmpty()) markedCarCount++;
+            } else {
+                sceneryCount++;
+                seams.add(tmpl.scenery().entry());
+                seams.add(tmpl.scenery().exit());
+            }
+        }
+        packet.putInt("CarCount", carCount);
+        packet.putInt("MarkedCarCount", markedCarCount);
+        packet.putInt("SceneryCount", sceneryCount);
+        packet.put("Seams", TrainTags.strings(List.copyOf(seams)));
         int last = Math.max(0, (data.templates.size() - 1) / 64);
         s.page = Math.clamp(s.page, 0, last);
         packet.putInt("Page", s.page);
@@ -514,6 +696,7 @@ final class TrainEditor {
             if (edition != null) packet.putString("Edition", edition.summary());
             packet.putIntArray("Image", s.thumbnail);
             packet.putString("Caption", s.caption);
+            packet.put("Health", TrainTags.strings(s.health));
             packet.put("References", TrainTags.strings(data.references(s.focus)));
         }
         TrainControl.reply(p, "Editor", packet);

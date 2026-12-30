@@ -216,23 +216,89 @@ public final class TrainClient {
             if (box == null) return;
             Vec3 eye = event.getCamera().getPosition();
             var buffers = mc.renderBuffers().bufferSource();
-            LevelRenderer.renderLineBox(event.getPoseStack(), buffers.getBuffer(RenderType.lines()),
+            var pose = event.getPoseStack();
+            LevelRenderer.renderLineBox(pose, buffers.getBuffer(RenderType.lines()),
                     box.bounds().inflate(0.005).move(-eye.x, -eye.y, -eye.z), 0.2f, 1f, second == null ? 0.4f : 1f, 1f);
             if (marked != null) drawMarkers(mc, event, marked, eye);
             if (envelope != null) {
                 var lines = buffers.getBuffer(RenderType.lines());
-                var pose = event.getPoseStack();
                 Vec3 shift = eye.scale(-1);
                 LevelRenderer.renderLineBox(pose, lines, envelope.bounds().inflate(.05).move(shift), .25f, .55f, 1f, 1f);
                 var aisle = new TrainBox(box.min().offset(0, 3, 4), box.max().offset(0, -2, -4));
                 LevelRenderer.renderLineBox(pose, lines, aisle.bounds().deflate(.03).move(shift), .21f, 1f, .5f, 1f);
                 if (corner != null) LevelRenderer.renderLineBox(pose, lines, new AABB(corner).inflate(.04).move(shift), 1f, .9f, .2f, 1f);
                 if (fault != null) LevelRenderer.renderLineBox(pose, lines, new AABB(fault).inflate(.06).move(shift), 1f, .15f, .12f, 1f);
+            } else {
+                drawWorkshopGuides(mc, event, box, eye);
             }
             buffers.endBatch(RenderType.lines());
         } else if (mc.level != null && Yard.railway(mc.level)) {
             TrainView view = view();
             if (view != null && view.nearby(event.getCamera().getPosition(), 96)) scenery.render(event, mc.level, view, side);
+        }
+    }
+
+    private void drawLabel(Minecraft mc, RenderLevelStageEvent event, Vec3 worldPos, Vec3 eye, String text, int colour) {
+        if (worldPos.distanceToSqr(eye) > 96 * 96) return;
+        var buffers = mc.renderBuffers().bufferSource();
+        var pose = event.getPoseStack();
+        pose.pushPose();
+        pose.translate(worldPos.x - eye.x, worldPos.y - eye.y, worldPos.z - eye.z);
+        pose.mulPose(event.getCamera().rotation());
+        pose.scale(.028f, -.028f, .028f);
+        mc.font.drawInBatch(text, -mc.font.width(text) / 2f, 0, colour, false, pose.last().pose(),
+                buffers, net.minecraft.client.gui.Font.DisplayMode.SEE_THROUGH, 0xb011252d, 0xf000f0);
+        pose.popPose();
+    }
+
+    private void drawWorkshopGuides(Minecraft mc, RenderLevelStageEvent event, TrainBox box, Vec3 eye) {
+        double midY = box.max().getY() + 1.35;
+        double midZ = (box.min().getZ() + box.max().getZ() + 1) * 0.5;
+        if (marked != null && !marked.isCar()) {
+            TrainTemplate.Scenery sc = marked.scenery();
+            TrainBox mbox = marked.box();
+            int baseY = sc.baseY();
+            int centerZ = sc.centerZ();
+            int stopLine = sc.stopLine();
+            Direction openSide = sc.side();
+            BlockPos aimed = mc.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK
+                    ? hit.getBlockPos() : null;
+            if (mode.equals("SCENE_ALIGN") && aimed != null) {
+                baseY = aimed.getY() - mbox.min().getY();
+                centerZ = aimed.getZ() - mbox.min().getZ();
+            } else if (mode.equals("SCENE_STOP") && aimed != null) {
+                stopLine = Math.clamp(aimed.getX() - mbox.min().getX(), 0, mbox.length() - 1);
+                if (openSide == null) openSide = (mbox.width() / 2) < centerZ ? Direction.NORTH : Direction.SOUTH;
+            }
+            int wy = mbox.min().getY() + baseY;
+            int wz = mbox.min().getZ() + centerZ;
+            int minX = mbox.min().getX(), maxX = mbox.max().getX();
+            var lines = mc.renderBuffers().bufferSource().getBuffer(RenderType.lines());
+            var pose = event.getPoseStack();
+            Vec3 shift = eye.scale(-1);
+            // Gold floor baseline & track centerline.
+            AABB rail = new AABB(minX, wy, wz, maxX + 1, wy + 1, wz + 1);
+            LevelRenderer.renderLineBox(pose, lines, rail.inflate(0.015).move(shift), 1f, 0.82f, 0.25f, 1f);
+            // Red standard 9x7 train clearance envelope (y in [wy-2, wy+4], z in [wz-4, wz+4]).
+            AABB clearance = new AABB(minX, wy - 2, wz - 4, maxX + 1, wy + 5, wz + 5);
+            LevelRenderer.renderLineBox(pose, lines, clearance.inflate(0.01).move(shift), 1f, 0.32f, 0.28f, 0.85f);
+            drawLabel(mc, event, new Vec3((minX + maxX + 1) * 0.5, wy + 5.4, wz + 0.5), eye,
+                    "红框: 车体净空禁区 (9×7)  ·  金线: 地板Y=" + baseY + " 中心Z=" + centerZ, 0xffffb3a7);
+            drawLabel(mc, event, new Vec3(minX, midY, midZ), eye, "← 离开端 (-X) 出口:" + sc.exit(), 0xff78dfbe);
+            drawLabel(mc, event, new Vec3(maxX + 1, midY, midZ), eye, "进入端 (+X) 入口:" + sc.entry() + " ←", 0xffffcd7b);
+            if (openSide != null) {
+                int sx = minX + Math.clamp(stopLine, 0, mbox.length() - 1);
+                AABB stopPlane = new AABB(sx, wy, wz - 4, sx + 1, wy + 5, wz + 5);
+                LevelRenderer.renderLineBox(pose, lines, stopPlane.inflate(0.025).move(shift), 0.3f, 1f, 0.72f, 1f);
+                int edgeZ = openSide == Direction.NORTH ? wz - 5 : wz + 5;
+                AABB edgeLine = new AABB(minX, wy, edgeZ, maxX + 1, wy + 1, edgeZ + 1);
+                LevelRenderer.renderLineBox(pose, lines, edgeLine.inflate(0.02).move(shift), 0.45f, 1f, 0.65f, 1f);
+                drawLabel(mc, event, new Vec3(sx + 0.5, wy + 5.8, wz + 0.5), eye,
+                        "停车线 X=" + stopLine + " (" + (openSide == Direction.NORTH ? "北侧开门" : "南侧开门") + ")", 0xff78dfbe);
+            }
+        } else {
+            drawLabel(mc, event, new Vec3(box.min().getX(), midY, midZ), eye, "← 车头 (-X)", 0xff78dfbe);
+            drawLabel(mc, event, new Vec3(box.max().getX() + 1, midY, midZ), eye, "车尾 (+X) →", 0xffffcd7b);
         }
     }
 
@@ -289,9 +355,51 @@ public final class TrainClient {
                 if (fault != null) gui.drawString(mc.font, "待修正  " + fault.toShortString(), 6, 34, 0xff9986);
                 return;
             }
-            Component label = Component.translatable("appletrain.controller." + mode.toLowerCase(Locale.ROOT));
-            gui.drawCenteredString(mc.font, label.copy().append(box == null ? "" : "  " + box.dimensions()),
-                    gui.guiWidth() / 2, gui.guiHeight() - 60, 0x77ffff);
+            BlockPos aimed = mc.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK
+                    ? hit.getBlockPos() : null;
+            String stepLine;
+            String detailLine = "";
+            if (mode.equals("SELECT")) {
+                if (first == null) {
+                    stepLine = "① 右键方块定第 1 角  ·  右键空气 / 按 " + EDIT_KEY.getTranslatedKeyMessage().getString() + " 打开面板";
+                    detailLine = "虚空里无方块可点时，可在面板点“以脚下位置定角”";
+                } else if (second == null) {
+                    stepLine = "② 移动准星查看范围，右键对角方块定第 2 角  ·  潜行右键取消";
+                    detailLine = box == null ? "" : "当前预览 " + box.dimensions();
+                } else {
+                    stepLine = "③ 已锁定选区 " + (box == null ? "" : box.dimensions()) + "  ·  右键空气或按 "
+                            + EDIT_KEY.getTranslatedKeyMessage().getString() + " 保存为车厢/景物";
+                    detailLine = marked != null ? "正在查看模板: " + marked.name() + "  ·  潜行右键重选" : "潜行右键取消重选";
+                }
+            } else {
+                stepLine = Component.translatable("appletrain.controller." + mode.toLowerCase(Locale.ROOT)).getString();
+                if (marked != null && aimed != null) {
+                    BlockPos local = marked.box().local(aimed);
+                    if (mode.equals("SCENE_ALIGN")) {
+                        detailLine = "指向基准 Y=" + local.getY() + "  中心 Z=" + local.getZ() + "  ·  红框为标准车体净空，右键确认";
+                    } else if (mode.equals("SCENE_STOP")) {
+                        detailLine = "指向停车线 X=" + local.getX() + "  (范围 0–" + (marked.box().length() - 1) + ")  ·  右键确认";
+                    } else {
+                        detailLine = "局部坐标 (" + local.toShortString() + ")  ·  潜行右键取消";
+                    }
+                } else {
+                    detailLine = "右键目标方块确认  ·  潜行右键取消";
+                }
+            }
+            String axisLine = marked != null && !marked.isCar()
+                    ? "景物方向：+X(东) 进入 → -X(西) 离开  |  左侧 +Z(南) · 右侧 -Z(北)"
+                    : "车厢方向：-X(西) 车头 ←→ +X(东) 车尾  |  北侧门 -Z · 南侧门 +Z";
+            int boxW = Math.max(mc.font.width(stepLine), Math.max(mc.font.width(detailLine), mc.font.width(axisLine))) + 14;
+            int boxH = detailLine.isEmpty() ? 32 : 44;
+            gui.fill(4, 4, 4 + boxW, 4 + boxH, 0xb80b1c22);
+            gui.fill(4, 4, 6, 4 + boxH, 0xff78dfbe);
+            gui.drawString(mc.font, stepLine, 10, 8, 0xff78dfbe);
+            int nextY = 21;
+            if (!detailLine.isEmpty()) {
+                gui.drawString(mc.font, detailLine, 10, nextY, 0xffe9f2ee);
+                nextY += 12;
+            }
+            gui.drawString(mc.font, axisLine, 10, nextY, 0xffa2bdc2);
             return;
         }
         TrainView view = view();

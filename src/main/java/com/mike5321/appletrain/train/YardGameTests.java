@@ -149,4 +149,74 @@ public final class YardGameTests {
         for (var at : car.envelope.positions()) level.setBlock(at, Blocks.AIR.defaultBlockState(), BlockJournal.FLAGS);
         test.succeed();
     }
+
+    @GameTest(template = "empty", templateNamespace = AppleTrainMod.MOD_ID, batch = "player_yard", timeoutTicks = 400)
+    public static void workshopGuidesAndInspectionPassFullAssembly(GameTestHelper test) {
+        var level = test.getLevel();
+        var data = new TrainData(l -> l);
+        BlockPos plot = test.absolutePos(new BlockPos(200, 120, 200));
+
+        // 1. Skeleton-only mode places blocks without registering a template.
+        var raw = WorkshopGuide.buildInLevel(level, data, plot, "car", "", 16, false);
+        test.assertTrue(raw.template() == null && data.templates.isEmpty(), "unregistered skeleton registered template");
+
+        // 2. Auto-register all 4 starter kinds and verify they never overlap prior blocks/templates.
+        var carRes = WorkshopGuide.buildInLevel(level, data, plot, "car", "g_car", 16, true);
+        var straightRes = WorkshopGuide.buildInLevel(level, data, plot, "straight", "g_straight", 0, true);
+        var transInRes = WorkshopGuide.buildInLevel(level, data, plot, "transition_in", "g_tin", 0, true);
+        var transOutRes = WorkshopGuide.buildInLevel(level, data, plot, "transition_out", "g_tout", 0, true);
+        var stationRes = WorkshopGuide.buildInLevel(level, data, plot, "station", "g_station", 0, true);
+        test.assertTrue(carRes.template() != null && straightRes.template() != null
+                && transInRes.template() != null && transOutRes.template() != null && stationRes.template() != null,
+                "missing auto-registered guide template");
+        test.assertTrue(!carRes.box().bounds().intersects(raw.box().bounds()), "overlapped existing skeleton");
+
+        // 3. Instant inspection should pass on clean skeletons and flag intrusion/fluid issues when mutated.
+        var carHealth = TrainEditor.inspect(level, carRes.template(), null);
+        test.assertTrue(carHealth.stream().noneMatch(s -> s.startsWith("-")), "clean car skeleton failed health: " + carHealth);
+        var straightHealth = TrainEditor.inspect(level, straightRes.template(), null);
+        test.assertTrue(straightHealth.stream().noneMatch(s -> s.startsWith("-")), "clean straight skeleton failed health: " + straightHealth);
+        var stationHealth = TrainEditor.inspect(level, stationRes.template(), null);
+        test.assertTrue(stationHealth.stream().noneMatch(s -> s.startsWith("-")), "clean station skeleton failed health: " + stationHealth);
+
+        BlockPos intrudePos = straightRes.box().world(new BlockPos(10, 4, 12));
+        BlockPos waterPos = straightRes.box().world(new BlockPos(10, 3, 2));
+        level.setBlock(intrudePos, Blocks.STONE.defaultBlockState(), BlockJournal.FLAGS);
+        level.setBlock(waterPos, Blocks.WATER.defaultBlockState(), BlockJournal.FLAGS);
+        var dirtyHealth = TrainEditor.inspect(level, straightRes.template(), null);
+        test.assertTrue(dirtyHealth.stream().anyMatch(s -> s.startsWith("-") && s.contains("侵入")),
+                "missed clearance intrusion: " + dirtyHealth);
+        test.assertTrue(dirtyHealth.stream().anyMatch(s -> s.startsWith("!") && s.contains("流体")),
+                "missed fluid warning: " + dirtyHealth);
+        level.setBlock(intrudePos, Blocks.AIR.defaultBlockState(), BlockJournal.FLAGS);
+        level.setBlock(waterPos, Blocks.AIR.defaultBlockState(), BlockJournal.FLAGS);
+
+        // 4. World-click scene alignment (including outside-box reference) and stop-line picking.
+        BlockPos outsideAlign = stationRes.box().min().offset(0, 0, 10);
+        var aligned = Workshop.applySceneAlign(stationRes.template(), outsideAlign);
+        test.assertTrue(aligned.scenery().baseY() == 0 && aligned.scenery().centerZ() == 10, "wrong outside-box align");
+        var stopped = Workshop.applySceneStop(aligned, stationRes.box().min().offset(15, 0, 5));
+        test.assertTrue(stopped.scenery().stopLine() == 15 && stopped.scenery().side() == net.minecraft.core.Direction.NORTH,
+                "wrong stop line pick");
+        rejects(test, () -> Workshop.applySceneStop(aligned, stationRes.box().min().offset(-1, 0, 0)), "out-of-range stop line");
+
+        // 5. Full Assembly check using the generated skeletons end-to-end (car join + seam transition + station doors).
+        var route = new RoutePlan("g_line", RoutePlan.Mode.FIXED, List.of("g_straight", "g_tin", "g_tout", "g_station"));
+        data.routes.put(route.name(), route);
+        BlockPos destOrigin = test.absolutePos(new BlockPos(-160, 120, -160));
+        var plan = new TrainPlan("g_plan", 1, destOrigin,
+                List.of(new TrainPlan.Slot(List.of("g_car")), new TrainPlan.Slot(List.of("g_car"))), route.name());
+        data.plans.put(plan.name(), plan);
+        var assembly = new Assembly(level, level, data, plan, Journey.Mode.PREVIEW, 42);
+        var createdBoxes = List.of(raw.box(), carRes.box(), straightRes.box(), transInRes.box(), transOutRes.box(), stationRes.box());
+        test.startSequence()
+                .thenWaitUntil(() -> test.assertTrue(assembly.prepare(ignored -> {}), "waiting for guide assembly"))
+                .thenExecute(() -> {
+                    assembly.close();
+                    for (TrainBox b : createdBoxes) {
+                        for (BlockPos pos : b.positions()) level.setBlock(pos, Blocks.AIR.defaultBlockState(), BlockJournal.FLAGS);
+                    }
+                })
+                .thenSucceed();
+    }
 }
