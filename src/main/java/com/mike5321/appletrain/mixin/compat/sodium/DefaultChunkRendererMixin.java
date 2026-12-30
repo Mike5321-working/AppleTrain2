@@ -6,6 +6,7 @@ import com.mike5321.appletrain.client.state.ClientStateCache;
 import com.mike5321.appletrain.compat.SodiumSceneryHelper;
 import com.mike5321.appletrain.compat.SodiumShaderInterface;
 import com.mike5321.appletrain.state.world.TrainState;
+import com.mike5321.appletrain.client.window.WindowClient;
 import net.caffeinemc.mods.sodium.client.gl.buffer.GlBufferUsage;
 import net.caffeinemc.mods.sodium.client.gl.buffer.GlMutableBuffer;
 import net.caffeinemc.mods.sodium.client.gl.device.CommandList;
@@ -102,7 +103,8 @@ public abstract class DefaultChunkRendererMixin {
         MemoryUtil.memSet(MemoryUtil.memAddress(buffer), 0, buffer.capacity());
 
         TrainState trainState = ClientStateCache.getTrainState();
-        if (trainState != null && trainState.legacyScrolling()) {
+        boolean procedural = WindowClient.live();
+        if (trainState != null && (procedural || trainState.legacyScrolling())) {
             float trainSpeed = trainState.getSpeed();
             Minecraft minecraft = Minecraft.getInstance();
             float partialTick = minecraft != null ? minecraft.getTimer().getGameTimeDeltaPartialTick(true) : 0f;
@@ -122,6 +124,14 @@ public abstract class DefaultChunkRendererMixin {
                     int blockY = regionOriginY + LocalSectionIndex.unpackY(sectionIndex) * SodiumSceneryHelper.CHUNK_SIZE;
                     int blockZ = regionOriginZ + LocalSectionIndex.unpackZ(sectionIndex) * SodiumSceneryHelper.CHUNK_SIZE;
 
+                    if (procedural) {
+                        int dz = blockZ / 16 - net.minecraft.core.SectionPos.blockToSectionCoord(camera.intZ);
+                        // Leave coach offsets at zero and move only the legacy scenery strips out of view.
+                        if (blockY < 64 || Math.abs(dz) >= 8) {
+                            buffer.putFloat(sectionIndex * SodiumSceneryHelper.SECTION_STRIDE_BYTES + 4, -8192f);
+                        }
+                        continue;
+                    }
                     SodiumSceneryHelper.writeSectionOffset(
                             buffer,
                             sectionIndex,

@@ -3,6 +3,7 @@ package com.mike5321.appletrain.mixin.client.scenery;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.mike5321.appletrain.client.state.ClientStateCache;
 import com.mike5321.appletrain.state.world.TrainState;
+import com.mike5321.appletrain.client.window.WindowClient;
 import com.mojang.blaze3d.shaders.Uniform;
 import com.mojang.blaze3d.vertex.VertexBuffer;
 import it.unimi.dsi.fastutil.objects.ObjectListIterator;
@@ -60,7 +61,8 @@ public abstract class SceneryLevelRendererMixin {
             @Local ShaderInstance shaderInstance
     ) {
         TrainState trainState = ClientStateCache.getTrainState();
-        if (trainState == null || !trainState.legacyScrolling() || this.minecraft.cameraEntity == null) {
+        boolean procedural = WindowClient.live();
+        if (trainState == null || (!procedural && !trainState.legacyScrolling()) || this.minecraft.cameraEntity == null) {
             if (!this.minecraft.smartCull) {
                 this.minecraft.smartCull = true;
             }
@@ -96,6 +98,8 @@ public abstract class SceneryLevelRendererMixin {
                     float v3 = (float) ((double) origin.getZ() - z);
 
                     int zSection = origin.getZ() / chunkSize - cameraChunk.z;
+
+                    if (procedural && (!trainSection || Math.abs(zSection) >= 8)) continue;
 
                     float finalX = v1;
                     float finalY = v2;

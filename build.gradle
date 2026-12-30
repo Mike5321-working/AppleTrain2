@@ -130,6 +130,8 @@ configurations {
 //   2. Sodium only:       ./gradlew runClient -PwithSodium=true
 //   3. Sodium + Iris:     ./gradlew runClient -PwithIris=true
 //   4. Simple Voice Chat: ./gradlew runServer -PwithVoiceChat=true (or runClient)
+// Optional Create 6.0.10 for the sightseeing dimension: ./gradlew runClient -PwithCreate=true
+boolean withCreate = providers.gradleProperty('withCreate').map(Boolean::parseBoolean).getOrElse(false)
 boolean withIris = providers.gradleProperty('withIris').map(Boolean::parseBoolean).getOrElse(false)
 boolean withSodium = withIris || providers.gradleProperty('withSodium').map(Boolean::parseBoolean).getOrElse(false)
 boolean withVoiceChat = providers.gradleProperty('withVoiceChat').map(Boolean::parseBoolean).getOrElse(false)
@@ -182,6 +184,9 @@ dependencies {
     compileOnly "io.github.douira:glsl-transformer:${glsl_transformer_version}"
     compileOnly "de.maxhenkel.voicechat:voicechat-api:${voicechat_api_version}"
 
+    if (withCreate) {
+        localRuntime "maven.modrinth:create:UjX6dr61"
+    }
     if (withSodium) {
         additionalRuntimeClasspath("net.caffeinemc:sodium-neoforge:${sodium_version}") {
             transitive = false

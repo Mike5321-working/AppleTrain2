@@ -31,6 +31,7 @@ import com.mike5321.appletrain.state.world.GameTimeState;
 import com.mike5321.appletrain.state.world.MapVariablesState;
 import com.mike5321.appletrain.state.world.RoundEndState;
 import com.mike5321.appletrain.state.world.TrainState;
+import com.mike5321.appletrain.client.window.WindowClient;
 import com.mike5321.appletrain.util.ClientHooks;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.CameraType;
@@ -117,6 +118,7 @@ public final class ClientStateCache {
 
     public static void clear() {
         pendingLuggage = null;
+        WindowClient.disconnect();
         PLAYER_ENTRIES_CACHE.clear();
         PENDING_PLAYER_STATES.clear();
         HAND_PARTICLE_MANAGER.clear();
@@ -275,6 +277,7 @@ public final class ClientStateCache {
 
         gameState.clientTick();
         trainState.clientTick();
+        WindowClient.tick(level, trainState);
         level.getData(ModAttachments.BLACKOUT_STATE).clientTick();
         level.getData(ModAttachments.GAME_TIME).tick();
         if (!trainState.modular()) level.getData(ModAttachments.AUTO_START).tick();
@@ -322,7 +325,7 @@ public final class ClientStateCache {
         }
 
         // Spawn blizzard snowflake particles around player when train is moving and snowing
-        if (isTrainMoving() && trainState.isSnowing() && localPlayer != null) {
+        if (!WindowClient.live() && isTrainMoving() && trainState.isSnowing() && localPlayer != null) {
             RandomSource random = localPlayer.getRandom();
             Vec3 playerVel = localPlayer.getDeltaMovement();
             for (int i = 0; i < 200; i++) {

@@ -63,6 +63,7 @@ public class AppleTrainMod {
         StateEventHandler.register(modEventBus);
         GameplayEventHandler.register();
         ModCommands.register();
+        com.mike5321.appletrain.scenery.ValleyRide.register(modEventBus);
         Scheduler.init();
 
         modEventBus.addListener(this::onCommonSetup);
