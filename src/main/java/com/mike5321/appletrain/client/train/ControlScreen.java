@@ -94,7 +94,7 @@ final class ControlScreen extends Screen {
                 if (input == Input.INTEGER) Integer.parseInt(raw);
                 return "";
             } catch (IllegalArgumentException invalid) {
-                return name + (input == Input.ID ? "：用小写字母、数字或 _ 开头，可含 . 和 -，最多 48 位" : "：请输入整数");
+                return name + (input == Input.ID ? "：用中文、字母、数字或 _ 开头，可含 . 和 -，最多 48 位" : "：请输入整数");
             }
         }
         Field(String name, Object value) { this(name, value.toString(), List.of(), false, false); }
@@ -105,7 +105,7 @@ final class ControlScreen extends Screen {
             return new Field(name, value, List.of(choices), true, false);
         }
         static Field editable(String name, String value, List<String> suggestions) {
-            return new Field(name, value, suggestions, false, true);
+            return new Field(name, value, suggestions, false, true, Input.ID);
         }
         String display(String raw) {
             if (raw.isEmpty()) return "—";

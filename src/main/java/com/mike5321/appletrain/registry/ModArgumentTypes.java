@@ -4,6 +4,7 @@ import com.mike5321.appletrain.AppleTrainMod;
 import com.mike5321.appletrain.command.argument.GameModeArgumentType;
 import com.mike5321.appletrain.command.argument.MapEffectArgumentType;
 import com.mike5321.appletrain.command.argument.TimeOfDayArgumentType;
+import com.mike5321.appletrain.command.argument.TrainIdArgumentType;
 import net.minecraft.commands.synchronization.ArgumentTypeInfo;
 import net.minecraft.commands.synchronization.ArgumentTypeInfos;
 import net.minecraft.commands.synchronization.SingletonArgumentInfo;
@@ -13,7 +14,7 @@ import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
 /**
- * Registers AppleTrain's 3 custom Brigadier command argument types.
+ * Registers AppleTrain's custom Brigadier command argument types.
  */
 public final class ModArgumentTypes {
     public static final DeferredRegister<ArgumentTypeInfo<?, ?>> ARGUMENT_TYPES =
@@ -35,6 +36,12 @@ public final class ModArgumentTypes {
             ARGUMENT_TYPES.register("mapeffect", () -> ArgumentTypeInfos.registerByClass(
                     MapEffectArgumentType.class,
                     SingletonArgumentInfo.contextFree(MapEffectArgumentType::mapEffect)
+            ));
+
+    public static final DeferredHolder<ArgumentTypeInfo<?, ?>, SingletonArgumentInfo<TrainIdArgumentType>> TRAIN_ID =
+            ARGUMENT_TYPES.register("train_id", () -> ArgumentTypeInfos.registerByClass(
+                    TrainIdArgumentType.class,
+                    SingletonArgumentInfo.contextFree(TrainIdArgumentType::trainId)
             ));
 
     private ModArgumentTypes() {

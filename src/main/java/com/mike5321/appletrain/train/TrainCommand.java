@@ -1,5 +1,6 @@
 package com.mike5321.appletrain.train;
 
+import com.mike5321.appletrain.command.argument.TrainIdArgumentType;
 import com.mike5321.appletrain.registry.ModItems;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.world.GameState;
@@ -40,7 +41,7 @@ public final class TrainCommand {
     private record Input(CommandContext<CommandSourceStack> context, TrainData data, ServerLevel world) {
         CommandSourceStack source() { return context.getSource(); }
         ServerPlayer player() throws CommandSyntaxException { return source().getPlayerOrException(); }
-        String text(String key) { return StringArgumentType.getString(context, key); }
+        String text(String key) { return context.getArgument(key, String.class); }
         String id() { return TrainTemplate.id(text("id")); }
         int number(String key) { return IntegerArgumentType.getInteger(context, key); }
         BlockPos pos(String key) { return BlockPosArgument.getBlockPos(context, key); }
@@ -94,7 +95,7 @@ public final class TrainCommand {
     }
 
     private static RequiredArgumentBuilder<CommandSourceStack, String> id(Kind kind) {
-        return argument("id", StringArgumentType.word()).suggests((c, b) -> SharedSuggestionProvider.suggest(names(c, kind), b));
+        return argument("id", TrainIdArgumentType.trainId()).suggests((c, b) -> SharedSuggestionProvider.suggest(names(c, kind), b));
     }
 
     private static RequiredArgumentBuilder<CommandSourceStack, String> words(Kind kind) {
@@ -112,7 +113,7 @@ public final class TrainCommand {
 
     private static RequiredArgumentBuilder<CommandSourceStack, Integer> position(boolean add) {
         return argument("position", IntegerArgumentType.integer(1, 32)).suggests((c, b) -> {
-            TrainPlan p = TrainData.get(c.getSource().getLevel()).plans.get(StringArgumentType.getString(c, "id"));
+            TrainPlan p = TrainData.get(c.getSource().getLevel()).plans.get(TrainIdArgumentType.getId(c, "id"));
             int count = p == null ? 0 : Math.min(32, p.slots().size() + (add ? 1 : 0));
             return SharedSuggestionProvider.suggest(IntStream.rangeClosed(1, count).mapToObj(String::valueOf), b);
         });
@@ -169,7 +170,7 @@ public final class TrainCommand {
                     .then(argument("seed", LongArgumentType.longArg()).executes(action(i ->
                             dispatch(i, name, LongArgumentType.getLong(i.context, "seed")))))));
         }
-        root.then(literal("zone").then(argument("zone", StringArgumentType.word())
+        root.then(literal("zone").then(argument("zone", TrainIdArgumentType.trainId())
                 .suggests((c, b) -> {
                     TrainRun run = TrainData.get(c.getSource().getServer().overworld()).active;
                     return SharedSuggestionProvider.suggest(run == null ? List.<String>of()
@@ -265,7 +266,7 @@ public final class TrainCommand {
                     .executes(action(i -> setPower(i, name, i.text("value"))))));
         }
         root.then(literal("device").then(argument("car", IntegerArgumentType.integer(1, 32))
-                .then(argument("device", StringArgumentType.word()).then(choice("op", "cut", "connect", "fail", "fix")
+                .then(argument("device", TrainIdArgumentType.trainId()).then(choice("op", "cut", "connect", "fail", "fix")
                         .executes(action(i -> {
                             TrainRun run = SideService.live(i.data);
                             PowerGrid g = PowerService.grid(run);
@@ -291,12 +292,12 @@ public final class TrainCommand {
         root.then(literal("start").executes(action(i -> requestGuest(i, true, 0)))
                 .then(argument("error", IntegerArgumentType.integer(-8, 8))
                         .executes(action(i -> requestGuest(i, true, i.number("error"))))));
-        var hatch = argument("hatch", StringArgumentType.word())
+        var hatch = argument("hatch", TrainIdArgumentType.trainId())
                 .executes(action(i -> requestGuest(i, false, 0)))
                 .then(argument("error", IntegerArgumentType.integer(-8, 8))
                         .executes(action(i -> requestGuest(i, false, i.number("error")))));
         root.then(literal("approach").then(id(Kind.PLAN).then(argument("car", IntegerArgumentType.integer(1, 32))
-                .then(argument("door", StringArgumentType.word()).then(argument("guest", IntegerArgumentType.integer(1, 8)).then(hatch))))));
+                .then(argument("door", TrainIdArgumentType.trainId()).then(argument("guest", IntegerArgumentType.integer(1, 8)).then(hatch))))));
         for (String action : List.of("align", "dock", "leave", "cancel", "return")) {
             root.then(literal(action).executes(action(i -> {
                 i.data.service.side.command(i.world, action);
@@ -402,14 +403,14 @@ public final class TrainCommand {
             i.data.templates.remove(i.id());
             i.changed("已删除登记，工地建筑保留 " + i.id());
         }))));
-        root.then(literal("mark").then(id(kind).then(argument("name", StringArgumentType.word())
+        root.then(literal("mark").then(id(kind).then(argument("name", TrainIdArgumentType.trainId())
                 .then(choice("purpose", "front", "rear", "side", "roof", "device", "decoration", "window", "end_window", "room", "fragile")
                         .then(choice("face", "north", "south", "west", "east", "up", "down")
                                 .then(argument("width", IntegerArgumentType.integer(1, 32))
                                         .then(argument("height", IntegerArgumentType.integer(1, 32))
                                                 .then(argument("clearance", IntegerArgumentType.integer(0, 32))
                                                         .executes(action(i -> marker(i, car)))))))))));
-        root.then(literal("unmark").then(id(kind).then(argument("name", StringArgumentType.word()).executes(action(i -> {
+        root.then(literal("unmark").then(id(kind).then(argument("name", TrainIdArgumentType.trainId()).executes(action(i -> {
             TrainTemplate t = i.data.template(i.id(), car);
             var markers = t.markers().stream().filter(m -> !m.name().equals(i.text("name"))).toList();
             if (markers.size() == t.markers().size()) throw new IllegalArgumentException("没有这个标记");
@@ -441,8 +442,8 @@ public final class TrainCommand {
                     .then(choice("layer", "track", "left", "right", "far_left", "far_right", "slice")
                             .then(argument("base", IntegerArgumentType.integer(-256, 256))
                                     .then(argument("center", IntegerArgumentType.integer(-512, 512))
-                                            .then(argument("entry", StringArgumentType.word())
-                                                    .then(argument("exit", StringArgumentType.word()).executes(action(i -> {
+                                            .then(argument("entry", TrainIdArgumentType.trainId())
+                                                    .then(argument("exit", TrainIdArgumentType.trainId()).executes(action(i -> {
                                                         TrainTemplate t = i.data.template(i.id(), false);
                                                         var layer = TrainTemplate.Layer.valueOf(i.text("layer").toUpperCase(Locale.ROOT));
                                                         i.template(t.scene(new TrainTemplate.Scenery(layer, i.number("base"), i.number("center"),
@@ -489,7 +490,7 @@ public final class TrainCommand {
             i.plan(new TrainPlan(i.id(), 1, i.pos("origin"), List.of(), ""));
         })))));
         root.then(literal("info").then(id(Kind.PLAN).executes(action(i -> i.say(i.data.plan(i.id()).toString())))));
-        root.then(literal("copy").then(id(Kind.PLAN).then(argument("name", StringArgumentType.word()).executes(action(i -> {
+        root.then(literal("copy").then(id(Kind.PLAN).then(argument("name", TrainIdArgumentType.trainId()).executes(action(i -> {
             TrainPlan p = i.data.plan(i.id());
             if (i.data.plans.containsKey(i.text("name"))) throw new IllegalArgumentException("方案已存在");
             i.plan(new TrainPlan(i.text("name"), 1, p.origin(), p.slots(), p.route()));
@@ -498,7 +499,7 @@ public final class TrainCommand {
             TrainPlan p = i.data.plan(i.id());
             i.plan(new TrainPlan(p.name(), p.revision() + 1, i.pos("origin"), p.slots(), p.route()));
         })))));
-        root.then(literal("route").then(id(Kind.PLAN).then(argument("route", StringArgumentType.word())
+        root.then(literal("route").then(id(Kind.PLAN).then(argument("route", TrainIdArgumentType.trainId())
                 .suggests((c, b) -> SharedSuggestionProvider.suggest(names(c, Kind.ROUTE), b))
                 .executes(action(i -> {
                     TrainPlan p = i.data.plan(i.id());
@@ -522,7 +523,7 @@ public final class TrainCommand {
                 .then(literal("lock").then(id(Kind.PLAN).then(position(false).executes(action(i ->
                         i.plan(i.data.plan(i.id()).toggleLock(i.number("position"))))))))
                 .then(literal("set").then(id(Kind.PLAN).then(position(true)
-                        .then(literal("fixed").then(argument("car", StringArgumentType.word())
+                        .then(literal("fixed").then(argument("car", TrainIdArgumentType.trainId())
                                 .suggests((c, b) -> SharedSuggestionProvider.suggest(names(c, Kind.CAR), b))
                                 .executes(action(i -> i.plan(i.data.plan(i.id()).set(i.number("position"),
                                         List.of(i.data.template(i.text("car"), true).name())))))))

@@ -34,7 +34,7 @@ final class ConsoleTools {
             StringBuilder summary = new StringBuilder();
             for (int i = 0; i < fields.length; i++) {
                 String value = values[i];
-                if (!value.matches("[a-zA-Z0-9_.:+-]+")) {
+                if (!value.matches("[\\p{IsHan}a-zA-Z0-9_.:+-]+")) {
                     p.form("请检查输入", fields[i].name() + " 需要单个名称或数值，不支持空格和选择器。", a -> {});
                     return;
                 }
@@ -260,7 +260,7 @@ final class ConsoleTools {
         p.section(g, "玩家操控与手动开局", "对局测试与房间门管理");
         p.row(g, form("指定下局角色", "为指定玩家安排下一局角色。", "forceRole", role(), player()),
                 form("设置商店余额", "覆盖该玩家的商店金币。", "setMoney", Field.number("金额", 0), player()));
-        p.row(g, form("给自己客房钥匙", "输入完整锁名。", "giveRoomKey", new Field("锁名", "")),
+        p.row(g, fields("给自己客房钥匙", "输入完整锁名。", a -> "giveRoomKey \"" + a[0] + "\"", new Field("锁名", "")),
                 apply("切换附近小门", "翻转附近 250 格水平、上下 10 格内已加载的小门。", "updateDoors"));
         p.row(g, fields("命令行直接开局", "使用当前已选地图直接启动对局（探索模式至少 1 人）。",
                         a -> "start appletrain:" + a[0] + " appletrain:harpy_express_" + a[1] + " " + a[2],

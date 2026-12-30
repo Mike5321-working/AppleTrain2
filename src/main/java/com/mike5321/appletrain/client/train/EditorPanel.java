@@ -179,7 +179,7 @@ final class EditorPanel extends ControlPanel {
         fields.add(Field.number("地板 Y", pos.getY()));
         fields.add(Field.number("轨道中心 Z", pos.getZ()));
         form(create ? "新建我的列车 · 主世界起点" : "调整主世界起点",
-                "用小写字母、数字或下划线命名。坐标是主世界车头的地板中心，车尾向东延伸。新超平坦世界可先用默认值。",
+                "可用中文、字母、数字或下划线命名。坐标是主世界车头的地板中心，车尾向东延伸。新超平坦世界可先用默认值。",
                 args -> send(create ? "new" : "origin", args), fields.toArray(Field[]::new));
     }
 
@@ -534,7 +534,7 @@ final class EditorPanel extends ControlPanel {
             section(g, "装饰挂点", "可选，用于记录静态装饰坐标");
             row(g, act("新建装饰标记", () -> form("组件标记 · 右键定位", a ->
                             send("marker", id, a[0], a[1], a[2], a[3], a[4], a[5]),
-                    new Field("名称", "deco_1"), new Field("用途", "DECORATION", Arrays.stream(TrainTemplate.Purpose.values()).map(Enum::name).toList(), true),
+                    Field.id("名称", "deco_1"), new Field("用途", "DECORATION", Arrays.stream(TrainTemplate.Purpose.values()).map(Enum::name).toList(), true),
                     Field.options("朝向", "UP", "NORTH", "SOUTH", "UP", "DOWN", "WEST", "EAST"),
                     new Field("宽度", 1), new Field("高度", 1), new Field("外侧净空", 0))));
             drawMarkerList(g, id);
@@ -565,7 +565,7 @@ final class EditorPanel extends ControlPanel {
         row(g, call("查看全部标记", "locate", id, "-1"), act("③ 新建端口/设备标记", () -> form("组件标记 · 右键定位",
                 "端窗(END_WINDOW)用于自动封住整列首尾敞开口；设备(DEVICE)名如 lamp/alternator/battery/drive。",
                 a -> send("marker", id, a[0], a[1], a[2], a[3], a[4], a[5]),
-                new Field("名称", "right"), new Field("用途", "SIDE", Arrays.stream(TrainTemplate.Purpose.values()).map(Enum::name).toList(), true),
+                Field.id("名称", "right"), new Field("用途", "SIDE", Arrays.stream(TrainTemplate.Purpose.values()).map(Enum::name).toList(), true),
                 Field.options("朝向", "NORTH", "NORTH", "SOUTH", "UP", "DOWN", "WEST", "EAST"),
                 new Field("宽度", 1), new Field("高度", 2), new Field("外侧净空", 3))));
         drawHealth(g);

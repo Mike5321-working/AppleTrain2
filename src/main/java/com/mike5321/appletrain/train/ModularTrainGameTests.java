@@ -3,12 +3,17 @@ package com.mike5321.appletrain.train;
 import com.mike5321.appletrain.AppleTrainMod;
 import com.mike5321.appletrain.api.ModGameModes;
 import com.mike5321.appletrain.api.ModRoles;
+import com.mike5321.appletrain.command.argument.TrainIdArgumentType;
 import com.mike5321.appletrain.state.world.GameState;
+import com.mojang.brigadier.StringReader;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import io.netty.buffer.Unpooled;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -371,6 +376,105 @@ public final class ModularTrainGameTests {
         var second = new VehicleState.Pose(new Vec3(-6, 0, -12), new Vec3(-1.5, 0, 0));
         test.assertTrue(second.relativeTo(main).routePosition().equals(new Vec3(4, 0, -12))
                 && second.relativeTo(main).velocity().x == -0.5, "Relative route pose");
+        test.succeed();
+    }
+
+    @GameTest(template = "empty", batch = "phase7_to_13")
+    public static void chineseIdsAcrossTemplatesRoutesCommandsAndNetwork(GameTestHelper test) {
+        String maxChinese = "车".repeat(48);
+        for (String valid : List.of("车头", "1号车厢", "CRH380A_餐车", "雪原-隧道.1", "_卧铺", maxChinese)) {
+            test.assertTrue(valid.equals(TrainTemplate.id(valid)), "Rejected valid Chinese ID: " + valid);
+        }
+        rejects(test, () -> TrainTemplate.id(null), "null ID");
+        for (String invalid : List.of("", ".车头", "-车头", "车 头", "车头+车尾", "车头|车尾", "车头\t1", "\"车头\"", "@p",
+                "车".repeat(49), "\uD840\uDC00".repeat(25))) {
+            rejects(test, () -> TrainTemplate.id(invalid), "invalid ID: " + invalid);
+        }
+
+        TrainTemplate.Marker chineseDoor = new TrainTemplate.Marker(
+                "北侧门", TrainTemplate.Purpose.SIDE, new BlockPos(5, 3, 0), Direction.NORTH, 1, 2, 3);
+        TrainTemplate engine = TrainTemplate.car("车头", COACH)
+                .edit(new BlockPos(1, 2, 4), List.of(new TrainTemplate.Spawn(new BlockPos(3, 3, 4), 90)), List.of(chineseDoor));
+        test.assertTrue(TrainTemplate.load(engine.save()).equals(engine), "Chinese car template save/load");
+
+        var scenes = Map.of(
+                "雪原", scene("雪原", "雪原口", "雪原口", 32, TrainTemplate.Layer.TRACK),
+                "树木", scene("树木", "雪原口", "雪原口", 32, TrainTemplate.Layer.LEFT),
+                "隧道入口", scene("隧道入口", "雪原口", "隧道口", 16, TrainTemplate.Layer.SLICE),
+                "隧道", scene("隧道", "隧道口", "隧道口", 64, TrainTemplate.Layer.SLICE),
+                "隧道出口", scene("隧道出口", "隧道口", "雪原口", 16, TrainTemplate.Layer.SLICE));
+        var route = new RoutePlan("雪线_1", RoutePlan.Mode.EVENT,
+                List.of("雪原+树木", "隧道入口", "隧道", "隧道出口"),
+                List.of(new RoutePlan.Zone("雪原区", 0, 0),
+                        new RoutePlan.Zone("隧道区", 1, 2),
+                        new RoutePlan.Zone("出洞区", 3, -1)));
+        RoutePlan loadedRoute = RoutePlan.load(route.save());
+        test.assertTrue(loadedRoute.equals(route), "Chinese route save/load");
+        Itinerary itinerary = loadedRoute.resolve(scenes, 42);
+        Itinerary switched = itinerary.switchTo("隧道区", 1, id -> scenes.get(id).scenery());
+        test.assertTrue(Itinerary.load(switched.save()).equals(switched), "Chinese itinerary save/load");
+
+        var randomRoute = new RoutePlan("随机线", RoutePlan.Mode.RANDOM, List.of("隧道入口|雪原", "隧道|雪原", "隧道出口|雪原"));
+        test.assertTrue(randomRoute.resolve(scenes, 7).segments().size() == 3, "Chinese random route");
+
+        TrainPlan plan = new TrainPlan("我的列车", 1, ORIGIN, List.of(), "雪线_1")
+                .set(1, List.of("车头")).set(2, List.of("车头", "餐车_1"));
+        test.assertTrue(TrainPlan.load(plan.save()).equals(plan), "Chinese train plan save/load");
+
+        var arg = TrainIdArgumentType.trainId();
+        try {
+            test.assertTrue("车头".equals(arg.parse(new StringReader("车头"))), "Unquoted Chinese argument");
+            test.assertTrue("餐车_1".equals(arg.parse(new StringReader("\"餐车_1\""))), "Quoted Chinese argument");
+            StringReader pair = new StringReader("雪原口 隧道口");
+            String first = arg.parse(pair);
+            pair.expect(' ');
+            String second = arg.parse(pair);
+            test.assertTrue("雪原口".equals(first) && "隧道口".equals(second) && !pair.canRead(), "Consecutive Chinese arguments");
+        } catch (CommandSyntaxException e) {
+            test.fail("TrainIdArgumentType rejected valid Chinese input: " + e.getMessage());
+        }
+        for (String bad : List.of("", ".无效", "车头+1", "\"\"")) {
+            StringReader reader = new StringReader(bad);
+            try {
+                arg.parse(reader);
+                test.fail("TrainIdArgumentType accepted invalid ID: " + bad);
+            } catch (CommandSyntaxException expected) {
+                test.assertTrue(reader.getCursor() == 0, "Cursor not reset on invalid ID: " + bad);
+            }
+        }
+
+        var dispatcher = test.getLevel().getServer().getCommands().getDispatcher();
+        var op = test.getLevel().getServer().createCommandSourceStack();
+        for (String cmd : List.of(
+                "appletrain:train car save 车头",
+                "appletrain:train car info 车头",
+                "appletrain:train car mark 车头 北侧门 side north 1 2 3",
+                "appletrain:train scenery configure 雪原 track 0 12 雪原口 隧道口",
+                "appletrain:train plan create 我的列车 0 100 64",
+                "appletrain:train plan copy 我的列车 副本_1",
+                "appletrain:train plan route 我的列车 雪线_1",
+                "appletrain:train slot set 我的列车 1 fixed 车头",
+                "appletrain:train slot set 我的列车 2 pool 车头 餐车_1",
+                "appletrain:train route append 雪线_1 雪原+树木 隧道入口",
+                "appletrain:train zone 隧道区",
+                "appletrain:train power device 1 顶灯_1 fail",
+                "appletrain:train side approach 副车方案 3 右门 2 左门 0",
+                "appletrain:train yard review yard_1_1_v1 我的列车 1")) {
+            var parsed = dispatcher.parse(cmd, op);
+            test.assertTrue(parsed.getExceptions().isEmpty() && !parsed.getReader().canRead()
+                    && parsed.getContext().getCommand() != null, "Command failed to parse: " + cmd);
+        }
+
+        UUID runId = UUID.randomUUID();
+        TrainNetwork.Request request = new TrainNetwork.Request(runId, maxChinese, 99L);
+        FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            TrainNetwork.Request.CODEC.encode(buf, request);
+            TrainNetwork.Request decoded = TrainNetwork.Request.CODEC.decode(buf);
+            test.assertTrue(decoded.equals(request), "48-char Chinese ID network packet round-trip");
+        } finally {
+            buf.release();
+        }
         test.succeed();
     }
 }

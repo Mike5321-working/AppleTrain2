@@ -1,9 +1,9 @@
 package com.mike5321.appletrain.train;
 
+import com.mike5321.appletrain.command.argument.TrainIdArgumentType;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
-import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
@@ -23,7 +23,7 @@ final class YardCommands {
     private YardCommands() {}
 
     private record Input(CommandContext<CommandSourceStack> context, YardBook book, String actor) {
-        String text(String key) { return StringArgumentType.getString(context, key); }
+        String text(String key) { return context.getArgument(key, String.class); }
         int number(String key) { return IntegerArgumentType.getInteger(context, key); }
         String id() { return text("edition"); }
         void say(String message) { context.getSource().sendSuccess(() -> Component.literal(message), false); }
@@ -49,7 +49,7 @@ final class YardCommands {
     }
 
     private static RequiredArgumentBuilder<CommandSourceStack, String> edition() {
-        return argument("edition", StringArgumentType.word()).suggests((c, b) ->
+        return argument("edition", TrainIdArgumentType.trainId()).suggests((c, b) ->
                 SharedSuggestionProvider.suggest(TrainData.get(c.getSource().getServer().overworld()).yard.editions.keySet(), b));
     }
 
@@ -90,7 +90,7 @@ final class YardCommands {
                     i.say("已开始复核整列，检查通过后发布 " + i.id());
                 })));
             }
-            root.then(literal(op).then(edition().then(argument("map", StringArgumentType.word()).suggests((c, b) ->
+            root.then(literal(op).then(edition().then(argument("map", TrainIdArgumentType.trainId()).suggests((c, b) ->
                     SharedSuggestionProvider.suggest(TrainData.get(c.getSource().getServer().overworld()).plans.keySet(), b)).then(slot))));
         }
         return root;

@@ -12,10 +12,12 @@ import java.util.regex.Pattern;
 /** A reference to a building in appletrain:workshop. The building itself is read again at dispatch. */
 public record TrainTemplate(String name, int revision, TrainBox box, @Nullable BlockPos anchor,
                             List<Spawn> spawns, List<Marker> markers, @Nullable Scenery scenery) {
-    private static final Pattern ID = Pattern.compile("[a-z0-9_][a-z0-9_.-]{0,47}");
+    private static final Pattern ID = Pattern.compile("[\\p{IsHan}a-zA-Z0-9_][\\p{IsHan}a-zA-Z0-9_.-]{0,47}");
 
     public static String id(String name) {
-        if (!ID.matcher(name).matches()) throw new IllegalArgumentException("无效 ID " + name + "（小写字母、数字、_、-、.，至多 48 字符）");
+        if (name == null || name.length() > 48 || !ID.matcher(name).matches()) {
+            throw new IllegalArgumentException("无效 ID " + name + "（中文、字母、数字、_、-、.，至多 48 字符）");
+        }
         return name;
     }
 
