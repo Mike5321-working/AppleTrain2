@@ -6,6 +6,7 @@ import com.mike5321.appletrain.entity.GrenadeEntity;
 import com.mike5321.appletrain.entity.NoteEntity;
 import com.mike5321.appletrain.entity.PlayerBodyEntity;
 import com.mike5321.appletrain.entity.SeatEntity;
+import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.world.GameState;
 import net.minecraft.core.BlockPos;
@@ -209,7 +210,7 @@ public final class TrainService {
             output.accept("列车就绪 " + run.plan.name() + " · " + run.id + " @" + run.plan.origin().toShortString());
             finishJob();
             if (run.mode == Journey.Mode.GAME) {
-                level.getData(ModAttachments.GAME_STATE).setGameStatus(GameState.GameStatus.STARTING);
+                GameFunctions.beginBoarding(level);
             }
             publish(level);
             return;

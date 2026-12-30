@@ -8,11 +8,13 @@ import com.mike5321.appletrain.api.ModRoles;
 import com.mike5321.appletrain.api.Role;
 import com.mike5321.appletrain.compat.VoiceChatCompat;
 import com.mike5321.appletrain.config.ServerConfig;
+import com.mike5321.appletrain.game.Boarding;
 import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.game.GameplayHooks;
 import com.mike5321.appletrain.train.TrainGame;
 import com.mike5321.appletrain.train.TrainRun;
 import com.mike5321.appletrain.train.TrainService;
+import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.sync.StateSyncManager;
 import com.mike5321.appletrain.state.sync.WorldStateKind;
@@ -58,6 +60,11 @@ public class GameState implements INBTSerializable<CompoundTag> {
     private boolean bound = true;
     private GameStatus gameStatus = GameStatus.INACTIVE;
     private int fade = 0;
+    private final Boarding boarding = new Boarding();
+
+    public Boarding boarding() {
+        return boarding;
+    }
 
     private final Map<UUID, Role> roles = new HashMap<>();
 
@@ -114,6 +121,9 @@ public class GameState implements INBTSerializable<CompoundTag> {
     public void setGameStatus(GameStatus gameStatus) {
         if (gameStatus != GameStatus.STARTING) {
             cancelPendingMapReset();
+        }
+        if (this.gameStatus == GameStatus.STARTING && gameStatus == GameStatus.INACTIVE) {
+            boarding.clear();
         }
         this.gameStatus = gameStatus;
         this.sync();
@@ -353,6 +363,14 @@ public class GameState implements INBTSerializable<CompoundTag> {
             this.mapEffect = ModMapEffects.HARPY_EXPRESS_NIGHT;
         }
 
+        if (this.gameStatus == GameStatus.STARTING && boarding.ticks() > 0) {
+            boarding.tick();
+            if (this.level instanceof ServerLevel server && boarding.ticks() % 20 == 0) {
+                boarding.invite(GameFunctions.getReadyPlayerList(server));
+            }
+            return;
+        }
+
         if (this.gameStatus == GameStatus.STARTING || this.gameStatus == GameStatus.STOPPING) {
             this.setFade(this.fade + 1);
             if (this.fade >= GameConstants.FADE_TIME + GameConstants.FADE_PAUSE) {
@@ -401,6 +419,7 @@ public class GameState implements INBTSerializable<CompoundTag> {
         tag.putString("MapEffect", this.mapEffect != null ? this.mapEffect.identifier.toString() : ModMapEffects.HARPY_EXPRESS_NIGHT_ID.toString());
         tag.putString("GameStatus", this.gameStatus.name());
 
+        tag.putInt("BoardingTicks", boarding.ticks());
         tag.putInt("Fade", this.fade);
 
         tag.putFloat("BackfireChancePerInnocentKill", this.backfireChancePerInnocentKill);
@@ -497,6 +516,13 @@ public class GameState implements INBTSerializable<CompoundTag> {
             }
         }
 
+        // A server restart cannot restore private selections. Return an interrupted lobby to ready.
+        if (this.level.isClientSide) {
+            boarding.syncClock(tag.getInt("BoardingTicks"));
+        } else if (this.gameStatus == GameStatus.STARTING && tag.getInt("BoardingTicks") > 0) {
+            this.gameStatus = GameStatus.INACTIVE;
+            boarding.clear();
+        }
         this.fade = tag.getInt("Fade");
 
         if (tag.contains("BackfireChancePerInnocentKill")) {

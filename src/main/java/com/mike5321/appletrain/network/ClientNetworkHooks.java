@@ -47,6 +47,10 @@ public final class ClientNetworkHooks {
         handler.onAnnounceWelcome(roleIndex, killers, targets);
     }
 
+    public static void onLuggage(LuggagePayload payload) {
+        handler.onLuggage(payload);
+    }
+
     public static void onAnnounceEnding() {
         handler.onAnnounceEnding();
     }
@@ -73,6 +77,9 @@ public final class ClientNetworkHooks {
         }
 
         default void onAnnounceWelcome(int roleIndex, int killers, int targets) {
+        }
+
+        default void onLuggage(LuggagePayload payload) {
         }
 
         default void onAnnounceEnding() {

@@ -130,6 +130,7 @@ public final class Phase3GameplayGameTests {
                 PoisonOverlayPayload.TYPE.id(),
                 GunDropPayload.TYPE.id(),
                 AnnounceWelcomePayload.TYPE.id(),
+                com.mike5321.appletrain.network.LuggagePayload.TYPE.id(),
                 AnnounceEndingPayload.TYPE.id()
         ));
         level.getServer().getPlayerList().placeNewPlayer(connection, player, cookie);

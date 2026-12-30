@@ -11,9 +11,12 @@ import com.mike5321.appletrain.entity.GrenadeEntity;
 import com.mike5321.appletrain.entity.NoteEntity;
 import com.mike5321.appletrain.entity.PlayerBodyEntity;
 import com.mike5321.appletrain.entity.SeatEntity;
+import com.mike5321.appletrain.game.Boarding;
+import com.mike5321.appletrain.game.Luggage;
 import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.network.AnnounceEndingPayload;
+import com.mike5321.appletrain.network.LuggagePayload;
 import com.mike5321.appletrain.network.AnnounceWelcomePayload;
 import com.mike5321.appletrain.network.GunDropPayload;
 import com.mike5321.appletrain.network.PoisonOverlayPayload;
@@ -129,6 +132,7 @@ public final class Phase5MultiplayerGameTests {
                 PoisonOverlayPayload.TYPE.id(),
                 GunDropPayload.TYPE.id(),
                 AnnounceWelcomePayload.TYPE.id(),
+                LuggagePayload.TYPE.id(),
                 AnnounceEndingPayload.TYPE.id()
         ));
         level.getServer().getPlayerList().placeNewPlayer(connection, player, cookie);
@@ -422,6 +426,7 @@ public final class Phase5MultiplayerGameTests {
             mapVars.setResetTemplateArea(new AABB(far.getCenter(), far.getCenter()));
             mapVars.setResetPasteOffset(dst.subtract(far));
             GameFunctions.startGame(level, ModGameModes.MURDER, ModMapEffects.GENERIC, 1200);
+            while (game.boarding().ticks() > 0) game.boarding().tick();
             game.setFade(GameConstants.FADE_TIME + GameConstants.FADE_PAUSE - 1);
             game.serverTick();
             helper.assertTrue(game.isMapResetPending() && game.getConsecutiveResetRetries() == 1,
@@ -458,6 +463,7 @@ public final class Phase5MultiplayerGameTests {
             mapVars.setResetTemplateArea(new AABB(far.getCenter(), far.getCenter()));
             mapVars.setResetPasteOffset(dst.subtract(far));
             GameFunctions.startGame(level, ModGameModes.MURDER, ModMapEffects.GENERIC, 1200);
+            while (game.boarding().ticks() > 0) game.boarding().tick();
             game.setFade(GameConstants.FADE_TIME + GameConstants.FADE_PAUSE - 1);
             for (int i = 0; i < 300; i++) game.serverTick();
             helper.assertTrue(game.isMapResetPending() && game.getConsecutiveResetRetries() == 30,
@@ -470,6 +476,7 @@ public final class Phase5MultiplayerGameTests {
                     "A timed out start must return to the lobby without cloning or assigning roles");
 
             GameFunctions.startGame(level, ModGameModes.MURDER, ModMapEffects.GENERIC, 1200);
+            while (game.boarding().ticks() > 0) game.boarding().tick();
             game.setFade(GameConstants.FADE_TIME + GameConstants.FADE_PAUSE - 1);
             game.serverTick();
             mapVars.setResetTemplateArea(new AABB(src.getCenter(), src.getCenter()));
@@ -518,7 +525,7 @@ public final class Phase5MultiplayerGameTests {
             helper.assertTrue(auto.getTime() == 1 && !game.isRunning(), "Full lobby countdown required");
             auto.tick();
             int fade = GameConstants.FADE_TIME + GameConstants.FADE_PAUSE;
-            for (int i = 0; i < fade; i++) {
+            for (int i = 0; i < Boarding.DURATION + fade; i++) {
                 game.serverTick();
                 auto.tick();
             }
@@ -542,7 +549,7 @@ public final class Phase5MultiplayerGameTests {
                     && game.getGameMode() == ModGameModes.MURDER && result.getPlayers().isEmpty(),
                     "New normal round must clear last scoreboard");
             for (int i = 5; i < 7; i++) clients.get(i).player().teleportTo(base.x + 8, base.y, base.z);
-            for (int i = 0; i < fade; i++) game.serverTick();
+            for (int i = 0; i < Boarding.DURATION + fade; i++) game.serverTick();
             helper.assertTrue(game.getGameStatus() == GameState.GameStatus.INACTIVE && game.getRoles().isEmpty()
                     && auto.getTime() == 2 && !game.isMapResetPending(), "Five players cannot start Murder");
 
@@ -616,6 +623,78 @@ public final class Phase5MultiplayerGameTests {
         return item;
     }
 
+    @GameTest(template = "empty", batch = "phase5_boarding")
+    public static void fortyPrivateBagsAndRoundResults(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        var clients = new ArrayList<TestClient>();
+        GameState game = level.getData(ModAttachments.GAME_STATE);
+        var areas = level.getData(ModAttachments.MAP_VARIABLES);
+        var original = areas.serializeNBT(level.registryAccess());
+        try {
+            Vec3 point = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(2, 2, 2)));
+            areas.setReadyArea(new AABB(point, point).inflate(1));
+            areas.setResetTemplateArea(new AABB(point, point));
+            areas.setResetPasteOffset(new Vec3i(4, 0, 0));
+            areas.setPlayAreaOffset(new Vec3i(4, 0, 0));
+            areas.setPlayArea(new AABB(point, point).move(4, 1, 0).inflate(2));
+            for (int i = 0; i < 40; i++) {
+                clients.add(connectTestClient(level, "Bag" + i, point, GameType.ADVENTURE));
+            }
+            var observer = connectTestClient(level, "Observer", point.add(4, 0, 0), GameType.ADVENTURE);
+            clients.add(observer);
+            for (var client : clients) {
+                helper.assertTrue(client.drainPayloads().stream().noneMatch(LuggagePayload.class::isInstance),
+                        "Connecting to the lobby must not open the packing screen");
+            }
+            GameFunctions.startGame(level, ModGameModes.MURDER, ModMapEffects.GENERIC, GameConstants.getInTicks(5, 0));
+            var boarding = game.boarding();
+            game.serverTick();
+            helper.assertTrue(game.getFade() == 0 && boarding.ticks() == Boarding.DURATION - 1,
+                    "The normal start fade must wait for packing");
+            for (int t = 1; t < Boarding.INTRO; t++) boarding.tick();
+            for (int i = 0; i < 40; i++) {
+                var client = clients.get(i);
+                var opening = client.drainPayloads().stream().filter(LuggagePayload.class::isInstance)
+                        .map(LuggagePayload.class::cast).findFirst().orElseThrow();
+                int mask = i % 2 == 0 ? Luggage.NOTE.bit() : Luggage.FIRECRACKER.bit();
+                helper.assertTrue(boarding.choose(client.player().getUUID(), opening.session(), mask), "Private choice " + i);
+            }
+            while (game.boarding().ticks() > 0) game.boarding().tick();
+            game.setFade(GameConstants.FADE_TIME + GameConstants.FADE_PAUSE - 1);
+            game.serverTick();
+            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.ACTIVE, "Packing timeout must start game");
+            for (int i = 0; i < 40; i++) {
+                var player = clients.get(i).player();
+                helper.assertTrue(player.getInventory().contains(s -> s.is(ModItems.NOTE.get())) == (i % 2 == 0)
+                        && player.getInventory().contains(s -> s.is(ModItems.FIRECRACKER.get())) == (i % 2 != 0),
+                        "Unexpected bag for passenger " + i);
+                if (i % 3 == 0) player.setGameMode(GameType.SPECTATOR);
+            }
+            var round = level.getData(ModAttachments.ROUND_END);
+            round.setRoundEndData(WinStatus.PASSENGERS);
+            helper.assertTrue(round.getPlayers().size() == 40, "The register must exclude lobby observers");
+            GameFunctions.stopGame(level);
+            GameFunctions.finalizeGame(level);
+            for (int i = 0; i < 40; i++) {
+                var client = clients.get(i);
+                var result = client.drainPayloads().stream().filter(LuggagePayload.class::isInstance)
+                        .map(LuggagePayload.class::cast).findFirst().orElseThrow();
+                helper.assertTrue(result.ending() && result.alive() == (i % 3 != 0)
+                                && result.won() == round.didWin(client.player().getUUID())
+                                && result.mask() == (i % 2 == 0 ? Luggage.NOTE.bit() : Luggage.FIRECRACKER.bit()),
+                        "Personal result must survive the lobby reset for passenger " + i);
+            }
+            helper.assertTrue(observer.drainPayloads().stream().noneMatch(LuggagePayload.class::isInstance),
+                    "Observers must receive neither luggage nor a personal ending");
+            helper.succeed();
+        } finally {
+            disconnectTestClients(level, clients);
+            game.boarding().clear();
+            resetWorldState(level);
+            areas.deserializeNBT(level.registryAccess(), original);
+        }
+    }
+
     @GameTest(template = "empty", batch = "phase5_e2e_rounds")
     public static void dynamicRestrictionsToggleAndThreeConsecutiveRounds(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
@@ -682,13 +761,36 @@ public final class Phase5MultiplayerGameTests {
 
             var effects = List.of(ModMapEffects.HARPY_EXPRESS_NIGHT, ModMapEffects.HARPY_EXPRESS_DAY, ModMapEffects.HARPY_EXPRESS_SUNDOWN);
 
+            UUID previousSession = UUID.randomUUID();
             for (int round = 0; round < 3; round++) {
                 for (TestClient client : clients) {
                     client.player().teleportTo(readyCenter.x, readyCenter.y, readyCenter.z);
                     client.player().setGameMode(GameType.ADVENTURE);
                 }
                 GameFunctions.startGame(level, ModGameModes.MURDER, effects.get(round), GameConstants.getInTicks(5, 0));
+                TestClient first = clients.getFirst();
+                var prompt = first.drainPayloads().stream().filter(LuggagePayload.class::isInstance)
+                        .map(LuggagePayload.class::cast).filter(p -> !p.ending()).findFirst().orElseThrow();
+                UUID id = first.player().getUUID();
+                Boarding boarding = game.boarding();
+                int selected = Luggage.NOTE.bit() | Luggage.FIRECRACKER.bit();
+                helper.assertTrue(prompt.mask() == 0 && boarding.ticks() == Boarding.DURATION, "New session starts empty");
+                helper.assertFalse(boarding.choose(id, prompt.session(), selected), "Cannot pack during introduction");
+                for (int tick = 0; tick < Boarding.INTRO; tick++) boarding.tick();
+                helper.assertFalse(boarding.choose(id, previousSession, selected), "No replay from prior round");
+                helper.assertFalse(boarding.choose(UUID.randomUUID(), prompt.session(), selected), "Only ready players can pack");
+                helper.assertTrue(boarding.choose(id, prompt.session(), selected), "Three points should fit");
+                helper.assertFalse(boarding.choose(id, prompt.session(), selected | Luggage.MOJITO.bit()), "Reject excess energy");
+                helper.assertFalse(boarding.choose(id, prompt.session(), 1 << 20), "Reject unknown item IDs");
+                for (int tick = 0; tick < Boarding.SELECTION; tick++) boarding.tick();
+                helper.assertFalse(boarding.choose(id, prompt.session(), 0), "Timeout locks the last valid bag");
+                previousSession = prompt.session();
                 GameFunctions.initializeGame(level);
+                helper.assertTrue(first.player().getInventory().contains(s -> s.is(ModItems.NOTE.get()))
+                        && first.player().getInventory().contains(s -> s.is(ModItems.FIRECRACKER.get())),
+                        "Map and role initialization must preserve the selected bag");
+                helper.assertFalse(clients.getLast().player().getInventory().contains(s -> s.is(ModItems.FIRECRACKER.get())),
+                        "Luggage must be private");
                 helper.assertTrue(game.getGameStatus() == GameState.GameStatus.ACTIVE, "Round " + (round + 1) + " should be ACTIVE");
 
                 // No delayed reset should survive the transition into active play.

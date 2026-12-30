@@ -139,7 +139,7 @@ public final class StateEventHandler {
                 if (run != null && serverLevel.getData(ModAttachments.GAME_STATE).isRunning()) {
                     TrainGame.spectateIfNeeded(serverPlayer, run);
                 }
-                StateSyncManager.syncAllToPlayerOnJoin(serverPlayer);
+                syncJoiningPlayer(serverPlayer);
                 return;
             }
             GameState gameState = serverLevel.getData(ModAttachments.GAME_STATE);
@@ -168,7 +168,18 @@ public final class StateEventHandler {
                 com.mike5321.appletrain.compat.VoiceChatCompat.addPlayer(serverPlayer.getUUID());
             }
 
-            StateSyncManager.syncAllToPlayerOnJoin(serverPlayer);
+            syncJoiningPlayer(serverPlayer);
+        }
+    }
+
+    private static void syncJoiningPlayer(ServerPlayer player) {
+        StateSyncManager.syncAllToPlayerOnJoin(player);
+        // Before modular dispatch, returning passengers are not yet train participants.
+        ServerLevel level = player.serverLevel();
+        GameState game = level.getData(ModAttachments.GAME_STATE);
+        if (game.getGameStatus() == GameState.GameStatus.STARTING
+                && level.getData(ModAttachments.MAP_VARIABLES).getReadyArea().contains(player.position())) {
+            game.boarding().open(player);
         }
     }
 

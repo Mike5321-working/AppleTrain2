@@ -518,6 +518,12 @@ public final class TrainIntegrationGameTests {
             level.addFreshEntity(unrelated);
         }
 
+        // Exercise real modular dispatch, skipping only the interactive wait in this server test.
+        void finishPacking() {
+            test.assertTrue(game.boarding().ticks() > 0, "Modular departure must open luggage");
+            while (game.boarding().ticks() > 0) game.boarding().tick();
+        }
+
         void abortBoarding() {
             steps.thenExecute(() -> {
                 data.selected = "demo";
@@ -531,6 +537,7 @@ public final class TrainIntegrationGameTests {
                         ModMapEffects.HARPY_EXPRESS_DAY, 6000), "Start request rejected");
             }).thenWaitUntil(this::ready).thenExecute(() -> {
                 test.assertTrue(game.getGameStatus() == GameState.GameStatus.STARTING, "Missing start fade");
+                finishPacking();
                 rejects(test, () -> service.speed(level, 72), "moving before boarding");
                 rejects(test, () -> service.speed(level, 0), "leaving READY before boarding");
                 test.assertTrue(data.active.journey.phase() == Journey.Phase.READY, "Lost readiness during fade");
@@ -565,7 +572,8 @@ public final class TrainIntegrationGameTests {
                 launch.start(level, data, data.plan(plan), List.of(key, "night", "5", "" + count));
                 rejects(test, () -> launch.start(level, data, data.plan(plan), List.of(key, "night", "5", "" + count)), "duplicate game launch");
                 test.assertTrue(!game.isRunning(), "Gameplay started during preparation");
-            }).thenWaitUntil(() -> test.assertTrue(game.isRunning(), "Game did not start " + mode.identifier))
+            }).thenWaitUntil(this::ready).thenExecute(this::finishPacking)
+                    .thenWaitUntil(() -> test.assertTrue(game.isRunning(), "Game did not start " + mode.identifier))
                     .thenIdle(14)
                     .thenExecute(() -> {
                         TrainRun run = data.active;

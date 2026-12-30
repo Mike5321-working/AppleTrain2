@@ -6,6 +6,7 @@ import com.mike5321.appletrain.client.particle.HandParticle;
 import com.mike5321.appletrain.client.render.HandParticleManager;
 import com.mike5321.appletrain.client.render.MatrixParticleManager;
 import com.mike5321.appletrain.client.render.ModRenderTypes;
+import com.mike5321.appletrain.client.screen.LuggageScreen;
 import com.mike5321.appletrain.entity.FirecrackerEntity;
 import com.mike5321.appletrain.entity.NoteEntity;
 import com.mike5321.appletrain.game.GameConstants;
@@ -13,6 +14,7 @@ import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.item.RevolverItem;
 import com.mike5321.appletrain.network.ClientNetworkHooks;
 import com.mike5321.appletrain.network.GunShootPayload;
+import com.mike5321.appletrain.network.LuggagePayload;
 import com.mike5321.appletrain.registry.ModDataComponents;
 import com.mike5321.appletrain.registry.ModItemTags;
 import com.mike5321.appletrain.registry.ModParticles;
@@ -34,6 +36,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.ReceivingLevelScreen;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.PlayerInfo;
@@ -97,6 +100,8 @@ public final class ClientStateCache {
         void onWelcome(int roleIndex, int killers, int targets);
     }
 
+    private static @Nullable LuggagePayload pendingLuggage;
+
     private ClientStateCache() {
     }
 
@@ -111,6 +116,7 @@ public final class ClientStateCache {
     }
 
     public static void clear() {
+        pendingLuggage = null;
         PLAYER_ENTRIES_CACHE.clear();
         PENDING_PLAYER_STATES.clear();
         HAND_PARTICLE_MANAGER.clear();
@@ -294,6 +300,13 @@ public final class ClientStateCache {
         }
 
         LocalPlayer localPlayer = minecraft.player;
+        if (pendingLuggage != null && localPlayer != null
+                && !(minecraft.screen instanceof ReceivingLevelScreen)) {
+            if (gameState.getGameStatus() == (pendingLuggage.ending() ? GameState.GameStatus.INACTIVE : GameState.GameStatus.STARTING)) {
+                minecraft.setScreen(new LuggageScreen(gameState, pendingLuggage));
+            }
+            pendingLuggage = null;
+        }
         if (!prevGameRunning && gameState.isRunning() && localPlayer != null && gameState.getFade() > 0) {
             localPlayer.getInventory().selected = 8;
         }
@@ -443,6 +456,11 @@ public final class ClientStateCache {
         @Override
         public void onAnnounceWelcome(int roleIndex, int killers, int targets) {
             onWelcomeCallback.onWelcome(roleIndex, killers, targets);
+        }
+
+        @Override
+        public void onLuggage(LuggagePayload payload) {
+            pendingLuggage = payload;
         }
 
         @Override

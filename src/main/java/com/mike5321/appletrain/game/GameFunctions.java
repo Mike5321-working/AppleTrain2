@@ -115,9 +115,19 @@ public final class GameFunctions {
         game.setMapEffect(mapEffect);
         level.getData(ModAttachments.GAME_TIME).setResetTime(timeTicks);
         if (!modular) {
-            game.setGameStatus(GameState.GameStatus.STARTING);
+            beginBoarding(level);
         }
         return true;
+    }
+
+    /** Both dispatch paths open luggage only once the selected train is ready. */
+    public static void beginBoarding(ServerLevel level) {
+        GameState game = level.getData(ModAttachments.GAME_STATE);
+        List<ServerPlayer> ready = getReadyPlayerList(level);
+        game.setFade(0);
+        game.boarding().begin(ready);
+        game.setGameStatus(GameState.GameStatus.STARTING);
+        ready.forEach(game.boarding()::open);
     }
 
     private static void notifyNotReady(ServerLevel level, GameMode mode) {
@@ -191,6 +201,7 @@ public final class GameFunctions {
             HarpyExpressTrainMapEffect.distributeLegacyRooms(readyPlayers);
         }
 
+        gameState.boarding().deliver(readyPlayers);
         gameState.sync();
 
         GameLifecycleEvent.fireFinishInitialize(serverLevel, gameState);
@@ -319,6 +330,7 @@ public final class GameFunctions {
         trainState.setTime(0);
         gameState.sync();
 
+        gameState.boarding().finish(level);
         GameLifecycleEvent.fireFinishFinalize(level, gameState);
     }
 

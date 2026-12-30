@@ -70,6 +70,7 @@ public class RoundEndState implements INBTSerializable<CompoundTag> {
             players.add(new RoundEndData(profile, role, GameplayHooks.isPlayerEliminated(player)));
         });
         this.winStatus = winStatus != null ? winStatus : WinStatus.NONE;
+        if (this.winStatus != WinStatus.NONE) game.boarding().recordResult(this);
         this.sync();
     }
 
