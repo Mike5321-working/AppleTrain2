@@ -438,11 +438,18 @@ final class TrainEditor {
         s.result = "已选中羊毛边框内侧 @" + box.min().toShortString() + "，建好后保存为模板";
     }
 
-    private static void ensureController(ServerPlayer p) {
-        if (!p.getInventory().contains(stack -> stack.is(ModItems.TRAIN_CONTROLLER))) {
-            if (!p.addItem(new ItemStack(ModItems.TRAIN_CONTROLLER.get()))) {
-                p.sendSystemMessage(Component.literal("背包已满。请腾出一格，在模板管理中领取控制器。"));
-            }
+    void focusTemplate(ServerPlayer p, String name) {
+        if (!Workshop.allowed(p) || !data.available() || !data.templates.containsKey(name)) return;
+        Session s = sessions.computeIfAbsent(p.getUUID(), unused -> new Session());
+        s.templates = Map.copyOf(data.templates);
+        focus(p, s, name);
+    }
+
+    static void ensureTool(ServerPlayer p, boolean marker) {
+        if (p.getInventory().contains(ModItems::isWorkshopSelectionTool)) return;
+        ItemStack stack = new ItemStack(marker ? ModItems.COMPONENT_MARKER.get() : ModItems.TRAIN_CONTROLLER.get());
+        if (!p.addItem(stack)) {
+            p.sendSystemMessage(Component.literal("背包已满，请腾出一格后从创造分页【列车与创作工具】领取工具。"));
         }
     }
 
@@ -450,13 +457,13 @@ final class TrainEditor {
         switch (op) {
             case "enter" -> {
                 Workshop.enter(p);
-                ensureController(p);
-                p.sendSystemMessage(Component.literal("已进入建造区 · 打开列车管理中心生成车厢，或手持控制器右键建筑的两个对角。"));
+                ensureTool(p, false);
+                p.sendSystemMessage(Component.literal("已进入建造区 · 右键【列车选区与模板器】生成骨架或右键方块选两角保存模板。"));
             }
             case "return" -> Workshop.leave(p);
             case "tool" -> {
                 Workshop.selection(p);
-                if (!p.getInventory().contains(stack -> stack.is(ModItems.TRAIN_CONTROLLER))
+                if (!p.getInventory().contains(ModItems::isWorkshopSelectionTool)
                         && !p.addItem(new ItemStack(ModItems.TRAIN_CONTROLLER.get()))) throw new IllegalStateException("背包已满");
                 Workshop.select(p, Workshop.Selection.empty());
             }
@@ -482,18 +489,18 @@ final class TrainEditor {
                         if (mark >= 0) pos = t.box().world(t.markers().get(mark).pos());
                     }
                     if (!Workshop.is(p.level())) Workshop.enter(p);
-                    ensureController(p);
+                    ensureTool(p, false);
                     Workshop.locate(p, t, pos);
                 } else {
                     Workshop.selection(p);
-                    ensureController(p);
+                    ensureTool(p, true);
                     if (op.equals("sceneAlign") || op.equals("sceneStop")) {
                         if (t.isCar()) throw new IllegalArgumentException("请选择景物模板");
                         Workshop.ToolMode mode = op.equals("sceneAlign") ? Workshop.ToolMode.SCENE_ALIGN : Workshop.ToolMode.SCENE_STOP;
                         Workshop.mark(p, t, mode, null);
                         p.displayClientMessage(Component.literal(mode == Workshop.ToolMode.SCENE_ALIGN
-                                ? "请手持控制器右键【轨道中心且与地板齐平】的方块（可点框外），潜行右键取消"
-                                : "请手持控制器右键【车头停靠位置】的方块设定停车线，潜行右键取消"), true);
+                                ? "请手持模板器/标记器右键【轨道中心且与地板齐平】的方块（可点框外），潜行右键取消"
+                                : "请手持模板器/标记器右键【车头停靠位置】的方块设定停车线，潜行右键取消"), true);
                     } else {
                         if (!t.isCar() && !op.equals("marker")) throw new IllegalArgumentException("请选择车厢");
                         Workshop.ToolMode mode = op.equals("anchor") ? Workshop.ToolMode.ANCHOR :
@@ -503,9 +510,9 @@ final class TrainEditor {
                                 Integer.parseInt(a.get(4)), Integer.parseInt(a.get(5)), Integer.parseInt(a.get(6)));
                         Workshop.mark(p, t, mode, marker);
                         String hint = switch (mode) {
-                            case ANCHOR -> "请手持控制器右键【走廊地板】设定基准，潜行右键取消";
-                            case SPAWN -> "请手持控制器依次右键【可站立地板】添加出生点，潜行右键结束";
-                            default -> "请手持控制器右键目标方块放置标记，潜行右键取消";
+                            case ANCHOR -> "请手持模板器/标记器右键【走廊地板】设定基准，潜行右键取消";
+                            case SPAWN -> "请手持模板器/标记器依次右键【可站立地板】添加出生点，潜行右键结束";
+                            default -> "请手持模板器/标记器右键目标方块放置标记，潜行右键取消";
                         };
                         p.displayClientMessage(Component.literal(hint), true);
                     }

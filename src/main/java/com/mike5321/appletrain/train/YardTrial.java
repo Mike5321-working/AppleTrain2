@@ -103,6 +103,9 @@ final class YardTrial {
         var point = car.spawns().stream().filter(s -> TemplateSnapshot.safe(level, car.box().world(s.feet()))).findFirst()
                 .orElseThrow(() -> new IllegalStateException("本节没有安全出生点"));
         Yard.move(p, level, Vec3.atBottomCenterOf(car.box().world(point.feet())), point.yaw(), 0);
+        Yard.giveTool(p, SampleRide.active(run)
+                ? com.mike5321.appletrain.registry.ModItems.TRAIN_REMOTE.get()
+                : com.mike5321.appletrain.registry.ModItems.YARD_PASS.get(), 0, true);
     }
 
     static void release(ServerPlayer p) {
@@ -130,7 +133,7 @@ final class YardTrial {
                     d.service.speed(level, 36);
                     Yard.enterSample(passenger, run);
                     TrainControl.reply(passenger, "Dismiss", new CompoundTag());
-                    passenger.sendSystemMessage(Component.literal("窗景试车已发车。按 K 调速或结束试车并返回。"));
+                    passenger.sendSystemMessage(Component.literal("窗景试车已发车。右键【行车与观景遥控器】调速或结束试车并返回。"));
                     return;
                 } catch (IllegalStateException | IllegalArgumentException e) {
                     passenger.sendSystemMessage(Component.literal(TrainControl.message(e)));
@@ -155,7 +158,7 @@ final class YardTrial {
             try {
                 seat(p, run, 2);
                 TrainControl.reply(p, "Dismiss", new CompoundTag());
-                p.sendSystemMessage(Component.literal("私人试跑 · 按 K 调速、换车或返回工位"));
+                p.sendSystemMessage(Component.literal("私人试跑 · 右键【私人造车通行证】调速、换车或返回工位"));
                 return;
             } catch (IllegalStateException | IllegalArgumentException e) {
                 p.sendSystemMessage(Component.literal(TrainControl.message(e)));

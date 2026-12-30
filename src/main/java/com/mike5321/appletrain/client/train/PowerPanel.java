@@ -21,10 +21,12 @@ final class PowerPanel extends ControlPanel {
     private boolean byCar = true;
     private boolean stale;
     private final String run;
+    private final ConsoleTools tools;
 
     PowerPanel(ControlScreen screen, CompoundTag tag) {
         super(screen, "power", tag, "power");
         run = tag.getUUID("Run").toString();
+        tools = new ConsoleTools(this);
         receive(tag);
     }
 
@@ -71,7 +73,11 @@ final class PowerPanel extends ControlPanel {
             section(g, "本趟使用手动调速", "调度仅影响当前运行");
             line(g, "请为车头标记发电和牵引设备，车厢标记照明等负载。", DIM);
             line(g, "启用后按实际编组分配，牵引满档限速 130 km/h。", TEXT);
-            if (data.getBoolean("Admin")) row(g, good("启用本趟能源调度", () -> send("enable", run)));
+            if (data.getBoolean("Admin")) {
+                row(g, good("启用本趟能源调度", () -> send("enable", run)));
+                gap();
+                tools.powerCommands(g);
+            }
             return;
         }
         Result live = compute(given), plan = compute(draft);
@@ -122,6 +128,10 @@ final class PowerPanel extends ControlPanel {
                     d.available(), () -> {
                         if (data.getBoolean("Admin")) send("breaker", run, Integer.toString(index));
                     });
+        }
+        if (data.getBoolean("Admin")) {
+            gap();
+            tools.powerCommands(g);
         }
     }
 

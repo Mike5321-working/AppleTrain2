@@ -52,7 +52,16 @@ public final class ModItemTooltips {
         addTooltipForItem(ModItems.BODY_BAG.get(), itemStack, tooltipList);
         addTooltipForItem(ModItems.BLACKOUT.get(), itemStack, tooltipList);
         addTooltipForItem(ModItems.NOTE.get(), itemStack, tooltipList);
+        addTooltipForItem(ModItems.WORKSHOP_PASS.get(), itemStack, tooltipList);
         addTooltipForItem(ModItems.TRAIN_CONTROLLER.get(), itemStack, tooltipList);
+        addTooltipForItem(ModItems.COMPONENT_MARKER.get(), itemStack, tooltipList);
+        addTooltipForItem(ModItems.TRAIN_BLUEPRINT.get(), itemStack, tooltipList);
+        addTooltipForItem(ModItems.ROUTE_PLANNER.get(), itemStack, tooltipList);
+        addTooltipForItem(ModItems.TRAIN_REMOTE.get(), itemStack, tooltipList);
+        addTooltipForItem(ModItems.POWER_TABLET.get(), itemStack, tooltipList);
+        addTooltipForItem(ModItems.EVENT_DIRECTOR.get(), itemStack, tooltipList);
+        addTooltipForItem(ModItems.MATCH_FLAG.get(), itemStack, tooltipList);
+        addTooltipForItem(ModItems.YARD_PASS.get(), itemStack, tooltipList);
     }
 
     private static void addTooltipForItem(Item item, @NotNull ItemStack itemStack, List<Component> tooltipList) {

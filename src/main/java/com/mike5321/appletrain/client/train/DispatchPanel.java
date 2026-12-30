@@ -10,8 +10,11 @@ import static com.mike5321.appletrain.client.train.ControlScreen.*;
 
 /** Only server-confirmed state is shown. A delayed click always names the original train. */
 final class DispatchPanel extends ControlPanel {
+    private final ConsoleTools tools;
+
     DispatchPanel(ControlScreen screen, CompoundTag tag) {
         super(screen, "dispatch", tag, "dispatch");
+        tools = new ConsoleTools(this);
     }
 
     String summary() {
@@ -35,40 +38,32 @@ final class DispatchPanel extends ControlPanel {
                 line(g, "正在准备或核对场地，请稍候…", GOLD);
                 return;
             }
-            if (screen.editor() != null) screen.editor().startHere(g, this);
-            if (!"INACTIVE".equals(data.getString("Round"))) new ConsoleTools(this).stop(g);
+            if (!"INACTIVE".equals(data.getString("Round"))) tools.stop(g);
             samples(g);
             List<String> plans = strings(data, "Plans");
             gap();
             section(g, "主世界列车", plans.isEmpty() ? "暂无已发布的方案" : "准备列车 → 上车 → 发车");
             if (plans.isEmpty()) {
-                paragraph(g, "演示车会在建造区生成一套可改建的样例。上方的窗景体验只生成临时列车。", DIM);
-                row(g, act("创建演示车", () -> form("创建演示车 · 两处都需要留出空地", a -> send("demo", a),
-                        new Field("建造区 X", 0), new Field("建造区 Y", 80), new Field("建造区 Z", 0),
-                        new Field("车头 X", 0), new Field("地板 Y", 100), new Field("中线 Z", 64))),
-                        act("查看车厢与景物模板", () -> screen.jump("edit", 0)));
+                paragraph(g, "暂无已发布方案。可用【建造工地通行证】生成演示车，或用【列车编组蓝图】检查并发布自建列车。", DIM);
+                row(g, act("快速创建演示车", () -> form("创建演示车 · 两处都需要留出空地", a -> send("demo", a),
+                        Field.number("建造区 X", 0), Field.number("建造区 Y", 80), Field.number("建造区 Z", 0),
+                        Field.number("车头 X", 0), Field.number("地板 Y", 100), Field.number("中线 Z", 64))));
             } else {
                 String selected = plans.contains(data.getString("Selected")) ? data.getString("Selected") : plans.getFirst();
                 row(g, good("准备列车", () -> form("准备列车 · 就绪后可上车", a -> send("run", a),
-                        new Field("已发布方案", selected, plans), new Field("种子（可选）", ""))),
-                        act("编辑线路", () -> screen.jump("edit", 3)), act("试车与发布", () -> screen.jump("edit", 4)));
-                if (plans.contains("demo")) {
-                    section(g, "分区示例", "雪地 → 隧道 → 森林 → 车站");
-                    row(g, act("创建分区草稿", () ->
-                            form("创建分区草稿 · 保留原雪线", a -> screen.tour(a[0]), new Field("方案与线路 ID", "tour"))));
-                }
+                        new Field("已发布方案", selected, plans), new Field("种子（可选）", ""))));
             }
+            gap();
+            tools.visualCommands(g);
             return;
         }
-        if (screen.beginner() && data.getString("Mode").equals("PREVIEW")) CreatorArt.progress(this, g, 6);
         if (data.getString("Mode").equals("GAME")) {
-            if (screen.beginner()) CreatorArt.progress(this, g, data.getString("Round").equals("ACTIVE") ? 10 : 9);
             paragraph(g, switch (data.getString("Round")) {
                 case "ACTIVE" -> "正式对局已开始。玩家已按出生点上车并分配角色。";
                 case "STOPPING" -> "正在结算。请等玩家离场并完成回收。";
                 default -> "正在准备正式对局，请留在准备区，等待上车。";
             }, MINT);
-            new ConsoleTools(this).stop(g);
+            tools.stop(g);
         }
         long end = data.getLong("End");
         String state = switch (data.getString("Station")) {
@@ -90,51 +85,57 @@ final class DispatchPanel extends ControlPanel {
         if (data.getBoolean("Ready") && !data.getString("Mode").equals("GAME")) {
             boolean underway = data.getLong("Metres") > 0 || data.getInt("Target") > 0;
             if (data.getBoolean("Boarded")) {
-                paragraph(g, data.getBoolean("Ended") ? "已到终点。离车后重新打开面板，确认全员离开再回收。" :
-                        underway ? "关闭面板检查走廊、车门和窗景。试完点「离车并返回」，再回收列车。"
-                                : "已上车。点「发车」，关闭面板检查走廊、车门和窗景。", DIM);
+                paragraph(g, data.getBoolean("Ended") ? "已到终点。离车后再右键遥控器确认回收。"
+                        : underway ? "关闭界面检查走廊、车门和窗景。试完点「离车并返回」，再回收列车。"
+                        : "已上车。点「发车」，关闭界面检查走廊、车门和窗景。", DIM);
             } else if (data.getBoolean("Overworld")) {
                 paragraph(g, data.getBoolean("Ended") ? "已到终点。确认全员离车后，点「结束并回收」。"
                         : underway ? "点「直接上车」查看车内。试车结束后，确认全员离车再点「结束并回收」。"
-                                : "点「直接上车」前往空闲出生点，再打开面板发车。", MINT);
+                        : "点「直接上车」前往空闲出生点，再右键遥控器发车。", MINT);
             } else if (screen.editor() != null && screen.editor().data.getBoolean("Workshop")) {
-                paragraph(g, "列车在主世界。离开建造区后再打开面板上车。", GOLD);
+                paragraph(g, "列车在主世界。离开建造区后再右键遥控器上车。", GOLD);
                 row(g, good("离开建造区", () -> screen.editor().leaveWorkshop()));
             } else paragraph(g, "请先回主世界上车。", GOLD);
         }
-        boolean boardFirst = screen.beginner() && data.getString("Mode").equals("PREVIEW") && !data.getBoolean("Boarded");
-        if (!boardFirst && data.getBoolean("Ready") && !data.getBoolean("Ended")) {
+        if (data.getBoolean("Ready") && !data.getBoolean("Ended")) {
             boolean moving = data.getInt("Target") > 0 && data.getString("Station").equals("NONE");
             row(g, moving ? call("暂停行驶", "speed", run, "0")
                             : good((data.getLong("Metres") == 0 ? "发车 " : "继续行驶 ") + speed + " km/h", () -> send("resume", run)),
-                    act("设置车速", () -> form("调整车速 · 0–360 km/h", a -> send("speed", run, a[0]), new Field("km/h", speed))));
+                    act("设置车速", () -> form("调整车速 · 0–360 km/h", a -> send("speed", run, a[0]), Field.number("km/h", speed))));
             if (data.getInt("Target") != data.getInt("Speed")) line(g, "目标 " + data.getInt("Target") + " km/h · 受供电或进站减速影响", DIM);
         }
         if (!data.getString("Mode").equals("GAME") && (data.getBoolean("Ready") || data.getString("Phase").equals("RECOVERY"))) {
             Action endRide = warn("结束并回收", () -> confirm("结束本趟行程", "请先让所有乘客离开列车和站台。回收后将清除本趟进度。", () -> send("end", run)));
             if (data.getBoolean("Boarded")) {
                 row(g, act("离车并返回", screen::leaveTrain));
-                line(g, "要回收列车，请先离车，再打开管理中心。", DIM);
+                line(g, "要回收列车，请先离车，再右键【行车与观景遥控器】。", DIM);
             } else if (data.getBoolean("Ready") && data.getBoolean("Overworld")) {
-                row(g, boardFirst ? (screen.editor().data.getBoolean("BoardedPreview") ? 2 : 0) : -1, good("直接上车", () -> send("board", run, "0")),
+                row(g, good("直接上车", () -> send("board", run, "0")),
                         act("选择车厢", () -> form("选择第 1–" + data.getInt("Cars") + " 节车厢",
-                                a -> send("board", run, a[0]), new Field("车厢号", 1))), endRide);
+                                a -> send("board", run, a[0]), Field.number("车厢号", 1))), endRide);
             } else row(g, endRide);
         }
         if (!data.getString("Problem").isEmpty()) paragraph(g, data.getString("Problem"), RED);
         if (data.contains("Zones") && data.getBoolean("Ready") && !data.getBoolean("Ended")) {
-            String current = data.getString("Zone");
-            section(g, "当前窗景 · " + zoneName(current), data.contains("Next")
-                    ? "再行驶 " + data.getLong("Remaining") + " m → " + zoneName(data.getString("Next"))
-                    : data.getBoolean("Entering") ? "正在经过入口过渡段" : "点击目标区，在前方接缝切换");
-            var zones = data.getList("Zones", Tag.TAG_COMPOUND);
-            for (int i = 0; i < zones.size(); i++) {
-                var zone = zones.getCompound(i);
-                String id = zone.getString("Id");
-                boolean loop = zone.getInt("Repeat") >= 0;
-                item(g, zoneName(id), (loop ? "循环" : "单次") + (current.equals(id) ? "   当前" : id.equals(data.getString("Next")) ? "   已排定" : "   ›"),
-                        current.equals(id), () -> send("zone", run, id));
-            }
+            renderZones(g, this);
+        }
+        gap();
+        tools.visualCommands(g);
+    }
+
+    void renderZones(GuiGraphics g, ControlPanel host) {
+        String run = data.getString("Run");
+        String current = data.getString("Zone");
+        host.section(g, "当前窗景 · " + zoneName(current), data.contains("Next")
+                ? "再行驶 " + data.getLong("Remaining") + " m → " + zoneName(data.getString("Next"))
+                : data.getBoolean("Entering") ? "正在经过入口过渡段" : "点击目标区，在前方接缝切换");
+        var zones = data.getList("Zones", Tag.TAG_COMPOUND);
+        for (int i = 0; i < zones.size(); i++) {
+            var zone = zones.getCompound(i);
+            String id = zone.getString("Id");
+            boolean loop = zone.getInt("Repeat") >= 0;
+            host.item(g, zoneName(id), (loop ? "循环" : "单次") + (current.equals(id) ? "   当前" : id.equals(data.getString("Next")) ? "   已排定" : "   ›"),
+                    current.equals(id), () -> send("zone", run, id));
         }
     }
 
@@ -160,7 +161,7 @@ final class DispatchPanel extends ControlPanel {
             sceneButton(g, x, half, "snow");
             sceneButton(g, x + half + 4, w - half - 4, "cherry");
             y += 37;
-            paragraph(g, ui("sample.hint", TrainClient.EDIT_KEY.getTranslatedKeyMessage()), DIM);
+            paragraph(g, ui("sample.hint"), DIM);
         }
     }
 

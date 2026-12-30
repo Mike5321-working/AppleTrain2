@@ -59,6 +59,20 @@ public final class ModCreativeTabs {
                     .build()
     );
 
+    public static final DeferredHolder<CreativeModeTab, CreativeModeTab> TOOLS_TAB = CREATIVE_TABS.register(
+            "tools",
+            () -> CreativeModeTab.builder()
+                    .title(Component.translatable("itemGroup." + AppleTrainMod.MOD_ID + ".tools"))
+                    .withTabsBefore(EQUIPMENT_TAB.getId())
+                    .icon(() -> new ItemStack(ModItems.TRAIN_CONTROLLER.get()))
+                    .displayItems((params, output) -> {
+                        for (Supplier<? extends Item> item : ModItems.TOOLS_TAB_ITEMS) {
+                            output.accept(item.get());
+                        }
+                    })
+                    .build()
+    );
+
     private ModCreativeTabs() {
     }
 

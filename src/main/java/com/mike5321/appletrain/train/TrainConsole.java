@@ -8,33 +8,76 @@ import net.minecraft.world.level.Level;
 
 import java.util.List;
 
-/** One entry point. Each panel retains its own authority, revision and response size limit. */
-final class TrainConsole {
+/** Tool-based entry point. Each right-click tool opens only its own focused UI with independent server authority. */
+public final class TrainConsole {
     private TrainConsole() {}
 
-    static void open(ServerPlayer player, String anchor) {
-        TrainData data = TrainData.get(player.serverLevel());
-        if (!data.available()) throw new IllegalStateException("列车存档处于只读保护状态");
-        boolean admin = !Yard.isolated(player.level()) && Workshop.allowed(player);
-        CompoundTag header = new CompoundTag();
-        // Both the hotkey and a controller click should resume construction in the workshop.
-        if (admin && Workshop.is(player.level()) && (anchor.isEmpty() || anchor.equals("edit"))) {
-            anchor = "edit";
-            if (Workshop.selection(player).mode() != Workshop.ToolMode.SELECT) header.putInt("Page", 1);
+    public static void openTool(ServerPlayer player, String toolId, boolean sneaking) {
+        try {
+            TrainData data = TrainData.get(player.serverLevel());
+            if (!data.available()) throw new IllegalStateException("列车存档处于只读保护状态");
+            boolean isolated = Yard.isolated(player.level());
+            if (isolated) {
+                if (!"dispatch".equals(toolId) && !"yard".equals(toolId)) return;
+                CompoundTag header = new CompoundTag();
+                header.putString("Tool", toolId);
+                header.putBoolean("Admin", false);
+                header.putBoolean("Private", true);
+                TrainControl.reply(player, "Console", header);
+                YardPanel.open(player);
+                return;
+            }
+            boolean admin = Workshop.allowed(player);
+            if ("workshop".equals(toolId) && sneaking) {
+                if (!admin) throw new IllegalStateException("此工具需要管理员权限 (OP 2)");
+                if (Workshop.is(player.level())) {
+                    Workshop.leave(player);
+                    player.displayClientMessage(Component.literal("已返回出发世界"), true);
+                } else {
+                    Workshop.enter(player);
+                    TrainEditor.ensureTool(player, false);
+                    player.displayClientMessage(Component.literal("已进入建造区 · 潜行右键【工地通行证】可快速返回"), true);
+                }
+                return;
+            }
+            if (("templates".equals(toolId) || "markers".equals(toolId)) && sneaking && Workshop.is(player.level())) {
+                if (!admin) throw new IllegalStateException("此工具需要管理员权限 (OP 2)");
+                Workshop.select(player, Workshop.Selection.empty());
+                player.displayClientMessage(Component.literal("已取消当前选区与标记模式"), true);
+                return;
+            }
+            boolean powerVisible = PowerService.visible(player, data);
+            if (!"yard".equals(toolId) && !"power".equals(toolId) && !admin) {
+                throw new IllegalStateException("此工具需要管理员权限 (OP 2)");
+            }
+            if ("power".equals(toolId) && !admin && !powerVisible) {
+                throw new IllegalStateException("当前未乘坐运行中的列车，无法打开能源调度");
+            }
+            CompoundTag header = new CompoundTag();
+            header.putString("Tool", toolId);
+            header.putBoolean("Admin", admin);
+            header.putBoolean("Private", false);
+            TrainControl.reply(player, "Console", header);
+            if (admin) {
+                if (!"yard".equals(toolId)) status(player, data, "", false, false);
+                if (needsEditor(toolId)) data.editor.open(player);
+            }
+            if ("power".equals(toolId) && powerVisible) {
+                PowerService.action(player, data, "", 0, List.of());
+            }
+            if ("yard".equals(toolId)) {
+                YardPanel.open(player);
+            }
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            player.displayClientMessage(Component.literal("§c" + TrainControl.message(e)), true);
         }
-        header.putString("Anchor", anchor);
-        header.putBoolean("Admin", admin);
-        header.putBoolean("Professional", data.editor.professional(player.getUUID()));
-        header.putBoolean("Private", Yard.isolated(player.level()));
-        TrainControl.reply(player, "Console", header);
-        if (admin) {
-            status(player, data, "", false, false);
-            data.editor.open(player);
-        }
-        if (!Yard.isolated(player.level()) && PowerService.visible(player, data)) {
-            PowerService.action(player, data, "", 0, List.of());
-        }
-        YardPanel.open(player);
+    }
+
+    private static boolean needsEditor(String toolId) {
+        return switch (toolId) {
+            case "workshop", "templates", "markers", "blueprint", "route", "dispatch", "match" -> true;
+            default -> false;
+        };
     }
 
     static void action(ServerPlayer p, TrainData data, String op, List<String> args) {

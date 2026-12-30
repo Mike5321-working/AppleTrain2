@@ -127,7 +127,7 @@ public final class TrainCommand {
         root.then(combat());
         root.then(side());
         root.then(power());
-        root.then(literal("editor").executes(action(i -> TrainConsole.open(i.player(), "edit"))));
+        root.then(literal("editor").executes(action(i -> TrainConsole.openTool(i.player(), "templates", false))));
         root.then(literal("workshop")
                 .then(literal("enter").executes(action(i -> Workshop.enter(i.player()))))
                 .then(literal("leave").executes(action(i -> Workshop.leave(i.player())))));
@@ -255,7 +255,7 @@ public final class TrainCommand {
 
     private static LiteralArgumentBuilder<CommandSourceStack> power() {
         var root = literal("power");
-        root.then(literal("panel").executes(action(i -> TrainConsole.open(i.player(), "power"))));
+        root.then(literal("panel").executes(action(i -> TrainConsole.openTool(i.player(), "power", false))));
         root.then(literal("status").executes(action(i -> i.say(PowerService.status(SideService.live(i.data))))));
         root.then(literal("enable").executes(action(i -> setPower(i, "enable", ""))));
         root.then(literal("preset").then(choice("value", "travel", "all", "unload", "fast", "off")

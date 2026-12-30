@@ -43,7 +43,6 @@ public final class Workshop {
     public static void register() {
         NeoForge.EVENT_BUS.addListener(Workshop::travel);
         NeoForge.EVENT_BUS.addListener(Workshop::click);
-        NeoForge.EVENT_BUS.addListener(Workshop::cancelInAir);
         TrainProtection.register();
         Yard.register();
     }
@@ -264,31 +263,35 @@ public final class Workshop {
         select(player, new Selection(template.box().min(), template.box().max(), mode, template.name(), template.revision(), marker));
     }
 
-    private static void cancelInAir(PlayerInteractEvent.RightClickItem event) {
-        if (!event.getItemStack().is(ModItems.TRAIN_CONTROLLER)) return;
-        if (!event.getEntity().isShiftKeyDown()) {
-            event.setCanceled(true);
-            event.setCancellationResult(InteractionResult.SUCCESS);
-            if (event.getEntity() instanceof ServerPlayer player && allowed(player)) TrainConsole.open(player, "edit");
-        } else if (is(event.getLevel())) {
-            event.setCanceled(true);
-            event.setCancellationResult(InteractionResult.SUCCESS);
-            if (event.getEntity() instanceof ServerPlayer p && allowed(p)) select(p, Selection.empty());
-        }
-    }
-
     private static void click(PlayerInteractEvent.RightClickBlock event) {
         if (!is(event.getLevel())) return;
         if (event.getEntity() instanceof ServerPlayer p && !allowed(p)) {
             event.setCanceled(true);
             return;
         }
-        if (!event.getItemStack().is(ModItems.TRAIN_CONTROLLER)) return;
+        if (!ModItems.isWorkshopSelectionTool(event.getItemStack())) return;
         event.setCanceled(true);
         event.setCancellationResult(InteractionResult.SUCCESS);
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         try {
-            player.displayClientMessage(Component.literal(use(player, event.getPos().immutable())), true);
+            BlockPos pos = event.getPos().immutable();
+            if (event.getItemStack().is(ModItems.COMPONENT_MARKER.get()) && !player.isShiftKeyDown()
+                    && selection(player).mode == ToolMode.SELECT) {
+                TrainData data = TrainData.get(player.serverLevel());
+                if (!data.available()) throw new IllegalStateException("列车存档处于只读保护状态");
+                var hit = data.templates.values().stream().filter(t -> t.box().contains(pos)).findFirst();
+                if (hit.isPresent()) {
+                    TrainTemplate t = hit.get();
+                    if (!data.yard.editions.containsKey(t.name())) mark(player, t, ToolMode.SELECT, null);
+                    data.editor.focusTemplate(player, t.name());
+                    player.displayClientMessage(Component.literal("已选中模板 " + t.name()), true);
+                    TrainConsole.openTool(player, "markers", false);
+                } else {
+                    player.displayClientMessage(Component.literal("此处不属于已保存模板 · 右键空气可从列表选择模板"), true);
+                }
+                return;
+            }
+            player.displayClientMessage(Component.literal(use(player, pos)), true);
         } catch (IllegalArgumentException | IllegalStateException error) {
             player.sendSystemMessage(Component.literal("§c" + error.getMessage()));
         }
@@ -310,7 +313,7 @@ public final class Workshop {
             Selection locked = new Selection(selection.first, pos, ToolMode.SELECT, "", 0, null);
             TrainBox box = locked.box();
             select(player, locked);
-            return "② 已锁定选区 " + box.dimensions() + " · 右键空气或按 K 保存模板";
+            return "② 已锁定选区 " + box.dimensions() + " · 右键空气保存为车厢或景物模板";
         }
         data.yard.editable(selection.template);
         TrainTemplate template = data.templates.get(selection.template);

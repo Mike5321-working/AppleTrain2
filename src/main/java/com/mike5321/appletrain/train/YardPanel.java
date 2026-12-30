@@ -254,6 +254,10 @@ final class YardPanel {
         tag.putBoolean("Inside", Yard.building(p.level()));
         tag.putBoolean("Trial", Yard.trial(p.level()));
         var b = Yard.book(p);
+        if (!Yard.isolated(p.level()) && Workshop.allowed(p)) {
+            tag.put("Plans", TrainTags.strings(b.data.plans.keySet()));
+            tag.putBoolean("Overworld", p.level().dimension() == net.minecraft.world.level.Level.OVERWORLD);
+        }
         var a = b.authors.get(p.getUUID());
         if (Yard.trial(p.level()) && SampleRide.active(TrainService.active(p.serverLevel()))) {
             var r = TrainService.active(p.serverLevel());

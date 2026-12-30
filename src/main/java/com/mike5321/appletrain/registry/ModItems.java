@@ -13,10 +13,12 @@ import com.mike5321.appletrain.item.KnifeItem;
 import com.mike5321.appletrain.item.LockpickItem;
 import com.mike5321.appletrain.item.NoteItem;
 import com.mike5321.appletrain.item.RevolverItem;
+import com.mike5321.appletrain.item.TrainToolItem;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.food.Foods;
 import net.minecraft.world.item.AxeItem;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Tiers;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.registries.DeferredItem;
@@ -32,10 +34,31 @@ public final class ModItems {
     public static final List<Supplier<? extends Item>> BUILDING_TAB_ITEMS = new ArrayList<>();
     public static final List<Supplier<? extends Item>> DECORATION_TAB_ITEMS = new ArrayList<>();
     public static final List<Supplier<? extends Item>> EQUIPMENT_TAB_ITEMS = new ArrayList<>();
+    public static final List<Supplier<? extends Item>> TOOLS_TAB_ITEMS = new ArrayList<>();
     public static final List<Supplier<? extends Item>> OPERATOR_TAB_ITEMS = new ArrayList<>();
 
-    public static final DeferredItem<Item> TRAIN_CONTROLLER = ITEMS.register("train_controller",
-            () -> new Item(new Item.Properties().stacksTo(1)));
+    // Categorized train & mapmaking tools (bound to dedicated stage/category UIs on right-click)
+    public static final DeferredItem<TrainToolItem> WORKSHOP_PASS = registerTool("workshop_pass",
+            () -> new TrainToolItem("workshop", false, new Item.Properties().stacksTo(1)));
+    public static final DeferredItem<TrainToolItem> TRAIN_CONTROLLER = registerTool("train_controller",
+            () -> new TrainToolItem("templates", true, new Item.Properties().stacksTo(1)));
+    public static final DeferredItem<TrainToolItem> COMPONENT_MARKER = registerTool("component_marker",
+            () -> new TrainToolItem("markers", true, new Item.Properties().stacksTo(1)));
+    public static final DeferredItem<TrainToolItem> TRAIN_BLUEPRINT = registerTool("train_blueprint",
+            () -> new TrainToolItem("blueprint", false, new Item.Properties().stacksTo(1)));
+    public static final DeferredItem<TrainToolItem> ROUTE_PLANNER = registerTool("route_planner",
+            () -> new TrainToolItem("route", false, new Item.Properties().stacksTo(1)));
+    public static final DeferredItem<TrainToolItem> TRAIN_REMOTE = registerTool("train_remote",
+            () -> new TrainToolItem("dispatch", false, new Item.Properties().stacksTo(1)));
+    public static final DeferredItem<TrainToolItem> POWER_TABLET = registerTool("power_tablet",
+            () -> new TrainToolItem("power", false, new Item.Properties().stacksTo(1)));
+    public static final DeferredItem<TrainToolItem> EVENT_DIRECTOR = registerTool("event_director",
+            () -> new TrainToolItem("events", false, new Item.Properties().stacksTo(1)));
+    public static final DeferredItem<TrainToolItem> MATCH_FLAG = registerTool("match_flag",
+            () -> new TrainToolItem("match", false, new Item.Properties().stacksTo(1)));
+    public static final DeferredItem<TrainToolItem> YARD_PASS = registerTool("yard_pass",
+            () -> new TrainToolItem("yard", false, new Item.Properties().stacksTo(1)));
+
     public static final DeferredItem<Item> KEY = registerEquipment("key", () -> new KeyItem(new Item.Properties().stacksTo(1)));
     public static final DeferredItem<Item> LOCKPICK = registerEquipment("lockpick", () -> new LockpickItem(new Item.Properties().stacksTo(1)));
     public static final DeferredItem<Item> KNIFE = registerEquipment(KnifeItem.ITEM_ID.getPath(), () -> new KnifeItem(new Item.Properties().stacksTo(1)));
@@ -81,6 +104,16 @@ public final class ModItems {
         DeferredItem<T> item = register(name, supplier);
         EQUIPMENT_TAB_ITEMS.add(item);
         return item;
+    }
+
+    private static <T extends Item> DeferredItem<T> registerTool(String name, Supplier<T> supplier) {
+        DeferredItem<T> item = ITEMS.register(name, supplier);
+        TOOLS_TAB_ITEMS.add(item);
+        return item;
+    }
+
+    public static boolean isWorkshopSelectionTool(ItemStack stack) {
+        return stack.is(TRAIN_CONTROLLER.get()) || stack.is(COMPONENT_MARKER.get());
     }
 
     public static void addLegacyAliases(String path) {

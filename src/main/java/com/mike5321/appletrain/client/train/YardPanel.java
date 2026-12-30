@@ -13,27 +13,39 @@ import static com.mike5321.appletrain.client.train.ControlScreen.*;
 
 /** Free building, inspection and release management without OP commands. */
 final class YardPanel extends ControlPanel {
+    private final ConsoleTools tools;
     private String order = "", line = "";
 
     YardPanel(ControlScreen screen, CompoundTag tag) {
-        super(screen, "yard", tag, tag.getBoolean("Trial") ? new String[]{tag.getBoolean("Sample") ? "sample" : "trial"}
-                : !tag.contains("Author") ? new String[]{"yard"}
-                : tag.getBoolean("Inside") ? new String[]{"bays", "materials", "testing", "versions"}
-                : new String[]{"yard", "versions"});
+        super(screen, "yard", tag, headingsFor(screen, tag));
+        tools = new ConsoleTools(this);
         if (tag.getBoolean("Inside")) {
             order = String.valueOf(tag.getInt("Slot"));
             screen.jump("yard", 1);
         }
     }
 
+    private static String[] headingsFor(ControlScreen screen, CompoundTag tag) {
+        if (tag.getBoolean("Trial")) return new String[]{tag.getBoolean("Sample") ? "sample" : "trial"};
+        if (tag.getBoolean("Inside")) return new String[]{"bays", "materials", "testing", "versions"};
+        boolean admin = screen.isAdmin();
+        if (!tag.contains("Author")) return admin ? new String[]{"yard", "yard_admin"} : new String[]{"yard"};
+        return admin ? new String[]{"yard", "versions", "yard_admin"} : new String[]{"yard", "versions"};
+    }
+
     @Override String subtitle() {
         if (data.getBoolean("Sample")) return ui("sample." + data.getString("Line"));
+        if ("yard_admin".equals(headings[tab])) return "OP 2 · 授权与投稿审核";
         if (!data.contains("Author")) return "需要管理员授权";
         String suffix = data.getBoolean("Trial") ? "私人试跑" : "造车区 " + data.getInt("Author");
         return data.getString("Name") + "    /    " + suffix;
     }
 
     @Override void body(GuiGraphics g) {
+        if ("yard_admin".equals(headings[tab])) {
+            tools.yardAdminCommands(g, strings(data, "Plans"));
+            return;
+        }
         if (data.getBoolean("Sample")) {
             section(g, ui("sample.speed"), data.getInt("Speed") + " km/h");
             row(g, call(ui("sample.stop"), "speed", "0"), call("36 km/h", "speed", "36"),
@@ -45,20 +57,23 @@ final class YardPanel extends ControlPanel {
             running(g);
         } else if (!data.contains("Author")) {
             section(g, "尚未开通个人车间", "");
-            paragraph(g, "个人车间可以制作车厢、试跑和提交审核。请联系管理员为你开通工位。", TEXT);
-            paragraph(g, "地图组制作整列车和窗景需要 OP 2 权限。获得权限后，在主世界重新打开管理中心，点「新建我的列车」。", DIM);
-            gap();
-            paragraph(g, "管理员可在「专业编辑模式 → 管理工具 → 玩家与车间」授权。", MINT);
-            if (screen.editor() != null) row(g, act("打开管理工具", () -> screen.jump("create", 2)));
-        } else if (tab == 0) {
-            bays(g);
-        } else if (tab == headings.length - 1) {
-            versions(g);
+            paragraph(g, "个人车间可以制作车厢、私人试跑并提交审核。请联系管理员为你开通工位。", TEXT);
+            paragraph(g, "地图组制作整列车和窗景需要 OP 2 权限，可在创造分页【列车与创作工具】领取对应道具。", DIM);
+            if (screen.isAdmin()) {
+                gap();
+                row(g, good("前往「车间管理」授权", () -> change(headings.length - 1)));
+            }
         } else {
-            if (!data.contains("Car")) return;
-            TrainTemplate t = TrainTemplate.load(data.getCompound("Car"));
-            if (tab == 1) materials(g, t);
-            else testing(g, t);
+            switch (headings[tab]) {
+                case "yard", "bays" -> bays(g);
+                case "versions" -> versions(g);
+                case "materials" -> {
+                    if (data.contains("Car")) materials(g, TrainTemplate.load(data.getCompound("Car")));
+                }
+                case "testing" -> {
+                    if (data.contains("Car")) testing(g, TrainTemplate.load(data.getCompound("Car")));
+                }
+            }
         }
     }
 

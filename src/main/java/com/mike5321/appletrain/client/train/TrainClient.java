@@ -46,8 +46,6 @@ import java.util.Locale;
 public final class TrainClient {
     private static final KeyMapping FIRE_KEY = new KeyMapping("key.appletrain.fire", InputConstants.Type.KEYSYM,
             GLFW.GLFW_KEY_G, "category.appletrain.keybinds");
-    static final KeyMapping EDIT_KEY = new KeyMapping("key.appletrain.editor", InputConstants.Type.KEYSYM,
-            GLFW.GLFW_KEY_K, "category.appletrain.keybinds");
     private @Nullable TrainTemplate marked;
     private final SideRenderer side = new SideRenderer();
     private final SceneRenderer scenery = new SceneRenderer();
@@ -67,7 +65,6 @@ public final class TrainClient {
     public static void register(IEventBus modBus) {
         TrainClient client = new TrainClient();
         modBus.addListener((RegisterKeyMappingsEvent event) -> event.register(FIRE_KEY));
-        modBus.addListener((RegisterKeyMappingsEvent event) -> event.register(EDIT_KEY));
         NeoForge.EVENT_BUS.addListener(client::build);
         TrainNetwork.installClient(client::receive);
         modBus.addListener((RegisterClientReloadListenersEvent event) -> event.registerReloadListener(
@@ -156,7 +153,7 @@ public final class TrainClient {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null || (!event.isAttack() && !event.isUseItem())) return;
         if (Workshop.is(mc.level) && event.isUseItem()
-                && mc.player.getItemInHand(event.getHand()).is(ModItems.TRAIN_CONTROLLER.get())) {
+                && ModItems.isWorkshopSelectionTool(mc.player.getItemInHand(event.getHand()))) {
             // Keep the vanilla hit packet for the first click, suppress its repeats until release.
             if (placing) {
                 event.setCanceled(true);
@@ -169,6 +166,12 @@ public final class TrainClient {
         event.setCanceled(true);
         event.setSwingHand(false);
         if (event.getHand() == InteractionHand.MAIN_HAND && mc.screen == null) {
+            if (event.isUseItem() && mc.player.getMainHandItem().is(ModItems.YARD_PASS.get())) {
+                if (placing) return;
+                placing = true;
+                TrainControl.send("yard.open", 0);
+                return;
+            }
             // Holding attack also fires on continued mining. Never dig through the next block
             // (or consume both corners of a selection) with one physical button press.
             if (event.isAttack()) {
@@ -195,16 +198,14 @@ public final class TrainClient {
         while (FIRE_KEY.consumeClick()) {
             if (mc.screen == null && mc.player != null) requestShot();
         }
-        while (EDIT_KEY.consumeClick()) {
-            if (mc.screen == null && mc.player != null) TrainControl.send("console", 0);
-        }
         scenery.tick(view());
         side.update(mc.level, view());
     }
 
     private static boolean editing(Minecraft mc) {
         return mc.level != null && mc.player != null && (Yard.building(mc.level)
-                || Workshop.is(mc.level) && mc.player.isHolding(ModItems.TRAIN_CONTROLLER.get()));
+                || Workshop.is(mc.level) && (ModItems.isWorkshopSelectionTool(mc.player.getMainHandItem())
+                || ModItems.isWorkshopSelectionTool(mc.player.getOffhandItem())));
     }
 
     private @Nullable TrainBox selection(Minecraft mc) {
@@ -368,26 +369,32 @@ public final class TrainClient {
                 if (box != null && mc.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK) {
                     target = "    (" + box.local(hit.getBlockPos()).toShortString() + ")";
                 }
-                gui.drawString(mc.font, box == null ? "K  打开造车面板" : mode + target, 6, 6, 0x78dfbe);
-                gui.drawString(mc.font, "K 面板   右键建造/标记   潜行替换   左键拆除/取消", 6, 20, 0xe9f2ee);
+                gui.drawString(mc.font, box == null ? "切至【私人造车通行证】右键打开面板" : mode + target, 6, 6, 0x78dfbe);
+                gui.drawString(mc.font, "第 9 格通行证右键开面板   空手右键建造   潜行替换   左键拆除", 6, 20, 0xe9f2ee);
                 if (fault != null) gui.drawString(mc.font, "待修正  " + fault.toShortString(), 6, 34, 0xff9986);
                 return;
             }
             BlockPos aimed = mc.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK
                     ? hit.getBlockPos() : null;
+            boolean holdingMarker = mc.player.getMainHandItem().is(ModItems.COMPONENT_MARKER.get());
             String stepLine;
             String detailLine = "";
             if (mode.equals("SELECT")) {
-                if (first == null) {
-                    stepLine = "① 右键方块定第 1 角  ·  右键空气 / 按 " + EDIT_KEY.getTranslatedKeyMessage().getString() + " 打开面板";
-                    detailLine = "虚空中可在模板管理新建空白羊毛框，或用脚下位置定角";
+                if (holdingMarker) {
+                    stepLine = marked == null
+                            ? "右键已保存模板的方块自动选中并标注  ·  右键空气切换模板"
+                            : "当前模板 " + marked.name() + " · 右键空气打开【组件与景物标记器】";
+                    detailLine = "潜行右键取消高亮  ·  支持车厢地板/出生点/端口与景物中线/停车线";
+                } else if (first == null) {
+                    stepLine = "① 右键方块定第 1 角  ·  右键空气打开【列车选区与模板器】";
+                    detailLine = "虚空中可在模板器内新建空白羊毛框、生成骨架，或用脚下位置定角";
                 } else if (second == null) {
                     stepLine = "② 移动准星查看范围，右键对角方块定第 2 角  ·  潜行右键取消";
                     detailLine = box == null ? "" : "当前预览 " + box.dimensions();
                 } else {
-                    stepLine = marked == null ? "③ 已锁定选区 " + (box == null ? "" : box.dimensions()) + "  ·  右键空气或按 "
-                            + EDIT_KEY.getTranslatedKeyMessage().getString() + " 保存为车厢/景物" : "正在查看 " + marked.name() + " · " + marked.box().dimensions();
-                    detailLine = marked != null ? "右键重新选角 · 打开模板管理可放置羊毛边框" : "潜行右键取消 · 在模板管理可给选区加羊毛边框";
+                    stepLine = marked == null ? "③ 已锁定选区 " + (box == null ? "" : box.dimensions()) + "  ·  右键空气保存为车厢/景物"
+                            : "正在查看 " + marked.name() + " · " + marked.box().dimensions();
+                    detailLine = marked != null ? "右键重新选角 · 右键空气打开模板器可放置羊毛边框" : "潜行右键取消 · 右键空气打开模板器保存或加羊毛边框";
                 }
             } else {
                 stepLine = Component.translatable("appletrain.controller." + mode.toLowerCase(Locale.ROOT)).getString();

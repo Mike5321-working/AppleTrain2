@@ -1,6 +1,7 @@
 package com.mike5321.appletrain.train;
 
 import com.mike5321.appletrain.AppleTrainMod;
+import com.mike5321.appletrain.registry.ModItems;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
@@ -11,7 +12,10 @@ import net.minecraft.network.protocol.game.ClientboundSetCarriedItemPacket;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
@@ -45,6 +49,25 @@ public final class Yard {
 
     static YardBook book(ServerPlayer p) { return TrainData.get(p.server.overworld()).yard; }
 
+    static void giveTool(ServerPlayer p, Item item, int slot, boolean select) {
+        if (!p.getInventory().getItem(slot).is(item)) {
+            p.getInventory().setItem(slot, new ItemStack(item));
+            p.inventoryMenu.broadcastChanges();
+        }
+        if (select && p.getInventory().selected != slot) {
+            p.getInventory().selected = slot;
+            p.connection.send(new ClientboundSetCarriedItemPacket(slot));
+        }
+    }
+
+    private static void openIsolatedTool(ServerPlayer sp, ItemStack stack) {
+        if (trial(sp.level()) && stack.is(ModItems.TRAIN_REMOTE.get())) {
+            TrainConsole.openTool(sp, "dispatch", false);
+        } else if (stack.is(ModItems.YARD_PASS.get())) {
+            TrainConsole.openTool(sp, "yard", false);
+        }
+    }
+
     static void register() {
         var bus = NeoForge.EVENT_BUS;
         bus.addListener((EntityTravelToDimensionEvent event) -> {
@@ -64,10 +87,20 @@ public final class Yard {
             if (event.getEntity() != null && isolated(event.getEntity().level())) event.setCanceled(true);
         });
         bus.addListener((PlayerInteractEvent.RightClickBlock event) -> {
-            if (isolated(event.getLevel())) event.setCanceled(true);
+            if (!isolated(event.getLevel())) return;
+            event.setCanceled(true);
+            event.setCancellationResult(InteractionResult.SUCCESS);
+            if (event.getHand() == InteractionHand.MAIN_HAND && event.getEntity() instanceof ServerPlayer sp) {
+                openIsolatedTool(sp, event.getItemStack());
+            }
         });
         bus.addListener((PlayerInteractEvent.RightClickItem event) -> {
-            if (isolated(event.getLevel())) event.setCanceled(true);
+            if (!isolated(event.getLevel())) return;
+            event.setCanceled(true);
+            event.setCancellationResult(InteractionResult.SUCCESS);
+            if (event.getHand() == InteractionHand.MAIN_HAND && event.getEntity() instanceof ServerPlayer sp) {
+                openIsolatedTool(sp, event.getItemStack());
+            }
         });
         bus.addListener((PlayerInteractEvent.EntityInteract event) -> {
             if (isolated(event.getLevel())) event.setCanceled(true);
@@ -168,6 +201,7 @@ public final class Yard {
         if (trial(p.level())) clear(p);
         move(p, target, Vec3.atBottomCenterOf(feet), -36, -10);
         abilities(p, true);
+        giveTool(p, ModItems.YARD_PASS.get(), 8, false);
     }
 
     static void enterSample(ServerPlayer p, TrainRun run) {
@@ -223,6 +257,9 @@ public final class Yard {
                         return;
                     }
                     abilities(p, false);
+                    if (!p.getInventory().contains(s -> s.is(ModItems.TRAIN_REMOTE.get()))) {
+                        giveTool(p, ModItems.TRAIN_REMOTE.get(), 0, true);
+                    }
                     if (!trial.service.restoring && p.getY() < 88) YardTrial.seat(p, trial.active, 1);
                     return;
                 }
@@ -239,9 +276,15 @@ public final class Yard {
                     return;
                 }
                 abilities(p, false);
+                if (!p.getInventory().contains(s -> s.is(ModItems.YARD_PASS.get()))) {
+                    giveTool(p, ModItems.YARD_PASS.get(), 0, true);
+                }
                 if (!trial.service.restoring && p.getY() < 88) YardTrial.seat(p, trial.active, 2);
             } else {
                 abilities(p, true);
+                if (!p.getInventory().contains(s -> s.is(ModItems.YARD_PASS.get()))) {
+                    giveTool(p, ModItems.YARD_PASS.get(), 8, false);
+                }
                 BlockPos base = a.car().envelope.min();
                 if (!new TrainBox(base.offset(-14, -4, -17), base.offset(37, 22, 23)).contains(p.blockPosition())) land(p, a);
             }
