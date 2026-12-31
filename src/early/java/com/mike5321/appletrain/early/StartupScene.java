@@ -103,7 +103,7 @@ public final class StartupScene {
 
     public synchronized long scheduleFade(long finishedMillis) {
         startIfNeeded();
-        // The brake finishes 200 ms before the title takes over the cover.
+        // The brake finishes 200 ms before the tunnel exit begins.
         long fade = Math.max(finishedMillis, started + 6300L);
         stop = (fade - started) / 1000f + BRAKE;
         return fade;

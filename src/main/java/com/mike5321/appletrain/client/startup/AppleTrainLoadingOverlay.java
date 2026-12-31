@@ -35,7 +35,7 @@ import java.util.function.Supplier;
 /**
  * Initial Minecraft {@link LoadingOverlay} handed off from {@link AppleTrainEarlyWindow}.
  * Continues rendering the exact same {@link StartupScene} clock, animation state, and GPU atlas
- * texture through the initial resource reload, then hands the cover to the title screen.
+ * texture through the initial resource reload, then fades in place over the first stretch of track.
  */
 public final class AppleTrainLoadingOverlay extends LoadingOverlay {
     private final Minecraft minecraft;
@@ -81,8 +81,7 @@ public final class AppleTrainLoadingOverlay extends LoadingOverlay {
         float fade = 1 - progress;
         if (fadeOutTimer >= 1.0F) {
             if (this.minecraft.screen instanceof AppleTrainTitleScreen title) {
-                title.renderArrival(graphics, partialTick, progress);
-                fade = 0; // The wordmark is now printed on the turning cover.
+                fade = title.renderArrival(graphics, partialTick, progress);
             } else if (this.minecraft.screen != null) {
                 this.minecraft.screen.render(graphics, 0, 0, partialTick);
                 graphics.flush();

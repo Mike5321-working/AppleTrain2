@@ -24,6 +24,8 @@ public final class TitleTrainScene {
     private static final double SPEED = Math.TAU * DRIVER_RADIUS / 3; // one driving wheel revolution every 3s
     private static final double LEG = 24; // seconds between the centers of two tunnels
     private static final double PASS = 8; // near rock face takes 8s to clear the camera
+    // Leave the last stonework outside the frame even with panorama speed set to zero.
+    private static final double OPEN_TRACK = PASS + .3;
     private static final double ROCK_SPEED = (960 + 512) / PASS;
     private static final double EXHAUST_INTERVAL = Math.TAU * DRIVER_RADIUS / SPEED / 4;
     private static ShaderInstance shader;
@@ -31,7 +33,6 @@ public final class TitleTrainScene {
     private double seconds;
 
     public static void registerShader(RegisterShadersEvent event) {
-        TitleCover.registerShader(event);
         shader = null;
         try {
             event.registerShader(new ShaderInstance(event.getResourceProvider(), AppleTrainMod.id("title_train"),
@@ -41,7 +42,7 @@ public final class TitleTrainScene {
         }
     }
 
-    void render(GuiGraphics g, int left, int top, int width, int height, double speed, float camera) {
+    void render(GuiGraphics g, int left, int top, int width, int height, double speed, float approach) {
         long now = Util.getMillis();
         // A return from another screen must not fast-forward the shot.
         if (previous >= 0) seconds += Math.clamp(now - previous, 0, 150) * speed / 1000;
@@ -51,9 +52,10 @@ public final class TitleTrainScene {
         g.enableScissor(left, top, left + width, top + height);
         g.pose().pushPose();
         try {
-            // A short dolly out with overscan keeps the sky covering the frame.
-            float zoom = 1 + .034f * camera;
-            g.pose().translate(left - width * .009f * camera, top - height * .017f * camera, 0);
+            // Pull back from the headlamp. Decelerate into the same tracking shot the menu uses.
+            float camera = approach * approach * (3 - 2 * approach);
+            float zoom = 1 + .22f * camera;
+            g.pose().translate(left - width * .60f * (zoom - 1), top - height * .68f * (zoom - 1), 0);
             g.pose().scale(width * zoom / 960f, height * zoom / 540f, 1);
             RenderSystem.enableBlend();
             RenderSystem.defaultBlendFunc();
@@ -72,10 +74,10 @@ public final class TitleTrainScene {
     /** Back to front, in one draw call. The UI stays outside the scene transform. */
     private record Layers(BufferBuilder buffer, Matrix4f pose) {
         void draw(double time, float camera) {
-            // Start on the open trestle. Change locations at the middle of the rock face,
-            // where both the landscape and the train are completely occluded.
+            // Start halfway out of the tunnel, easing into normal speed on the trestle.
+            // Use one travel distance for the portal, rods, rail, and steam emission.
             double cycle = time % (2 * LEG);
-            double route = (cycle + 10) % (2 * LEG);
+            double route = (cycle + OPEN_TRACK - (OPEN_TRACK - PASS / 2) * camera) % (2 * LEG);
             boolean lake = route >= LEG;
             double leg = route % LEG;
             boolean entering = leg > LEG / 2;
@@ -83,12 +85,17 @@ public final class TitleTrainScene {
             double extent = (PASS - Math.abs(fromTunnel)) * ROCK_SPEED;
 
             // A rightward camera move shifts nearer planes farther left. Rail and wheels share depth.
-            double offset = 56 * Math.exp(-leg / 9) - 19 + 32 * camera;
+            double offset = 56 * Math.exp(-leg / 9) - 19 + 54 * camera;
             double tracking = SPEED * leg + offset - 37;
             int u = lake ? 1024 : 0;
             sprite(u, 0, 960, 540, 0, 0);
             strip(u, 544, lake ? 320 : 190, 960, tracking * (lake ? .09 : .14) + 5 * camera);
             strip(u, lake ? 870 : 942, 120, lake ? 960 : 1020, tracking);
+
+            // The lamp and windows cut through the dark before the valley comes into view.
+            if (camera > 0) {
+                quad(2, 1480, 1, 1, 0, 0, 960, 540, 0, camera);
+            }
 
             // The far jamb is behind the train. The near jamb, rock and trees pass in front.
             if (extent > -26) {
@@ -101,7 +108,7 @@ public final class TitleTrainScene {
             windows(cycle, offset);
             sprite(486, 1192, 320, 120, 265 + offset, 321);
             quad(650, 1340, 360, 65, 420 + 34 * Math.sin(cycle * Math.TAU / (2 * LEG)), 410, 470, 67, 0, .15);
-            strip(u, lake ? 1000 : 738, 200, 960, tracking * 1.63 + 21 * camera);
+            strip(u, lake ? 1000 : 738, 200, 960, tracking * 1.63 + 40 * camera);
             if (extent > 0) tunnel(entering, extent, fromTunnel);
             quad(0, 1066, 480, 270, 0, 0, 960, 540, 0, 1);
         }

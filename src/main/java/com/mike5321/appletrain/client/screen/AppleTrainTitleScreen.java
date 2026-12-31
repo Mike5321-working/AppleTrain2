@@ -22,7 +22,7 @@ import net.neoforged.neoforge.client.gui.ModListScreen;
 import java.util.ArrayList;
 import java.util.List;
 
-/** The moving route stays behind the opening cover and the stationary menu. */
+/** The train follows a continuous route behind the stationary menu. */
 public final class AppleTrainTitleScreen extends Screen {
     private final TitleTrainScene scene = new TitleTrainScene();
     private static final ResourceLocation SYMBOLS = AppleTrainMod.id("textures/gui/title/symbols.png");
@@ -131,22 +131,13 @@ public final class AppleTrainTitleScreen extends Screen {
         super.render(g, mouseX, mouseY, partialTick);
     }
 
-    /** Only the initial loading overlay calls this. Returning from another screen resumes the route. */
-    public void renderArrival(GuiGraphics g, float partialTick, float t) {
-        boolean turn = TitleCover.available() && !ClientConfig.isScreenShakeDisabled();
-        float camera = turn ? 1 - ease(t, .21f, .96f) : 0;
-        drawNight(g, camera);
-        if (turn) {
-            TitleCover.render(g, minecraft.getWindow(), STARTUP, t);
-        } else {
-            int shade = Math.round(255 * (1 - ease(t, 0, .76f)));
-            if (shade > 0) g.fill(0, 0, width, height, shade << 24);
-        }
-        g.flush();
-
-        // Reveal the destination in place only after the lettering on the cover has passed.
-        drawWordmark(g, ease(t, turn ? .64f : .16f, .90f));
-        float controls = ease(t, turn ? .69f : .36f, 1);
+    /** Draw the first stretch of track and return the opacity of the original loading artwork. */
+    public float renderArrival(GuiGraphics g, float partialTick, float t) {
+        boolean moving = !ClientConfig.isScreenShakeDisabled() && minecraft.options.panoramaSpeed().get() > 0;
+        drawNight(g, moving ? 1 - t : 0);
+        // Hold the frame clear of type while the headlamp emerges from the tunnel.
+        drawWordmark(g, ease(t, .57f, .91f));
+        float controls = ease(t, .68f, 1);
         if (controls > 0) {
             g.setColor(1, 1, 1, controls);
             try {
@@ -155,6 +146,8 @@ public final class AppleTrainTitleScreen extends Screen {
                 g.setColor(1, 1, 1, 1);
             }
         }
+        g.flush();
+        return 1 - ease(t, 0, moving ? .31f : .52f);
     }
 
     private static float ease(float progress, float start, float end) {
@@ -162,14 +155,14 @@ public final class AppleTrainTitleScreen extends Screen {
         return t * t * (3 - 2 * t);
     }
 
-    private void drawNight(GuiGraphics g, float camera) {
+    private void drawNight(GuiGraphics g, float approach) {
         g.fill(0, 0, width, height, 0xFF010203);
         int sceneWidth = Math.min(Math.round(height * 2.25f), stacked() ? Math.round(width * 1.25f) : width);
         int sceneHeight = Math.round(sceneWidth * 9f / 16);
         int left = stacked() ? (width - sceneWidth) / 2 : width - sceneWidth;
         // Anchor the bridge at the lower fifth while preserving the train's proportions.
         int top = Math.max(height - sceneHeight, Math.round(.81f * height - 423f / 540 * sceneHeight));
-        scene.render(g, left, top, sceneWidth, sceneHeight, minecraft.options.panoramaSpeed().get(), camera);
+        scene.render(g, left, top, sceneWidth, sceneHeight, minecraft.options.panoramaSpeed().get(), approach);
     }
 
     private void drawWordmark(GuiGraphics g, float opacity) {
