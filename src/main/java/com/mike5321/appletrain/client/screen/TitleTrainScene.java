@@ -20,8 +20,11 @@ import java.io.IOException;
 /** Side-on tracking shot. All coordinates and distances are in the 960 x 540 artwork space. */
 public final class TitleTrainScene {
     private static final ResourceLocation NIGHT = AppleTrainMod.id("textures/gui/title/night.png");
-    private static final double SPEED = 19; // pixels of rail per second
     private static final double DRIVER_RADIUS = 12;
+    private static final double SPEED = Math.TAU * DRIVER_RADIUS / 3; // one driving wheel revolution every 3s
+    private static final double LEG = 24; // seconds between the centers of two tunnels
+    private static final double PASS = 8; // near rock face takes 8s to clear the camera
+    private static final double ROCK_SPEED = (960 + 512) / PASS;
     private static final double EXHAUST_INTERVAL = Math.TAU * DRIVER_RADIUS / SPEED / 4;
     private static ShaderInstance shader;
     private long previous = -1;
@@ -44,6 +47,7 @@ public final class TitleTrainScene {
         previous = now;
 
         g.flush();
+        g.enableScissor(left, top, left + width, top + height);
         g.pose().pushPose();
         try {
             g.pose().translate(left, top, 0);
@@ -58,36 +62,64 @@ public final class TitleTrainScene {
         } finally {
             RenderSystem.disableBlend();
             g.pose().popPose();
+            g.disableScissor();
         }
     }
 
     /** Back to front, in one draw call. The UI stays outside the scene transform. */
     private record Layers(BufferBuilder buffer, Matrix4f pose) {
         void draw(double time) {
-            double distance = SPEED * time;
-            // Let the engine enter from the right before matching its speed.
-            double offset = 56 * Math.exp(-time / 9) - 19;
-            double tracking = distance + offset - 37;
-            sprite(0, 0, 960, 540, 0, 0);
-            strip(544, 190, 960, tracking * .14);
-            strip(942, 120, 1020, tracking);
-            exhaust(time, offset);
+            // Start on the open trestle. Change locations at the middle of the rock face,
+            // where both the landscape and the train are completely occluded.
+            double cycle = time % (2 * LEG);
+            double route = (cycle + 10) % (2 * LEG);
+            boolean lake = route >= LEG;
+            double leg = route % LEG;
+            boolean entering = leg > LEG / 2;
+            double fromTunnel = entering ? leg - LEG : leg;
+            double extent = (PASS - Math.abs(fromTunnel)) * ROCK_SPEED;
+
+            double offset = 56 * Math.exp(-leg / 9) - 19;
+            double tracking = SPEED * leg + offset - 37;
+            int u = lake ? 1024 : 0;
+            sprite(u, 0, 960, 540, 0, 0);
+            strip(u, 544, lake ? 320 : 190, 960, tracking * (lake ? .09 : .14));
+            strip(u, lake ? 870 : 942, 120, lake ? 960 : 1020, tracking);
+
+            // The far jamb is behind the train. The near jamb, rock and trees pass in front.
+            if (extent > -26) {
+                quad(entering ? 524 : 614, 1476, entering ? 90 : -90, 120,
+                        entering ? extent - 64 : 934 - extent, 304, 90, 120, 0, 1);
+            }
+            exhaust(leg, offset);
             sprite(486, 1066, 468, 80, 530 + offset, 346);
-            wheels(distance, offset);
-            windows(time, offset);
+            wheels(SPEED * leg, offset);
+            windows(cycle, offset);
             sprite(486, 1192, 320, 120, 265 + offset, 321);
-            // A thin bank of mist between the rail and the nearest trees.
-            quad(650, 1340, 360, 65, 420 + 34 * Math.sin(time * .13), 410, 470, 67, 0, .15);
-            strip(738, 200, 960, tracking * 1.63);
+            quad(650, 1340, 360, 65, 420 + 34 * Math.sin(cycle * Math.TAU / (2 * LEG)), 410, 470, 67, 0, .15);
+            strip(u, lake ? 1000 : 738, 200, 960, tracking * 1.63);
+            if (extent > 0) tunnel(entering, extent, fromTunnel);
             quad(0, 1066, 480, 270, 0, 0, 960, 540, 0, 1);
         }
 
+        private void tunnel(boolean entering, double extent, double fromTunnel) {
+            // Mirror only the facing stonework. Both portals travel left to right.
+            if (extent > 512) {
+                quad(2, 1480, 1, 1, entering ? 0 : 960 + 512 - extent, 0, extent - 512, 540, 0, 1);
+            }
+            quad(entering ? 0 : 512, 1476, entering ? 512 : -512, 540,
+                    entering ? extent - 512 : 960 - extent, 0, 512, 540, 0, 1);
+            // The moving pool of light crosses the cut without reversing or resetting.
+            double lamp = 112 + fromTunnel * ROCK_SPEED;
+            if (lamp > -736) sprite(1024, 1476, 736, 270, lamp, 270);
+        }
+
         // Split the repeating strip at the wrap point. The atlas has a one-pixel gutter on both ends.
-        private void strip(int v, int height, int period, double scroll) {
+        private void strip(int u, int v, int height, int period, double scroll) {
             double seam = scroll % period;
             double end = Math.min(seam, 960);
-            if (end > 0) sprite(2 + period - seam, v, end, height, 0, 540 - height);
-            if (end < 960) sprite(2, v, 960 - end, height, end, 540 - height);
+            if (end > 0) sprite(u + 2 + period - seam, v, end, height, 0, 540 - height);
+            if (end < 960) sprite(u + 2, v, 960 - end, height, end, 540 - height);
         }
 
         private void wheels(double distance, double offset) {
@@ -122,16 +154,15 @@ public final class TitleTrainScene {
             quad(810, 1192, 96, 96, x - r, 423 - 2 * r, 2 * r, 2 * r, angle, 1);
         }
 
-        private void windows(double time, double offset) {
+        private void windows(double cycle, double offset) {
             // Separate compartments, never the cab or headlamp. Fade the glass and its spill together.
-            double cycle = time % 43;
             for (int i = 0; i < 17; i++) {
                 int panel = i % 11 * 15 + i / 11 * 178;
                 double light = switch (i) {
                     case 4, 5 -> 1 - blackout(cycle, 3.2, 6.7);
-                    case 8 -> 1 - blackout(cycle, 12.4, 16.9);
+                    case 8 -> 1 - blackout(cycle, 7.6, 9.9);
                     case 1, 2 -> 1 - blackout(cycle, 24.3, 28.1);
-                    case 10 -> 1 - blackout(cycle, 35.5, 38.4);
+                    case 10 -> 1 - blackout(cycle, 31.2, 34.6);
                     default -> 1;
                 };
                 double x = 736 + offset + panel;
@@ -149,25 +180,29 @@ public final class TitleTrainScene {
             return t * t * (3 - 2 * t);
         }
 
-        private void exhaust(double time, double offset) {
+        private void exhaust(double leg, double offset) {
             // Four exhaust beats per driving-wheel revolution. Several overlapping wisps per beat
             // rise quickly at the stack, then spread and drift back in the slipstream.
             double step = EXHAUST_INTERVAL / 4;
-            long newest = (long) (time / step);
+            long newest = (long) (leg / step);
             for (long i = newest - 76; i <= newest; i++) {
-                double age = time - i * step;
+                double age = leg - i * step;
+                // Steam emitted inside the bore cannot already be floating over the next valley.
+                double emitted = leg - age;
+                double clearance = 1024 - ROCK_SPEED * (PASS - emitted) - (565 + offset);
+                if (clearance < 0) continue;
                 double rise = 1 - Math.exp(-age / 3.3);
                 double pulse = Math.cos(i * Math.PI / 2);
                 double radius = 9 + 33 * rise + 1.25 * age + pulse * 2.6;
                 double x = offset + 565 + (SPEED + 6) * (age - .52 * (1 - Math.exp(-age / .52)));
                 double y = 352 - 66 * rise - age * 1.6 + rise * (6 * Math.sin(i * .32) + 3 * Math.sin(i * .95 + age));
-                double opacity = smooth(age / .32) * smooth((19 - age) / 13) * (.65 + .1 * pulse) / (1 + age * .21);
+                double opacity = smooth(clearance / 28) * smooth(age / .32) * smooth((19 - age) / 13) * (.65 + .1 * pulse) / (1 + age * .21);
                 quad((int) (i & 3) * 128, 1340, 128, 128, x - radius, y - radius,
                         radius * 2, radius * 2, .27 * Math.sin(i * 2.7 + age * .55), opacity);
             }
             // A little condensate at the front cylinder on alternate beats.
             for (long i = newest / 8 - 1; i <= newest / 8; i++) {
-                double age = time - i * step * 8;
+                double age = leg - i * step * 8;
                 double alpha = .33 * smooth(age / .18) * smooth((2.8 - age) / 2.6);
                 quad(512, 1340, 128, 128, offset + 548 + 10 * age, 405 - 11 * age,
                         13 + 22 * age, 10 + 12 * age, 0, alpha);
@@ -193,7 +228,7 @@ public final class TitleTrainScene {
         }
 
         private void vertex(double x, double y, double u, double v, int color) {
-            buffer.addVertex(pose, (float) x, (float) y, 0).setUv((float) (u / 1024), (float) (v / 1472)).setColor(color);
+            buffer.addVertex(pose, (float) x, (float) y, 0).setUv((float) (u / 2048), (float) (v / 2048)).setColor(color);
         }
     }
 }
