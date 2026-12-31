@@ -11,6 +11,7 @@ import com.mike5321.appletrain.client.gui.RoleNameRenderer;
 import com.mike5321.appletrain.client.gui.RoundTextRenderer;
 import com.mike5321.appletrain.client.gui.TimeRenderer;
 import com.mike5321.appletrain.client.screen.AppleTrainTitleScreen;
+import com.mike5321.appletrain.client.screen.JourneyPanel;
 import com.mike5321.appletrain.client.screen.LimitedInventoryScreen;
 import com.mike5321.appletrain.client.screen.NoteScreen;
 import com.mike5321.appletrain.client.state.ClientStateCache;
@@ -112,6 +113,7 @@ public final class ClientEventHandler {
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onRenderNameTag);
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onMovementInputUpdate);
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onScreenOpening);
+        NeoForge.EVENT_BUS.addListener(JourneyPanel::onVanillaInventory);
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onRenderGuiLayerPre);
         NeoForge.EVENT_BUS.addListener(DownedWorldEffects::onRenderLevelStage);
     }

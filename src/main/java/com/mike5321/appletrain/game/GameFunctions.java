@@ -3,6 +3,7 @@ package com.mike5321.appletrain.game;
 import com.google.common.collect.Lists;
 import com.mike5321.appletrain.AppleTrainMod;
 import com.mike5321.appletrain.api.GameMode;
+import com.mike5321.appletrain.api.ModGameModes;
 import com.mike5321.appletrain.api.MapEffect;
 import com.mike5321.appletrain.api.event.AllowPlayerDeathEvent;
 import com.mike5321.appletrain.api.event.GameLifecycleEvent;
@@ -97,6 +98,13 @@ public final class GameFunctions {
             return false;
         }
         boolean modular = TrainGame.selected(level);
+        if (gameMode == ModGameModes.JOURNEY && !modular) {
+            for (ServerPlayer player : level.players()) {
+                if (player.hasPermissions(2)) player.sendSystemMessage(Component.literal("请先选择有终点的列车方案，例如 /appletrain:train select demo"));
+            }
+            level.getData(ModAttachments.AUTO_START).reset();
+            return false;
+        }
         if (modular) {
             try {
                 TrainService.get(level).prepareGame(level);
@@ -408,6 +416,15 @@ public final class GameFunctions {
                 || alreadyDowned;
 
         if (!instantDeath) {
+            GameState game = serverVictim.level().getData(ModAttachments.GAME_STATE);
+            if (GameConstants.DeathReasons.KNIFE.equals(deathReason) && game.getGameStatus() == GameState.GameStatus.ACTIVE
+                    && game.journey().preventKnife(victim.getUUID(), killer == null ? null : killer.getUUID(),
+                    victim.getRandom().nextInt(100))) {
+                boolean doctor = victim.getUUID().equals(game.journey().doctor());
+                serverVictim.displayClientMessage(Component.literal(doctor ? "医生自救，未倒地" : "止血带挡下刀伤，已消耗"), true);
+                game.sync();
+                return;
+            }
             downPlayer(serverVictim, killer, deathReason);
             return;
         }
@@ -472,7 +489,9 @@ public final class GameFunctions {
         serverVictim.closeContainer();
         serverVictim.setGameMode(GameType.SPECTATOR);
 
-        if (creditedKiller != null) {
+        var journey = serverVictim.level().getData(ModAttachments.GAME_STATE).journey();
+        journey.eliminate(serverVictim.getUUID());
+        if (creditedKiller != null && journey.people().isEmpty()) {
             // Replenish any used derringers in killer's inventory
             for (List<ItemStack> compartment : creditedKiller.getInventory().compartments) {
                 for (ItemStack stack : compartment) {

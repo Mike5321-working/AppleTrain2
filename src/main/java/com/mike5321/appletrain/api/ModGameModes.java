@@ -1,6 +1,7 @@
 package com.mike5321.appletrain.api;
 
 import com.mike5321.appletrain.AppleTrainMod;
+import com.mike5321.appletrain.game.gamemode.JourneyGameMode;
 import com.mike5321.appletrain.game.gamemode.MurderGameMode;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
@@ -16,7 +17,10 @@ public final class ModGameModes {
 
     public static final ResourceLocation MURDER_ID = AppleTrainMod.id("murder");
 
-    public static final GameMode MURDER = registerGameMode(MURDER_ID, new MurderGameMode(MURDER_ID));
+    // Read-only compatibility for an already-running legacy save. No command or UI registration.
+    public static final GameMode MURDER = new MurderGameMode(MURDER_ID);
+    public static final ResourceLocation JOURNEY_ID = AppleTrainMod.id("harpy_journey");
+    public static final GameMode JOURNEY = registerGameMode(JOURNEY_ID, new JourneyGameMode(JOURNEY_ID));
 
     private ModGameModes() {
     }

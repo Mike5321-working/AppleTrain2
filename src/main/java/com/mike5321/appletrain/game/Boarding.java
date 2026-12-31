@@ -86,6 +86,10 @@ public final class Boarding {
         }
     }
 
+    public void recordPersonalResult(UUID id, boolean won, boolean alive) {
+        results.put(id, new LuggagePayload(id, bags.getOrDefault(id, 0), true, won, alive));
+    }
+
     public void recordResult(RoundEndState round) {
         results.clear();
         for (var entry : round.getPlayers()) {

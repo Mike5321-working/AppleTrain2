@@ -308,6 +308,10 @@ public final class ModularTrainGameTests {
         var registries = level.registryAccess();
         GameState game = new GameState(level);
         game.setGameMode(ModGameModes.MURDER);
+        GameState lobby = new GameState(level);
+        lobby.deserializeNBT(registries, game.serializeNBT(registries));
+        test.assertTrue(lobby.getGameMode() == ModGameModes.JOURNEY, "Idle save exposed legacy game mode");
+        game.setGameStatus(GameState.GameStatus.ACTIVE);
         UUID killer = UUID.randomUUID(), ally = UUID.randomUUID(), witness = UUID.randomUUID();
         game.addRole(killer, ModRoles.KILLER);
         game.addRole(ally, ModRoles.KILLER);
@@ -325,6 +329,8 @@ public final class ModularTrainGameTests {
         GameState reload = new GameState(level);
         reload.deserializeNBT(registries, game.serializeNBT(registries));
         test.assertTrue(reload.getRoles().size() == 3 && reload.writeSyncTagForUuid(killer).equals(killerTag), "Changed roles or poison marker after save");
+        reload.setGameStatus(GameState.GameStatus.INACTIVE);
+        test.assertTrue(reload.getGameMode() == ModGameModes.JOURNEY, "Legacy save kept the old mode after finishing");
         test.succeed();
     }
 

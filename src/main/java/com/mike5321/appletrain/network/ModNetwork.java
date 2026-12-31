@@ -10,7 +10,7 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 /** Registers gameplay, train and state synchronization payloads on the same required protocol. */
 public final class ModNetwork {
-    public static final String PROTOCOL_VERSION = "5";
+    public static final String PROTOCOL_VERSION = "6";
 
     private ModNetwork() {
     }

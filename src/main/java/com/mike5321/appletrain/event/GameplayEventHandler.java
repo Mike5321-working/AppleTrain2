@@ -10,6 +10,7 @@ import com.mike5321.appletrain.registry.ModSounds;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.player.PlayerDownedState;
 import com.mike5321.appletrain.state.world.GameState;
+import com.mike5321.appletrain.game.gamemode.JourneyGameMode;
 import com.mike5321.appletrain.util.AdventureUsable;
 import com.mike5321.appletrain.util.PoisonUtils;
 import com.mike5321.appletrain.util.Scheduler;
@@ -162,7 +163,7 @@ public final class GameplayEventHandler {
         }
 
         GameState gameState = player.level().getData(ModAttachments.GAME_STATE);
-        boolean canPickUpGun = gameState.isInnocent(player)
+        boolean canPickUpGun = (gameState.isInnocent(player) || gameState.journey().people().contains(player.getUUID()))
                 && !player.equals(itemEntity.getOwner())
                 && !player.getInventory().contains(stack -> stack.is(ModItemTags.GUNS));
         if (!canPickUpGun) {
@@ -209,6 +210,9 @@ public final class GameplayEventHandler {
 
     private static void onPlayerLoggedOut(final PlayerEvent.PlayerLoggedOutEvent event) {
         cancelBedPoison(event.getEntity().getUUID());
+        if (event.getEntity() instanceof ServerPlayer p) {
+            p.serverLevel().getData(ModAttachments.GAME_STATE).journey().disconnect(p.getUUID());
+        }
     }
 
     private static void onServerStopping(final ServerStoppingEvent event) {
@@ -279,6 +283,12 @@ public final class GameplayEventHandler {
         Player player = event.getEntity();
         if (GameFunctions.isPlayerDowned(player)) {
             event.setCancellationResult(InteractionResult.FAIL);
+            event.setCanceled(true);
+            return;
+        }
+        if (event.getHand() == InteractionHand.MAIN_HAND && player instanceof ServerPlayer actor
+                && event.getTarget() instanceof ServerPlayer target && JourneyGameMode.interact(actor, target)) {
+            event.setCancellationResult(InteractionResult.SUCCESS);
             event.setCanceled(true);
             return;
         }

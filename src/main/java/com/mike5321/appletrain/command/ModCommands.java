@@ -26,7 +26,6 @@ public final class ModCommands {
         StartCommand.register(dispatcher);
         StopCommand.register(dispatcher);
         SetVisualCommand.register(dispatcher);
-        ForceRoleCommand.register(dispatcher);
         SetTimerCommand.register(dispatcher);
         UpdateDoorsCommand.register(dispatcher);
     }

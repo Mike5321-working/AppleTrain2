@@ -50,7 +50,6 @@ final class ConsoleTools {
 
     private static Field onOff() { return Field.options("设置", "true", "true", "false"); }
     private static Field time() { return Field.options("时段", "day", "day", "sundown", "night"); }
-    private static Field role() { return Field.options("角色", "killer", "killer", "vigilante"); }
     private static Field player() {
         var conn = Minecraft.getInstance().getConnection();
         var list = conn == null ? List.<String>of() : conn.getOnlinePlayers().stream()
@@ -224,7 +223,7 @@ final class ConsoleTools {
                         Field.number("X", 0), Field.number("Y", 0), Field.number("Z", 0)));
     }
 
-    /** Game rules, weights, manual start & player commands for MATCH_FLAG Tab 1. */
+    /** Game rules, manual start & player commands for MATCH_FLAG Tab 1. */
     void rulesAndPlayersCommands(GuiGraphics g) {
         if (!inOverworld()) {
             p.paragraph(g, "游戏规则与玩家操控作用于主世界，请先返回主世界。", GOLD);
@@ -232,26 +231,20 @@ final class ConsoleTools {
         }
         stop(g);
         p.section(g, "开局与玩法规则", "全服生效，提交后在聊天栏确认");
-        p.row(g, info("当前游戏规则", "gameSettings info"), info("角色权重", "gameSettings weights check"));
+        p.row(g, info("当前游戏规则", "gameSettings info"));
         p.row(g, fields("默认玩法与时段", "用于自动开局，立即更新地图效果。",
                         a -> "mapVariables set gameModeAndMapEffect appletrain:" + a[0] + " appletrain:harpy_express_" + a[1],
-                        Field.options("玩法", "murder", "murder"), time()),
+                        Field.options("玩法", "harpy_journey", "harpy_journey"), time()),
                 form("自动开局倒计时", "0 关闭，1–60 秒。人数足够会自动开局并处理背包。", "gameSettings set autoStart", Field.number("秒", 0)));
         p.row(g, form("活动边界", "切换玩家边界限制。", "gameSettings set bounds", onOff()),
                 form("玩法限制", "更改服务器玩法限制。", "gameSettings set restrictions", onOff()));
-        p.row(g, form("误杀反噬概率", "每次误杀的概率增量，0 到 1。", "gameSettings set backfireChancePerInnocentKill", new Field("增量", "0.1")));
-        p.row(g, form("角色人数比例", "每多少名玩家分配一个该角色，最少 3。", "gameSettings set roleDividend", role(), Field.number("人数", 6)),
-                form("调整抽取权重", "更新指定角色的累计轮数。", "gameSettings weights set", role(), player(), Field.number("轮数", 0)));
-        p.row(g, form("启用/停用权重", "切换时将重置所有权重。", "gameSettings set weights", onOff()),
-                apply("重置全部权重", "清空全部玩家的角色权重。", "gameSettings weights reset"));
 
         p.section(g, "玩家操控与手动开局", "对局测试与房间门管理");
-        p.row(g, form("指定下局角色", "为指定玩家安排下一局角色。", "forceRole", role(), player()));
         p.row(g, fields("给自己客房钥匙", "输入完整锁名。", a -> "giveRoomKey \"" + a[0] + "\"", new Field("锁名", "")),
                 apply("切换附近小门", "翻转附近 250 格水平、上下 10 格内已加载的小门。", "updateDoors"));
-        p.row(g, fields("命令行直接开局", "使用当前已选地图直接启动谋杀对局（至少 6 人）。",
+        p.row(g, fields("命令行直接开局", "使用有终点的列车线路启动个人旅程（至少 2 人）。",
                         a -> "start appletrain:" + a[0] + " appletrain:harpy_express_" + a[1] + " " + a[2],
-                        Field.options("玩法", "murder", "murder"),
+                        Field.options("玩法", "harpy_journey", "harpy_journey"),
                         time(), Field.number("分钟", 5)),
                 warn("强制结算", () -> confirmCommand("强制结束", "仅在正常结算失败时使用。所有参赛者将被强制结算。", "stop force")));
     }

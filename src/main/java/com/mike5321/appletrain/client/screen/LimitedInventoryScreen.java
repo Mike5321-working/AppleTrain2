@@ -23,6 +23,14 @@ public class LimitedInventoryScreen extends LimitedHandledScreen<InventoryMenu> 
     }
 
     @Override
+    protected void init() {
+        super.init();
+        if (JourneyPanel.current() != null) {
+            this.leftPos = Math.max(this.leftPos, Math.min(212, width - imageWidth - 6));
+        }
+    }
+
+    @Override
     protected void renderBg(@NotNull GuiGraphics guiGraphics, float partialTick, int mouseX, int mouseY) {
         guiGraphics.blit(BACKGROUND_TEXTURE, this.leftPos, this.topPos, 0, 0, this.imageWidth, this.imageHeight);
 
@@ -44,6 +52,7 @@ public class LimitedInventoryScreen extends LimitedHandledScreen<InventoryMenu> 
                 1f, 1f, 1f, 1f
         );
         guiGraphics.pose().popPose();
+        JourneyPanel.render(guiGraphics, leftPos);
     }
 
     @Override

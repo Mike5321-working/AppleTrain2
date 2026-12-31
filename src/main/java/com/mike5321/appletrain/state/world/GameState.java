@@ -1,6 +1,8 @@
 package com.mike5321.appletrain.state.world;
 
 import com.mike5321.appletrain.api.GameMode;
+import com.mike5321.appletrain.journey.DoctorRound;
+import com.mike5321.appletrain.journey.PersonalCard;
 import com.mike5321.appletrain.api.MapEffect;
 import com.mike5321.appletrain.api.ModGameModes;
 import com.mike5321.appletrain.api.ModMapEffects;
@@ -55,7 +57,8 @@ public class GameState implements INBTSerializable<CompoundTag> {
     private final Level level;
 
     private boolean enableWeights = false;
-    private GameMode gameMode = ModGameModes.MURDER;
+    private GameMode gameMode = ModGameModes.JOURNEY;
+    private boolean restoredLegacyRound;
     private MapEffect mapEffect = ModMapEffects.HARPY_EXPRESS_NIGHT;
     private boolean bound = true;
     private GameStatus gameStatus = GameStatus.INACTIVE;
@@ -67,6 +70,11 @@ public class GameState implements INBTSerializable<CompoundTag> {
     }
 
     private final Map<UUID, Role> roles = new HashMap<>();
+    private final DoctorRound journey = new DoctorRound();
+    private @Nullable PersonalCard privateCard;
+
+    public DoctorRound journey() { return journey; }
+    public @Nullable PersonalCard privateCard() { return privateCard; }
 
     // Server-only seed keeps anonymous poison markers stable across syncs, reconnects and saves.
     private long cohortSeed = UUID.randomUUID().getLeastSignificantBits();
@@ -126,6 +134,10 @@ public class GameState implements INBTSerializable<CompoundTag> {
             boarding.clear();
         }
         this.gameStatus = gameStatus;
+        if (gameStatus == GameStatus.INACTIVE && restoredLegacyRound) {
+            this.gameMode = ModGameModes.JOURNEY;
+            restoredLegacyRound = false;
+        }
         this.sync();
     }
 
@@ -203,6 +215,8 @@ public class GameState implements INBTSerializable<CompoundTag> {
     }
 
     public void clearRoleMap() {
+        journey.clear();
+        privateCard = null;
         this.cohortSeed = UUID.randomUUID().getLeastSignificantBits();
         this.roles.clear();
     }
@@ -233,13 +247,13 @@ public class GameState implements INBTSerializable<CompoundTag> {
 
     public GameMode getGameMode() {
         if (this.gameMode == null) {
-            this.gameMode = ModGameModes.MURDER;
+            this.gameMode = ModGameModes.JOURNEY;
         }
         return this.gameMode;
     }
 
     public void setGameMode(GameMode gameMode) {
-        this.gameMode = gameMode != null ? gameMode : ModGameModes.MURDER;
+        this.gameMode = gameMode != null ? gameMode : ModGameModes.JOURNEY;
         this.sync();
     }
 
@@ -358,7 +372,7 @@ public class GameState implements INBTSerializable<CompoundTag> {
 
     private void tickCommon() {
         if (this.gameMode == null) {
-            this.gameMode = ModGameModes.MURDER;
+            this.gameMode = ModGameModes.JOURNEY;
         }
         if (this.mapEffect == null) {
             this.mapEffect = ModMapEffects.HARPY_EXPRESS_NIGHT;
@@ -463,6 +477,10 @@ public class GameState implements INBTSerializable<CompoundTag> {
     }
 
     private void writeRoleView(CompoundTag tag, UUID id, @Nullable Role role) {
+        if (role == ModRoles.TRAVELER) {
+            PersonalCard card = journey.card(id);
+            if (card != null) tag.put("PersonalCard", card.save());
+        }
         if (role == null) {
             return;
         }
@@ -480,6 +498,7 @@ public class GameState implements INBTSerializable<CompoundTag> {
     public @NotNull CompoundTag serializeNBT(HolderLookup.@NotNull Provider provider) {
         CompoundTag tag = writeSharedFields(getGameMode());
         tag.putLong("CohortSeed", this.cohortSeed);
+        if (!journey.people().isEmpty()) tag.put("DoctorRound", journey.save());
         for (Role role : ModRoles.ROLES) {
             tag.put(role.identifier().toString(), nbtFromUuidList(this.getAllWithRole(role)));
         }
@@ -489,6 +508,9 @@ public class GameState implements INBTSerializable<CompoundTag> {
 
     @Override
     public void deserializeNBT(HolderLookup.@NotNull Provider provider, @NotNull CompoundTag tag) {
+        journey.load(tag.getCompound("DoctorRound"));
+        privateCard = tag.contains("PersonalCard", Tag.TAG_COMPOUND)
+                ? PersonalCard.load(tag.getCompound("PersonalCard")) : null;
         if (tag.contains("RoundSeed", Tag.TAG_LONG)) {
             this.cohortSeed = tag.getLong("RoundSeed");
         }
@@ -502,7 +524,10 @@ public class GameState implements INBTSerializable<CompoundTag> {
         if (tag.contains("GameMode", Tag.TAG_STRING)) {
             ResourceLocation id = ResourceLocation.tryParse(tag.getString("GameMode"));
             GameMode parsed = ModGameModes.fromId(id);
-            this.gameMode = parsed != null ? parsed : ModGameModes.MURDER;
+            if (ModGameModes.MURDER_ID.equals(id) && ("ACTIVE".equals(tag.getString("GameStatus"))
+                    || "STOPPING".equals(tag.getString("GameStatus")))) parsed = ModGameModes.MURDER;
+            this.gameMode = parsed != null ? parsed : ModGameModes.JOURNEY;
+            restoredLegacyRound = parsed == ModGameModes.MURDER;
         }
         if (tag.contains("MapEffect", Tag.TAG_STRING)) {
             ResourceLocation id = ResourceLocation.tryParse(tag.getString("MapEffect"));

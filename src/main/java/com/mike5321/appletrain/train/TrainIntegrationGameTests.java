@@ -4,6 +4,8 @@ import com.mike5321.appletrain.AppleTrainMod;
 import com.mike5321.appletrain.api.GameMode;
 import com.mike5321.appletrain.api.ModGameModes;
 import com.mike5321.appletrain.api.ModMapEffects;
+import com.mike5321.appletrain.api.ModRoles;
+import com.mike5321.appletrain.journey.DoctorRound;
 import com.mike5321.appletrain.block.TrainDoorBlock;
 import com.mike5321.appletrain.blockentity.BeveragePlateBlockEntity;
 import com.mike5321.appletrain.blockentity.SmallDoorBlockEntity;
@@ -254,8 +256,8 @@ public final class TrainIntegrationGameTests {
                     .thenWaitUntil(this::idle)
                     .thenExecute(this::connect);
             abortBoarding();
-            round(ModGameModes.MURDER, "demo", 6, true);
-            round(ModGameModes.MURDER, "short", 6, false);
+            round(ModGameModes.JOURNEY, "demo", 6, true);
+            round(ModGameModes.JOURNEY, "short", 6, false);
             publishedCoachRound();
             steps.thenExecute(this::checkAfterGames)
                     .thenWaitUntil(this::ready)
@@ -493,7 +495,8 @@ public final class TrainIntegrationGameTests {
             map.setReadyArea(AABB.encapsulatingFullBlocks(lobby.east(2), lobby.offset(10, 3, 2)));
             map.setPlayArea(AABB.encapsulatingFullBlocks(head.offset(-16, -6, -12), head.offset(100, 12, 12)));
             map.setSpectatorSpawnPos(new MapVariablesState.PosWithOrientation(Vec3.atBottomCenterOf(head.above()), 0, 0));
-            data.plans.put("short", new TrainPlan("short", 1, head, data.plan("demo").move(4, 0).move(2, 0).slots(), ""));
+            data.routes.put("direct", new RoutePlan("direct", RoutePlan.Mode.FIXED, List.of("#96")));
+            data.plans.put("short", new TrainPlan("short", 1, head, data.plan("demo").move(4, 0).move(2, 0).slots(), "direct"));
             for (int i = 0; i < 7; i++) {
                 TestClient client = Phase5MultiplayerGameTests.connectTestClient(level, UUID.randomUUID(), "TrainTest" + i,
                         Vec3.atBottomCenterOf(lobby), GameType.ADVENTURE);
@@ -571,6 +574,10 @@ public final class TrainIntegrationGameTests {
                         test.assertTrue(run != null && run.game != null && run.players.size() == count && !game.isMapResetPending(),
                                 "Hot reset queued or missing players");
                         test.assertTrue(game.getGameMode() == mode && game.getRoles().size() == count, "Invalid role count");
+                        test.assertTrue(game.journey().people().size() == count
+                                && game.getAllWithRole(ModRoles.TRAVELER).size() == count
+                                && game.journey().doctor() != null && game.journey().counterpart() != null,
+                                "Missing individual journey or unexpected faction");
                         test.assertTrue(run.phase() == Journey.Phase.RUNNING && run.distance() > 0,
                                 "Train failed during play: " + run.problem);
                         test.assertTrue(Math.abs(level.getDayTime() - daytime) < 500, "World clock changed");
@@ -592,17 +599,40 @@ public final class TrainIntegrationGameTests {
                         }
                         if (plan.equals("club")) {
                             cleanCoach(run);
-                            rejects(test, () -> TrainCombat.mode(run, "drill"), "skirmish during a mystery");
+                            rejects(test, () -> TrainCombat.mode(run, "drill"), "skirmish during a journey");
                             PowerService.enable(level, run);
                             run.grid.configure(run.grid.index(4, "lamp"), "cut");
                         }
                         if (checkReconnect) verifyReconnect(run);
                         checkUnrelated();
-                        GameFunctions.finalizeGame(level);
+                        if (plan.equals("short")) {
+                            // Leave the train moving. The real odometer and terminus must settle this round.
+                            var round = game.journey();
+                            UUID doctor = round.doctor(), partner = round.counterpart();
+                            round.interact(doctor, partner, false, false, 1);
+                            round.interact(partner, doctor, false, false, 2);
+                            if (round.story() == DoctorRound.Story.FAMILY) {
+                                round.interact(doctor, partner, true, false, 3);
+                                round.interact(partner, doctor, true, false, 4);
+                            } else {
+                                round.interact(doctor, partner, true, true, 3);
+                            }
+                        } else if (checkReconnect) {
+                            level.getData(ModAttachments.GAME_TIME).setTime(0);
+                        } else GameFunctions.finalizeGame(level);
+                    }).thenWaitUntil(() -> {
+                        if (plan.equals("short")) {
+                            var round = game.journey();
+                            test.assertTrue(round.outcome() == DoctorRound.Outcome.ARRIVED
+                                    && round.card(round.doctor()).won() && round.card(round.counterpart()).won(),
+                                    "End of the live route did not produce two winners");
+                        } else if (checkReconnect) {
+                            test.assertTrue(game.journey().outcome() == DoctorRound.Outcome.TIMEOUT, "Timer did not expire");
+                        }
                     })
                     .thenWaitUntil(this::idle)
                     .thenExecute(() -> {
-                        test.assertTrue(game.getRoles().isEmpty() && !game.isRunning(), "Leftover roles");
+                        test.assertTrue(game.journey().people().isEmpty() && game.getRoles().isEmpty() && !game.isRunning(), "Leftover roles");
                         if (checkReconnect) verifyObserverReturn();
                         for (int i = 0; i < count; i++) {
                             ServerPlayer p = clients.get(i).player();
@@ -701,7 +731,7 @@ public final class TrainIntegrationGameTests {
                         previousRun = run.id;
                     }).thenExecuteAfter(4, () -> service.end(level, Journey.Mode.STANDALONE))
                     .thenWaitUntil(this::idle);
-            round(ModGameModes.MURDER, "club", 6);
+            round(ModGameModes.JOURNEY, "club", 6);
             steps.thenExecute(() -> service.prepare(level, "club", Journey.Mode.STANDALONE, false, 0, feedback::add))
                     .thenWaitUntil(this::ready).thenExecute(() -> {
                         cleanCoach(data.active);

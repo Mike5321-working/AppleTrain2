@@ -1233,6 +1233,8 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
             victimState.phase = Phase.RISING;
             victimState.riseTicks = 0;
             victimState.bleedTicksRemaining = GameConstants.DOWNED_BLEEDOUT_TICKS;
+            var game = rescuer.level().getData(ModAttachments.GAME_STATE);
+            if (game.journey().rescue(rescuer.getUUID(), victim.getUUID(), victimState.lastAttacker)) game.sync();
             victimState.lastAttacker = null;
             victim.refreshDimensions();
 

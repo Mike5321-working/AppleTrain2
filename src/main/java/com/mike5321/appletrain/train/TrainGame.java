@@ -1,5 +1,6 @@
 package com.mike5321.appletrain.train;
 
+import com.mike5321.appletrain.api.ModGameModes;
 import com.mike5321.appletrain.compat.VoiceChatCompat;
 import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.game.mapeffect.HarpyExpressTrainMapEffect;
@@ -42,6 +43,10 @@ public final class TrainGame {
     }
 
     static List<TrainTemplate.Spawn> checkBoarding(ServerLevel level, TrainRun run) {
+        if (level.getData(ModAttachments.GAME_STATE).getGameMode() == ModGameModes.JOURNEY
+                && run.route.terminus() == Long.MAX_VALUE) {
+            throw new IllegalStateException("个人旅程需要有终点的线路，请选用固定线路再发车");
+        }
         int count = GameFunctions.getReadyPlayerCount(level);
         if (count < level.getData(ModAttachments.GAME_STATE).getGameMode().minPlayerCount) {
             throw new IllegalStateException("准备区人数不足 " + count);

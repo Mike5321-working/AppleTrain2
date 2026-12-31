@@ -282,6 +282,18 @@ public final class DownedOverlayRenderer {
         Player hovered = DownedClientController.getHoveredDownedTarget();
         if (hovered != null) {
             PlayerDownedState hs = hovered.getData(ModAttachments.PLAYER_DOWNED);
+            var game = ClientStateCache.getGameState();
+            if (game != null && game.privateCard() != null && game.privateCard().physician()) {
+                var reason = hs.getDownReason();
+                String cause = GameConstants.DeathReasons.KNIFE.equals(reason) ? "刀伤"
+                        : GameConstants.DeathReasons.GUN.equals(reason) ? "枪伤"
+                        : GameConstants.DeathReasons.POISON.equals(reason) ? "中毒"
+                        : GameConstants.DeathReasons.BAT.equals(reason) ? "钝伤"
+                        : GameConstants.DeathReasons.GRENADE.equals(reason) ? "爆炸伤" : "伤因不明";
+                String care = hs.isBeingRescued() ? "已有旅客施救" : "需要急救";
+                drawPillBanner(guiGraphics, font, Component.literal("医生检查 · " + cause + " · " + care),
+                        w / 2, h / 2 - 35, 0xD1183335, 0xFFE6FAF1);
+            }
             String reviveKeyName = ClientStateCache.REVIVE_KEY.getTranslatedKeyMessage().getString().toUpperCase(Locale.ROOT);
             String dragKeyName = ClientStateCache.DRAG_KEY.getTranslatedKeyMessage().getString().toUpperCase(Locale.ROOT);
             String remStr = String.format(Locale.ROOT, "%.1f", hs.getBleedSecondsRemaining());

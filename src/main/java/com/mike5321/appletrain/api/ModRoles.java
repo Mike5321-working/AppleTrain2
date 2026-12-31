@@ -17,6 +17,8 @@ public final class ModRoles {
     public static final List<Role> ROLES = new ArrayList<>();
     public static final Map<ResourceLocation, Role> ROLES_BY_ID = new LinkedHashMap<>();
 
+    public static final Role TRAVELER = registerRole(new Role(
+            AppleTrainMod.id("traveler"), 0xDEC999, false, false, GameConstants.getInTicks(0, 10), true));
     public static final Role CIVILIAN = registerRole(new Role(
             AppleTrainMod.id("civilian"), 0x36E51B, true, false, GameConstants.getInTicks(0, 10), false));
     public static final Role VIGILANTE = registerRole(new Role(

@@ -84,6 +84,7 @@ public final class TrainRun {
     public @Nullable UUID game() { return game; }
     public VehicleState vehicle() { return vehicle; }
     public Itinerary route() { return route; }
+    public boolean ended() { return ended; }
     public double distance() { return journey.distance(); }
     public int speed() { return journey.speed(); }
     public Journey.Phase phase() { return journey.phase(); }

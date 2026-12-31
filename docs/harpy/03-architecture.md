@@ -8,7 +8,7 @@
 
 | 当前入口 | 它现在做什么 | 改动及边界 |
 | --- | --- | --- |
-| [ModGameModes](../../src/main/java/com/mike5321/appletrain/api/ModGameModes.java)、`GameModeArgumentType`、`LaunchSetup`、`client/train/ConsoleTools`、`CreatorPanel` | 注册、补全、校验和面板都引用 `murder` | 过渡期并列注册 `appletrain:harpy_journey` 供隔离测试。面板从服务端读取已发布玩法，删除写死的下拉值。最终只保留新正式玩法 |
+| [ModGameModes](../../src/main/java/com/mike5321/appletrain/api/ModGameModes.java)、`GameModeArgumentType`、`LaunchSetup`、`client/train/ConsoleTools`、`CreatorPanel` | 新局只注册 `appletrain:harpy_journey`，命令与面板已切换到[医生原型](doctor.md) | 后续让面板从服务端读取已发布玩法，删除写死的下拉值 |
 | [GameFunctions](../../src/main/java/com/mike5321/appletrain/game/GameFunctions.java)、`Boarding` | 准备、行李、上车、清包、初始化、发放、结算回厅集中在一起 | 保留公共流程。准备阶段生成并检查分配方案，行动阶段交给新模式，终局先存结果再清场。新局缺模块化列车时拒绝，禁止落到旧整图复制 |
 | [TrainGame](../../src/main/java/com/mike5321/appletrain/train/TrainGame.java) | 出生点打乱，按房间顺序循环发钥匙，随后直接请求固定发车速度 | 把选位、发房、发钥匙、发车拆开。按已校验的房间方案落位，由有权限的玩家发起行车请求 |
 | [GameState](../../src/main/java/com/mike5321/appletrain/state/world/GameState.java)、[StateEventHandler](../../src/main/java/com/mike5321/appletrain/state/StateEventHandler.java) | 每刻和登录时检查角色，角色为空可能改旁观、清背包。多处默认回落到旧模式 | 资格统一查当局名单与参赛状态，职业允许缺省。登录先认局再恢复。未知模式锁定恢复，禁止自动启动其他规则 |
@@ -113,7 +113,7 @@ flowchart TD
 **恢复顺序**　先读版本并迁移到临时对象，检查所有引用与账本守恒，再沿用 `TrainService.restore` 检查区块和 `BlockJournal`。核对运行号、对局号、名单、方案和阶段。确认前禁止行车、计时、交易和发放。临时窗口、离站确认、控制权与语音连接重建，未确认报价取消，已生效的合同与收据保留。恢复完发送全量的本人视图，随后再发增量。
 
 - 基线 `TrainData.read` 对未知外层版本会保留原始数据并锁定。新增可选字段时单测老档、新档、缺字段、未来版本和损坏档。若旧程序会忽略新字段并在保存时抹掉数据，须升级外层版本并加入显式旧版读取分支。禁止带新存档直接降级。
-- 旧 `murder` 运行须先用旧构建正常结束和备份。误加载进行中的旧局进入只读恢复，提示回原构建收尾。空闲旧地图保留工地、原作、编组、审批历史与返回点。缺少方案要求的能力时只阻止开启相关玩法，观光仍可用。
+- 升级前建议结束旧局并备份。医生原型保留进行中或收尾中的 `murder` 存档兼容逻辑，回到大厅即切换为个人旅程。空闲旧地图保留工地、原作、编组、审批历史与返回点。缺少方案要求的能力时只阻止开启相关玩法，观光仍可用。
 - 玩家数据与世界保存文件不能假设同时落盘。实物划转先记稳定业务号、源格快照、目的地和待交付凭证，采用保管位与唯一领取号。崩溃恢复逐项对账，确认已领就只补回执，未领且源已扣才重投保管位。无法证明归属时冻结该笔并报管理员，禁止同时回滚源和补发目的地。
 - `RECOVERY` 或 `BLOCKED` 时保留坐标、占用和问题原因，先救人再处理副本。保护检查失败不能直接清空离线集合、删区块、重置整个世界或发第二次奖励。
 
