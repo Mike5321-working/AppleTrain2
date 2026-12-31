@@ -3,13 +3,17 @@ package com.mike5321.appletrain.gametest;
 import com.mike5321.appletrain.AppleTrainMod;
 import com.mike5321.appletrain.api.ModGameModes;
 import com.mike5321.appletrain.api.ModMapEffects;
+import com.mike5321.appletrain.block.TelephoneBlock;
 import com.mike5321.appletrain.compat.IrisHelper;
 import com.mike5321.appletrain.compat.SodiumSceneryHelper;
 import com.mike5321.appletrain.compat.TrainVoicePlugin;
 import com.mike5321.appletrain.compat.VoiceChatCompat;
 import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.mixin.ModMixinPlugin;
+import com.mike5321.appletrain.network.OpenTelephonePayload;
+import com.mike5321.appletrain.registry.ModBlocks;
 import com.mike5321.appletrain.state.ModAttachments;
+import com.mike5321.appletrain.state.world.TelephoneExchange;
 import com.mike5321.appletrain.state.world.GameState;
 import com.mike5321.appletrain.state.world.MapVariablesState;
 import com.mojang.authlib.GameProfile;
@@ -17,6 +21,8 @@ import de.maxhenkel.voicechat.api.Group;
 import de.maxhenkel.voicechat.api.VoicechatConnection;
 import de.maxhenkel.voicechat.api.VoicechatServerApi;
 import io.netty.channel.embedded.EmbeddedChannel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.Connection;
@@ -27,6 +33,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -178,6 +185,106 @@ public final class Phase6CompatGameTests {
         helper.succeed();
     }
 
+    @GameTest(template = "empty", batch = "telephone")
+    public static void telephoneCalls(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        TelephoneExchange exchange = level.getData(ModAttachments.TELEPHONES);
+        BlockPos a = helper.absolutePos(new BlockPos(1, 2, 1));
+        BlockPos b = a.east(8);
+        var oldA = level.getBlockState(a);
+        var oldB = level.getBlockState(b);
+        var phone = ModBlocks.TELEPHONE.get().defaultBlockState();
+        ServerPlayer caller = null;
+        ServerPlayer recipient = null;
+        ServerPlayer third = null;
+        try {
+            level.setBlockAndUpdate(a, phone);
+            level.setBlockAndUpdate(b, phone);
+            int source = exchange.numberAt(a);
+            int target = exchange.numberAt(b);
+            helper.assertTrue(source != target, "Each extension must be unique");
+            TelephoneExchange saved = new TelephoneExchange(level);
+            saved.deserializeNBT(level.registryAccess(), exchange.serializeNBT(level.registryAccess()));
+            helper.assertTrue(saved.numberAt(b) == target && saved.numberAt(a) == source, "Directory must persist");
+
+            caller = connectDummyPlayer(level, "PhoneCaller", a.getCenter());
+            recipient = connectDummyPlayer(level, "PhoneRecipient", b.getCenter());
+            third = connectDummyPlayer(level, "PhoneOther", b.getCenter());
+            if (VoiceChatCompat.isVoiceChatLoaded()) {
+                VoiceChatLoadedVerifier.connectPhones(caller, recipient, third);
+            }
+            exchange.dial(caller, source, String.valueOf(target));
+            helper.assertFalse(exchange.isBusy(a), "A fabricated dial without a right-click must fail");
+            rightClickPhone(caller, a);
+            exchange.dial(caller, source, "@PhoneRecipient");
+            if (!VoiceChatCompat.isVoiceChatLoaded()) {
+                helper.assertFalse(exchange.isBusy(a), "Without Voice Chat neither phone should be occupied");
+            } else {
+                UUID from = caller.getUUID();
+                UUID to = recipient.getUUID();
+                helper.assertTrue(exchange.isBusy(a) && exchange.isBusy(b) && level.getBlockState(b).getValue(TelephoneBlock.LIT),
+                        "Both phones must be reserved while ringing");
+                rightClickPhone(third, b);
+                helper.assertFalse(VoiceChatCompat.isCallConnected(from, third.getUUID()), "Named calls cannot be intercepted");
+                helper.assertFalse(VoiceChatCompat.isCallConnected(from, to), "No microphone link before pickup");
+                rightClickPhone(recipient, b);
+                helper.assertTrue(VoiceChatCompat.isCallConnected(from, to) && VoiceChatCompat.isCallConnected(to, from),
+                        "Pickup must connect both directions");
+                rightClickPhone(third, b);
+                helper.assertTrue(VoiceChatCompat.isCallConnected(from, to), "A bystander cannot hang up");
+                for (int i = 0; i < 10; i++) {
+                    exchange.tick();
+                }
+                helper.assertTrue(VoiceChatCompat.isCallConnected(from, to), "Call stays connected near the phones");
+                rightClickPhone(caller, a);
+                helper.assertFalse(exchange.isBusy(b) || VoiceChatCompat.isCallConnected(to, from), "Hangup releases both ends");
+
+                rightClickPhone(caller, a);
+                exchange.dial(caller, source, String.valueOf(target));
+                rightClickPhone(third, b);
+                helper.assertTrue(VoiceChatCompat.isCallConnected(from, third.getUUID()), "Anyone may answer an extension");
+                third.teleportTo(a.getX(), a.getY(), a.getZ());
+                exchange.tick();
+                helper.assertFalse(exchange.isBusy(a) || VoiceChatCompat.isCallConnected(from, third.getUUID()), "Walking away disconnects");
+
+                rightClickPhone(caller, a);
+                exchange.dial(caller, source, String.valueOf(target));
+                recipient.setShiftKeyDown(true);
+                rightClickPhone(recipient, b);
+                recipient.setShiftKeyDown(false);
+                helper.assertFalse(exchange.isBusy(a) || VoiceChatCompat.isCallConnected(from, to), "Declining never connects");
+
+                rightClickPhone(caller, a);
+                exchange.dial(caller, source, String.valueOf(target));
+                for (int i = 0; i < 599; i++) {
+                    exchange.tick();
+                }
+                helper.assertTrue(exchange.isBusy(b), "Ringing lasts for 30 seconds");
+                exchange.tick();
+                helper.assertFalse(exchange.isBusy(b), "Unanswered calls time out");
+                rightClickPhone(caller, a);
+                exchange.dial(caller, source, String.valueOf(target));
+                rightClickPhone(recipient, b);
+                helper.assertTrue(VoiceChatCompat.isCallConnected(from, to), "Phone can be dialed again after timeout");
+                level.removeBlock(b, false);
+                helper.assertFalse(VoiceChatCompat.isCallConnected(from, to) || exchange.isBusy(a), "Breaking a phone disconnects");
+            }
+        } finally {
+            exchange.reset();
+            level.setBlockAndUpdate(a, oldA);
+            level.setBlockAndUpdate(b, oldB);
+            if (caller != null) level.getServer().getPlayerList().remove(caller);
+            if (recipient != null) level.getServer().getPlayerList().remove(recipient);
+            if (third != null) level.getServer().getPlayerList().remove(third);
+        }
+        helper.succeed();
+    }
+
+    private static void rightClickPhone(ServerPlayer player, BlockPos pos) {
+        ServerLevel level = player.serverLevel();
+        level.getBlockState(pos).useWithoutItem(level, player, new BlockHitResult(pos.getCenter(), Direction.UP, pos, false));
+    }
+
     private static ServerPlayer connectDummyPlayer(ServerLevel level, String name, Vec3 pos) {
         CommonListenerCookie cookie = new CommonListenerCookie(
                 new GameProfile(UUID.randomUUID(), name),
@@ -200,6 +307,7 @@ public final class Phase6CompatGameTests {
                 com.mike5321.appletrain.network.GunDropPayload.TYPE.id(),
                 com.mike5321.appletrain.network.AnnounceWelcomePayload.TYPE.id(),
                 com.mike5321.appletrain.network.LuggagePayload.TYPE.id(),
+                OpenTelephonePayload.TYPE.id(),
                 com.mike5321.appletrain.network.AnnounceEndingPayload.TYPE.id()
         ));
         level.getServer().getPlayerList().placeNewPlayer(connection, player, cookie);
@@ -209,6 +317,13 @@ public final class Phase6CompatGameTests {
     }
 
     private static final class VoiceChatLoadedVerifier {
+        private static void connectPhones(ServerPlayer... players) {
+            // SVC supports simulating connected clients for players without a real voice socket.
+            for (ServerPlayer player : players) {
+                TrainVoicePlugin.SERVER_API.getConnectionOf(player.getUUID()).setConnected(true);
+            }
+        }
+
         private static void verifyLiveAndEndToEnd(GameTestHelper helper, ServerLevel level) {
             // 1. Verify NeoForge Simple Voice Chat discovered @ForgeVoicechatPlugin TrainVoicePlugin
             //    and delivered VoicechatServerStartedEvent.

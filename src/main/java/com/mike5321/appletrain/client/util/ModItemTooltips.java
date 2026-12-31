@@ -1,5 +1,6 @@
 package com.mike5321.appletrain.client.util;
 
+import com.mike5321.appletrain.registry.ModBlocks;
 import com.mike5321.appletrain.registry.ModItems;
 import com.mike5321.appletrain.util.TooltipTextUtil;
 import net.minecraft.client.Minecraft;
@@ -46,6 +47,7 @@ public final class ModItemTooltips {
         addTooltipForItem(ModItems.BODY_BAG.get(), itemStack, tooltipList);
         addTooltipForItem(ModItems.MEDKIT.get(), itemStack, tooltipList);
         addTooltipForItem(ModItems.BLACKOUT.get(), itemStack, tooltipList);
+        addTooltipForItem(ModBlocks.TELEPHONE.get().asItem(), itemStack, tooltipList);
         addTooltipForItem(ModItems.NOTE.get(), itemStack, tooltipList);
         addTooltipForItem(ModItems.WORKSHOP_PASS.get(), itemStack, tooltipList);
         addTooltipForItem(ModItems.TRAIN_CONTROLLER.get(), itemStack, tooltipList);

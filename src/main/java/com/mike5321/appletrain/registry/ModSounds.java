@@ -10,7 +10,7 @@ import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
 /**
- * All 38 SoundEvents (33 individual + 5 vent shaft block sounds) and the VENT_SHAFT SoundType.
+ * Sound events and the vent shaft sound type.
  */
 public final class ModSounds {
     public static final DeferredRegister<SoundEvent> SOUNDS =
@@ -31,6 +31,8 @@ public final class ModSounds {
             BLOCK_VENT_SHAFT_HIT,
             BLOCK_VENT_SHAFT_FALL
     );
+
+    public static final DeferredHolder<SoundEvent, SoundEvent> TELEPHONE_RING = register("block.telephone.ring");
 
     // Block special sounds
     public static final DeferredHolder<SoundEvent, SoundEvent> BLOCK_CARGO_BOX_OPEN = register("block.cargo_box.open");

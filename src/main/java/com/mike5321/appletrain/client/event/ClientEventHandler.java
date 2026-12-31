@@ -26,6 +26,7 @@ import com.mike5321.appletrain.game.ColdExposure;
 import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.item.AttackUseItem;
 import com.mike5321.appletrain.network.AttackUsePayload;
+import com.mike5321.appletrain.registry.ModBlocks;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.player.PlayerDownedState;
 import com.mike5321.appletrain.state.player.PlayerPoisonState;
@@ -51,6 +52,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.levelgen.synth.ImprovedNoise;
+import net.minecraft.world.phys.BlockHitResult;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.ComputeFovModifierEvent;
@@ -275,10 +277,15 @@ public final class ClientEventHandler {
             event.setCanceled(true);
             return;
         }
+        Minecraft minecraft = Minecraft.getInstance();
+        if (event.isUseItem() && minecraft.level != null && minecraft.hitResult instanceof BlockHitResult hit
+                && minecraft.level.getBlockState(hit.getBlockPos()).is(ModBlocks.TELEPHONE.get())) {
+            // Require a fresh click to hang up instead of repeating pickup on a held use key.
+            minecraft.options.keyUse.setDown(false);
+        }
         if (!event.isAttack()) {
             return;
         }
-        Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.player != null && minecraft.player.getMainHandItem().getItem() instanceof AttackUseItem attackUseItem) {
             attackUseItem.triggerAttackUseClient(minecraft.player);
             PacketDistributor.sendToServer(AttackUsePayload.INSTANCE);

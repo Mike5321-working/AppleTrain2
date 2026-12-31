@@ -39,6 +39,10 @@ public final class ClientNetworkHooks {
         handler.onPoisonOverlay(translationKey);
     }
 
+    public static void openTelephone(OpenTelephonePayload payload) {
+        handler.openTelephone(payload);
+    }
+
     public static void onGunDrop() {
         handler.onGunDrop();
     }
@@ -71,6 +75,9 @@ public final class ClientNetworkHooks {
         }
 
         default void onPoisonOverlay(@NotNull String translationKey) {
+        }
+
+        default void openTelephone(OpenTelephonePayload payload) {
         }
 
         default void onGunDrop() {

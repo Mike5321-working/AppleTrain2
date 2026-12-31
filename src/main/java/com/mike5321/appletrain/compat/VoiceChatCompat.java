@@ -29,6 +29,24 @@ public final class VoiceChatCompat {
         return VOICECHAT_LOADED && !TrainVoicePlugin.isVoiceChatMissing();
     }
 
+    public static boolean canCall(UUID player) {
+        return VOICECHAT_LOADED && TrainVoicePlugin.canCall(player);
+    }
+
+    public static boolean connectCall(UUID caller, UUID receiver) {
+        return VOICECHAT_LOADED && TrainVoicePlugin.connect(caller, receiver);
+    }
+
+    public static boolean isCallConnected(UUID caller, UUID receiver) {
+        return VOICECHAT_LOADED && TrainVoicePlugin.linked(caller, receiver);
+    }
+
+    public static void endCall(UUID caller) {
+        if (VOICECHAT_LOADED) {
+            TrainVoicePlugin.disconnect(caller);
+        }
+    }
+
     public static void addPlayer(@NotNull UUID playerId) {
         if (VOICECHAT_LOADED) {
             TrainVoicePlugin.addPlayer(playerId);

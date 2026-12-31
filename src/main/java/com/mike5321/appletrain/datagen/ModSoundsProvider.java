@@ -25,6 +25,7 @@ final class ModSoundsProvider extends SoundDefinitionsProvider {
         single(BLOCK_DOOR_TOGGLE, "block/toggle_door");
         single(BLOCK_SPRINKLER_RUN, "block/sprinkler_run");
         single(BLOCK_DOOR_LOCKED, "block/door_locked");
+        single(TELEPHONE_RING, "block/telephone_ring");
 
         variants(BLOCK_VENT_SHAFT_BREAK, "block.generic.break", "block/vent_shaft/break", 4);
         variants(BLOCK_VENT_SHAFT_PLACE, "block.generic.place", "block/vent_shaft/break", 4);

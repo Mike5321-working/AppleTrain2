@@ -77,6 +77,12 @@
     ],
     "subtitle": "subtitles.block.sprinkler.run"
   },
+  "block.telephone.ring": {
+    "sounds": [
+      "appletrain:block/telephone_ring"
+    ],
+    "subtitle": "subtitles.block.telephone.ring"
+  },
   "block.vent_shaft.break": {
     "sounds": [
       "appletrain:block/vent_shaft/break1",

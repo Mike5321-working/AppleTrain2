@@ -104,6 +104,7 @@ public final class StateEventHandler {
         if (event.getLevel() instanceof ServerLevel serverLevel) {
             // LevelTickEvent.Post also fires during /tick freeze. Advance only on actual world ticks.
             if (!serverLevel.tickRateManager().runsNormally()) return;
+            serverLevel.getData(ModAttachments.TELEPHONES).tick();
             boolean sampleHeat = serverLevel.getGameTime() % ColdExposure.SAMPLE_TICKS == 0;
             if (sampleHeat) ColdSystem.previewEditors(serverLevel);
             if (Workshop.is(serverLevel) || Yard.building(serverLevel)) return;
@@ -196,6 +197,7 @@ public final class StateEventHandler {
 
     private static void onPlayerLoggedOut(final PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer serverPlayer) {
+            serverPlayer.serverLevel().getData(ModAttachments.TELEPHONES).leave(serverPlayer);
             serverPlayer.getData(ModAttachments.PLAYER_DOWNED).releaseAllInteractions();
             TrainService.disconnect(serverPlayer);
         }
@@ -203,6 +205,10 @@ public final class StateEventHandler {
 
     private static void onPlayerChangedDimension(final PlayerEvent.PlayerChangedDimensionEvent event) {
         if (event.getEntity() instanceof ServerPlayer serverPlayer) {
+            ServerLevel previous = serverPlayer.server.getLevel(event.getFrom());
+            if (previous != null) {
+                previous.getData(ModAttachments.TELEPHONES).leave(serverPlayer);
+            }
             Yard.enforce(serverPlayer);
             Workshop.enforce(serverPlayer);
             TrainService.join(serverPlayer);

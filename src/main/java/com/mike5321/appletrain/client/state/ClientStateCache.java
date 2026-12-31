@@ -7,12 +7,14 @@ import com.mike5321.appletrain.client.render.HandParticleManager;
 import com.mike5321.appletrain.client.render.MatrixParticleManager;
 import com.mike5321.appletrain.client.render.ModRenderTypes;
 import com.mike5321.appletrain.client.screen.LuggageScreen;
+import com.mike5321.appletrain.client.screen.TelephoneScreen;
 import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.item.RevolverItem;
 import com.mike5321.appletrain.network.ClientNetworkHooks;
 import com.mike5321.appletrain.network.GunShootPayload;
 import com.mike5321.appletrain.network.LuggagePayload;
+import com.mike5321.appletrain.network.OpenTelephonePayload;
 import com.mike5321.appletrain.registry.ModDataComponents;
 import com.mike5321.appletrain.registry.ModItemTags;
 import com.mike5321.appletrain.registry.ModParticles;
@@ -409,6 +411,11 @@ public final class ClientStateCache {
             if (mc != null && mc.gui != null) {
                 mc.gui.setOverlayMessage(Component.translatable(translationKey), false);
             }
+        }
+
+        @Override
+        public void openTelephone(OpenTelephonePayload payload) {
+            Minecraft.getInstance().setScreen(new TelephoneScreen(payload));
         }
 
         @Override

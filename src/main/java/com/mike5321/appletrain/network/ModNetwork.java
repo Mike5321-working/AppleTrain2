@@ -44,6 +44,9 @@ public final class ModNetwork {
         registrar.playToClient(LuggagePayload.TYPE, LuggagePayload.STREAM_CODEC, LuggagePayload::handleClient);
         registrar.playToServer(PackPayload.TYPE, PackPayload.STREAM_CODEC, PackPayload::handleServer);
 
+        registrar.playToClient(OpenTelephonePayload.TYPE, OpenTelephonePayload.STREAM_CODEC, OpenTelephonePayload::handleClient);
+        registrar.playToServer(DialTelephonePayload.TYPE, DialTelephonePayload.STREAM_CODEC, DialTelephonePayload::handleServer);
+
         // ---- Gameplay S2C Payloads ----
         registrar.playToClient(
                 ShootMuzzleS2CPayload.TYPE,

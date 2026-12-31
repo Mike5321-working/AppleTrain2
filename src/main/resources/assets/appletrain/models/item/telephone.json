@@ -1,0 +1,22 @@
+{
+  "parent": "appletrain:block/telephone",
+  "display": {
+    "gui": {
+      "rotation": [
+        32,
+        207,
+        0
+      ],
+      "translation": [
+        0,
+        1,
+        0
+      ],
+      "scale": [
+        0.77,
+        0.77,
+        0.77
+      ]
+    }
+  }
+}

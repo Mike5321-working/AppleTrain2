@@ -488,6 +488,9 @@ public final class ModBlocks {
             () -> new TrimmedBedBlock(BlockBehaviour.Properties.ofFullCopy(WHITE_LOUNGE_COUCH.get())));
     public static final DeferredBlock<Block> RED_TRIMMED_BED = registerDecoration("red_trimmed_bed",
             () -> new TrimmedBedBlock(BlockBehaviour.Properties.ofFullCopy(WHITE_LOUNGE_COUCH.get())));
+    public static final DeferredBlock<Block> TELEPHONE = registerDecoration("telephone",
+            () -> new TelephoneBlock(BlockBehaviour.Properties.of().strength(1.0f).sound(SoundType.COPPER)
+                    .noOcclusion().pushReaction(PushReaction.BLOCK).lightLevel(state -> state.getValue(TelephoneBlock.LIT) ? 4 : 0)));
     public static final DeferredBlock<Block> HORN = registerDecoration("horn",
             () -> new HornBlock(BlockBehaviour.Properties.ofFullCopy(Blocks.CHAIN).noOcclusion().noCollission()));
 
