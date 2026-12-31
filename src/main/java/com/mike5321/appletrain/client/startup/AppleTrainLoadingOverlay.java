@@ -1,5 +1,6 @@
 package com.mike5321.appletrain.client.startup;
 
+import com.mike5321.appletrain.client.screen.AppleTrainTitleScreen;
 import com.mike5321.appletrain.early.AppleTrainEarlyWindow;
 import com.mike5321.appletrain.early.StartupScene;
 import com.mojang.blaze3d.platform.GlConst;
@@ -34,7 +35,7 @@ import java.util.function.Supplier;
 /**
  * Initial Minecraft {@link LoadingOverlay} handed off from {@link AppleTrainEarlyWindow}.
  * Continues rendering the exact same {@link StartupScene} clock, animation state, and GPU atlas
- * texture through the initial resource reload and smoothly cross-fades into the title screen.
+ * texture through the initial resource reload, then fades in place over the first stretch of track.
  */
 public final class AppleTrainLoadingOverlay extends LoadingOverlay {
     private final Minecraft minecraft;
@@ -75,9 +76,13 @@ public final class AppleTrainLoadingOverlay extends LoadingOverlay {
         this.currentProgress = Mth.clamp(this.currentProgress * 0.95F + this.reload.getActualProgress() * 0.05F, 0.0F, 1.0F);
         this.progressMeter.setAbsolute(Mth.ceil(this.currentProgress * 1000));
 
-        float fade = 1.0F - Mth.clamp(fadeOutTimer - 1.0F, 0.0F, 1.0F);
+        float duration = this.minecraft.screen instanceof AppleTrainTitleScreen ? 1.5F : 1.0F;
+        float progress = Mth.clamp((fadeOutTimer - 1.0F) / duration, 0.0F, 1.0F);
+        float fade = 1 - progress;
         if (fadeOutTimer >= 1.0F) {
-            if (this.minecraft.screen != null) {
+            if (this.minecraft.screen instanceof AppleTrainTitleScreen title) {
+                fade = title.renderArrival(graphics, partialTick, progress);
+            } else if (this.minecraft.screen != null) {
                 this.minecraft.screen.render(graphics, 0, 0, partialTick);
                 graphics.flush();
             }
@@ -135,7 +140,7 @@ public final class AppleTrainLoadingOverlay extends LoadingOverlay {
             }
         }
 
-        if (fadeOutTimer >= 2.0F) {
+        if (progress >= 1.0F) {
             this.progressMeter.complete();
             this.minecraft.setOverlay(null);
             closeResources();

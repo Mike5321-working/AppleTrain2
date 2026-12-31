@@ -49,6 +49,10 @@ public final class StartupScene {
         this.clockMillis = clockMillis;
     }
 
+    public static float wordmarkWidth(float w, float h) {
+        return Math.min(w * (w <= h ? .736f : .46f), h * 2f);
+    }
+
     public static long nowMillis() {
         return System.nanoTime() / 1_000_000L;
     }
@@ -99,7 +103,7 @@ public final class StartupScene {
 
     public synchronized long scheduleFade(long finishedMillis) {
         startIfNeeded();
-        // Hold the splash for one second after completion, then cross-fade into the menu over one second.
+        // The brake finishes 200 ms before the tunnel exit begins.
         long fade = Math.max(finishedMillis, started + 6300L);
         stop = (fade - started) / 1000f + BRAKE;
         return fade;
@@ -126,12 +130,12 @@ public final class StartupScene {
         quad(sink, pose, 0f, 0f, w, h, 565f, 185f, 10f, 10f, 0xff000000);
 
         // Centered AppleTrain wordmark with animated horizontal rails and split-flap letters
-        float scale = Math.min(w * (w <= h ? 0.736f : 0.46f), h * 2f) / ATLAS_WIDTH;
+        float scale = wordmarkWidth(w, h) / ATLAS_WIDTH;
         pose.identity().translate(w / 2f, h / 2f).scale(scale, -scale).translate(-358.5f, -82f);
         drawLogo(sink, pose, seconds);
 
         // Spinning wheel + percentage readout
-        float alpha = ease((elapsed + 0.24f) / 0.52f) * (1f - ease((-remaining - 0.45f) / 0.75f));
+        float alpha = ease((elapsed + 0.24f) / 0.52f) * (1f - ease((-remaining - 0.06f) / 0.14f));
         if (alpha > 0f) {
             float u = clamp(elapsed / SPIN);
             float limit = 0.6f * u + 0.21f * ease(u / 0.3f) + 0.11f * ease((u - 0.34f) / 0.17f)

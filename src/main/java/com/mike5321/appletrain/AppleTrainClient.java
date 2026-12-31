@@ -17,6 +17,7 @@ import com.mike5321.appletrain.client.render.entity.FirecrackerEntityRenderer;
 import com.mike5321.appletrain.client.render.entity.NoteEntityRenderer;
 import com.mike5321.appletrain.client.render.entity.PlayerBodyEntityRenderer;
 import com.mike5321.appletrain.client.screen.NoteScreen;
+import com.mike5321.appletrain.client.screen.TitleTrainScene;
 import com.mike5321.appletrain.client.state.ClientStateCache;
 import com.mike5321.appletrain.client.train.TrainClient;
 import com.mike5321.appletrain.client.util.BackgroundAmbienceManager;
@@ -82,6 +83,7 @@ public class AppleTrainClient {
         modEventBus.addListener(WeaponPerspectiveModelLoader::onRegisterAdditional);
         modEventBus.addListener(WeaponPerspectiveModelLoader::onModifyBakingResult);
         modEventBus.addListener(ClientEventHandler::onRegisterGuiLayers);
+        modEventBus.addListener(TitleTrainScene::registerShader);
 
         ClientEventHandler.registerGameEvents();
         ClientCompatVerifier.registerIfEnabled();

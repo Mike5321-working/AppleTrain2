@@ -1,0 +1,455 @@
+package com.mike5321.appletrain.client.screen;
+
+import com.mike5321.appletrain.AppleTrainMod;
+import com.mike5321.appletrain.config.ClientConfig;
+import com.mojang.math.Axis;
+import com.mojang.realmsclient.RealmsMainScreen;
+import net.minecraft.Util;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.PlainTextButton;
+import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.gui.layouts.Layout;
+import net.minecraft.client.gui.layouts.LinearLayout;
+import net.minecraft.client.gui.screens.ConnectScreen;
+import net.minecraft.client.gui.screens.CreditsAndAttributionScreen;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
+import net.minecraft.client.gui.screens.multiplayer.SafetyScreen;
+import net.minecraft.client.gui.screens.options.AccessibilityOptionsScreen;
+import net.minecraft.client.gui.screens.options.LanguageSelectScreen;
+import net.minecraft.client.gui.screens.options.OptionsScreen;
+import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.multiplayer.ServerList;
+import net.minecraft.client.multiplayer.resolver.ServerAddress;
+import net.minecraft.network.chat.CommonComponents;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.Mth;
+import net.neoforged.neoforge.client.gui.ModListScreen;
+import org.lwjgl.glfw.GLFW;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** The train follows a continuous route behind the stationary menu. */
+public final class AppleTrainTitleScreen extends Screen {
+    private final TitleTrainScene scene = new TitleTrainScene();
+    private static final ResourceLocation SYMBOLS = AppleTrainMod.id("textures/gui/title/symbols.png");
+    private static final ResourceLocation STARTUP = AppleTrainMod.id("startup/atlas.png");
+    private final List<Button> stops = new ArrayList<>();
+    private Button selected;
+    private int railX;
+    private int spacing;
+    private int firstRow;
+    private int panelRight;
+    private int footer;
+    private int arrowSize;
+
+    // Keep the route running while the camera moves. Swap controls during the fade through zero.
+    private static final float MENU_SWAP = .47f;
+    private final TitleCamera camera = new TitleCamera();
+    private boolean multiplayer;
+    private boolean showingServers;
+    private float travel;
+    private long lastFrame;
+    private ServerList servers;
+    private int page;
+    private int pageCount;
+    private boolean warningAccepted;
+
+    public AppleTrainTitleScreen() {
+        super(Component.translatable("narrator.screen.title"));
+    }
+
+    @Override
+    protected void init() {
+        stops.clear();
+        if (showingServers) {
+            initServers();
+            return;
+        }
+        railX = Math.round(width * .12f);
+        spacing = Math.max(22, Math.round(Math.min(height * .108f, width * .084f)));
+        firstRow = Math.round(height * (stacked() ? .49f : .46f) - 1.5f * spacing);
+        panelRight = stacked() ? width - railX : Math.round(width * .39f);
+        Button multi = stop(Component.translatable("menu.multiplayer"), b -> multiplayer = true);
+        Button options = stop(Component.translatableWithFallback("appletrain.menu.options", "%s", Component.translatable("options.title")),
+                b -> minecraft.setScreen(new OptionsScreen(this, minecraft.options)));
+        stop(Component.translatable("menu.quit"), b -> minecraft.stop());
+
+        shortcut(0, "options.language", b -> minecraft.setScreen(
+                new LanguageSelectScreen(this, minecraft.options, minecraft.getLanguageManager())));
+        shortcut(1, "options.accessibility", b -> minecraft.setScreen(new AccessibilityOptionsScreen(this, minecraft.options)));
+        shortcut(2, "fml.menu.mods", b -> minecraft.setScreen(new ModListScreen(this)));
+        Button realms = shortcut(3, "menu.online", b -> minecraft.setScreen(new RealmsMainScreen(this)));
+        Button credits = shortcut(4, "title.credits", b -> minecraft.setScreen(new CreditsAndAttributionScreen(this)));
+        int x = credits.getX() + credits.getWidth() + spacing / 3;
+        textButton(x, credits.getY(), Math.min(width - x, 3 * spacing), credits.getHeight(),
+                Component.translatable("appletrain.menu.vanilla"), b -> openVanilla());
+        if (!minecraft.allowsMultiplayer()) {
+            String reason = "title.multiplayer.disabled";
+            if (minecraft.isNameBanned()) {
+                reason += ".banned.name";
+            } else if (minecraft.multiplayerBan() != null) {
+                reason += minecraft.multiplayerBan().expires() == null ? ".banned.permanent" : ".banned.temporary";
+            }
+            for (Button button : List.of(multi, realms)) {
+                button.active = false;
+                button.setTooltip(Tooltip.create(Component.translatable(reason)));
+            }
+        }
+        selected = multi.active ? multi : options;
+    }
+
+    private void openVanilla() {
+        // ClientEventHandler only replaces exact TitleScreen instances, including on return from options.
+        Screen home = this;
+        minecraft.setScreen(new TitleScreen() {
+            @Override
+            protected void init() {
+                super.init();
+                Component back = Component.literal("← AppleTrain");
+                addRenderableWidget(new PlainTextButton(8, 8, font.width(back), 12, back,
+                        b -> minecraft.setScreen(home), font));
+            }
+        });
+    }
+
+    @Override
+    public void added() {
+        // Vanilla may have added, removed, edited, or reordered entries while this screen was away.
+        servers = null;
+    }
+
+    private void initServers() {
+        if (servers == null) {
+            servers = new ServerList(minecraft);
+            servers.load();
+        }
+        railX = Math.round(width * .105f);
+        panelRight = Math.round(width * (stacked() ? .555f : .445f));
+        spacing = Math.max(25, Math.round(Math.min(height * .119f, width * .092f)));
+        firstRow = Math.round(height * (stacked() ? .18f : .215f));
+        footer = Math.round(height * (stacked() ? .77f : .855f));
+        int rows = Math.max(1, (footer - firstRow - 4) / spacing);
+        pageCount = Math.max(1, (servers.size() + rows - 1) / rows);
+        page = Mth.clamp(page, 0, pageCount - 1);
+        int start = page * rows;
+        for (int i = start; i < Math.min(servers.size(), start + rows); i++) {
+            ServerData data = servers.get(i);
+            Component name = data.name.isBlank() ? Component.translatable("selectServer.defaultName") : Component.literal(data.name);
+            stop(name, b -> withWarning(() -> ConnectScreen.startConnecting(this, minecraft,
+                    ServerAddress.parseString(data.ip), data, false, null)), minecraft.options.hideServerAddress ? null : data.ip);
+        }
+        selected = stops.isEmpty() ? null : stops.getFirst();
+        int left = railX - spacing / 5;
+        int tabWidth = (panelRight - left) / 2;
+        textButton(left, footer, tabWidth, spacing, Component.literal("← ").append(CommonComponents.GUI_BACK), b -> onClose());
+        textButton(left + tabWidth, footer, tabWidth, spacing, Component.translatable("selectServer.edit"),
+                b -> withWarning(() -> minecraft.setScreen(new JoinMultiplayerScreen(this))));
+        if (pageCount > 1) {
+            arrowSize = Math.max(16, spacing * 2 / 3);
+            textButton(panelRight - 2 * arrowSize, firstRow - spacing, arrowSize, arrowSize, Component.literal("<"),
+                    b -> changePage(-1)).active = page > 0;
+            textButton(panelRight - arrowSize, firstRow - spacing, arrowSize, arrowSize, Component.literal(">"),
+                    b -> changePage(1)).active = page + 1 < pageCount;
+        }
+    }
+
+    private void changePage(int direction) {
+        int next = Mth.clamp(page + direction, 0, pageCount - 1);
+        if (next != page) {
+            page = next;
+            // Let the mouse click finish assigning focus to the old button before replacing it.
+            minecraft.tell(this::rebuildWidgets);
+        }
+    }
+
+    // Reading local names needs no connection. Keep the vanilla warning before joining or pinging.
+    private void withWarning(Runnable proceed) {
+        if (!minecraft.allowsMultiplayer()) return;
+        if (warningAccepted || minecraft.options.skipMultiplayerWarning) {
+            proceed.run();
+            return;
+        }
+        minecraft.setScreen(new SafetyScreen(this) {
+            @Override
+            protected Layout addFooterButtons() {
+                LinearLayout buttons = LinearLayout.horizontal().spacing(8);
+                buttons.addChild(Button.builder(CommonComponents.GUI_PROCEED, b -> {
+                    if (!minecraft.allowsMultiplayer()) return;
+                    if (stopShowing != null && stopShowing.selected()) {
+                        minecraft.options.skipMultiplayerWarning = true;
+                        minecraft.options.save();
+                    }
+                    warningAccepted = true;
+                    proceed.run();
+                }).build());
+                buttons.addChild(Button.builder(CommonComponents.GUI_BACK, b -> onClose()).build());
+                return buttons;
+            }
+        });
+    }
+
+    private Button textButton(int x, int y, int w, int h, Component label, Button.OnPress action) {
+        return addRenderableWidget(new Button(x, y, w, h, label, action, supplier -> supplier.get()) {
+            @Override
+            protected void renderWidget(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+                boolean highlight = active && isHoveredOrFocused();
+                float scale = Math.min(Math.max(1, h / 22f), (w - 4f) / Math.max(1, font.width(label)));
+                float length = font.width(label) * scale;
+                int left = getX() + Math.round((w - length) / 2);
+                int middle = getY() + h / 2;
+                text(g, label, left, middle, scale, !active ? 0x54585D : highlight ? 0xFFFFFF : 0xAFB4BA);
+                if (highlight) g.fill(left, middle + h / 3, left + Math.round(length), middle + h / 3 + 1, 0xFFD9DDE0);
+            }
+        });
+    }
+
+    private void text(GuiGraphics g, Component label, int x, int y, float scale, int color) {
+        g.pose().pushPose();
+        g.pose().translate(x, y - 4 * scale, 0);
+        g.pose().scale(scale, scale, 1);
+        g.drawString(font, label, 0, 0, color, false);
+        g.pose().popPose();
+    }
+
+    private Button stop(Component label, Button.OnPress action) {
+        return stop(label, action, null);
+    }
+
+    private Button stop(Component label, Button.OnPress action, String address) {
+        int left = railX - spacing / 2;
+        int x = railX + Math.round(spacing * .69f);
+        float preferred = spacing / (showingServers ? 22f : 19f);
+        int available = panelRight - x;
+        float scale = Math.min(preferred, Math.max(1, (float) available / Math.max(1, font.width(label))));
+        Component printed = fit(label, (int) (available / scale));
+        float small = Math.max(.8f, spacing / 32f);
+        Component detail = address == null ? null : fit(Component.literal(address), (int) (available / small));
+        Button button = new Button(left, firstRow + stops.size() * spacing, panelRight - left, spacing,
+                label, action, supplier -> supplier.get()) {
+            @Override
+            protected void renderWidget(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+                boolean current = this == selected;
+                int y = getY() + spacing / 2;
+                int radius = Math.round(spacing * (current ? .22f : .14f));
+                if (current) {
+                    // Wheel and lettering share the 717 x 264 logical startup atlas.
+                    g.innerBlit(STARTUP, railX - radius, railX + radius, y - radius, y + radius, 0,
+                            0, 96f / 717, 166f / 264, 262f / 264, 1, 1, 1, 1);
+                } else {
+                    symbol(g, 5, railX, y, radius, active ? .72f : .35f);
+                }
+                text(g, printed, x, detail == null ? y : y - spacing / 5, scale,
+                        !active ? 0x62666B : current ? 0xFFFFFF : 0xB2B7BC);
+                if (detail != null) text(g, detail, x, y + spacing / 5, small, current ? 0xADB2B8 : 0x838990);
+            }
+        };
+        if (printed != label || (detail != null && !detail.getString().equals(address))) {
+            button.setTooltip(Tooltip.create(address == null ? label : label.copy().append("\n").append(address)));
+        }
+        stops.add(button);
+        return addRenderableWidget(button);
+    }
+
+    private Component fit(Component label, int width) {
+        if (font.width(label) <= width) return label;
+        return Component.literal(font.plainSubstrByWidth(label.getString(), width - font.width("…")) + "…");
+    }
+
+    private Button shortcut(int icon, String key, Button.OnPress action) {
+        int size = Math.max(18, Math.round(spacing * .79f));
+        int x = railX - size / 2 + icon * size;
+        int y = height - size - Math.round(height * .045f);
+        Button button = new Button(x, y, size, size, Component.translatable(key), action, supplier -> supplier.get()) {
+            @Override
+            protected void renderWidget(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+                symbol(g, icon, getX() + size / 2, getY() + size / 2, Math.round(size * .26f),
+                        !active ? .32f : isHoveredOrFocused() ? 1 : .64f);
+            }
+        };
+        button.setTooltip(Tooltip.create(button.getMessage()));
+        return addRenderableWidget(button);
+    }
+
+    private static void symbol(GuiGraphics g, int icon, int x, int y, int radius, float light) {
+        g.innerBlit(SYMBOLS, x - radius, x + radius, y - radius, y + radius, 0,
+                icon / 6f, (icon + 1) / 6f, 0, 1, light, light, light, 1);
+    }
+
+    private boolean stacked() {
+        return width < height * 1.15f;
+    }
+
+    @Override
+    public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+        long now = Util.getMillis();
+        double seconds = Math.clamp(now - lastFrame, 0, 150) / 1000.0;
+        lastFrame = now;
+        travel = camera.advance(multiplayer, seconds, motionEnabled());
+        if (showingServers != (travel >= MENU_SWAP)) {
+            showingServers = travel >= MENU_SWAP;
+            if (!showingServers) {
+                servers = null;
+                page = 0;
+                warningAccepted = false;
+            }
+            rebuildWidgets();
+        }
+        drawNight(g, 0, travel);
+        drawWordmark(g, 1 - ease(travel, 0, .68f));
+        float alpha = showingServers ? ease(travel, MENU_SWAP, .96f) : 1 - ease(travel, 0, MENU_SWAP);
+        drawControls(g, mouseX, mouseY, partialTick, alpha);
+    }
+
+    private boolean motionEnabled() {
+        return !ClientConfig.isScreenShakeDisabled() && minecraft.options.panoramaSpeed().get() > 0;
+    }
+
+    /** Draw the first stretch of track and return the opacity of the original loading artwork. */
+    public float renderArrival(GuiGraphics g, float partialTick, float t) {
+        boolean moving = motionEnabled();
+        drawNight(g, moving ? 1 - t : 0, 0);
+        // Hold the frame clear of type while the headlamp emerges from the tunnel.
+        drawWordmark(g, ease(t, .57f, .91f));
+        drawControls(g, -1, -1, partialTick, ease(t, .68f, 1));
+        return 1 - ease(t, 0, moving ? .31f : .52f);
+    }
+
+    private void drawControls(GuiGraphics g, int x, int y, float tick, float alpha) {
+        if (alpha <= 0) return;
+        g.setColor(1, 1, 1, alpha);
+        try {
+            super.render(g, x, y, tick);
+            g.flush();
+        } finally {
+            g.setColor(1, 1, 1, 1);
+        }
+    }
+
+    private static float ease(float progress, float start, float end) {
+        float t = Mth.clampedMap(progress, start, end, 0f, 1f);
+        return t * t * (3 - 2 * t);
+    }
+
+    private void drawNight(GuiGraphics g, float approach, float close) {
+        g.fill(0, 0, width, height, 0xFF010203);
+        int sceneWidth = Math.min(Math.round(height * 2.25f), stacked() ? Math.round(width * 1.25f) : width);
+        int sceneHeight = Math.round(sceneWidth * 9f / 16);
+        int left = stacked() ? (width - sceneWidth) / 2 : width - sceneWidth;
+        // Anchor the bridge at the lower fifth while preserving the train's proportions.
+        int top = Math.max(height - sceneHeight, Math.round(.81f * height - 423f / 540 * sceneHeight));
+        scene.render(g, left, top, sceneWidth, sceneHeight, minecraft.options.panoramaSpeed().get(), approach, close);
+        if (close > 0) {
+            // Shield the type from the headlight, leaving the right half of the shot untouched.
+            g.pose().pushPose();
+            g.pose().mulPose(Axis.ZP.rotationDegrees(-90));
+            int shade = Math.round(242 * close) << 24 | 0x010203;
+            int edge = Math.round(width * (stacked() ? .445f : .345f));
+            g.fill(-height, 0, 0, edge, shade);
+            g.fillGradient(-height, edge, 0, edge + width / 4, shade, 0x00010203);
+            g.pose().popPose();
+            g.fillGradient(0, 0, width, height / 3, (Math.round(155 * close) << 24) | 0x010203, 0x00010203);
+            g.flush();
+        }
+    }
+
+    private void drawWordmark(GuiGraphics g, float opacity) {
+        if (opacity <= 0) return;
+        float cx = width * (stacked() ? .5f : .69f);
+        float cy = height * (stacked() ? .18f : .31f);
+        float scale = Math.min(width * (stacked() ? .76f : .442f), height * .95f) / 717f;
+        g.pose().pushPose();
+        g.pose().translate(cx - 358.5f * scale, cy - 82 * scale, 0);
+        g.pose().scale(scale, scale, 1);
+        g.innerBlit(STARTUP, 0, 717, 0, 164, 0, 0, 1, 0, 164f / 264, 1, 1, 1, opacity);
+        g.pose().popPose();
+    }
+
+    @Override
+    public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+        if (showingServers) {
+            int left = railX - spacing / 5;
+            int y = firstRow - spacing * 2 / 3;
+            Component heading = Component.translatable("menu.multiplayer");
+            int headingEnd = panelRight;
+            if (pageCount > 1) {
+                String index = (page + 1) + "/" + pageCount;
+                headingEnd -= 2 * arrowSize + font.width(index) + 4;
+                g.drawString(font, index, headingEnd, y - 4, 0xA0A5AB, false);
+            }
+            float size = Math.min(spacing / 19f, Math.max(1, headingEnd - left - 4) / (float) font.width(heading));
+            text(g, heading, left, y, size, 0xFFFFFF);
+            g.fill(left, firstRow - 3, panelRight, firstRow - 2, 0xFF555A61);
+            g.fill(left, footer - 1, panelRight, footer, 0xFF555A61);
+            if (stops.isEmpty()) {
+                Component empty = Component.translatable("appletrain.menu.empty");
+                text(g, empty, left, (firstRow + footer) / 2, Math.min(spacing / 24f,
+                        (panelRight - left) / (float) font.width(empty)), 0xB2B7BC);
+            }
+        }
+        for (Button stop : stops) {
+            if (stop.active && (minecraft.getLastInputType().isKeyboard() ? stop.isFocused() : stop.isMouseOver(mouseX, mouseY))) {
+                selected = stop;
+            }
+        }
+        for (int i = 1; i < stops.size(); i++) {
+            Button above = stops.get(i - 1);
+            Button below = stops.get(i);
+            int y1 = above.getY() + spacing / 2 + Math.round(spacing * (above == selected ? .25f : .12f));
+            int y2 = below.getY() + spacing / 2 - Math.round(spacing * (below == selected ? .25f : .12f));
+            g.fill(railX, y1, railX + 1, y2, 0xFF54585D);
+        }
+    }
+
+    private boolean switchingMenus() {
+        return showingServers != multiplayer || (travel > .30f && travel < .68f);
+    }
+
+    @Override
+    public boolean mouseClicked(double x, double y, int button) {
+        if (switchingMenus()) return true;
+        return super.mouseClicked(x, y, button);
+    }
+
+    @Override
+    public boolean mouseScrolled(double x, double y, double horizontal, double vertical) {
+        if (!switchingMenus() && showingServers && pageCount > 1 && vertical != 0) {
+            changePage(vertical < 0 ? 1 : -1);
+            return true;
+        }
+        return super.mouseScrolled(x, y, horizontal, vertical);
+    }
+
+    @Override
+    public boolean keyPressed(int key, int scan, int modifiers) {
+        if (key == GLFW.GLFW_KEY_ESCAPE && multiplayer) {
+            onClose();
+            return true;
+        }
+        if (switchingMenus()) return true;
+        if (showingServers && (key == GLFW.GLFW_KEY_PAGE_UP || key == GLFW.GLFW_KEY_PAGE_DOWN)) {
+            changePage(key == GLFW.GLFW_KEY_PAGE_UP ? -1 : 1);
+            return true;
+        }
+        return super.keyPressed(key, scan, modifiers);
+    }
+
+    @Override
+    public void onClose() {
+        multiplayer = false;
+    }
+
+    @Override
+    public boolean shouldCloseOnEsc() {
+        return multiplayer;
+    }
+
+    @Override
+    public boolean isPauseScreen() {
+        return false;
+    }
+}

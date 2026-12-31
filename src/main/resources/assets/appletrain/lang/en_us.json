@@ -1,4 +1,6 @@
 {
+  "appletrain.menu.vanilla": "← Minecraft",
+  "appletrain.menu.empty": "No saved servers yet",
   "appletrain.controller.select": "Right-click corners · Sneak and use to reset",
   "appletrain.controller.anchor": "Select a floor reference",
   "appletrain.controller.spawn": "Select the floor under a spawn point",
