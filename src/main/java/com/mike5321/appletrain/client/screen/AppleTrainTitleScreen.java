@@ -27,7 +27,7 @@ import java.util.List;
 
 /** The startup wordmark and wheel become the destination board and selected stop. */
 public final class AppleTrainTitleScreen extends Screen {
-    private static final ResourceLocation NIGHT = AppleTrainMod.id("textures/gui/title/night.png");
+    private final TitleTrainScene scene = new TitleTrainScene();
     private static final ResourceLocation SYMBOLS = AppleTrainMod.id("textures/gui/title/symbols.png");
     private static final ResourceLocation STARTUP = AppleTrainMod.id("startup/atlas.png");
     private final List<Button> stops = new ArrayList<>();
@@ -152,7 +152,7 @@ public final class AppleTrainTitleScreen extends Screen {
         int left = stacked() ? (width - sceneWidth) / 2 : width - sceneWidth;
         // Anchor the bridge at the lower fifth while preserving the train's proportions.
         int top = Math.max(height - sceneHeight, Math.round(.81f * height - 423f / 540 * sceneHeight));
-        g.blit(NIGHT, left, top, sceneWidth, sceneHeight, 0f, 0f, 960, 540, 960, 540);
+        scene.render(g, left, top, sceneWidth, sceneHeight, minecraft.options.panoramaSpeed().get());
     }
 
     private float arrivalProgress() {

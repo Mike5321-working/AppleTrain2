@@ -1,0 +1,199 @@
+package com.mike5321.appletrain.client.screen;
+
+import com.mike5321.appletrain.AppleTrainMod;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.BufferBuilder;
+import com.mojang.blaze3d.vertex.BufferUploader;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.Tesselator;
+import com.mojang.blaze3d.vertex.VertexFormat;
+import net.minecraft.Util;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.resources.ResourceLocation;
+import net.neoforged.neoforge.client.event.RegisterShadersEvent;
+import org.joml.Matrix4f;
+
+import java.io.IOException;
+
+/** Side-on tracking shot. All coordinates and distances are in the 960 x 540 artwork space. */
+public final class TitleTrainScene {
+    private static final ResourceLocation NIGHT = AppleTrainMod.id("textures/gui/title/night.png");
+    private static final double SPEED = 19; // pixels of rail per second
+    private static final double DRIVER_RADIUS = 12;
+    private static final double EXHAUST_INTERVAL = Math.TAU * DRIVER_RADIUS / SPEED / 4;
+    private static ShaderInstance shader;
+    private long previous = -1;
+    private double seconds;
+
+    public static void registerShader(RegisterShadersEvent event) {
+        shader = null;
+        try {
+            event.registerShader(new ShaderInstance(event.getResourceProvider(), AppleTrainMod.id("title_train"),
+                    DefaultVertexFormat.POSITION_TEX_COLOR), loaded -> shader = loaded);
+        } catch (IOException e) {
+            AppleTrainMod.LOGGER.warn("Using default alpha cutout for the title scene", e);
+        }
+    }
+
+    void render(GuiGraphics g, int left, int top, int width, int height, double speed) {
+        long now = Util.getMillis();
+        // A return from another screen must not fast-forward the shot.
+        if (previous >= 0) seconds += Math.clamp(now - previous, 0, 150) * speed / 1000;
+        previous = now;
+
+        g.flush();
+        g.pose().pushPose();
+        try {
+            g.pose().translate(left, top, 0);
+            g.pose().scale(width / 960f, height / 540f, 1);
+            RenderSystem.enableBlend();
+            RenderSystem.defaultBlendFunc();
+            RenderSystem.setShader(() -> shader != null ? shader : GameRenderer.getPositionTexColorShader());
+            RenderSystem.setShaderTexture(0, NIGHT);
+            BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
+            new Layers(buffer, g.pose().last().pose()).draw(seconds);
+            BufferUploader.drawWithShader(buffer.buildOrThrow());
+        } finally {
+            RenderSystem.disableBlend();
+            g.pose().popPose();
+        }
+    }
+
+    /** Back to front, in one draw call. The UI stays outside the scene transform. */
+    private record Layers(BufferBuilder buffer, Matrix4f pose) {
+        void draw(double time) {
+            double distance = SPEED * time;
+            // Let the engine enter from the right before matching its speed.
+            double offset = 56 * Math.exp(-time / 9) - 19;
+            double tracking = distance + offset - 37;
+            sprite(0, 0, 960, 540, 0, 0);
+            strip(544, 190, 960, tracking * .14);
+            strip(942, 120, 1020, tracking);
+            exhaust(time, offset);
+            sprite(486, 1066, 468, 80, 530 + offset, 346);
+            wheels(distance, offset);
+            windows(time, offset);
+            sprite(486, 1192, 320, 120, 265 + offset, 321);
+            // A thin bank of mist between the rail and the nearest trees.
+            quad(650, 1340, 360, 65, 420 + 34 * Math.sin(time * .13), 410, 470, 67, 0, .15);
+            strip(738, 200, 960, tracking * 1.63);
+            quad(0, 1066, 480, 270, 0, 0, 960, 540, 0, 1);
+        }
+
+        // Split the repeating strip at the wrap point. The atlas has a one-pixel gutter on both ends.
+        private void strip(int v, int height, int period, double scroll) {
+            double seam = scroll % period;
+            double end = Math.min(seam, 960);
+            if (end > 0) sprite(2 + period - seam, v, end, height, 0, 540 - height);
+            if (end < 960) sprite(2, v, 960 - end, height, end, 540 - height);
+        }
+
+        private void wheels(double distance, double offset) {
+            double crank = -distance / DRIVER_RADIUS;
+            for (int i = 0; i < 3; i++) {
+                wheel(580 + offset + 24 * i, DRIVER_RADIUS, crank);
+            }
+            wheel(553 + offset, 6, -distance / 6);
+            wheel(565 + offset, 6, -distance / 6);
+            wheel(647 + offset, 6, -distance / 6);
+            for (int i = 0; i < 2; i++) {
+                double tender = offset + 671 + i * 35;
+                wheel(tender, 6, -distance / 6);
+                wheel(tender + 12, 6, -distance / 6);
+                for (int car = 0; car < 2; car++) {
+                    double bogie = offset + 746 + car * 178 + i * 122;
+                    if (bogie > 966) break;
+                    wheel(bogie, 6, -distance / 6);
+                    wheel(bogie + 17, 6, -distance / 6);
+                }
+            }
+            // Coupled pins share the same phase. The piston slides horizontally with a fixed-length rod.
+            double pinX = offset + 580 + 6 * Math.cos(crank);
+            double pinY = 411 + 6 * Math.sin(crank);
+            quad(910, 1192, 108, 12, pinX - 3, pinY - 3, 54, 6, 0, 1);
+            double dy = pinY - 405;
+            double dx = Math.sqrt(23 * 23 - dy * dy);
+            quad(910, 1208, 64, 8, pinX - dx / 2 - 11.5, pinY - dy / 2 - 1.5, 23, 3, Math.atan2(dy, dx), 1);
+        }
+
+        private void wheel(double x, double r, double angle) {
+            quad(810, 1192, 96, 96, x - r, 423 - 2 * r, 2 * r, 2 * r, angle, 1);
+        }
+
+        private void windows(double time, double offset) {
+            // Separate compartments, never the cab or headlamp. Fade the glass and its spill together.
+            double cycle = time % 43;
+            for (int i = 0; i < 17; i++) {
+                int panel = i % 11 * 15 + i / 11 * 178;
+                double light = switch (i) {
+                    case 4, 5 -> 1 - blackout(cycle, 3.2, 6.7);
+                    case 8 -> 1 - blackout(cycle, 12.4, 16.9);
+                    case 1, 2 -> 1 - blackout(cycle, 24.3, 28.1);
+                    case 10 -> 1 - blackout(cycle, 35.5, 38.4);
+                    default -> 1;
+                };
+                double x = 736 + offset + panel;
+                if (x >= 960) break;
+                quad(486 + panel, 1150, 15, 38, x, 366, 15, 38, 0, light);
+            }
+        }
+
+        private static double blackout(double t, double start, double end) {
+            return smooth((t - start) / .24) * smooth((end - t) / .48);
+        }
+
+        private static double smooth(double t) {
+            t = Math.clamp(t, 0, 1);
+            return t * t * (3 - 2 * t);
+        }
+
+        private void exhaust(double time, double offset) {
+            // Four exhaust beats per driving-wheel revolution. Several overlapping wisps per beat
+            // rise quickly at the stack, then spread and drift back in the slipstream.
+            double step = EXHAUST_INTERVAL / 4;
+            long newest = (long) (time / step);
+            for (long i = newest - 76; i <= newest; i++) {
+                double age = time - i * step;
+                double rise = 1 - Math.exp(-age / 3.3);
+                double pulse = Math.cos(i * Math.PI / 2);
+                double radius = 9 + 33 * rise + 1.25 * age + pulse * 2.6;
+                double x = offset + 565 + (SPEED + 6) * (age - .52 * (1 - Math.exp(-age / .52)));
+                double y = 352 - 66 * rise - age * 1.6 + rise * (6 * Math.sin(i * .32) + 3 * Math.sin(i * .95 + age));
+                double opacity = smooth(age / .32) * smooth((19 - age) / 13) * (.65 + .1 * pulse) / (1 + age * .21);
+                quad((int) (i & 3) * 128, 1340, 128, 128, x - radius, y - radius,
+                        radius * 2, radius * 2, .27 * Math.sin(i * 2.7 + age * .55), opacity);
+            }
+            // A little condensate at the front cylinder on alternate beats.
+            for (long i = newest / 8 - 1; i <= newest / 8; i++) {
+                double age = time - i * step * 8;
+                double alpha = .33 * smooth(age / .18) * smooth((2.8 - age) / 2.6);
+                quad(512, 1340, 128, 128, offset + 548 + 10 * age, 405 - 11 * age,
+                        13 + 22 * age, 10 + 12 * age, 0, alpha);
+            }
+        }
+
+        private void sprite(double u, double v, double w, double h, double x, double y) {
+            quad(u, v, w, h, x, y, w, h, 0, 1);
+        }
+
+        private void quad(double u, double v, double sw, double sh, double x, double y,
+                          double w, double h, double angle, double opacity) {
+            if (opacity < .002 || x >= 960) return;
+            double c = Math.cos(angle), s = Math.sin(angle);
+            double ax = w * c, ay = w * s, bx = -h * s, by = h * c;
+            x += (w - ax - bx) / 2;
+            y += (h - ay - by) / 2;
+            int color = 0xffffff | (int) Math.round(255 * opacity) << 24;
+            vertex(x, y, u, v, color);
+            vertex(x + bx, y + by, u, v + sh, color);
+            vertex(x + ax + bx, y + ay + by, u + sw, v + sh, color);
+            vertex(x + ax, y + ay, u + sw, v, color);
+        }
+
+        private void vertex(double x, double y, double u, double v, int color) {
+            buffer.addVertex(pose, (float) x, (float) y, 0).setUv((float) (u / 1024), (float) (v / 1472)).setColor(color);
+        }
+    }
+}
