@@ -22,7 +22,6 @@ import net.minecraft.client.gui.screens.options.LanguageSelectScreen;
 import net.minecraft.client.gui.screens.options.OptionsScreen;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.ServerList;
-import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -123,16 +122,21 @@ public final class AppleTrainTitleScreen extends Screen {
         servers = null;
     }
 
+    private void layoutServers(int width, int height) {
+        boolean narrow = width < height * 1.15f;
+        railX = Math.round(width * .105f);
+        panelRight = Math.round(width * (narrow ? .555f : .445f));
+        spacing = Math.max(25, Math.round(Math.min(height * .119f, width * .092f)));
+        firstRow = Math.round(height * (narrow ? .18f : .215f));
+        footer = Math.round(height * (narrow ? .77f : .855f));
+    }
+
     private void initServers() {
         if (servers == null) {
             servers = new ServerList(minecraft);
             servers.load();
         }
-        railX = Math.round(width * .105f);
-        panelRight = Math.round(width * (stacked() ? .555f : .445f));
-        spacing = Math.max(25, Math.round(Math.min(height * .119f, width * .092f)));
-        firstRow = Math.round(height * (stacked() ? .18f : .215f));
-        footer = Math.round(height * (stacked() ? .77f : .855f));
+        layoutServers(width, height);
         int rows = Math.max(1, (footer - firstRow - 4) / spacing);
         pageCount = Math.max(1, (servers.size() + rows - 1) / rows);
         page = Mth.clamp(page, 0, pageCount - 1);
@@ -140,8 +144,8 @@ public final class AppleTrainTitleScreen extends Screen {
         for (int i = start; i < Math.min(servers.size(), start + rows); i++) {
             ServerData data = servers.get(i);
             Component name = data.name.isBlank() ? Component.translatable("selectServer.defaultName") : Component.literal(data.name);
-            stop(name, b -> withWarning(() -> ConnectScreen.startConnecting(this, minecraft,
-                    ServerAddress.parseString(data.ip), data, false, null)), minecraft.options.hideServerAddress ? null : data.ip);
+            stop(name, b -> withWarning(() -> TrainJoin.connect(this, b, data)),
+                    minecraft.options.hideServerAddress ? null : data.ip);
         }
         selected = stops.isEmpty() ? null : stops.getFirst();
         int left = railX - spacing / 5;
@@ -197,15 +201,21 @@ public final class AppleTrainTitleScreen extends Screen {
         return addRenderableWidget(new Button(x, y, w, h, label, action, supplier -> supplier.get()) {
             @Override
             protected void renderWidget(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-                boolean highlight = active && isHoveredOrFocused();
-                float scale = Math.min(Math.max(1, h / 22f), (w - 4f) / Math.max(1, font.width(label)));
-                float length = font.width(label) * scale;
-                int left = getX() + Math.round((w - length) / 2);
-                int middle = getY() + h / 2;
-                text(g, label, left, middle, scale, !active ? 0x54585D : highlight ? 0xFFFFFF : 0xAFB4BA);
-                if (highlight) g.fill(left, middle + h / 3, left + Math.round(length), middle + h / 3 + 1, 0xFFD9DDE0);
+                drawTextButton(g, this);
             }
         });
+    }
+
+    private void drawTextButton(GuiGraphics g, Button button) {
+        Component label = button.getMessage();
+        int w = button.getWidth(), h = button.getHeight();
+        boolean highlight = button.active && button.isHoveredOrFocused();
+        float scale = Math.min(Math.max(1, h / 22f), (w - 4f) / Math.max(1, font.width(label)));
+        float length = font.width(label) * scale;
+        int left = button.getX() + Math.round((w - length) / 2);
+        int middle = button.getY() + h / 2;
+        text(g, label, left, middle, scale, !button.active ? 0x54585D : highlight ? 0xFFFFFF : 0xAFB4BA);
+        if (highlight) g.fill(left, middle + h / 3, left + Math.round(length), middle + h / 3 + 1, 0xFFD9DDE0);
     }
 
     private void text(GuiGraphics g, Component label, int x, int y, float scale, int color) {
@@ -237,9 +247,7 @@ public final class AppleTrainTitleScreen extends Screen {
                 int y = getY() + spacing / 2;
                 int radius = Math.round(spacing * (current ? .22f : .14f));
                 if (current) {
-                    // Wheel and lettering share the 717 x 264 logical startup atlas.
-                    g.innerBlit(STARTUP, railX - radius, railX + radius, y - radius, y + radius, 0,
-                            0, 96f / 717, 166f / 264, 262f / 264, 1, 1, 1, 1);
+                    wheel(g, railX, y, radius);
                 } else {
                     symbol(g, 5, railX, y, radius, active ? .72f : .35f);
                 }
@@ -253,6 +261,12 @@ public final class AppleTrainTitleScreen extends Screen {
         }
         stops.add(button);
         return addRenderableWidget(button);
+    }
+
+    private static void wheel(GuiGraphics g, int x, int y, int radius) {
+        // Wheel and lettering share the 717 x 264 logical startup atlas.
+        g.innerBlit(STARTUP, x - radius, x + radius, y - radius, y + radius, 0,
+                0, 96f / 717, 166f / 264, 262f / 264, 1, 1, 1, 1);
     }
 
     private Component fit(Component label, int width) {
@@ -305,7 +319,7 @@ public final class AppleTrainTitleScreen extends Screen {
         drawControls(g, mouseX, mouseY, partialTick, alpha);
     }
 
-    private boolean motionEnabled() {
+    boolean motionEnabled() {
         return !ClientConfig.isScreenShakeDisabled() && minecraft.options.panoramaSpeed().get() > 0;
     }
 
@@ -336,24 +350,79 @@ public final class AppleTrainTitleScreen extends Screen {
     }
 
     private void drawNight(GuiGraphics g, float approach, float close) {
+        drawNight(g, approach, close, 0, 0, close);
+    }
+
+    private void drawNight(GuiGraphics g, float approach, float close, float departure, float portal, float shadeAmount) {
+        // The title may no longer be the active screen when the window is resized.
+        int width = g.guiWidth(), height = g.guiHeight();
+        boolean narrow = width < height * 1.15f;
         g.fill(0, 0, width, height, 0xFF010203);
-        int sceneWidth = Math.min(Math.round(height * 2.25f), stacked() ? Math.round(width * 1.25f) : width);
+        int sceneWidth = Math.min(Math.round(height * 2.25f), narrow ? Math.round(width * 1.25f) : width);
         int sceneHeight = Math.round(sceneWidth * 9f / 16);
-        int left = stacked() ? (width - sceneWidth) / 2 : width - sceneWidth;
+        int left = narrow ? (width - sceneWidth) / 2 : width - sceneWidth;
         // Anchor the bridge at the lower fifth while preserving the train's proportions.
         int top = Math.max(height - sceneHeight, Math.round(.81f * height - 423f / 540 * sceneHeight));
-        scene.render(g, left, top, sceneWidth, sceneHeight, minecraft.options.panoramaSpeed().get(), approach, close);
-        if (close > 0) {
+        scene.render(g, left, top, sceneWidth, sceneHeight, minecraft.options.panoramaSpeed().get(),
+                approach, close, departure, portal);
+        if (shadeAmount > 0) {
             // Shield the type from the headlight, leaving the right half of the shot untouched.
             g.pose().pushPose();
             g.pose().mulPose(Axis.ZP.rotationDegrees(-90));
-            int shade = Math.round(242 * close) << 24 | 0x010203;
-            int edge = Math.round(width * (stacked() ? .445f : .345f));
+            int shade = Math.round(242 * shadeAmount) << 24 | 0x010203;
+            int edge = Math.round(width * (narrow ? .445f : .345f));
             g.fill(-height, 0, 0, edge, shade);
             g.fillGradient(-height, edge, 0, edge + width / 4, shade, 0x00010203);
             g.pose().popPose();
-            g.fillGradient(0, 0, width, height / 3, (Math.round(155 * close) << 24) | 0x010203, 0x00010203);
+            g.fillGradient(0, 0, width, height / 3, (Math.round(155 * shadeAmount) << 24) | 0x010203, 0x00010203);
             g.flush();
+        }
+    }
+
+    void drawDeparture(GuiGraphics g, Button stop, ConnectScreen connection, long age, float pan, long crossing) {
+        // A fast click can arrive while the original push towards the cab is still settling.
+        long now = Util.getMillis();
+        travel = camera.advance(true, Math.clamp(now - lastFrame, 0, 150) / 1000.0, motionEnabled());
+        lastFrame = now;
+        float caption = 1 - ease(crossing, 0, 200);
+        float shade = (1 - .57f * ease(age, 130, 1200)) * caption;
+        drawNight(g, 0, travel, pan, Math.clamp((float) crossing / TrainJoin.TUNNEL_MS, 0, 1), shade);
+
+        float oldMenu = 1 - ease(age, 0, 290);
+        layoutServers(g.guiWidth(), g.guiHeight());
+        if (g.guiWidth() == width && g.guiHeight() == height) {
+            drawControls(g, -1, -1, 0, oldMenu * ease(travel, MENU_SWAP, .96f));
+        }
+        float alpha = (1 - oldMenu) * caption;
+        if (alpha <= 0) return;
+        g.setColor(1, 1, 1, alpha);
+        try {
+            int y = Math.min(footer - spacing / 2, firstRow + stops.indexOf(stop) * spacing + spacing / 2);
+            int x = railX + Math.round(spacing * .69f);
+            g.pose().pushPose();
+            g.pose().translate(railX, y, 0);
+            if (motionEnabled()) g.pose().mulPose(Axis.ZP.rotationDegrees(-age * .12f));
+            wheel(g, 0, 0, Math.round(spacing * .22f));
+            g.pose().popPose();
+            Component status = connection == null ? Component.translatable("multiplayer.downloadingTerrain") : connection.status;
+            Component name = stop.getMessage();
+            int available = panelRight - x;
+            float scale = Math.min(spacing / 22f, Math.max(1, (float) available / Math.max(1, font.width(name))));
+            float small = Math.max(.8f, spacing / 32f);
+            text(g, fit(name, (int) (available / scale)), x, y - spacing / 5, scale, 0xFFFFFF);
+            text(g, fit(status, (int) (available / small)), x, y + spacing / 5, small, 0xC7CBCF);
+            if (connection != null) {
+                for (var child : connection.children()) {
+                    if (child instanceof Button cancel && cancel.getMessage().equals(CommonComponents.GUI_CANCEL)) {
+                        int left = railX - spacing / 5;
+                        cancel.setRectangle((panelRight - left) / 2, spacing, left, footer);
+                        drawTextButton(g, cancel);
+                    }
+                }
+            }
+            g.flush();
+        } finally {
+            g.setColor(1, 1, 1, 1);
         }
     }
 

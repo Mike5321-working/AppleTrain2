@@ -43,7 +43,8 @@ public final class TitleTrainScene {
         }
     }
 
-    void render(GuiGraphics g, int left, int top, int width, int height, double speed, float approach, float close) {
+    void render(GuiGraphics g, int left, int top, int width, int height, double speed, float approach, float close,
+                float departure, float portal) {
         long now = Util.getMillis();
         // A return from another screen must not fast-forward the shot.
         if (previous >= 0) seconds += Math.clamp(now - previous, 0, 150) * speed / 1000;
@@ -63,16 +64,21 @@ public final class TitleTrainScene {
             // toward the cab, meeting the original framing exactly at both ends.
             float push = (float) Math.expm1(LOG_CLOSE_ZOOM * close);
             float arc = close * (1 - close);
-            float zoom = 1 + arrival + push;
-            g.pose().translate(left - width * (.60f * arrival + .535f * push - .075f * arc),
-                    top - height * (.68f * arrival + .835f * push + .045f * arc), 0);
+            // As the list clears, let the locomotive move into the space it occupied.
+            float lens = 1 + .04f * departure;
+            float zoom = (1 + arrival + push) * lens;
+            float panX = (.60f * arrival + .535f * push - .075f * arc) * lens + .154f * departure;
+            float panY = (.68f * arrival + .835f * push + .045f * arc) * lens + .007f * departure;
+            g.pose().translate(left - width * panX, top - height * panY, 0);
             g.pose().scale(width * zoom / 960f, height * zoom / 540f, 1);
             RenderSystem.enableBlend();
             RenderSystem.defaultBlendFunc();
             RenderSystem.setShader(() -> shader != null ? shader : GameRenderer.getPositionTexColorShader());
             RenderSystem.setShaderTexture(0, NIGHT);
             BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
-            new Layers(buffer, g.pose().last().pose()).draw(seconds, camera, close);
+            // Sweep the existing portal across the visible crop, including the arch's far lip.
+            double entrance = portal > 0 ? 960 * panX / zoom - 26 + (960 / zoom + 186) * portal : -1;
+            new Layers(buffer, g.pose().last().pose()).draw(seconds, camera, close, entrance);
             BufferUploader.drawWithShader(buffer.buildOrThrow());
         } finally {
             RenderSystem.disableBlend();
@@ -83,7 +89,7 @@ public final class TitleTrainScene {
 
     /** Back to front, in one draw call. The UI stays outside the scene transform. */
     private record Layers(BufferBuilder buffer, Matrix4f pose) {
-        void draw(double time, float camera, float close) {
+        void draw(double time, float camera, float close, double entrance) {
             // Start halfway out of the tunnel, easing into normal speed on the trestle.
             // Use one travel distance for the portal, rods, rail, and steam emission.
             double cycle = time % (2 * LEG);
@@ -118,6 +124,9 @@ public final class TitleTrainScene {
                 quad(entering ? 524 : 614, 1476, entering ? 90 : -90, 120,
                         entering ? extent - 64 : 934 - extent, 304, 90, 120, 0, 1 - close);
             }
+            if (entrance > 0) {
+                quad(524, 1476, 90, 120, entrance - 64, 304, 90, 120, 0, 1);
+            }
             exhaust(leg, offset, 1 - darkness);
             sprite(486, 1066, 468, 80, 530 + offset, 346);
             wheels(SPEED * leg, offset);
@@ -126,6 +135,7 @@ public final class TitleTrainScene {
             quad(650, 1340, 360, 65, 420 + 34 * Math.sin(cycle * Math.TAU / (2 * LEG)), 410, 470, 67, 0, .15);
             strip(u, lake ? 1000 : 738, 200, 960, tracking * 1.63 + 40 * camera);
             if (extent > 0 && close < 1) tunnel(entering, extent, fromTunnel, 1 - close);
+            if (entrance > 0) tunnel(true, entrance, entrance / ROCK_SPEED - PASS, 1);
             quad(0, 1066, 480, 270, 0, 0, 960, 540, 0, 1);
         }
 

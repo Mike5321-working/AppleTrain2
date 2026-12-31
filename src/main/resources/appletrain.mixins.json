@@ -18,6 +18,7 @@
     "client.EntityRenderDispatcherBodyMixin",
     "client.GameRendererOutlineMixin",
     "client.GuiHotbarTextureMixin",
+    "client.JoinToastMixin",
     "client.MinecraftInstinctMixin",
     "client.PlayerHeldItemPoseMixin",
     "client.StartupOverlayMixin",
