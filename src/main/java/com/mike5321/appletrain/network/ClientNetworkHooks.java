@@ -39,6 +39,10 @@ public final class ClientNetworkHooks {
         handler.onPoisonOverlay(translationKey);
     }
 
+    public static void trunk(TrunkView view) {
+        handler.trunk(view);
+    }
+
     public static void openTelephone(OpenTelephonePayload payload) {
         handler.openTelephone(payload);
     }
@@ -76,6 +80,8 @@ public final class ClientNetworkHooks {
 
         default void onPoisonOverlay(@NotNull String translationKey) {
         }
+
+        default void trunk(TrunkView view) {}
 
         default void openTelephone(OpenTelephonePayload payload) {
         }

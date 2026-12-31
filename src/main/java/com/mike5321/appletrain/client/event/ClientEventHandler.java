@@ -18,6 +18,7 @@ import com.mike5321.appletrain.client.screen.NoteScreen;
 import com.mike5321.appletrain.client.screen.TrainJoin;
 import com.mike5321.appletrain.client.stamina.StaminaClientController;
 import com.mike5321.appletrain.client.state.ClientStateCache;
+import com.mike5321.appletrain.client.trunk.TrunkScreen;
 import com.mike5321.appletrain.client.util.BackgroundAmbienceManager;
 import com.mike5321.appletrain.client.util.ClientOptionLocker;
 import com.mike5321.appletrain.client.util.EasingUtil;
@@ -119,6 +120,7 @@ public final class ClientEventHandler {
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onComputeFogColor);
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onRenderFog);
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onComputeCameraAngles);
+        TrunkScreen.register();
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onRenderNameTag);
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onMovementInputUpdate);
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onScreenOpening);
@@ -272,6 +274,7 @@ public final class ClientEventHandler {
 
     private static void onEntityJoinLevel(net.neoforged.neoforge.event.entity.EntityJoinLevelEvent event) {
         if (event.getLevel().isClientSide() && event.getEntity() instanceof Player player) {
+            if (player instanceof LocalPlayer) TrunkScreen.clear();
             ClientStateCache.flushPendingPlayerStates(player);
         }
     }
@@ -284,8 +287,9 @@ public final class ClientEventHandler {
         }
         Minecraft minecraft = Minecraft.getInstance();
         if (event.isUseItem() && minecraft.level != null && minecraft.hitResult instanceof BlockHitResult hit
-                && minecraft.level.getBlockState(hit.getBlockPos()).is(ModBlocks.TELEPHONE.get())) {
-            // Require a fresh click to hang up instead of repeating pickup on a held use key.
+                && (minecraft.level.getBlockState(hit.getBlockPos()).is(ModBlocks.TELEPHONE.get())
+                || minecraft.level.getBlockState(hit.getBlockPos()).is(ModBlocks.ROOM_TRUNK.get()))) {
+            // Require a fresh click to reopen a trunk or hang up the phone.
             minecraft.options.keyUse.setDown(false);
         }
         if (!event.isAttack()) {

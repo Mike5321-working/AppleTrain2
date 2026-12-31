@@ -3,6 +3,7 @@ package com.mike5321.appletrain.mixin.client.scenery;
 import com.mike5321.appletrain.AppleTrainMod;
 import com.mike5321.appletrain.client.downed.DownedPoseMath;
 import com.mike5321.appletrain.client.state.ClientStateCache;
+import com.mike5321.appletrain.client.trunk.TrunkScreen;
 import com.mike5321.appletrain.config.ClientConfig;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.player.PlayerDownedState;
@@ -236,6 +237,7 @@ public class CameraShakeMixin {
         }
 
         camera.setPosition(pos);
+        if (entity == player && Minecraft.getInstance().screen instanceof TrunkScreen trunk) trunk.focus(camera);
     }
 
     @Unique

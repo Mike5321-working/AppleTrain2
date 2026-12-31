@@ -12,6 +12,7 @@ import com.mike5321.appletrain.state.world.HeatSources;
 import com.mike5321.appletrain.state.world.MapVariablesState;
 import com.mike5321.appletrain.state.world.RoundEndState;
 import com.mike5321.appletrain.state.world.TelephoneExchange;
+import com.mike5321.appletrain.state.world.RoomTrunks;
 import com.mike5321.appletrain.state.world.TrainState;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
@@ -54,6 +55,8 @@ public final class ModAttachments {
     public static final DeferredHolder<AttachmentType<?>, AttachmentType<RoundEndState>> ROUND_END =
             ATTACHMENT_TYPES.register("round_end", () -> AttachmentType.serializable(holder -> new RoundEndState(requireLevel(holder))).build());
 
+    public static final DeferredHolder<AttachmentType<?>, AttachmentType<RoomTrunks>> TRUNKS =
+            ATTACHMENT_TYPES.register("trunks", () -> AttachmentType.serializable(holder -> new RoomTrunks(requireLevel(holder))).build());
     public static final DeferredHolder<AttachmentType<?>, AttachmentType<TelephoneExchange>> TELEPHONES =
             ATTACHMENT_TYPES.register("telephones", () -> AttachmentType.serializable(holder -> new TelephoneExchange(requireLevel(holder))).build());
 

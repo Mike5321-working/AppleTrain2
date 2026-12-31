@@ -11,6 +11,7 @@ import com.mike5321.appletrain.client.particle.FlashParticle;
 import com.mike5321.appletrain.client.particle.PoisonParticle;
 import com.mike5321.appletrain.client.particle.SnowflakeParticle;
 import com.mike5321.appletrain.client.render.blockentity.HornBlockEntityRenderer;
+import com.mike5321.appletrain.client.trunk.RoomTrunkRenderer;
 import com.mike5321.appletrain.client.render.blockentity.PlateBlockEntityRenderer;
 import com.mike5321.appletrain.client.render.blockentity.SmallDoorBlockEntityRenderer;
 import com.mike5321.appletrain.client.render.blockentity.WheelBlockEntityRenderer;
@@ -166,6 +167,7 @@ public class AppleTrainClient {
         );
         event.registerBlockEntityRenderer(ModBlockEntities.BEVERAGE_PLATE.get(), PlateBlockEntityRenderer::new);
         event.registerBlockEntityRenderer(ModBlockEntities.HORN.get(), HornBlockEntityRenderer::new);
+        event.registerBlockEntityRenderer(ModBlockEntities.ROOM_TRUNK.get(), RoomTrunkRenderer::new);
     }
 
     private static void registerBackgroundAmbience() {

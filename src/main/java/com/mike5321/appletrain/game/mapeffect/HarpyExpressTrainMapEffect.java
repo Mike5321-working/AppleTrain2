@@ -47,6 +47,7 @@ public abstract class HarpyExpressTrainMapEffect extends MapEffect {
     }
 
     public static void giveRoom(ServerPlayer player, String room, int legacyNumber) {
+        player.serverLevel().getData(ModAttachments.TRUNKS).assign(player.getUUID(), room);
         ItemStack keyStack = new ItemStack(ModItems.KEY.get());
         keyStack.update(DataComponents.LORE, ItemLore.EMPTY,
                 lore -> new ItemLore(List.of(Component.literal(room)

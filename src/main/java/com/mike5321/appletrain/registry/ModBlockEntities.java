@@ -1,6 +1,7 @@
 package com.mike5321.appletrain.registry;
 
 import com.mike5321.appletrain.AppleTrainMod;
+import com.mike5321.appletrain.blockentity.RoomTrunkBlockEntity;
 import com.mike5321.appletrain.blockentity.BeveragePlateBlockEntity;
 import com.mike5321.appletrain.blockentity.ChimneyBlockEntity;
 import com.mike5321.appletrain.blockentity.HornBlockEntity;
@@ -20,6 +21,9 @@ import java.util.function.Supplier;
 public final class ModBlockEntities {
     public static final DeferredRegister<BlockEntityType<?>> BLOCK_ENTITIES =
             DeferredRegister.create(Registries.BLOCK_ENTITY_TYPE, AppleTrainMod.MOD_ID);
+
+    public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<RoomTrunkBlockEntity>> ROOM_TRUNK = register(
+            "room_trunk", () -> BlockEntityType.Builder.of(RoomTrunkBlockEntity::new, ModBlocks.ROOM_TRUNK.get()).build(null));
 
     public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<SprinklerBlockEntity>> SPRINKLER = register(
             "sprinkler",

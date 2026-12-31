@@ -8,6 +8,8 @@ import com.mike5321.appletrain.client.render.MatrixParticleManager;
 import com.mike5321.appletrain.client.render.ModRenderTypes;
 import com.mike5321.appletrain.client.screen.LuggageScreen;
 import com.mike5321.appletrain.client.screen.TelephoneScreen;
+import com.mike5321.appletrain.client.trunk.TrunkScreen;
+import com.mike5321.appletrain.network.TrunkView;
 import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.item.RevolverItem;
@@ -119,6 +121,7 @@ public final class ClientStateCache {
     }
 
     public static void clear() {
+        TrunkScreen.clear();
         pendingLuggage = null;
         com.mike5321.appletrain.client.scenery.SceneryClientManager.clear();
         PLAYER_ENTRIES_CACHE.clear();
@@ -411,6 +414,11 @@ public final class ClientStateCache {
             if (mc != null && mc.gui != null) {
                 mc.gui.setOverlayMessage(Component.translatable(translationKey), false);
             }
+        }
+
+        @Override
+        public void trunk(TrunkView payload) {
+            TrunkScreen.receive(payload);
         }
 
         @Override

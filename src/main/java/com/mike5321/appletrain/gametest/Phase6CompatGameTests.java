@@ -285,7 +285,7 @@ public final class Phase6CompatGameTests {
         level.getBlockState(pos).useWithoutItem(level, player, new BlockHitResult(pos.getCenter(), Direction.UP, pos, false));
     }
 
-    private static ServerPlayer connectDummyPlayer(ServerLevel level, String name, Vec3 pos) {
+    static ServerPlayer connectDummyPlayer(ServerLevel level, String name, Vec3 pos) {
         CommonListenerCookie cookie = new CommonListenerCookie(
                 new GameProfile(UUID.randomUUID(), name),
                 0,
@@ -308,6 +308,7 @@ public final class Phase6CompatGameTests {
                 com.mike5321.appletrain.network.AnnounceWelcomePayload.TYPE.id(),
                 com.mike5321.appletrain.network.LuggagePayload.TYPE.id(),
                 OpenTelephonePayload.TYPE.id(),
+                com.mike5321.appletrain.network.TrunkView.TYPE.id(),
                 com.mike5321.appletrain.network.AnnounceEndingPayload.TYPE.id()
         ));
         level.getServer().getPlayerList().placeNewPlayer(connection, player, cookie);

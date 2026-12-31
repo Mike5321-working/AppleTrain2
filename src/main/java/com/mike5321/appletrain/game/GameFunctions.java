@@ -202,6 +202,7 @@ public final class GameFunctions {
             }
         }
         serverLevel.getData(ModAttachments.TELEPHONES).reset();
+        serverLevel.getData(ModAttachments.TRUNKS).reset();
         GameLifecycleEvent.fireStart(gameState.getGameMode());
         baseInitialize(serverLevel, gameState, readyPlayers);
         gameState.getGameMode().initializeGame(serverLevel, gameState, readyPlayers);
@@ -316,6 +317,7 @@ public final class GameFunctions {
             return;
         }
         level.getData(ModAttachments.TELEPHONES).reset();
+        level.getData(ModAttachments.TRUNKS).reset();
         GameLifecycleEvent.fireStop(gameState.getGameMode());
         gameState.getGameMode().finalizeGame(level, gameState);
 
@@ -467,6 +469,7 @@ public final class GameFunctions {
         victim.closeContainer();
         victim.getData(ModAttachments.PLAYER_POISON).reset();
         victim.serverLevel().getData(ModAttachments.TELEPHONES).leave(victim);
+        victim.serverLevel().getData(ModAttachments.TRUNKS).leave(victim);
         victim.getData(ModAttachments.PLAYER_DOWNED).enterDowned(attacker, reason);
         // Trigger authentic vanilla red damage flash for witnesses
         victim.level().broadcastEntityEvent(victim, (byte) 2);

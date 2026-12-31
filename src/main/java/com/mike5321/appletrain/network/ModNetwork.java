@@ -10,7 +10,7 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 /** Registers gameplay, train and state synchronization payloads on the same required protocol. */
 public final class ModNetwork {
-    public static final String PROTOCOL_VERSION = "6";
+    public static final String PROTOCOL_VERSION = "7";
 
     private ModNetwork() {
     }
@@ -44,6 +44,8 @@ public final class ModNetwork {
         registrar.playToClient(LuggagePayload.TYPE, LuggagePayload.STREAM_CODEC, LuggagePayload::handleClient);
         registrar.playToServer(PackPayload.TYPE, PackPayload.STREAM_CODEC, PackPayload::handleServer);
 
+        registrar.playToClient(TrunkView.TYPE, TrunkView.STREAM_CODEC, TrunkView::handleClient);
+        registrar.playToServer(TrunkAction.TYPE, TrunkAction.STREAM_CODEC, TrunkAction::handleServer);
         registrar.playToClient(OpenTelephonePayload.TYPE, OpenTelephonePayload.STREAM_CODEC, OpenTelephonePayload::handleClient);
         registrar.playToServer(DialTelephonePayload.TYPE, DialTelephonePayload.STREAM_CODEC, DialTelephonePayload::handleServer);
 
