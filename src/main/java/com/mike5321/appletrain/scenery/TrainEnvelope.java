@@ -1,5 +1,6 @@
 package com.mike5321.appletrain.scenery;
 
+import com.mike5321.appletrain.state.world.MapVariablesState;
 import com.mike5321.appletrain.train.CarInstance;
 import com.mike5321.appletrain.train.TrainBox;
 import com.mike5321.appletrain.train.TrainData;
@@ -10,6 +11,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.phys.AABB;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 
@@ -47,7 +49,7 @@ public record TrainEnvelope(
 
     public TrainEnvelope {
         trainLength = Math.max(16, trainLength);
-        trainHeight = Math.max(5, trainHeight);
+        trainHeight = Math.max(1, trainHeight);
         clearanceHeight = Math.max(trainHeight + VERTICAL_MARGIN, clearanceHeight);
     }
 
@@ -55,14 +57,43 @@ public record TrainEnvelope(
         return maxTrainRelZ - minTrainRelZ + 1;
     }
 
+    /** Maximum reserved width, including the optional passing loop. */
     public int corridorWidth() {
         return maxCorridorRelZ - minCorridorRelZ + 1;
     }
 
-    /** True if {@code (relY, relZ)} lies inside the protected kinematic envelope above the trackbed. */
+    /** Only the main train needs permanent clearance. The larger envelope bounds a potential siding. */
+    public int mainMinZ() {
+        return minTrainRelZ - LATERAL_MARGIN;
+    }
+
+    public int mainMaxZ() {
+        return maxTrainRelZ + LATERAL_MARGIN;
+    }
+
+    /** Wider trains get a deeper arch above the rectangular clearance, never through its corners. */
+    public int archRise() {
+        return Math.clamp((mainMaxZ() - mainMinZ() + 4) / 5, 2, 8);
+    }
+
+    public int tunnelCeiling(int relZ) {
+        double center = (mainMinZ() + mainMaxZ()) * 0.5;
+        double radius = (mainMaxZ() - mainMinZ()) * 0.5 + 1;
+        double t = (relZ - center) / radius;
+        return clearanceHeight + (int) Math.round(archRise() * Math.max(0, 1 - t * t));
+    }
+
+    /** Leave enough room for both masonry walls and the rock above the portal crown. */
+    public boolean fitsTunnel() {
+        int edge = ScenerySegmentKind.HALF_CHUNKS_Z * 16 + SCENERY_CENTER_Z;
+        return mainMinZ() - 3 >= -edge && mainMaxZ() + 3 < edge
+                && SCENERY_RAIL_Y + clearanceHeight + archRise() + 12 <= SceneryTerrainBuilder.MAX_BUILD_Y;
+    }
+
+    /** Permanent clearance. A passing loop adds local space in {@link RailwayProfile.Section}. */
     public boolean inClearance(int relY, int relZ) {
         return relY >= 0 && relY <= clearanceHeight
-                && relZ >= minCorridorRelZ && relZ <= maxCorridorRelZ;
+                && relZ >= mainMinZ() && relZ <= mainMaxZ();
     }
 
     /** Computes envelope from a modular {@link TrainPlan} before dispatch so terrain can be pre-generated. */
@@ -112,6 +143,11 @@ public record TrainEnvelope(
 
     /** Computes envelope from live assembled {@link CarInstance}s or {@link TrainView}. */
     public static TrainEnvelope fromCars(BlockPos origin, List<CarInstance> cars, boolean enableDualTrack) {
+        return fromCars(origin, cars, enableDualTrack, null);
+    }
+
+    public static TrainEnvelope fromCars(BlockPos origin, List<CarInstance> cars, boolean enableDualTrack,
+                                         @Nullable TrainBox occupied) {
         if (cars.isEmpty()) {
             return defaultAt(origin, enableDualTrack);
         }
@@ -137,6 +173,13 @@ public record TrainEnvelope(
                 }
             }
         }
+        // Keep the original X anchor and train length, but exclude empty selection padding on Y and Z.
+        if (occupied != null) {
+            minWorldY = occupied.min().getY();
+            maxWorldY = occupied.max().getY();
+            minWorldZ = occupied.min().getZ();
+            maxWorldZ = occupied.max().getZ();
+        }
         int side = southPorts > northPorts ? 1 : -1;
         return build(origin, minWorldY, maxWorldY, minWorldZ, maxWorldZ,
                 maxWorldX - origin.getX(), enableDualTrack, side);
@@ -144,6 +187,23 @@ public record TrainEnvelope(
 
     public static TrainEnvelope fromView(TrainView view, boolean enableDualTrack) {
         return fromCars(view.origin(), view.cars(), enableDualTrack);
+    }
+
+    /** A legacy train's pasted template is generally much smaller than its padded play area. */
+    public static TrainEnvelope fromLegacyMap(MapVariablesState map, boolean enableDualTrack) {
+        var offset = map.getResetPasteOffset();
+        AABB train = map.getResetTemplateArea().move(offset.getX(), offset.getY(), offset.getZ());
+        BlockPos min = BlockPos.containing(train.minX, train.minY, train.minZ);
+        BlockPos max = BlockPos.containing(train.maxX, train.maxY, train.maxZ);
+        AABB play = map.getPlayArea();
+        if (play.contains(min.getCenter()) && play.contains(max.getCenter())
+                && max.getZ() - min.getZ() < 160 && max.getY() - min.getY() < 128
+                && max.getX() > min.getX() && max.getY() > min.getY() && max.getZ() > min.getZ()) {
+            BlockPos origin = new BlockPos(min.getX(), min.getY() + 2, (min.getZ() + max.getZ()) / 2);
+            return build(origin, min.getY(), max.getY(), min.getZ(), max.getZ(),
+                    max.getX() - min.getX() + 1, enableDualTrack, 1);
+        }
+        return fromLegacyPlayArea(play, enableDualTrack);
     }
 
     /** Computes envelope from a legacy map's playArea AABB (Harpy Express / non-modular rounds). */
@@ -180,13 +240,14 @@ public record TrainEnvelope(
             boolean enableDualTrack,
             int parallelSide
     ) {
-        int centerZ = (minWorldZ + maxWorldZ) / 2;
+        // Match Assembly.carAt for even widths on either side of Z=0.
+        int centerZ = minWorldZ + (maxWorldZ - minWorldZ + 1) / 2;
         // Place rail top 1 block below the lowest wheel/hull block so rails never clip into the car body.
         int railY = minWorldY - 1;
         int minTrainRelZ = minWorldZ - centerZ;
         int maxTrainRelZ = maxWorldZ - centerZ;
         int trainWidth = Math.max(3, maxTrainRelZ - minTrainRelZ + 1);
-        int trainHeight = Math.max(5, maxWorldY - railY);
+        int trainHeight = maxWorldY - railY;
 
         int parallelRelZ = 0;
         int minCorridorRelZ = minTrainRelZ - LATERAL_MARGIN;
@@ -194,17 +255,14 @@ public record TrainEnvelope(
 
         if (enableDualTrack) {
             int dir = parallelSide >= 0 ? 1 : -1;
-            int trackSpacing = trainWidth + DEFAULT_BRIDGE_GAP;
-            parallelRelZ = dir * trackSpacing;
-            int guestMinZ = parallelRelZ - (trainWidth / 2);
-            int guestMaxZ = guestMinZ + trainWidth - 1;
-            minCorridorRelZ = Math.min(minCorridorRelZ, guestMinZ - LATERAL_MARGIN);
-            maxCorridorRelZ = Math.max(maxCorridorRelZ, guestMaxZ + LATERAL_MARGIN);
+            int offset = dir * (trainWidth + DEFAULT_BRIDGE_GAP);
+            // Never truncate the main train to make room for a siding. Leave space on both banks.
+            if (minCorridorRelZ + offset >= -36 && maxCorridorRelZ + offset <= 36) {
+                parallelRelZ = offset;
+                minCorridorRelZ += Math.min(0, offset);
+                maxCorridorRelZ += Math.max(0, offset);
+            }
         }
-
-        // Clamp corridor within the 176-block (-80..+87) scenery strip width while leaving ample mountain banks.
-        minCorridorRelZ = Math.max(-36, minCorridorRelZ);
-        maxCorridorRelZ = Math.min(36, maxCorridorRelZ);
 
         return new TrainEnvelope(
                 origin,
@@ -214,7 +272,7 @@ public record TrainEnvelope(
                 minTrainRelZ,
                 maxTrainRelZ,
                 trainHeight,
-                enableDualTrack,
+                parallelRelZ != 0,
                 parallelRelZ,
                 minCorridorRelZ,
                 maxCorridorRelZ,

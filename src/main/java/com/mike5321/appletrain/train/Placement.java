@@ -6,6 +6,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -32,6 +33,15 @@ final class Placement {
     void add(BlockPos pos, BlockState state, CompoundTag data) {
         int phase = data != null ? 1 : state.hasBlockEntity() ? 2 : 0;
         passes.get(phase).add(new Entry(pos, state, data, 0, null));
+    }
+
+    /** Measure the queued non-air copy before the first write, including sealed end windows. */
+    TrainBox occupiedBounds() {
+        BoundingBox bounds = BoundingBox.encapsulatingPositions(() -> passes.stream()
+                .flatMap(List::stream).filter(e -> !e.state.isAir() && !skipped.contains(e.pos))
+                .map(Entry::pos).iterator()).orElseThrow();
+        return new TrainBox(new BlockPos(bounds.minX(), bounds.minY(), bounds.minZ()),
+                new BlockPos(bounds.maxX(), bounds.maxY(), bounds.maxZ()));
     }
 
     void skip(BlockPos pos) { skipped.add(pos.immutable()); }

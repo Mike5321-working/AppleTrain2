@@ -109,14 +109,14 @@ public final class SceneryBuildingPlacer {
             SeamlessTerrainField field,
             ScenerySegmentKind segment,
             int regionStartChunkX,
-            SeamlessTerrainField.ColumnSample[][] sampleGrid
+            RailwayProfile profile
     ) {
         List<SceneryTerrainBuilder.PlacedSiteMask> masks = new ArrayList<>();
         if (blueprints.isEmpty() || segment == ScenerySegmentKind.TUNNEL_BODY) {
             return masks;
         }
 
-        TrainEnvelope env = field.envelope();
+        var sampleGrid = profile.terrain();
         int activeStartMinWorldX = (regionStartChunkX + ScenerySegmentKind.HALO_CHUNKS_X) * 16;
         int segLen = segment.lengthBlocks();
         int minBlockZ = -ScenerySegmentKind.HALF_CHUNKS_Z * 16;
@@ -141,7 +141,7 @@ public final class SceneryBuildingPlacer {
                                 ? Math.max(-72, wf.lipRelZ() + 1)
                                 : Math.min(72 - rSize.getZ(), wf.lipRelZ() - rSize.getZ());
                         tryPlaceAt(sceneryLevel, mill, activeStartMinWorldX, minBlockZ, railY,
-                                millLocalX, targetRelZ, rot, sampleGrid, env, masks, random, true);
+                                millLocalX, targetRelZ, rot, profile, masks, random, true);
                     }
                 }
             }
@@ -158,11 +158,12 @@ public final class SceneryBuildingPlacer {
             int targetLocalX = segment == ScenerySegmentKind.TUNNEL_ENTER
                     ? 46 // dramatic portal approach guard signal box!
                     : 26 + (int) (field.hashUnit(segment.ordinal() * 131L + 7) * 92);
+            var section = profile.sections()[targetLocalX + ScenerySegmentKind.HALO_CHUNKS_X * 16];
             int targetRelZ = side < 0
-                    ? env.minCorridorRelZ() - 7 - rSize.getZ()
-                    : env.maxCorridorRelZ() + 7;
+                    ? section.minZ() - 7 - rSize.getZ()
+                    : section.maxZ() + 7;
             tryPlaceAt(sceneryLevel, signal, activeStartMinWorldX, minBlockZ, railY,
-                    targetLocalX, targetRelZ, rot, sampleGrid, env, masks, random, false);
+                    targetLocalX, targetRelZ, rot, profile, masks, random, false);
         }
 
         // 3. Candidate hillside, terrace & ridge settlement buildings on BOTH North and South banks!
@@ -173,7 +174,8 @@ public final class SceneryBuildingPlacer {
                 Rotation rot = side < 0 ? Rotation.NONE : Rotation.CLOCKWISE_180;
 
                 int approxLocalX = 14 + slot * 36 + (int) (field.hashUnit(segment.ordinal() * 401L + slot * 53L) * 18);
-                int corridorEdge = side < 0 ? Math.abs(env.minCorridorRelZ()) : env.maxCorridorRelZ();
+                var section = profile.sections()[approxLocalX + ScenerySegmentKind.HALO_CHUNKS_X * 16];
+                int corridorEdge = side < 0 ? -section.minZ() : section.maxZ();
                 int distOut = corridorEdge + 12 + (int) (field.hashUnit(segment.ordinal() * 607L + slot * 89L) * 28);
 
                 // Sample biome at candidate to choose matching architectural blueprint (including any newly added .nbt!)
@@ -190,7 +192,7 @@ public final class SceneryBuildingPlacer {
                 int clampedLocalX = Math.clamp(approxLocalX, 6, segLen - rSize.getX() - 6);
 
                 tryPlaceAt(sceneryLevel, chosen, activeStartMinWorldX, minBlockZ, railY,
-                        clampedLocalX, minRelZ, rot, sampleGrid, env, masks, random, false);
+                        clampedLocalX, minRelZ, rot, profile, masks, random, false);
             }
         }
 
@@ -206,22 +208,18 @@ public final class SceneryBuildingPlacer {
             int localX,
             int minRelZ,
             Rotation rot,
-            SeamlessTerrainField.ColumnSample[][] sampleGrid,
-            TrainEnvelope env,
+            RailwayProfile profile,
             List<SceneryTerrainBuilder.PlacedSiteMask> masks,
             RandomSource random,
             boolean waterMillSite
     ) {
         Vec3i rSize = bp.rotatedSize(rot);
+        var sampleGrid = profile.terrain();
         int segLen = sampleGrid.length - 2 * ScenerySegmentKind.HALO_CHUNKS_X * 16;
         if (localX < 4 || localX + rSize.getX() > segLen - 4) {
             return;
         }
         int maxRelZ = minRelZ + rSize.getZ() - 1;
-        // Never encroach on the railway + station clearance buffer!
-        if (maxRelZ >= env.minCorridorRelZ() - 6 && minRelZ <= env.maxCorridorRelZ() + 6) {
-            return;
-        }
         // Stay inside the 176-block Z strip with a 4-block margin from outer chunk edge
         if (minRelZ < -74 || maxRelZ > 78) {
             return;
@@ -243,6 +241,9 @@ public final class SceneryBuildingPlacer {
         int count = 0;
         for (int dx = 0; dx < rSize.getX(); dx++) {
             int gx = ScenerySegmentKind.HALO_CHUNKS_X * 16 + localX + dx;
+            // A turnout can widen partway through the footprint.
+            var section = profile.sections()[gx];
+            if (maxRelZ >= section.minZ() - 6 && minRelZ <= section.maxZ() + 6) return;
             for (int dz = 0; dz < rSize.getZ(); dz++) {
                 int gz = (worldMinZ + dz) - minBlockZ;
                 if (gx < 0 || gx >= sampleGrid.length || gz < 0 || gz >= sampleGrid[0].length) return;

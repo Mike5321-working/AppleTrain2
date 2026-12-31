@@ -64,7 +64,7 @@ public final class ServerConfig {
                 .translation("appletrain.configuration.sceneryTunnelProbability")
                 .defineInRange("sceneryTunnelProbability", 0.45, 0.0, 1.0);
         SCENERY_DUAL_TRACK_PASSING = builder
-                .comment("Automatically widen railway roadbed, arch viaducts, and tunnel bores for parallel passing trains (会车).")
+                .comment("Allow a short passing loop on suitable dry valley benches. Disable to keep all scenery single-track.")
                 .translation("appletrain.configuration.sceneryDualTrackPassing")
                 .define("sceneryDualTrackPassing", true);
         builder.pop();

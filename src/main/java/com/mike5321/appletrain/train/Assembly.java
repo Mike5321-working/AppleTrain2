@@ -374,7 +374,9 @@ final class Assembly implements AutoCloseable {
 
     TrainRun begin() {
         if (!prepared || seamSlot != 0) throw new IllegalStateException("列车尚未通过整列预检");
-        return new TrainRun(mode, plan, seed, cars, route, scenery);
+        TrainRun run = new TrainRun(mode, plan, seed, cars, route, scenery);
+        run.sceneryBounds = placement.occupiedBounds();
+        return run;
     }
 
     boolean place(TrainRun run) {

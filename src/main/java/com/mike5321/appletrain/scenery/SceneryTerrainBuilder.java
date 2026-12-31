@@ -29,31 +29,22 @@ import java.util.List;
 public final class SceneryTerrainBuilder {
     /** Lowest solid sub-crust Y generated in scenery chunks (eliminates 104 invisible underground layers). */
     public static final int MIN_SOLID_WORLD_Y = 40;
-    private static final int MAX_BUILD_Y = 256;
+    static final int MAX_BUILD_Y = 256;
     private static final BlockState FALLING_WATER = Blocks.WATER.defaultBlockState().setValue(LiquidBlock.LEVEL, 8);
 
     private final SeamlessTerrainField field;
     private final TrainEnvelope env;
+    private final BlockState[][] strata = new BlockState[SeamlessTerrainField.BiomeZone.values().length][18];
+    private final BlockState layeredDeepslate = CreateBlocks.layeredDeepslate().defaultBlockState();
 
     public SceneryTerrainBuilder(SeamlessTerrainField field) {
         this.field = field;
         this.env = field.envelope();
-    }
-
-    /** Precomputes all {@code (gx, gz)} terrain column samples for {@code segment} including West/East halos. */
-    public void prepareSegmentSampleGrid(
-            ScenerySegmentKind segment,
-            SeamlessTerrainField.ColumnSample[][] sampleGrid
-    ) {
-        int widthX = segment.totalGeneratedChunksX() * 16;
-        int widthZ = ScenerySegmentKind.TOTAL_CHUNKS_Z * 16;
-        int minBlockZ = -ScenerySegmentKind.HALF_CHUNKS_Z * 16;
-
-        for (int gx = 0; gx < widthX; gx++) {
-            int localX = gx - ScenerySegmentKind.HALO_CHUNKS_X * 16;
-            for (int gz = 0; gz < widthZ; gz++) {
-                int relZ = (minBlockZ + gz) - TrainEnvelope.SCENERY_CENTER_Z;
-                sampleGrid[gx][gz] = field.sampleSegmentColumn(segment, localX, relZ);
+        // Resolve the Create palette once, outside the inner loop over millions of rock blocks.
+        for (var zone : SeamlessTerrainField.BiomeZone.values()) {
+            var palette = strata[zone.ordinal()];
+            for (int band = 0; band < palette.length; band++) {
+                palette[band] = stratumMaterial(zone, band).defaultBlockState();
             }
         }
     }
@@ -69,7 +60,7 @@ public final class SceneryTerrainBuilder {
             int regionStartChunkX,
             int relChunkXStart,
             int relChunkXEndExclusive,
-            SeamlessTerrainField.ColumnSample[][] sampleGrid
+            RailwayProfile profile
     ) {
         int totalChunksX = segment.totalGeneratedChunksX();
         int clampedStart = Math.max(0, relChunkXStart);
@@ -90,7 +81,7 @@ public final class SceneryTerrainBuilder {
             for (int cz = minChunkZ; cz <= maxChunkZ; cz++) {
                 LevelChunk chunk = sceneryLevel.getChunk(worldChunkX, cz);
                 resetChunkInstant(sceneryLevel, chunk, biomeRegistry, lightEngine);
-                populateChunkTerrain(chunk, segment, cx, cz, widthX, widthZ, minBlockZ, sampleGrid);
+                populateChunkTerrain(chunk, segment, cx, cz, widthX, widthZ, minBlockZ, profile);
                 chunk.setUnsaved(true);
             }
         }
@@ -101,16 +92,15 @@ public final class SceneryTerrainBuilder {
             ServerLevel sceneryLevel,
             ScenerySegmentKind segment,
             int regionStartChunkX,
-            SeamlessTerrainField.ColumnSample[][] sampleGrid
+            RailwayProfile profile
     ) {
-        prepareSegmentSampleGrid(segment, sampleGrid);
         buildSegmentTerrainSlice(
                 sceneryLevel,
                 segment,
                 regionStartChunkX,
                 0,
                 segment.totalGeneratedChunksX(),
-                sampleGrid
+                profile
         );
     }
 
@@ -156,15 +146,17 @@ public final class SceneryTerrainBuilder {
             int widthX,
             int widthZ,
             int minBlockZ,
-            SeamlessTerrainField.ColumnSample[][] sampleGrid
+            RailwayProfile profile
     ) {
         int railY = TrainEnvelope.SCENERY_RAIL_Y;
         int waterWorldY = railY + SeamlessTerrainField.WATER_REL_Y;
         int meadowCreekWaterY = railY - 4;
+        var sampleGrid = profile.terrain();
 
         for (int lx = 0; lx < 16; lx++) {
             int gx = relChunkX * 16 + lx;
             int localX = gx - ScenerySegmentKind.HALO_CHUNKS_X * 16;
+            RailwayProfile.Section section = profile.sections()[gx];
             for (int lz = 0; lz < 16; lz++) {
                 int gz = (chunkZ - (-ScenerySegmentKind.HALF_CHUNKS_Z)) * 16 + lz;
                 int worldZ = minBlockZ + gz;
@@ -185,13 +177,13 @@ public final class SceneryTerrainBuilder {
                         && col.biome() == SeamlessTerrainField.BiomeZone.MEADOW_PLAINS
                         && !col.viaductZone()
                         && topWorldY < meadowCreekWaterY
-                        && Math.abs(relZ) > Math.max(Math.abs(env.minCorridorRelZ()), env.maxCorridorRelZ()) + 8;
+                        && section.distanceOutside(relZ) > 8;
                 int localWaterLevel = meadowCreekBed ? meadowCreekWaterY : waterWorldY;
 
                 // 1. Geological strata & biome-specific surface soil, beaches, podzol, snow, glaciers & moss
                 for (int y = bottomWorldY; y <= topWorldY; y++) {
                     int relY = y - railY;
-                    BlockState state = pickStratumBlock(y, bottomWorldY, relY, topRelY, slope, localX, relZ, localWaterLevel, col);
+                    BlockState state = pickStratumBlock(y, bottomWorldY, relY, topRelY, slope, localWaterLevel, col);
                     setFast(chunk, lx, y, lz, state);
                 }
 
@@ -200,19 +192,18 @@ public final class SceneryTerrainBuilder {
                     for (int dy = 1; dy <= 6 && topWorldY + dy <= MAX_BUILD_Y; dy++) {
                         int relY = topRelY + dy;
                         if (field.hasCliffOverhang(segment, localX, relY, relZ, col)) {
-                            Block rock = selectCliffStratum(relY, localX, relZ, col.biome());
-                            setFast(chunk, lx, topWorldY + dy, lz, rock.defaultBlockState());
+                            setFast(chunk, lx, topWorldY + dy, lz, selectCliffStratum(relY, col));
                         }
                     }
                 }
 
                 // 3. Fjord lakes, meadow creeks, canyon rivers & 3-tier foaming split-stream waterfalls!
-                if (!col.tunnelRoofed() && !env.inClearance(0, relZ)) {
+                if (!col.tunnelRoofed()) {
                     for (int y = topWorldY + 1; y <= localWaterLevel; y++) {
                         setFast(chunk, lx, y, lz, Blocks.WATER.defaultBlockState());
                     }
 
-                    if (col.waterfallChannel() && col.waterfallWaterTopRelY() > topRelY) {
+                    if (section.distanceOutside(relZ) > 2 && col.waterfallChannel() && col.waterfallWaterTopRelY() > topRelY) {
                         int wfTopWorld = Math.min(MAX_BUILD_Y, railY + col.waterfallWaterTopRelY());
                         int wfStart = Math.max(waterWorldY + 1, topWorldY + 1);
                         for (int y = wfStart; y <= wfTopWorld; y++) {
@@ -222,7 +213,7 @@ public final class SceneryTerrainBuilder {
                     }
 
                     // 3D Whitewater Foam, Splash Mist & Submerged Illumination at Tier 1/2/3 Cascade Impacts!
-                    if (col.waterfallFoam() > 0.42) {
+                    if (section.distanceOutside(relZ) > 2 && col.waterfallFoam() > 0.42) {
                         int impactBaseY = col.waterfallChannel()
                                 ? Math.max(waterWorldY, Math.min(MAX_BUILD_Y - 4, railY + col.waterfallWaterTopRelY()))
                                 : Math.max(waterWorldY, topWorldY);
@@ -246,16 +237,15 @@ public final class SceneryTerrainBuilder {
                 }
 
                 // 4. Biome-authentic Vanilla wildflowers, cherry pink petals, snow layers, ferns & shoreline flora
-                int corridorSafeZ = Math.max(Math.abs(env.minCorridorRelZ()), env.maxCorridorRelZ()) + 5;
                 if (!col.tunnelRoofed() && topWorldY >= localWaterLevel + 1 && slope <= 2
-                        && Math.abs(relZ) > corridorSafeZ
+                        && section.distanceOutside(relZ) > 5
                         && !col.waterfallChannel() && col.waterfallFoam() < 0.2) {
                     decorateGroundCover(chunk, segment, lx, lz, localX, relZ, topWorldY, localWaterLevel, col);
                 }
 
                 // 5. Civil Engineering: Create Steel Warren-Truss Bridges, Multi-Arch Stone Viaducts,
                 //    Portal Catenary Gantries, Recessed Arch Retaining Walls, and Lit Railway Tunnels!
-                buildRailwayEngineeringColumn(chunk, segment, lx, lz, localX, relZ, topWorldY, waterWorldY, col);
+                buildRailwayEngineeringColumn(chunk, segment, lx, lz, localX, relZ, topWorldY, waterWorldY, col, section);
             }
         }
     }
@@ -266,8 +256,6 @@ public final class SceneryTerrainBuilder {
             int relY,
             int topRelY,
             int slope,
-            int localX,
-            int relZ,
             int localWaterLevel,
             SeamlessTerrainField.ColumnSample col
     ) {
@@ -277,7 +265,7 @@ public final class SceneryTerrainBuilder {
         int depth = topRelY - relY;
         int surfaceWorldY = TrainEnvelope.SCENERY_RAIL_Y + topRelY;
         boolean underwater = surfaceWorldY < localWaterLevel;
-        int mix = (localX * 3 + relZ * 5) & 7;
+        int mix = col.soilMix();
 
         if (depth == 0) {
             if (underwater) {
@@ -320,7 +308,7 @@ public final class SceneryTerrainBuilder {
 
             // Steep cliff rock faces
             if (slope >= 4) {
-                return selectCliffStratum(relY, localX, relZ, col.biome()).defaultBlockState();
+                return selectCliffStratum(relY, col);
             }
 
             // Biome-authentic Vanilla surface soils!
@@ -347,14 +335,17 @@ public final class SceneryTerrainBuilder {
             return Blocks.DIRT.defaultBlockState();
         }
 
-        return selectCliffStratum(relY, localX, relZ, col.biome()).defaultBlockState();
+        return selectCliffStratum(relY, col);
     }
 
-    private static Block selectCliffStratum(int relY, int localX, int relZ, SeamlessTerrainField.BiomeZone biome) {
-        if (relY < -26) {
-            return ((relY + localX) & 7) == 0 ? CreateBlocks.layeredDeepslate() : Blocks.DEEPSLATE;
-        }
-        int band = Math.floorMod(relY + (localX >> 2) + (relZ >> 2), 18);
+    private BlockState selectCliffStratum(int relY, SeamlessTerrainField.ColumnSample col) {
+        int layer = relY + col.stratumShift();
+        if (relY < -26) return (layer & 7) == 0 ? layeredDeepslate : Blocks.DEEPSLATE.defaultBlockState();
+        var palette = strata[col.biome().ordinal()];
+        return palette[Math.floorMod(layer, palette.length)];
+    }
+
+    private static Block stratumMaterial(SeamlessTerrainField.BiomeZone biome, int band) {
         return switch (biome) {
             case ALPINE_SNOW -> {
                 if (band < 4) yield Blocks.CALCITE;
@@ -491,61 +482,54 @@ public final class SceneryTerrainBuilder {
             int relZ,
             int naturalTopWorldY,
             int waterWorldY,
-            SeamlessTerrainField.ColumnSample col
+            SeamlessTerrainField.ColumnSample col,
+            RailwayProfile.Section section
     ) {
         int railY = TrainEnvelope.SCENERY_RAIL_Y;
-        int minCorr = env.minCorridorRelZ();
-        int maxCorr = env.maxCorridorRelZ();
+        int minCorr = section.minZ();
+        int maxCorr = section.maxZ();
         int deckMinZ = minCorr - 1;
         int deckMaxZ = maxCorr + 1;
-
-        // --- Case A: Enclosed Tunnel Vault (T_IN mouth, T_MID, T_OUT mouth) ---
         if (col.tunnelRoofed()) {
             buildTunnelVaultColumn(chunk, segment, lx, lz, localX, relZ, railY, minCorr, maxCorr);
             return;
         }
 
-        // --- Case B: Open Railway Corridor, Bridges, Viaducts & Retaining Cuttings ---
-        if (relZ >= deckMinZ - 1 && relZ <= deckMaxZ + 1) {
-            // 1. Guarantee 100% unobstructed kinematic air clearance inside [minCorr..maxCorr, railY..clearanceHeight]
-            int clearTopWorld = Math.min(MAX_BUILD_Y, railY + env.clearanceHeight() + 6);
-            for (int y = railY; y <= clearTopWorld; y++) {
-                setFast(chunk, lx, y, lz, Blocks.AIR.defaultBlockState());
-            }
-
-            boolean onBridge = naturalTopWorldY < railY - 3;
-
-            // 2. Outer parapet / retaining wall ring at (deckMinZ - 1) and (deckMaxZ + 1) — strictly OUTSIDE clearance!
-            if (relZ == deckMinZ - 1 || relZ == deckMaxZ + 1) {
-                if (col.portalCutWeight() > 0.20) {
-                    buildArchedRetainingWallColumn(chunk, lx, lz, localX, railY, col.portalCutWeight());
-                    return;
-                }
-                if (onBridge) {
-                    buildOuterBridgeBalconyOrGuardrail(chunk, lx, lz, localX, railY, col.bridgeStyle());
-                }
-                return;
-            }
-
-            // 3. Main Railway Deck & Ballast across [deckMinZ .. deckMaxZ]
-            boolean isEdgeCurb = (relZ == deckMinZ || relZ == deckMaxZ);
-            if (col.bridgeStyle() == SeamlessTerrainField.BridgeStyle.STEEL_TRUSS && onBridge) {
-                buildSteelWarrenTrussColumn(chunk, lx, lz, localX, relZ, railY, deckMinZ, deckMaxZ,
-                        minCorr, maxCorr, naturalTopWorldY, waterWorldY, isEdgeCurb);
-            } else if (onBridge) {
-                buildGrandStoneArchViaductColumn(chunk, lx, lz, localX, relZ, railY, deckMinZ, deckMaxZ,
-                        minCorr, maxCorr, naturalTopWorldY, waterWorldY, isEdgeCurb);
-            } else {
-                buildBallastedEmbankmentColumn(chunk, lx, lz, localX, relZ, railY, naturalTopWorldY, isEdgeCurb);
-            }
-
-            // 4. Lay Create East-West Tracks on main centerline and parallel passing centerline
-            layTracksAtColumn(chunk, lx, lz, railY, relZ);
+        int outside = section.distanceOutside(relZ);
+        if (outside > 2) return;
+        // The main cut is already graded. Excavate any remaining bank at a turnout or shoulder.
+        for (int y = railY; y <= naturalTopWorldY; y++) {
+            setFast(chunk, lx, y, lz, Blocks.AIR.defaultBlockState());
         }
 
-        // 5. Overhead Electrified Catenary Portal Gantries every 32m (divides 160m & 96m seamlessly!)
+        boolean onBridge = section.bridge() != SeamlessTerrainField.BridgeStyle.EMBANKMENT;
+        if (outside == 2) {
+            if (col.portalCutWeight() > 0.20 || (!onBridge && col.naturalRelY() >= 3)) {
+                double cut = Math.min(1.0, (col.naturalRelY() - 2.0) / (env.trainHeight() + 3));
+                buildArchedRetainingWallColumn(chunk, lx, lz, localX, railY, Math.max(cut, col.portalCutWeight()));
+            } else if (onBridge) {
+                buildOuterBridgeBalconyOrGuardrail(chunk, lx, lz, localX, railY, section.bridge());
+            }
+        } else {
+            boolean curb = outside == 1;
+            boolean sleeper = section.sleeperAt(relZ);
+            switch (section.bridge()) {
+                case STEEL_TRUSS -> buildSteelWarrenTrussColumn(chunk, lx, lz, localX, relZ, railY,
+                        deckMinZ, deckMaxZ, minCorr, maxCorr, naturalTopWorldY, waterWorldY, curb, sleeper);
+                case STONE_ARCH_VIADUCT -> buildGrandStoneArchViaductColumn(chunk, lx, lz, localX, relZ, railY,
+                        deckMinZ, deckMaxZ, minCorr, maxCorr, naturalTopWorldY, waterWorldY, curb, sleeper);
+                case EMBANKMENT -> buildBallastedEmbankmentColumn(chunk, lx, lz, localX, relZ, railY,
+                        naturalTopWorldY, curb, sleeper);
+            }
+            if (section.trackAt(relZ)) {
+                // Main remains straight except at the two actual points of divergence/convergence.
+                int slope = relZ == section.branchZ() ? section.slope() : 0;
+                setFast(chunk, lx, railY, lz, CreateBlocks.track(slope, section.junction()));
+            }
+        }
+
         if (Math.floorMod(localX, 32) == 16 && col.portalCutWeight() < 0.45) {
-            buildCatenaryPortalGantryColumn(chunk, lx, lz, relZ, railY, minCorr, maxCorr, naturalTopWorldY);
+            buildCatenaryPortalGantryColumn(chunk, lx, lz, relZ, railY, section, naturalTopWorldY);
         }
     }
 
@@ -563,7 +547,8 @@ public final class SceneryTerrainBuilder {
             int maxCorr,
             int naturalTopWorldY,
             int waterWorldY,
-            boolean isEdgeCurb
+            boolean isEdgeCurb,
+            boolean underRail
     ) {
         int mod32 = Math.floorMod(localX, 32);
         int distFromCaisson = Math.min(mod32, 32 - mod32); // 0..16
@@ -576,7 +561,6 @@ public final class SceneryTerrainBuilder {
         if (isEdgeCurb) {
             setFast(chunk, lx, railY - 1, lz, CreateBlocks.industrialIron().defaultBlockState());
         } else {
-            boolean underRail = Math.abs(relZ) <= 1 || (env.dualTrack() && Math.abs(relZ - env.parallelTrackRelZ()) <= 1);
             Block sleeper = (underRail && (localX & 1) == 0)
                     ? CreateBlocks.railwayCasing()
                     : ((localX & 3) == 0 ? CreateBlocks.girderAxis(Direction.Axis.Z).getBlock() : Blocks.GRAVEL);
@@ -617,7 +601,7 @@ public final class SceneryTerrainBuilder {
         // Monumental Create Masonry & Copper-Collar Caisson Piers in lake/river every 32m
         boolean inPierZ = (relZ >= deckMinZ && relZ <= deckMinZ + 3)
                 || (relZ >= deckMaxZ - 3 && relZ <= deckMaxZ)
-                || (env.corridorWidth() >= 16 && Math.abs(relZ - (minCorr + maxCorr) / 2) <= 1);
+                || (maxCorr - minCorr + 1 >= 16 && Math.abs(relZ - (minCorr + maxCorr) / 2) <= 1);
         if (distFromCaisson <= 2 && inPierZ) {
             int footingBottom = Math.max(MIN_SOLID_WORLD_Y + 1, naturalTopWorldY - 2);
             for (int y = footingBottom; y <= railY - 3; y++) {
@@ -657,7 +641,8 @@ public final class SceneryTerrainBuilder {
             int maxCorr,
             int naturalTopWorldY,
             int waterWorldY,
-            boolean isEdgeCurb
+            boolean isEdgeCurb,
+            boolean underRail
     ) {
         int periodicX = Math.floorMod(localX, 16);
         int distFromPier = Math.min(periodicX, 16 - periodicX); // 0..8 (0 = pier center, 8 = arch crown)
@@ -668,7 +653,6 @@ public final class SceneryTerrainBuilder {
             Block cornice = (distFromPier == 8) ? CreateBlocks.brassCasing() : CreateBlocks.andesiteCasing();
             setFast(chunk, lx, railY - 1, lz, cornice.defaultBlockState());
         } else {
-            boolean underRail = Math.abs(relZ) <= 1 || (env.dualTrack() && Math.abs(relZ - env.parallelTrackRelZ()) <= 1);
             Block sleeper = (underRail && (localX & 1) == 0)
                     ? CreateBlocks.railwayCasing()
                     : (((localX + relZ) & 1) == 0 ? Blocks.GRAVEL : Blocks.TUFF);
@@ -711,7 +695,7 @@ public final class SceneryTerrainBuilder {
         // Tapered Masonry Viaduct Piers with Cutwater River Footings
         boolean inPierZ = (relZ >= deckMinZ && relZ <= deckMinZ + 3)
                 || (relZ >= deckMaxZ - 3 && relZ <= deckMaxZ)
-                || (env.corridorWidth() >= 16 && Math.abs(relZ - (minCorr + maxCorr) / 2) <= 1);
+                || (maxCorr - minCorr + 1 >= 16 && Math.abs(relZ - (minCorr + maxCorr) / 2) <= 1);
         if (distFromPier <= 1 && inPierZ) {
             int footingBottom = Math.max(MIN_SOLID_WORLD_Y + 1, naturalTopWorldY - 2);
             for (int y = footingBottom; y <= railY - 3; y++) {
@@ -749,14 +733,15 @@ public final class SceneryTerrainBuilder {
             int relZ,
             int railY,
             int naturalTopWorldY,
-            boolean isEdgeCurb
+            boolean isEdgeCurb,
+            boolean underRail
     ) {
         setFast(chunk, lx, railY - 2, lz, CreateBlocks.polishedCutAndesite().defaultBlockState());
         if (isEdgeCurb) {
             setFast(chunk, lx, railY - 1, lz, CreateBlocks.andesiteCasing().defaultBlockState());
         } else {
             Block ballast = ((localX + relZ) & 1) == 0 ? Blocks.GRAVEL : Blocks.TUFF;
-            if (relZ == 0 && (localX & 1) == 0) ballast = CreateBlocks.railwayCasing();
+            if (underRail && (localX & 1) == 0) ballast = CreateBlocks.railwayCasing();
             setFast(chunk, lx, railY - 1, lz, ballast.defaultBlockState());
         }
         for (int y = Math.min(naturalTopWorldY, railY - 3); y <= railY - 3; y++) {
@@ -837,12 +822,11 @@ public final class SceneryTerrainBuilder {
             int lz,
             int relZ,
             int railY,
-            int minCorr,
-            int maxCorr,
+            RailwayProfile.Section section,
             int naturalTopWorldY
     ) {
-        int northMastZ = minCorr - 2;
-        int southMastZ = maxCorr + 2;
+        int northMastZ = section.minZ() - 2;
+        int southMastZ = section.maxZ() + 2;
         int beamWorldY = railY + env.clearanceHeight() + 2;
 
         if (relZ == northMastZ || relZ == southMastZ) {
@@ -858,7 +842,7 @@ public final class SceneryTerrainBuilder {
         } else if (relZ > northMastZ && relZ < southMastZ) {
             setFast(chunk, lx, beamWorldY, lz, CreateBlocks.girderAxis(Direction.Axis.Z));
             // Overhead contact-wire insulator dropper strictly at clearanceHeight + 1 above each track!
-            if (relZ == 0 || (env.dualTrack() && relZ == env.parallelTrackRelZ())) {
+            if (section.trackAt(relZ)) {
                 setFast(chunk, lx, beamWorldY - 1, lz, Blocks.CHAIN.defaultBlockState());
             }
         }
@@ -880,15 +864,12 @@ public final class SceneryTerrainBuilder {
         if (relZ < wallMinZ || relZ > wallMaxZ) {
             return;
         }
-        int halfSpan = Math.max(4, (maxCorr - minCorr) / 2 + 1);
         double midZ = (minCorr + maxCorr) * 0.5;
-        double normZ = Math.abs(relZ - midZ) / (double) (halfSpan + 1.5);
-        int archDrop = (int) Math.round(normZ * normZ * 3.0);
-        int ceilingRelY = env.clearanceHeight() + 2 - archDrop;
-        int roofShellTopRelY = env.clearanceHeight() + 4;
+        int ceilingRelY = env.tunnelCeiling(relZ);
+        int roofShellTopRelY = env.clearanceHeight() + env.archRise() + 2;
 
         setFast(chunk, lx, railY - 2, lz, CreateBlocks.smallDeepslateBricks().defaultBlockState());
-        Block ballast = (relZ == 0 || (env.dualTrack() && relZ == env.parallelTrackRelZ()))
+        Block ballast = relZ == 0
                 ? CreateBlocks.railwayCasing()
                 : ((localX + relZ) & 1) == 0 ? Blocks.TUFF : Blocks.GRAVEL;
         setFast(chunk, lx, railY - 1, lz, ballast.defaultBlockState());
@@ -910,7 +891,7 @@ public final class SceneryTerrainBuilder {
         int nicheZSouth = maxCorr + 1;
         if (relZ == nicheZNorth || relZ == nicheZSouth) {
             if (Math.floorMod(localX, 8) == 4) {
-                int lampY = railY + Math.min(env.trainHeight() - 1, 4);
+                int lampY = railY + Math.clamp(env.trainHeight() - 1, 2, 4);
                 setFast(chunk, lx, lampY - 1, lz, CreateBlocks.brassCasing().defaultBlockState());
                 setFast(chunk, lx, lampY, lz, Blocks.OCHRE_FROGLIGHT.defaultBlockState());
                 setFast(chunk, lx, lampY + 1, lz, CreateBlocks.girderAxis(Direction.Axis.Y));
@@ -920,7 +901,7 @@ public final class SceneryTerrainBuilder {
             }
         }
 
-        layTracksAtColumn(chunk, lx, lz, railY, relZ);
+        if (relZ == 0) setFast(chunk, lx, railY, lz, CreateBlocks.eastWestTrack());
 
         // Monumental Create Portal Headwall Facade with Brass Crest & Stepped Wing-Towers
         boolean isPortalFace = (segment == ScenerySegmentKind.TUNNEL_ENTER && (localX == 24 || localX == 25))
@@ -939,12 +920,6 @@ public final class SceneryTerrainBuilder {
         }
     }
 
-    private void layTracksAtColumn(LevelChunk chunk, int lx, int lz, int railY, int relZ) {
-        if (relZ == 0 || (env.dualTrack() && relZ == env.parallelTrackRelZ())) {
-            setFast(chunk, lx, railY, lz, CreateBlocks.eastWestTrack());
-        }
-    }
-
     /**
      * Populates biome-authentic Vanilla trees (Cherry Blossom Groves, Old-Growth Mega Spruces,
      * Silver Birches, Meadow Oaks, Lush Azaleas), mossy erratic boulders, and meadow haystacks
@@ -954,7 +929,7 @@ public final class SceneryTerrainBuilder {
             ServerLevel sceneryLevel,
             ScenerySegmentKind segment,
             int regionStartChunkX,
-            SeamlessTerrainField.ColumnSample[][] sampleGrid,
+            RailwayProfile profile,
             List<PlacedSiteMask> buildingMasks
     ) {
         if (segment == ScenerySegmentKind.TUNNEL_BODY) {
@@ -967,8 +942,7 @@ public final class SceneryTerrainBuilder {
         int minBlockZ = -ScenerySegmentKind.HALF_CHUNKS_Z * 16;
         int railY = TrainEnvelope.SCENERY_RAIL_Y;
         int waterWorldY = railY + SeamlessTerrainField.WATER_REL_Y;
-        int minTreeSafeZ = env.minCorridorRelZ() - 9;
-        int maxTreeSafeZ = env.maxCorridorRelZ() + 9;
+        var sampleGrid = profile.terrain();
 
         for (int gx = 5; gx < widthX - 5; gx += 5) {
             for (int gz = 6; gz < widthZ - 6; gz += 5) {
@@ -984,7 +958,7 @@ public final class SceneryTerrainBuilder {
                 int worldX = minBlockX + jitterX;
                 int worldZ = minBlockZ + jitterZ;
                 int relZ = worldZ - TrainEnvelope.SCENERY_CENTER_Z;
-                if (relZ >= minTreeSafeZ && relZ <= maxTreeSafeZ) continue;
+                if (profile.sections()[jitterX].distanceOutside(relZ) <= 9) continue;
 
                 SeamlessTerrainField.ColumnSample col = sampleGrid[jitterX][jitterZ];
                 if (col.tunnelRoofed() || col.waterfallChannel() || col.snowiness() > 0.76) continue;

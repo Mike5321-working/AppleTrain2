@@ -113,7 +113,7 @@ public final class SceneryWorldService {
         if (!Yard.railway(railwayLevel)) return;
         boolean dual = ServerConfig.isSceneryDualTrackPassing();
         TrainEnvelope envelope = TrainEnvelope.fromCars(run.cars().isEmpty()
-                ? BlockPos.ZERO : run.view(railwayLevel).origin(), run.cars(), dual);
+                ? BlockPos.ZERO : run.view(railwayLevel).origin(), run.cars(), dual, run.sceneryBounds());
         long fallbackSeed = run.view(railwayLevel).run().getMostSignificantBits()
                 ^ run.view(railwayLevel).run().getLeastSignificantBits();
         long resolvedSeed = ServerConfig.resolveScenerySeed(preferredRawSeed != 0L ? preferredRawSeed : fallbackSeed);
@@ -134,8 +134,7 @@ public final class SceneryWorldService {
     /** Begins pre-generating real chunks for a legacy (non-modular) train round before boarding completes. */
     public static void beginForLegacyRound(ServerLevel overworld) {
         boolean dual = ServerConfig.isSceneryDualTrackPassing();
-        var playArea = overworld.getData(ModAttachments.MAP_VARIABLES).getPlayArea();
-        TrainEnvelope envelope = TrainEnvelope.fromLegacyPlayArea(playArea, dual);
+        TrainEnvelope envelope = TrainEnvelope.fromLegacyMap(overworld.getData(ModAttachments.MAP_VARIABLES), dual);
         long resolvedSeed = ServerConfig.resolveScenerySeed(overworld.random.nextLong());
         float tunnelProb = ServerConfig.getSceneryTunnelProbability();
         overworld.getData(ModAttachments.TRAIN_STATE).setLandscapeSeed(resolvedSeed);
@@ -210,6 +209,7 @@ public final class SceneryWorldService {
             return;
         }
 
+        if (!envelope.fitsTunnel()) tunnelProb = 0;
         LevelSession existing = SESSIONS.get(railwayLevel.dimension());
         if (existing != null
                 && existing.seed == seed
@@ -222,6 +222,7 @@ public final class SceneryWorldService {
             // If clearance geometry matches (e.g. fromPlan -> fromCars), keep in-progress generation!
             if (envelopeSameSceneryGeometry(existing.envelope, envelope) && existing.sameAnchor(envelope)) {
                 existing.envelope = envelope;
+                existing.resendEnvelope = true;
                 return;
             }
         }
@@ -266,14 +267,11 @@ public final class SceneryWorldService {
             SceneryBuildingPlacer buildingPlacer,
             ScenerySegmentKind seg
     ) {
-        int widthX = seg.totalGeneratedChunksX() * 16;
-        int widthZ = ScenerySegmentKind.TOTAL_CHUNKS_Z * 16;
-        SeamlessTerrainField.ColumnSample[][] grid = new SeamlessTerrainField.ColumnSample[widthX][widthZ];
-
-        terrainBuilder.buildSegmentTerrain(scenery, seg, startChunkX, grid);
+        RailwayProfile profile = RailwayProfile.sample(field, seg);
+        terrainBuilder.buildSegmentTerrain(scenery, seg, startChunkX, profile);
         List<SceneryTerrainBuilder.PlacedSiteMask> buildingMasks =
-                buildingPlacer.placeSegmentBuildings(scenery, field, seg, startChunkX, grid);
-        terrainBuilder.populateVegetation(scenery, seg, startChunkX, grid, buildingMasks);
+                buildingPlacer.placeSegmentBuildings(scenery, field, seg, startChunkX, profile);
+        terrainBuilder.populateVegetation(scenery, seg, startChunkX, profile, buildingMasks);
 
         primeHeightmapsAndLighting(scenery, startChunkX, seg.totalGeneratedChunksX());
     }
@@ -424,7 +422,8 @@ public final class SceneryWorldService {
         TrainRun activeRun = TrainService.active(level);
         TrainEnvelope env;
         if (activeRun != null) {
-            env = TrainEnvelope.fromCars(activeRun.view(level).origin(), activeRun.cars(), ServerConfig.isSceneryDualTrackPassing());
+            env = TrainEnvelope.fromCars(activeRun.view(level).origin(), activeRun.cars(),
+                    ServerConfig.isSceneryDualTrackPassing(), activeRun.sceneryBounds());
         } else if (player != null) {
             env = TrainEnvelope.defaultAt(player.blockPosition(), ServerConfig.isSceneryDualTrackPassing());
         } else {
@@ -433,8 +432,10 @@ public final class SceneryWorldService {
         long seed = requestedSeed != 0L ? requestedSeed : ServerConfig.resolveScenerySeed(level.random.nextLong());
         startSession(level, seed, tunnelProb, env, activeRun == null, speedKmh);
         source.sendSuccess(() -> Component.literal(String.format(Locale.ROOT,
-                "正在分片平滑生成多元景观 A-B-C-D + 机械动力桥隧 (种子=%d, 隧道概率=%.0f%%, 双线会车=%s) · 输入 /appletrain:scenery stop 退出预览",
-                seed, tunnelProb * 100f, env.dualTrack() ? "开启" : "关闭")), false);
+                "生成窗景 · 种子 %d · 车体宽 %d 高 %d · 轨面 Y=%d · 隧道净空宽 %d 高 %d (%.0f%%) · 谷地会车线%s",
+                seed, env.trainWidth(), env.trainHeight(), env.railY(), env.mainMaxZ() - env.mainMinZ() + 1,
+                env.clearanceHeight(), env.fitsTunnel() ? tunnelProb * 100f : 0f, env.dualTrack() ? "按地形生成" : "关闭")
+                + (activeRun == null ? " · /appletrain:scenery stop 退出预览" : "")), false);
         return 1;
     }
 
@@ -520,9 +521,10 @@ public final class SceneryWorldService {
         final List<StagedChunkSlot> chunkSlots;
         final Map<UUID, Integer> streamers = new HashMap<>();
 
+        boolean resendEnvelope;
         int completedSegments;
         int currentSegmentChunkXCursor;
-        SeamlessTerrainField.ColumnSample[] @Nullable [] activeSampleGrid;
+        @Nullable RailwayProfile activeProfile;
         long lastSteppedServerTick = Long.MIN_VALUE;
 
         LevelSession(
@@ -587,9 +589,8 @@ public final class SceneryWorldService {
             int startChunkX = sceneryRegionStartChunkX(seg);
             int totalChunksX = seg.totalGeneratedChunksX();
 
-            if (activeSampleGrid == null) {
-                activeSampleGrid = new SeamlessTerrainField.ColumnSample[totalChunksX * 16][ScenerySegmentKind.TOTAL_CHUNKS_Z * 16];
-                terrainBuilder.prepareSegmentSampleGrid(seg, activeSampleGrid);
+            if (activeProfile == null) {
+                activeProfile = RailwayProfile.sample(field, seg);
                 currentSegmentChunkXCursor = 0;
             }
 
@@ -601,7 +602,7 @@ public final class SceneryWorldService {
                         startChunkX,
                         currentSegmentChunkXCursor,
                         nextCursor,
-                        activeSampleGrid
+                        activeProfile
                 );
                 currentSegmentChunkXCursor = nextCursor;
                 return;
@@ -609,11 +610,11 @@ public final class SceneryWorldService {
 
             // Final sub-step for this segment: place supported Create/Vanilla buildings, flora & prime lighting!
             List<SceneryTerrainBuilder.PlacedSiteMask> buildingMasks =
-                    buildingPlacer.placeSegmentBuildings(scenery, field, seg, startChunkX, activeSampleGrid);
-            terrainBuilder.populateVegetation(scenery, seg, startChunkX, activeSampleGrid, buildingMasks);
+                    buildingPlacer.placeSegmentBuildings(scenery, field, seg, startChunkX, activeProfile);
+            terrainBuilder.populateVegetation(scenery, seg, startChunkX, activeProfile, buildingMasks);
             primeHeightmapsAndLighting(scenery, startChunkX, totalChunksX);
 
-            activeSampleGrid = null;
+            activeProfile = null;
             currentSegmentChunkXCursor = 0;
             completedSegments++;
 
@@ -622,8 +623,9 @@ public final class SceneryWorldService {
                 cachedSceneryEnvelope = envelope;
                 cachedSceneryComplete = true;
                 AppleTrainMod.LOGGER.info(
-                        "[Scenery] Generated seamless A-B-C-D + Tunnel landscape (seed={}, tunnelProb={}, corridorWidth={}, buildings={})",
-                        seed, tunnelProbability, envelope.corridorWidth(), buildingPlacer.blueprints().size()
+                        "[Scenery] Generated A-B-C-D (seed={}, tunnelProb={}, train={}x{}, railY={}, buildings={})",
+                        seed, tunnelProbability, envelope.trainWidth(), envelope.trainHeight(), envelope.railY(),
+                        buildingPlacer.blueprints().size()
                 );
             }
         }
@@ -649,11 +651,10 @@ public final class SceneryWorldService {
                 }
 
                 Integer cursor = streamers.get(player.getUUID());
-                if (cursor == null) {
+                if (cursor == null || resendEnvelope) {
                     SceneryNetwork.sendToPlayerSafe(player, sessionPacket);
-                    cursor = 0;
-                    streamers.put(player.getUUID(), 0);
                 }
+                if (cursor == null) cursor = 0;
 
                 int sent = 0;
                 while (cursor < readySlots && sent < CHUNKS_PER_TICK_PER_PLAYER) {
@@ -668,6 +669,7 @@ public final class SceneryWorldService {
                 }
                 streamers.put(player.getUUID(), cursor);
             }
+            resendEnvelope = false;
         }
 
         private int countReadySlots() {

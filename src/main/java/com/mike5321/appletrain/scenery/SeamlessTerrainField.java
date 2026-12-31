@@ -65,6 +65,8 @@ public final class SeamlessTerrainField {
             BridgeStyle bridgeStyle,
             double snowiness,
             double ruggedness,
+            int soilMix,
+            int stratumShift,
             boolean viaductZone,
             boolean tunnelRoofed,
             int tunnelRockTopRelY,
@@ -79,12 +81,21 @@ public final class SeamlessTerrainField {
     private final TrainEnvelope envelope;
     private final int lakeChirality; // +1 or -1: which side opens into the vast Fjord Lake in D/A/B transitions
     private final List<WaterfallSource> waterfalls;
+    private final double reliefScaleY;
+    private final ColumnSample[] tunnelBase = new ColumnSample[ScenerySegmentKind.TOTAL_CHUNKS_Z * 16];
 
     public SeamlessTerrainField(long seed, TrainEnvelope envelope) {
         this.seed = seed;
         this.envelope = envelope;
         this.lakeChirality = hashUnit(8) < 0.5 ? -1 : 1;
+        // Taller observation decks look over the foreground. Raise the middle distance gently,
+        // without scaling the waterline, the rail datum or the embankment.
+        this.reliefScaleY = Mth.clamp(1.0 + (envelope.trainHeight() - 8) * 0.04, 0.85, 1.35);
         this.waterfalls = planWaterfalls();
+        // All three tunnel pieces blend against the same B/C cross-section.
+        for (int i = 0; i < tunnelBase.length; i++) {
+            tunnelBase[i] = sampleOpenLoop(BC_SEAM_S, i - tunnelBase.length / 2);
+        }
     }
 
     public long seed() {
@@ -134,7 +145,7 @@ public final class SeamlessTerrainField {
         double wz = relZ + warpZ;
 
         int bankSide = relZ < 0 ? -1 : 1;
-        int corridorEdge = relZ < 0 ? envelope.minCorridorRelZ() : envelope.maxCorridorRelZ();
+        int corridorEdge = relZ < 0 ? envelope.mainMinZ() : envelope.mainMaxZ();
         double distFromCorridor = Math.max(0.0, Math.abs(relZ) - Math.abs(corridorEdge));
 
         // 2. Macro Scenic Chapters around the 640m cylinder:
@@ -183,10 +194,13 @@ public final class SeamlessTerrainField {
         double ridged = ridged3(wu * 0.019, wv * 0.019, wz * 0.017, 4, 505);
         double microDetail = fbm3(wu * 0.062, wv * 0.062, wz * 0.062, 3, 606);
 
-        // Distance masks: keep foreground WIDE & LOW so train never feels trapped in a trench!
-        double nearHillMask = quintic((distFromCorridor - 7.0) / 22.0);
-        double midTerraceMask = quintic((distFromCorridor - 24.0) / 28.0);
-        double farVistaPeakMask = quintic((distFromCorridor - 40.0) / 34.0);
+        // Vary the distance to each ridge along the loop. Keep the flat track datum independent
+        // of the mountains so adding a siding never moves a lake, waterfall or distant summit.
+        double spur = Mth.clamp(2.8 * bankBiasNoise + 1.6 * continental, -1.0, 1.0);
+        double hillside = distFromCorridor + quintic(distFromCorridor / 18.0) * (12.0 * spur + warpZ);
+        double nearHillMask = quintic((distFromCorridor - 2.0) / 17.0);
+        double midTerraceMask = quintic((hillside - 15.0) / 34.0);
+        double farVistaPeakMask = quintic((hillside - 37.0) / 36.0);
 
         // Asymmetric mountain suppression: open meadows flatten mountains on both sides;
         // on the open-vista bank, suppress tall cliffs so the passenger gets sweeping horizon views!
@@ -202,28 +216,32 @@ public final class SeamlessTerrainField {
                 1.30
         );
 
-        // Base Vanilla rolling lowland / meadow spline (-4 .. +9m) + gentle meandering meadow creeks
-        double rollingBase = -1.5
-                + (3.5 + 6.5 * (0.5 + 0.5 * continental)) * nearHillMask * (0.45 + 0.55 * (1.0 - erosion))
-                + microDetail * (1.4 + 2.5 * nearHillMask);
+        // Rolling foreland, with low saddles between projecting spurs. Suppress the largest
+        // spurs on the open bank, preserving sight lines even when the opposite slope is close.
+        double rollingBase = -1.5 + microDetail * (1.4 + 2.5 * nearHillMask)
+                + nearHillMask * (4.0 + 9.0 * continental - 3.5 * erosion
+                + (3.0 + 6.0 * reliefScale) * spur);
         double meadowStream = Math.abs(weirdness + 0.12 * continental);
-        if (meadowChapter > 0.35 && distFromCorridor > 10.0 && meadowStream < 0.09) {
-            double streamCut = (1.0 - meadowStream / 0.09) * meadowChapter * 5.5;
-            rollingBase -= streamCut;
-        }
+        double streamMask = quintic((distFromCorridor - 7.0) / 7.0)
+                * quintic((meadowChapter - 0.22) / 0.40) * quintic(1.0 - meadowStream / 0.13);
+        rollingBase = Mth.lerp(streamMask, rollingBase, Math.min(rollingBase, -6.0 + microDetail));
 
         // Vanilla Cherry / Highland stepped terraces (natural plateau benches via soft staircase spline!)
         double rawTerraceHeight = (10.0 + 22.0 * peaksValleys * (1.0 - 0.45 * erosion)) * midTerraceMask;
         double terracedMid = softTerrace(rawTerraceHeight, 6.0, 0.42) * reliefScale;
 
-        // Distant soaring Jagged Peaks & Alpine Massifs (strictly in the far background dist > 40m!)
+        // Jagged alpine massifs beyond the lower foothills
         double peakPower = Math.pow(ridged, 1.28) * (0.65 + 0.35 * peaksValleys);
         double distantPeaks = (28.0 + 68.0 * peakPower) * farVistaPeakMask * reliefScale;
-        if (alpineChapter > 0.35 && !isOpenLakeSide) {
+        if (alpineChapter > 0.0 && !isOpenLakeSide) {
             distantPeaks += 16.0 * alpineChapter * Math.pow(ridged, 1.15) * farVistaPeakMask;
         }
 
-        double rawNatural = rollingBase + terracedMid + distantPeaks;
+        // A spur jutting into the cherry valley produces a real cutting, with the depth
+        // measured before grading. The fjord and canyon can still carve through this ridge.
+        double headland = smoothSector(angle + 0.004 * warpZ, 4.94, 0.28);
+        double spurRise = headland * (7.0 + 9.0 * continental) * quintic((12.0 - lakeChirality * relZ) / 18.0);
+        double rawNatural = rollingBase + (terracedMid + spurRise) * reliefScaleY + distantPeaks;
 
         // 5. Carve Vast Fjord Lake Basin + Scenic Rocky Pine Islands out in the open water!
         if (fjordLakeWeight > 0.02) {
@@ -384,12 +402,12 @@ public final class SeamlessTerrainField {
 
         int naturalY = (int) Math.round(rawNatural);
 
-        // 8. Enforce railway corridor cut, bridge clearance & gentle open station shoulder
+        // 8. Keep the original grade for surveying, then ease cut slopes into the main line.
         int surfaceY = naturalY;
-        int shoulderLimit = 8;
-        if (relZ >= envelope.minCorridorRelZ() - shoulderLimit && relZ <= envelope.maxCorridorRelZ() + shoulderLimit) {
-            if (relZ >= envelope.minCorridorRelZ() && relZ <= envelope.maxCorridorRelZ()) {
-                surfaceY = naturalY < -4 ? naturalY : -1;
+        int shoulderLimit = Math.clamp(5 + Math.max(0, naturalY) / 2, 5, 12);
+        if (relZ >= envelope.mainMinZ() - shoulderLimit && relZ <= envelope.mainMaxZ() + shoulderLimit) {
+            if (relZ >= envelope.mainMinZ() && relZ <= envelope.mainMaxZ()) {
+                surfaceY = Math.min(-1, naturalY);
             } else {
                 double t = (Math.abs(relZ) - Math.abs(corridorEdge)) / (double) shoulderLimit;
                 int maxAllowed = (int) Math.round(Mth.lerp(quintic(t), -1.0, Math.max(-1.0, naturalY)));
@@ -397,12 +415,12 @@ public final class SeamlessTerrainField {
             }
         }
 
-        boolean overSpan = (relZ >= envelope.minCorridorRelZ() - 2 && relZ <= envelope.maxCorridorRelZ() + 2 && naturalY < -4)
+        boolean overSpan = (relZ >= envelope.mainMinZ() - 2 && relZ <= envelope.mainMaxZ() + 2 && naturalY < -4)
                 || canyonDepthFactor > 0.22
                 || fjordLakeWeight > 0.35;
 
         BridgeStyle bridgeStyle;
-        if (!overSpan && surfaceY >= -3) {
+        if (!overSpan) {
             bridgeStyle = BridgeStyle.EMBANKMENT;
         } else if (fjordLakeWeight > 0.28 || (meadowChapter > 0.40 && canyonDepthFactor < 0.25)) {
             bridgeStyle = BridgeStyle.STEEL_TRUSS;
@@ -440,6 +458,8 @@ public final class SeamlessTerrainField {
                 bridgeStyle,
                 snowiness,
                 ridged,
+                Math.clamp((int) Math.floor(4 + 10 * microDetail + 4 * continental), 0, 7),
+                (int) Math.round(warpZ + 0.13 * relZ + 5 * continental),
                 overSpan,
                 false,
                 surfaceY,
@@ -471,11 +491,16 @@ public final class SeamlessTerrainField {
         return (idx + shaped) * stepHeight;
     }
 
+    private ColumnSample tunnelBase(int relZ) {
+        int index = relZ + tunnelBase.length / 2;
+        return index >= 0 && index < tunnelBase.length ? tunnelBase[index] : sampleOpenLoop(BC_SEAM_S, relZ);
+    }
+
     private ColumnSample sampleTunnelEnter(double progress, int relZ) {
         if (progress <= 0.0) {
             return sampleOpenLoop(BC_SEAM_S + progress, relZ);
         }
-        ColumnSample base = sampleOpenLoop(BC_SEAM_S, relZ);
+        ColumnSample base = tunnelBase(relZ);
         double approachAlpha = quintic(progress / 72.0);
         boolean roofed = progress >= 72.0;
 
@@ -483,7 +508,7 @@ public final class SeamlessTerrainField {
     }
 
     private ColumnSample sampleTunnelBody(double progress, int relZ) {
-        ColumnSample base = sampleOpenLoop(BC_SEAM_S, relZ);
+        ColumnSample base = tunnelBase(relZ);
         return blendIntoTunnelMountain(base, 96.0 + progress, 1.0, true, relZ, 717);
     }
 
@@ -492,7 +517,7 @@ public final class SeamlessTerrainField {
         if (progress >= len) {
             return sampleOpenLoop(BC_SEAM_S + (progress - len), relZ);
         }
-        ColumnSample base = sampleOpenLoop(BC_SEAM_S, relZ);
+        ColumnSample base = tunnelBase(relZ);
         double exitAlpha = 1.0 - quintic((progress - 24.0) / (len - 24.0));
         boolean roofed = progress <= 24.0;
 
@@ -507,8 +532,8 @@ public final class SeamlessTerrainField {
             int relZ,
             int salt
     ) {
-        int minCorr = envelope.minCorridorRelZ();
-        int maxCorr = envelope.maxCorridorRelZ();
+        int minCorr = envelope.mainMinZ();
+        int maxCorr = envelope.mainMaxZ();
         boolean inCorridor = relZ >= minCorr - 2 && relZ <= maxCorr + 2;
 
         double ridgeNoise = ridged3(tunnelCoord * 0.025, relZ * 0.022, 1.7, 3, salt);
@@ -525,6 +550,8 @@ public final class SeamlessTerrainField {
                     BridgeStyle.EMBANKMENT,
                     Mth.clamp((rockTop - 38.0) / 18.0, base.snowiness(), 1.0),
                     Math.max(base.ruggedness(), ridgeNoise),
+                    base.soilMix(),
+                    base.stratumShift() + (int) Math.round(5 * detailNoise),
                     false,
                     true,
                     rockTop,
@@ -541,7 +568,8 @@ public final class SeamlessTerrainField {
             blendedSurface = (int) Math.round(Mth.lerp(alpha, base.surfaceRelY(), -1.0));
         } else {
             double distOut = relZ < minCorr ? (minCorr - 2 - relZ) : (relZ - (maxCorr + 2));
-            double wallRise = quintic(Math.min(1.0, (distOut + 7.0 * alpha) / 20.0));
+            double cutWidth = Math.clamp(14.0 + envelope.clearanceHeight() * 0.55, 17.0, 32.0);
+            double wallRise = quintic((distOut + 7.0 * alpha) / cutWidth);
             double spurTarget = -1.0 + wallRise * (targetMountainTop + 1.0);
             blendedSurface = (int) Math.round(Mth.lerp(alpha, base.surfaceRelY(), Math.max(base.surfaceRelY(), spurTarget)));
         }
@@ -553,6 +581,8 @@ public final class SeamlessTerrainField {
                 alpha < 0.45 ? base.bridgeStyle() : BridgeStyle.EMBANKMENT,
                 Mth.clamp(Math.max(base.snowiness(), (blendedSurface - 40.0) / 18.0), 0.0, 1.0),
                 Mth.lerp(alpha, base.ruggedness(), Math.max(base.ruggedness(), ridgeNoise)),
+                base.soilMix(),
+                base.stratumShift() + (int) Math.round(5 * alpha * detailNoise),
                 base.viaductZone() && alpha < 0.45,
                 false,
                 blendedSurface,
@@ -569,7 +599,7 @@ public final class SeamlessTerrainField {
         if (col.tunnelRoofed() || col.waterfallChannel() || relY <= 10 || relY > col.surfaceRelY() + 6) {
             return false;
         }
-        int corridorBuffer = (relZ < 0 ? Math.abs(envelope.minCorridorRelZ()) : envelope.maxCorridorRelZ()) + 20;
+        int corridorBuffer = (relZ < 0 ? Math.abs(envelope.mainMinZ()) : envelope.mainMaxZ()) + 20;
         if (Math.abs(relZ) < corridorBuffer || col.ruggedness() < 0.56) {
             return false;
         }
@@ -590,8 +620,8 @@ public final class SeamlessTerrainField {
 
     private List<WaterfallSource> planWaterfalls() {
         List<WaterfallSource> list = new ArrayList<>(4);
-        int corrSouth = envelope.maxCorridorRelZ();
-        int corrNorth = Math.abs(envelope.minCorridorRelZ());
+        int corrSouth = envelope.mainMaxZ();
+        int corrNorth = Math.abs(envelope.mainMinZ());
 
         // 1. Signature Grand 3-Tier Split-Stream Waterfall in Segment B's canyon (South amphitheater)
         double mainSouthS = 226.0 + 24.0 * (hashUnit(11) - 0.5);

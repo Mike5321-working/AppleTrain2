@@ -48,6 +48,8 @@ public final class TrainRun {
     final Set<BlockPos> doors = new LinkedHashSet<>();
     final Set<UUID> platformReady = new LinkedHashSet<>();
     final Set<BlockPos> pendingBreaks = new LinkedHashSet<>();
+    // The envelope is fixed at dispatch. Damage and partial recycling must never move the rail datum.
+    @Nullable TrainBox sceneryBounds;
     BlockJournal body = new BlockJournal();
     BlockJournal platform = new BlockJournal();
     Station station = Station.NONE;
@@ -98,6 +100,7 @@ public final class TrainRun {
     public boolean observer(UUID player) { return spectators.containsKey(player); }
     public boolean participant(UUID player) { return players.contains(player) || spectators.containsKey(player); }
     public List<CarInstance> cars() { return cars; }
+    public @Nullable TrainBox sceneryBounds() { return sceneryBounds; }
     public void forEachBodyBlock(java.util.function.Consumer<BlockPos> action) { body.forEach(action); }
 
     public @Nullable CarInstance carAt(BlockPos pos) {
@@ -169,6 +172,7 @@ public final class TrainRun {
         tag.put("Route", route.save());
         tag.put("Scenery", TrainTags.write(scenes.values(), TemplateSnapshot::save));
         tag.put("Body", body.save());
+        if (sceneryBounds != null) tag.put("SceneryBounds", sceneryBounds.save());
         tag.put("Platform", platform.save());
         tag.putString("Station", station.name());
         tag.putString("StationId", stationId);
@@ -219,6 +223,7 @@ public final class TrainRun {
         }
         result.damage = DamageBook.load(tag.getCompound("Combat"));
         result.body = BlockJournal.load(tag.getCompound("Body"));
+        if (tag.contains("SceneryBounds")) result.sceneryBounds = TrainBox.load(tag.getCompound("SceneryBounds"));
         if (tag.contains("Side")) {
             result.side = SideRun.load(tag.getCompound("Side"));
             if (!result.side.vehicle.run().equals(result.id)) throw new IllegalArgumentException("副车不属于此行程");

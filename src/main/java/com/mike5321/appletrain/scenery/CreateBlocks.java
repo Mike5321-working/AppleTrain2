@@ -106,9 +106,15 @@ public final class CreateBlocks {
 
     /** East-West Create railway track ({@code shape=xo}). */
     public static BlockState eastWestTrack() {
+        return track(0, false);
+    }
+
+    /** Create's PD follows (+X,+Z), ND follows (+X,-Z). A crossing preserves the X rail. */
+    public static BlockState track(int slope, boolean crossing) {
         Block track = get("track", Blocks.RAIL);
         BlockState state = track.defaultBlockState();
-        state = setStringProperty(state, "shape", "xo");
+        String shape = slope == 0 ? "xo" : slope > 0 ? (crossing ? "cr_pdx" : "pd") : (crossing ? "cr_ndx" : "nd");
+        state = setStringProperty(state, "shape", shape);
         if (state.hasProperty(BlockStateProperties.RAIL_SHAPE)) {
             state = state.setValue(BlockStateProperties.RAIL_SHAPE, net.minecraft.world.level.block.state.properties.RailShape.EAST_WEST);
         }

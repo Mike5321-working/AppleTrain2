@@ -4,6 +4,7 @@ import com.mike5321.appletrain.AppleTrainMod;
 import com.mike5321.appletrain.api.ModGameModes;
 import com.mike5321.appletrain.api.ModRoles;
 import com.mike5321.appletrain.command.argument.TrainIdArgumentType;
+import com.mike5321.appletrain.scenery.TrainEnvelope;
 import com.mike5321.appletrain.state.world.GameState;
 import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
@@ -238,6 +239,28 @@ public final class ModularTrainGameTests {
         return new CarInstance(UUID.randomUUID(), number, "coach", 42,
                 COACH.at(ORIGIN.offset(offset, 0, 0), 2, 4), List.of(new TrainTemplate.Spawn(new BlockPos(3, 3, 4), 90)),
                 List.of(CarInstance.room(number, "A")), List.of(LAMP, PORT));
+    }
+
+    @GameTest(template = "empty", batch = "phase7_to_13")
+    public static void sceneryMeasuresPlacedBlocksAndSurvivesReload(GameTestHelper test) {
+        var plan = new TrainPlan("measured", 1, ORIGIN, List.of(new TrainPlan.Slot(List.of("coach"))), "");
+        var car = coach(1, 0);
+        Placement placement = new Placement();
+        var source = TemplateSnapshot.generated(TrainTemplate.car("coach", COACH), Map.of(
+                new BlockPos(0, 1, 1), Blocks.IRON_BLOCK.defaultBlockState(),
+                new BlockPos(23, 4, 6), Blocks.IRON_BLOCK.defaultBlockState()));
+        placement.add(source, car.box(), 1);
+        placement.add(car.box().world(new BlockPos(0, 5, 4)), Blocks.GLASS.defaultBlockState(), null);
+        TrainRun run = new TrainRun(Journey.Mode.STANDALONE, plan, 42L, List.of(car), Itinerary.EMPTY, Map.of());
+        run.sceneryBounds = placement.occupiedBounds();
+        TrainRun restored = TrainRun.load(run.save());
+        var env = TrainEnvelope.fromCars(ORIGIN, restored.cars(), true, restored.sceneryBounds());
+        test.assertTrue(env.trainWidth() == 6 && env.trainHeight() == 5 && env.railY() == ORIGIN.getY() - 2,
+                "Empty selection padding or sealed end window measured incorrectly");
+        test.assertTrue(env.centerZ() == ORIGIN.getZ() && env.mainMinZ() == -5 && env.mainMaxZ() == 4,
+                "Even-width train shifted relative to its origin");
+        test.assertTrue(TrainEnvelope.load(env.save()).equals(env), "Session did not preserve actual clearance");
+        test.succeed();
     }
 
     @GameTest(template = "empty", batch = "phase7_to_13")

@@ -176,7 +176,25 @@
 
 升级前请备份存档并同步更新服务器和客户端。旧景物模板从活动模板库移出，元数据保留在 `RetiredScenery` 中，工地方块保持原样。纯景物线路改为无限行驶。包含站台或事件分区的旧线路会把景物段换算成行驶距离，保留站台与分区。旧随机路线按各段首个可识别站台或景物长度转换，升级后请复核停站位置。旧指令 `train scenery` 和手工片段编辑已移除。
 
-普通线路上的山体、植被和轨道属于客户端窗景，不会改写主世界。OP 2 可在没有运行列车的测试主世界用 `/appletrain:scenery preview` 独立预览，用 `/appletrain:scenery stop` 结束。前往实体地形维度使用 `/appletrain:scenery visit`，返回使用 `/appletrain:scenery leave`。参数见 [SceneryWorldService](../src/main/java/com/mike5321/appletrain/scenery/SceneryWorldService.java)。
+### 车体尺寸与地形
+
+拼车时，系统按整列车实际放置的非空气方块测量车宽、车高和车底位置，包括轮组、车顶和外端窗。选框中的空白层不计入尺寸。测量结果随行程保存。旧行程没有测量记录时使用车厢选框。非模块化地图优先使用重置模板粘贴后的范围，范围无效时再按活动区估算。
+
+轨道位于最低方块下方一格。洞口和洞身在车体左右各留 2 格，车顶上方至少留 3 格，再向上起拱。例如，宽 5 格、高 5 格的车有 9×8 格净空，宽 18 格、高 15 格的车有 22×18 格净空。超出可生成范围时跳过隧道。沿线接触网、路肩、植被与建筑也会随车体尺寸调整位置。
+
+主线保持单轨。生成器沿线采样地面高度，在低洼处筑堤或架桥，在山坡上开挖路堑。只有山坡旁连续、干燥、平缓且足够宽的谷地才会生成会车线。副轨从主线斜向分出，平行一段后再汇回。桥梁、隧道和段落接缝保持单轨。在 `appletrain-server.toml` 的 `[scenery]` 下，`sceneryDualTrackPassing` 默认为 `true`，允许按地形生成会车线。设为 `false` 可全程保持单轨。
+
+### 预览和核对
+
+窗景方块在独立的 `appletrain:scenery` 维度生成，不会改写主世界。会车线只用于窗景展示，不改变行车路线，也不提供可操纵的道岔。
+
+OP 2 可在没有运行列车的测试主世界执行 `/appletrain:scenery preview 42 1 130`。这会使用默认的 9×8 格车体、种子 42、每圈必经隧道的设置和 130 km/h 的速度。保持会车线开关开启时，副轨在约第 66 格分出，第 78 至 119 格与主轨平行，第 131 格汇回。换用 `/appletrain:scenery preview 7 1 130` 可对照全程单轨的例子。使用 `/appletrain:scenery stop` 结束独立预览。
+
+![种子 42 的主线地形、谷地会车线与两种车体对应的隧道净空](images/scenery-profile.png)
+
+用 `/appletrain:scenery visit` 前往实体地形维度，或用 `/appletrain:scenery visit tunnel` 检查洞口。返回使用 `/appletrain:scenery leave`。参数见 [SceneryWorldService](../src/main/java/com/mike5321/appletrain/scenery/SceneryWorldService.java)。
+
+地形生成的参考实现包括 [FastNoiseLite 的多尺度噪声与坐标扰动](https://github.com/Auburn/FastNoiseLite/blob/master/Java/FastNoiseLite.java)、[Lost Cities 的铁路分段规划](https://github.com/McJtyMods/LostCities/blob/1.20/src/main/java/mcjty/lostcities/worldgen/lost/Railway.java) 和 [Create 的斜轨与交叉轨定义](https://github.com/Creators-of-Create/Create/blob/mc1.21.1/dev/src/main/java/com/simibubi/create/content/trains/track/TrackShape.java)。无需另装地形模组。
 
 ### 停靠条件和下车
 
@@ -184,7 +202,7 @@
 
 1. 距停车点不到 144 格时服务端提前查站区。背景只供观看。不要在预留站区放箱子或搭接其他建筑。
 2. 停稳后先生成真实站台（`BUILDING`），核对侧门和落脚点，等待车旁客户端加载并确认（`WAITING`）。此时不能手动掰开受控外门。
-3. 收到“站台可通行”（`OPEN`）才下车。普通地形、隧道和森林始终没有实体副本。站台上的容器来自本趟快照，拿走物品不会改掉原作。离站前带走要保留的物品，站台与车内容器的临时改动会随副本一起收回。
+3. 收到“站台可通行”（`OPEN`）才下车。普通地形、隧道和森林不会复制到主世界。站台上的容器来自本趟快照，拿走物品不会改掉原作。离站前带走要保留的物品，站台与车内容器的临时改动会随副本一起收回。
 4. 回车后执行 `speed 36`。系统确认站台、门口和离线名单安全后关门，待站台回收完成（`LEAVING`）才恢复行驶。固定和随机线路到终点后只能结束或收回。
 
 ## 用同一方案开推理局

@@ -5,7 +5,7 @@ package com.mike5321.appletrain.scenery;
  * <ul>
  *   <li>{@link #A}, {@link #B}, {@link #C}, {@link #D}: Main seamless loop {@code A -> B -> C -> D -> A}.</li>
  *   <li>{@link #TUNNEL_ENTER}: Seamless transition from {@code B}'s exit profile into the mountain tunnel portal.</li>
- *   <li>{@link #TUNNEL_BODY}: Enclosed lit Create railway tunnel bore (single or dual-track passing clearance).</li>
+ *   <li>{@link #TUNNEL_BODY}: Enclosed lit Create railway tunnel bore (single track with adaptive clearance).</li>
  *   <li>{@link #TUNNEL_EXIT}: Seamless transition emerging from the tunnel exit portal into {@code C}'s entry profile.</li>
  * </ul>
  *
