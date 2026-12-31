@@ -79,12 +79,16 @@ public final class SeamlessTerrainField {
     private final TrainEnvelope envelope;
     private final int lakeChirality; // +1 or -1: which side opens into the vast Fjord Lake in D/A/B transitions
     private final List<WaterfallSource> waterfalls;
+    private final List<Island> islands;
+
+    private record Island(double s, double z, double major, double minor, double height, double cos, double sin) {}
 
     public SeamlessTerrainField(long seed, TrainEnvelope envelope) {
         this.seed = seed;
         this.envelope = envelope;
         this.lakeChirality = hashUnit(8) < 0.5 ? -1 : 1;
         this.waterfalls = planWaterfalls();
+        this.islands = planIslands();
     }
 
     public long seed() {
@@ -228,11 +232,9 @@ public final class SeamlessTerrainField {
         // 5. Carve Vast Fjord Lake Basin + Scenic Rocky Pine Islands out in the open water!
         if (fjordLakeWeight > 0.02) {
             double lakeBed = WATER_REL_Y - 5.0 - 8.0 * fjordLakeWeight + 2.5 * microDetail;
-            // Emergent rocky islands in the middle/far lake (|relZ| > 28)
-            double islandField = ridged3(u * 0.048 + 5.1, v * 0.048 - 3.7, relZ * 0.048, 3, 677);
-            if (distFromCorridor > 22.0 && fjordLakeWeight > 0.48 && islandField > 0.74) {
-                double islandCrown = quintic((islandField - 0.74) / 0.22);
-                lakeBed = Mth.lerp(islandCrown, lakeBed, WATER_REL_Y + 4.5 + 5.0 * islandCrown);
+            if (isOpenLakeSide && fjordLakeWeight > 0.35 && distFromCorridor > 12) {
+                double blend = quintic((fjordLakeWeight - 0.35) / 0.35) * quintic((distFromCorridor - 12) / 10);
+                lakeBed = Mth.lerp(blend, lakeBed, islandBed(wrappedS, relZ, lakeBed, microDetail));
             }
             rawNatural = Mth.lerp(quintic(fjordLakeWeight), rawNatural, lakeBed);
         }
@@ -449,6 +451,73 @@ public final class SeamlessTerrainField {
                 waterfallFoam,
                 sprayZone
         );
+    }
+
+    /** Meter coordinate shared by soil, rock and flora on either side of a seam. */
+    public static int surfaceCoordinate(ScenerySegmentKind segment, int x) {
+        int progress = segment.lengthBlocks() - x;
+        int s = switch (segment) {
+            case A -> progress;
+            case B -> 160 + progress;
+            case C -> 320 + progress;
+            case D -> 480 + progress;
+            case TUNNEL_ENTER -> 320 + progress;
+            case TUNNEL_BODY -> 416 + progress;
+            case TUNNEL_EXIT -> 320 - x;
+        };
+        return Math.floorMod(s, ScenerySegmentKind.LOOP_CYCLE_BLOCKS);
+    }
+
+    /** Sample once per XZ column. The two horizontal axes wrap over the 640 m ring. */
+    public int surfaceMix(int s, int z) {
+        double angle = s / RADIUS;
+        double u = RADIUS * Math.cos(angle), v = RADIUS * Math.sin(angle);
+        double patches = gradientNoise3(u / 19, v / 19, z / 19.0, 911);
+        double clumps = gradientNoise3(u / 6, v / 6, z / 6.0, 919);
+        double grit = hashUnit(s * 7919L + z * 313L + 929) - 0.5;
+        return Mth.clamp(Mth.floor(4 + 9 * patches + 5 * clumps + 2 * grit), 0, 7);
+    }
+
+    public int rockOffset(int s, int z) {
+        double angle = s / RADIUS;
+        return (int) Math.round(9 * gradientNoise3(RADIUS * Math.cos(angle) / 46,
+                RADIUS * Math.sin(angle) / 46, z / 38.0, 937) + z * 0.16);
+    }
+
+    private List<Island> planIslands() {
+        // Leave clear water between the islands and the bridge, including on wide dual-track runs.
+        int edge = lakeChirality > 0 ? envelope.maxCorridorRelZ() : -envelope.minCorridorRelZ();
+        List<Island> result = new ArrayList<>();
+        double[] centers = {562, 539, 586, 574};
+        double[] depths = {65, 52, 69, 37};
+        double[] radii = {10, 5, 6, 2.5};
+        for (int i = 0; i < centers.length; i++) {
+            long k = 1001L + i * 8L;
+            double minor = radii[i] * (0.86 + 0.18 * hashUnit(k));
+            double major = minor * (1.16 + 0.28 * hashUnit(k + 1));
+            double z = Math.max(edge + 21 + minor, depths[i] + 7 * hashUnit(k + 2) - 3.5);
+            if (z + major > 85 || (i == 3 && z > 48)) continue;
+            double s = centers[i] + 6 * hashUnit(k + 3) - 3;
+            double angle = (hashUnit(k + 4) - 0.5) * 1.6;
+            double height = minor * (0.55 + 0.17 * hashUnit(k + 5));
+            result.add(new Island(s, lakeChirality * z, major, minor, height, Math.cos(angle), Math.sin(angle)));
+        }
+        return List.copyOf(result);
+    }
+
+    private double islandBed(double s, int z, double bed, double detail) {
+        for (Island island : islands) {
+            double ds = circularDelta(s, island.s, LOOP_LEN), dz = z - island.z;
+            if (Math.abs(ds) > island.major * 2 || Math.abs(dz) > island.major * 2) continue;
+            double a = (ds * island.cos + dz * island.sin) / island.major;
+            double b = (dz * island.cos - ds * island.sin) / island.minor;
+            double r = Math.sqrt(a * a + b * b) * (1.0 + 0.22 * detail);
+            // A rounded summit, a shore at r=1, and a shallow submerged shelf before the drop.
+            double relief = island.height * (1.0 - r * r) / (1.0 + 0.5 * r * r);
+            double floor = Mth.lerp(quintic((r - 1.12) / 0.65), WATER_REL_Y + relief, bed);
+            bed = Math.max(bed, floor);
+        }
+        return bed;
     }
 
     /** Smooth raised-cosine sector bump centered at {@code centerAngle} with half-width {@code halfWidthRad}. */

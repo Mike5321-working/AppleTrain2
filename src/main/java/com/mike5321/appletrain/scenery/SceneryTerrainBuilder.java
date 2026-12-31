@@ -1,5 +1,8 @@
 package com.mike5321.appletrain.scenery;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Registry;
 import net.minecraft.core.SectionPos;
@@ -165,6 +168,7 @@ public final class SceneryTerrainBuilder {
         for (int lx = 0; lx < 16; lx++) {
             int gx = relChunkX * 16 + lx;
             int localX = gx - ScenerySegmentKind.HALO_CHUNKS_X * 16;
+            int s = SeamlessTerrainField.surfaceCoordinate(segment, localX);
             for (int lz = 0; lz < 16; lz++) {
                 int gz = (chunkZ - (-ScenerySegmentKind.HALF_CHUNKS_Z)) * 16 + lz;
                 int worldZ = minBlockZ + gz;
@@ -189,18 +193,25 @@ public final class SceneryTerrainBuilder {
                 int localWaterLevel = meadowCreekBed ? meadowCreekWaterY : waterWorldY;
 
                 // 1. Geological strata & biome-specific surface soil, beaches, podzol, snow, glaciers & moss
+                int mix = field.surfaceMix(s, relZ);
+                int rockOffset = field.rockOffset(s, relZ);
                 for (int y = bottomWorldY; y <= topWorldY; y++) {
                     int relY = y - railY;
-                    BlockState state = pickStratumBlock(y, bottomWorldY, relY, topRelY, slope, localX, relZ, localWaterLevel, col);
+                    BlockState state = pickStratumBlock(y, bottomWorldY, relY, topRelY, slope, mix, rockOffset, localWaterLevel, col);
                     setFast(chunk, lx, y, lz, state);
                 }
 
                 // 2. 3D natural rock overhangs on distant crags & coastal bluffs
                 if (!col.tunnelRoofed() && slope >= 3) {
+                    boolean belowSolid = true;
+                    int highestNeighbor = Math.max(Math.max(sx0, sx1), Math.max(sz0, sz1));
                     for (int dy = 1; dy <= 6 && topWorldY + dy <= MAX_BUILD_Y; dy++) {
                         int relY = topRelY + dy;
-                        if (field.hasCliffOverhang(segment, localX, relY, relZ, col)) {
-                            Block rock = selectCliffStratum(relY, localX, relZ, col.biome());
+                        // Each ledge must touch its own base or solid terrain on a neighboring face.
+                        if (!belowSolid && relY > highestNeighbor) break;
+                        belowSolid = field.hasCliffOverhang(segment, localX, relY, relZ, col);
+                        if (belowSolid) {
+                            Block rock = selectCliffStratum(relY, rockOffset, col.biome());
                             setFast(chunk, lx, topWorldY + dy, lz, rock.defaultBlockState());
                         }
                     }
@@ -266,8 +277,8 @@ public final class SceneryTerrainBuilder {
             int relY,
             int topRelY,
             int slope,
-            int localX,
-            int relZ,
+            int mix,
+            int rockOffset,
             int localWaterLevel,
             SeamlessTerrainField.ColumnSample col
     ) {
@@ -277,7 +288,6 @@ public final class SceneryTerrainBuilder {
         int depth = topRelY - relY;
         int surfaceWorldY = TrainEnvelope.SCENERY_RAIL_Y + topRelY;
         boolean underwater = surfaceWorldY < localWaterLevel;
-        int mix = (localX * 3 + relZ * 5) & 7;
 
         if (depth == 0) {
             if (underwater) {
@@ -320,7 +330,7 @@ public final class SceneryTerrainBuilder {
 
             // Steep cliff rock faces
             if (slope >= 4) {
-                return selectCliffStratum(relY, localX, relZ, col.biome()).defaultBlockState();
+                return selectCliffStratum(relY, rockOffset, col.biome()).defaultBlockState();
             }
 
             // Biome-authentic Vanilla surface soils!
@@ -347,14 +357,14 @@ public final class SceneryTerrainBuilder {
             return Blocks.DIRT.defaultBlockState();
         }
 
-        return selectCliffStratum(relY, localX, relZ, col.biome()).defaultBlockState();
+        return selectCliffStratum(relY, rockOffset, col.biome()).defaultBlockState();
     }
 
-    private static Block selectCliffStratum(int relY, int localX, int relZ, SeamlessTerrainField.BiomeZone biome) {
+    private static Block selectCliffStratum(int relY, int rockOffset, SeamlessTerrainField.BiomeZone biome) {
         if (relY < -26) {
-            return ((relY + localX) & 7) == 0 ? CreateBlocks.layeredDeepslate() : Blocks.DEEPSLATE;
+            return ((relY + rockOffset) & 7) == 0 ? CreateBlocks.layeredDeepslate() : Blocks.DEEPSLATE;
         }
-        int band = Math.floorMod(relY + (localX >> 2) + (relZ >> 2), 18);
+        int band = Math.floorMod(relY + rockOffset, 18);
         return switch (biome) {
             case ALPINE_SNOW -> {
                 if (band < 4) yield Blocks.CALCITE;
@@ -408,7 +418,7 @@ public final class SceneryTerrainBuilder {
             setFast(chunk, lx, topWorldY + 1, lz, Blocks.SNOW.defaultBlockState());
             return;
         }
-        double roll = field.hashUnit(localX * 7349L + relZ * 9157L + segment.ordinal() * 313L);
+        double roll = field.hashUnit(SeamlessTerrainField.surfaceCoordinate(segment, localX) * 7349L + relZ * 9157L);
 
         // Shoreline reeds along calm fjord lake beaches & meadow creeks
         if (topWorldY == localWaterLevel + 1 && roll < 0.08
@@ -519,32 +529,29 @@ public final class SceneryTerrainBuilder {
             if (relZ == deckMinZ - 1 || relZ == deckMaxZ + 1) {
                 if (col.portalCutWeight() > 0.20) {
                     buildArchedRetainingWallColumn(chunk, lx, lz, localX, railY, col.portalCutWeight());
-                    return;
-                }
-                if (onBridge) {
+                } else if (onBridge) {
                     buildOuterBridgeBalconyOrGuardrail(chunk, lx, lz, localX, railY, col.bridgeStyle());
                 }
-                return;
-            }
-
-            // 3. Main Railway Deck & Ballast across [deckMinZ .. deckMaxZ]
-            boolean isEdgeCurb = (relZ == deckMinZ || relZ == deckMaxZ);
-            if (col.bridgeStyle() == SeamlessTerrainField.BridgeStyle.STEEL_TRUSS && onBridge) {
-                buildSteelWarrenTrussColumn(chunk, lx, lz, localX, relZ, railY, deckMinZ, deckMaxZ,
-                        minCorr, maxCorr, naturalTopWorldY, waterWorldY, isEdgeCurb);
-            } else if (onBridge) {
-                buildGrandStoneArchViaductColumn(chunk, lx, lz, localX, relZ, railY, deckMinZ, deckMaxZ,
-                        minCorr, maxCorr, naturalTopWorldY, waterWorldY, isEdgeCurb);
             } else {
-                buildBallastedEmbankmentColumn(chunk, lx, lz, localX, relZ, railY, naturalTopWorldY, isEdgeCurb);
-            }
+                // 3. Main Railway Deck & Ballast across [deckMinZ .. deckMaxZ]
+                boolean isEdgeCurb = (relZ == deckMinZ || relZ == deckMaxZ);
+                if (col.bridgeStyle() == SeamlessTerrainField.BridgeStyle.STEEL_TRUSS && onBridge) {
+                    buildSteelWarrenTrussColumn(chunk, lx, lz, localX, relZ, railY, deckMinZ, deckMaxZ,
+                            minCorr, maxCorr, naturalTopWorldY, waterWorldY, isEdgeCurb);
+                } else if (onBridge) {
+                    buildGrandStoneArchViaductColumn(chunk, lx, lz, localX, relZ, railY, deckMinZ, deckMaxZ,
+                            minCorr, maxCorr, naturalTopWorldY, waterWorldY, isEdgeCurb);
+                } else {
+                    buildBallastedEmbankmentColumn(chunk, lx, lz, localX, relZ, railY, naturalTopWorldY, isEdgeCurb);
+                }
 
-            // 4. Lay Create East-West Tracks on main centerline and parallel passing centerline
-            layTracksAtColumn(chunk, lx, lz, railY, relZ);
+                // 4. Lay Create East-West Tracks on main centerline and parallel passing centerline
+                layTracksAtColumn(chunk, lx, lz, railY, relZ);
+            }
         }
 
         // 5. Overhead Electrified Catenary Portal Gantries every 32m (divides 160m & 96m seamlessly!)
-        if (Math.floorMod(localX, 32) == 16 && col.portalCutWeight() < 0.45) {
+        if (Math.floorMod(localX, 32) == 16 && col.portalCutWeight() <= 0.20) {
             buildCatenaryPortalGantryColumn(chunk, lx, lz, relZ, railY, minCorr, maxCorr, naturalTopWorldY);
         }
     }
@@ -846,7 +853,9 @@ public final class SceneryTerrainBuilder {
         int beamWorldY = railY + env.clearanceHeight() + 2;
 
         if (relZ == northMastZ || relZ == southMastZ) {
-            int mastBase = Math.min(Math.max(naturalTopWorldY, railY - 4), railY - 1);
+            // On bridges the existing steel beam or masonry balcony carries the mast.
+            // Its post replaces the parapet lamp, without a hanging footing underneath.
+            int mastBase = naturalTopWorldY < railY - 3 ? railY - 1 : Math.min(naturalTopWorldY, railY - 1);
             for (int y = mastBase; y <= railY - 1; y++) {
                 setFast(chunk, lx, y, lz, CreateBlocks.andesiteCasing().defaultBlockState());
             }
@@ -970,17 +979,25 @@ public final class SceneryTerrainBuilder {
         int minTreeSafeZ = env.minCorridorRelZ() - 9;
         int maxTreeSafeZ = env.maxCorridorRelZ() + 9;
 
-        for (int gx = 5; gx < widthX - 5; gx += 5) {
-            for (int gz = 6; gz < widthZ - 6; gz += 5) {
+        int firstX = ScenerySegmentKind.HALO_CHUNKS_X * 16;
+        int lastX = firstX + segment.lengthBlocks() - 1;
+        int firstZ = (ScenerySegmentKind.HALF_CHUNKS_Z - ScenerySegmentKind.VISIBLE_HALF_Z) * 16;
+        int lastZ = widthZ - firstZ - 1;
+        for (int gx = firstX + 3; gx <= lastX; gx += 5) {
+            for (int gz = firstZ + 5; gz <= lastZ; gz += 5) {
                 int localX = gx - ScenerySegmentKind.HALO_CHUNKS_X * 16;
-                int canonicalS = canonicalTreeS(segment, localX);
+                int canonicalS = SeamlessTerrainField.surfaceCoordinate(segment, localX);
                 int jitterDx = (int) (field.hashUnit(canonicalS * 311L + gz * 977L + 1) * 4) - 2;
                 int jitterDz = (int) (field.hashUnit(canonicalS * 613L + gz * 431L + 2) * 4) - 2;
                 int jitterX = gx + jitterDx;
                 int jitterZ = gz + jitterDz;
-                if (jitterX < 4 || jitterX >= widthX - 4 || jitterZ < 5 || jitterZ >= widthZ - 5) continue;
+                // A halo is never drawn. Keep each feature (including overhanging branches)
+                // in one visible segment, but let it freely span ordinary chunk borders.
+                int margin = Math.min(Math.min(jitterX - firstX, lastX - jitterX),
+                        Math.min(jitterZ - firstZ, lastZ - jitterZ));
+                if (margin < 2) continue;
 
-                int treeS = canonicalTreeS(segment, jitterX - ScenerySegmentKind.HALO_CHUNKS_X * 16);
+                int treeS = SeamlessTerrainField.surfaceCoordinate(segment, jitterX - ScenerySegmentKind.HALO_CHUNKS_X * 16);
                 int worldX = minBlockX + jitterX;
                 int worldZ = minBlockZ + jitterZ;
                 int relZ = worldZ - TrainEnvelope.SCENERY_CENTER_Z;
@@ -992,13 +1009,19 @@ public final class SceneryTerrainBuilder {
                 int groundY = railY + col.surfaceRelY();
                 if (groundY <= waterWorldY + 1 || groundY > railY + 68) continue;
 
-                int slope = Math.abs(col.surfaceRelY() - sampleGrid[jitterX + 1][jitterZ].surfaceRelY())
-                        + Math.abs(col.surfaceRelY() - sampleGrid[jitterX][jitterZ + 1].surfaceRelY());
-                if (slope > 3) continue;
+                int slope = 0;
+                for (int dx = -1; dx <= 1; dx++) {
+                    for (int dz = -1; dz <= 1; dz++) {
+                        var neighbor = sampleGrid[jitterX + dx][jitterZ + dz];
+                        int dy = Math.abs(col.surfaceRelY() - neighbor.surfaceRelY());
+                        slope = Math.max(slope, neighbor.tunnelRoofed() || neighbor.waterfallChannel() ? 10 : dy);
+                    }
+                }
+                if (slope > 2) continue;
 
                 boolean blocked = false;
                 for (PlacedSiteMask mask : buildingMasks) {
-                    if (mask.containsXZ(worldX, worldZ, 4)) {
+                    if (mask.containsXZ(worldX, worldZ, 5)) {
                         blocked = true;
                         break;
                     }
@@ -1019,8 +1042,9 @@ public final class SceneryTerrainBuilder {
                 };
 
                 if (densityRoll <= maxTreeThreshold) {
-                    placeBiomeTreeFast(sceneryLevel, worldX, groundY + 1, worldZ, minBlockX, minBlockX + widthX - 1, col, variant);
-                } else if (col.biome() == SeamlessTerrainField.BiomeZone.OLD_GROWTH_TAIGA && densityRoll > 0.90) {
+                    int radius = col.biome() == SeamlessTerrainField.BiomeZone.CHERRY_GROVE ? 5 : 3;
+                    if (margin >= radius) placeBiomeTreeFast(sceneryLevel, worldX, groundY + 1, worldZ, col, variant);
+                } else if (col.biome() == SeamlessTerrainField.BiomeZone.OLD_GROWTH_TAIGA && densityRoll > 0.90 && slope <= 1) {
                     placeMossyBoulderFast(sceneryLevel, worldX, groundY, worldZ, minBlockX, minBlockX + widthX - 1, variant);
                 } else if (col.biome() == SeamlessTerrainField.BiomeZone.MEADOW_PLAINS && densityRoll > 0.95 && slope <= 1) {
                     placeMeadowHaystackFast(sceneryLevel, worldX, groundY + 1, worldZ, minBlockX, minBlockX + widthX - 1);
@@ -1029,21 +1053,59 @@ public final class SceneryTerrainBuilder {
         }
     }
 
-    private static int canonicalTreeS(ScenerySegmentKind segment, int localX) {
-        int progress = segment.lengthBlocks() - localX;
-        int base = switch (segment) {
-            case A -> 0;
-            case B -> 160;
-            case C -> 320;
-            case D -> 480;
-            case TUNNEL_ENTER -> 1000;
-            case TUNNEL_BODY -> 2000;
-            case TUNNEL_EXIT -> 3000;
-        };
-        if (!segment.isTunnelRelated()) {
-            return Math.floorMod(base + progress, ScenerySegmentKind.LOOP_CYCLE_BLOCKS);
+    /** Build a small, per-tree candidate set. Only face-connected leaves can survive
+     * collision with a cliff. No decay updates or world-wide cleanup pass are needed. */
+    private static final class TreePlan {
+        private static final Direction[] FACES = Direction.values();
+        private final Long2ObjectOpenHashMap<BlockState> wood = new Long2ObjectOpenHashMap<>();
+        private final Long2ObjectOpenHashMap<BlockState> leaves = new Long2ObjectOpenHashMap<>();
+
+        void log(int x, int y, int z, BlockState state) {
+            wood.put(BlockPos.asLong(x, y, z), state);
         }
-        return base + progress;
+
+        void leaf(int x, int y, int z, BlockState state) {
+            long key = BlockPos.asLong(x, y, z);
+            if (!wood.containsKey(key)) leaves.put(key, state);
+        }
+
+        void place(ServerLevel level, boolean snowy) {
+            LongArrayFIFOQueue queue = new LongArrayFIFOQueue();
+            for (long p : wood.keySet()) {
+                var existing = getWorldFast(level, BlockPos.getX(p), BlockPos.getY(p), BlockPos.getZ(p));
+                if (!existing.canBeReplaced() || !existing.getFluidState().isEmpty()) return;
+                queue.enqueue(p);
+            }
+            int planned = leaves.size();
+            Long2ObjectOpenHashMap<BlockState> canopy = new Long2ObjectOpenHashMap<>();
+            while (!queue.isEmpty()) {
+                long p = queue.dequeueLong();
+                for (Direction face : FACES) {
+                    long next = BlockPos.offset(p, face);
+                    BlockState leaf = leaves.remove(next);
+                    if (leaf == null || !getWorldFast(level, BlockPos.getX(next), BlockPos.getY(next),
+                            BlockPos.getZ(next)).isAir()) continue;
+                    canopy.put(next, leaf);
+                    queue.enqueue(next);
+                }
+            }
+            if (canopy.size() < Math.max(12, planned / 2)) return;
+            wood.long2ObjectEntrySet().fastForEach(entry -> write(level, entry.getLongKey(), entry.getValue()));
+            canopy.long2ObjectEntrySet().fastForEach(entry -> write(level, entry.getLongKey(), entry.getValue()));
+            if (snowy) {
+                for (long p : canopy.keySet()) {
+                    long above = BlockPos.offset(p, Direction.UP);
+                    if (getWorldFast(level, BlockPos.getX(above), BlockPos.getY(above), BlockPos.getZ(above)).isAir()) {
+                        write(level, above, Blocks.SNOW.defaultBlockState());
+                    }
+                }
+            }
+        }
+
+        private static void write(ServerLevel level, long pos, BlockState state) {
+            int x = BlockPos.getX(pos), z = BlockPos.getZ(pos);
+            setFast(level.getChunk(x >> 4, z >> 4), x & 15, BlockPos.getY(pos), z & 15, state);
+        }
     }
 
     private static void placeBiomeTreeFast(
@@ -1051,8 +1113,6 @@ public final class SceneryTerrainBuilder {
             int x,
             int baseY,
             int z,
-            int minSegX,
-            int maxSegX,
             SeamlessTerrainField.ColumnSample col,
             double variant
     ) {
@@ -1062,8 +1122,10 @@ public final class SceneryTerrainBuilder {
             return;
         }
 
+        TreePlan tree = new TreePlan();
         if (col.biome() == SeamlessTerrainField.BiomeZone.CHERRY_GROVE) {
-            placeCherryBlossomTreeFast(level, x, baseY, z, minSegX, maxSegX, variant);
+            placeCherryBlossomTreeFast(tree, x, baseY, z, variant);
+            tree.place(level, false);
             return;
         }
 
@@ -1077,7 +1139,7 @@ public final class SceneryTerrainBuilder {
             BlockState log = Blocks.SPRUCE_LOG.defaultBlockState();
             BlockState leaves = Blocks.SPRUCE_LEAVES.defaultBlockState().setValue(LeavesBlock.PERSISTENT, true);
             for (int dy = 0; dy < height - 1; dy++) {
-                setWorldBounded(level, x, baseY + dy, z, minSegX, maxSegX, log);
+                tree.log(x, baseY + dy, z, log);
             }
             for (int dy = 3; dy <= height + 1; dy++) {
                 int tier = height + 1 - dy;
@@ -1086,12 +1148,7 @@ public final class SceneryTerrainBuilder {
                     for (int dz = -radius; dz <= radius; dz++) {
                         if (dx == 0 && dz == 0 && dy < height - 1) continue;
                         if (dx * dx + dz * dz > radius * radius + 1) continue;
-                        if (getWorldFast(level, x + dx, baseY + dy, z + dz).isAir()) {
-                            setWorldBounded(level, x + dx, baseY + dy, z + dz, minSegX, maxSegX, leaves);
-                            if (snowy && getWorldFast(level, x + dx, baseY + dy + 1, z + dz).isAir()) {
-                                setWorldBounded(level, x + dx, baseY + dy + 1, z + dz, minSegX, maxSegX, Blocks.SNOW.defaultBlockState());
-                            }
-                        }
+                        tree.leaf(x + dx, baseY + dy, z + dz, leaves);
                     }
                 }
             }
@@ -1105,7 +1162,7 @@ public final class SceneryTerrainBuilder {
                     : Blocks.OAK_LEAVES;
             BlockState leaves = leafBlock.defaultBlockState().setValue(LeavesBlock.PERSISTENT, true);
             for (int dy = 0; dy < height - 1; dy++) {
-                setWorldBounded(level, x, baseY + dy, z, minSegX, maxSegX, log);
+                tree.log(x, baseY + dy, z, log);
             }
             for (int dy = height - 3; dy <= height + 1; dy++) {
                 int radius = (dy == height + 1 || dy == height - 3) ? 1 : 2;
@@ -1113,23 +1170,20 @@ public final class SceneryTerrainBuilder {
                     for (int dz = -radius; dz <= radius; dz++) {
                         if (dx == 0 && dz == 0 && dy < height - 1) continue;
                         if (Math.abs(dx) == radius && Math.abs(dz) == radius && dy >= height) continue;
-                        if (getWorldFast(level, x + dx, baseY + dy, z + dz).isAir()) {
-                            setWorldBounded(level, x + dx, baseY + dy, z + dz, minSegX, maxSegX, leaves);
-                        }
+                        tree.leaf(x + dx, baseY + dy, z + dz, leaves);
                     }
                 }
             }
         }
+        tree.place(level, snowy && conifer);
     }
 
     /** Branching Vanilla 1.20 Cherry Blossom tree with wide flat-layered pink canopy & curved boughs! */
     private static void placeCherryBlossomTreeFast(
-            ServerLevel level,
+            TreePlan tree,
             int x,
             int baseY,
             int z,
-            int minSegX,
-            int maxSegX,
             double variant
     ) {
         BlockState trunk = Blocks.CHERRY_LOG.defaultBlockState();
@@ -1141,29 +1195,28 @@ public final class SceneryTerrainBuilder {
         int leanDir = variant < 0.5 ? 1 : -1;
         for (int dy = 0; dy < trunkH; dy++) {
             int ox = dy >= 3 ? leanDir : 0;
-            setWorldBounded(level, x + ox, baseY + dy, z, minSegX, maxSegX, trunk);
+            tree.log(x + ox, baseY + dy, z, trunk);
         }
+        tree.log(x, baseY + 3, z, branchX);
         // Horizontal spreading cherry boughs
         int topY = baseY + trunkH - 1;
         for (int b = 1; b <= 2; b++) {
-            setWorldBounded(level, x + leanDir + b, topY, z, minSegX, maxSegX, branchX);
-            setWorldBounded(level, x - b, topY - 1, z, minSegX, maxSegX, branchX);
-            setWorldBounded(level, x + leanDir, topY, z + b * leanDir, minSegX, maxSegX, branchZ);
+            tree.log(x + leanDir + b, topY, z, branchX);
+            tree.log(x + leanDir - b, topY - 1, z, branchX);
+            tree.log(x + leanDir, topY, z + b * leanDir, branchZ);
         }
 
         // Dual flat-umbrella pink cherry blossom canopy clusters + drooping petal tips
-        placeCherryCanopyPad(level, x + leanDir + 1, topY + 1, z, 3, minSegX, maxSegX, leaves);
-        placeCherryCanopyPad(level, x - 1, topY, z - leanDir, 2, minSegX, maxSegX, leaves);
+        placeCherryCanopyPad(tree, x + leanDir + 1, topY + 1, z, 3, leaves);
+        placeCherryCanopyPad(tree, x - 1, topY, z - leanDir, 2, leaves);
     }
 
     private static void placeCherryCanopyPad(
-            ServerLevel level,
+            TreePlan tree,
             int cx,
             int cy,
             int cz,
             int radius,
-            int minSegX,
-            int maxSegX,
             BlockState leaves
     ) {
         for (int dy = -1; dy <= 1; dy++) {
@@ -1171,9 +1224,7 @@ public final class SceneryTerrainBuilder {
             for (int dx = -r; dx <= r; dx++) {
                 for (int dz = -r; dz <= r; dz++) {
                     if (dx * dx + dz * dz > r * r + 1) continue;
-                    if (getWorldFast(level, cx + dx, cy + dy, cz + dz).isAir()) {
-                        setWorldBounded(level, cx + dx, cy + dy, cz + dz, minSegX, maxSegX, leaves);
-                    }
+                    tree.leaf(cx + dx, cy + dy, cz + dz, leaves);
                 }
             }
         }

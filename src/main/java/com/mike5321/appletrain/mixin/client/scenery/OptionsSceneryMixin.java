@@ -17,7 +17,7 @@ public class OptionsSceneryMixin {
     @ModifyReturnValue(method = "getEffectiveRenderDistance", at = @At("RETURN"))
     private int appletrain$expandClientEffectiveViewRadiusForScenery(int original) {
         if (SceneryClientManager.isViewCapacityPrimed()) {
-            return Math.max(original, SceneryClientManager.MIN_SCENERY_RENDER_DISTANCE);
+            return Math.max(original, SceneryClientManager.requiredRadius());
         }
         return original;
     }

@@ -58,7 +58,7 @@ public final class SceneryWorldService {
 
     private static final String VISIT_RETURN_TAG = "appletrain:scenery_visit_return";
     private static final int CHUNKS_PER_TICK_PER_PLAYER = 16;
-    private static final int CHUNKS_X_PER_GENERATION_SLICE = 4; // 4 * 11 = 44 chunks/tick (~2-3ms)
+    private static final int CHUNKS_X_PER_GENERATION_SLICE = 4;
     private static final int SEGMENT_STRIDE_CHUNKS_X = 16;
 
     /** Priority generation & streaming order so A, D, and B around departure mileage 0 are ready first! */
@@ -517,6 +517,7 @@ public final class SceneryWorldService {
         final SeamlessTerrainField field;
         final SceneryTerrainBuilder terrainBuilder;
         final SceneryBuildingPlacer buildingPlacer;
+        final List<ScenerySegmentKind> generationOrder;
         final List<StagedChunkSlot> chunkSlots;
         final Map<UUID, Integer> streamers = new HashMap<>();
 
@@ -543,12 +544,20 @@ public final class SceneryWorldService {
             this.standalonePreview = standalonePreview;
             this.previewSpeedKmh = previewSpeedKmh;
             this.startGameTick = startGameTick;
-            this.anchorChunkX = SectionPos.blockToSectionCoord(envelope.origin().getX() + envelope.trainLength() / 2);
+            this.anchorChunkX = SectionPos.blockToSectionCoord(envelope.origin().getX() + (standalonePreview ? 0 : envelope.trainLength() / 2));
             this.anchorChunkZ = SectionPos.blockToSectionCoord(envelope.centerZ());
             this.field = new SeamlessTerrainField(seed, envelope);
             this.terrainBuilder = new SceneryTerrainBuilder(field);
             this.buildingPlacer = new SceneryBuildingPlacer(sceneryLevel);
-            this.completedSegments = reuseExistingChunks ? GENERATION_ORDER.size() : 0;
+            // Generate and stream in the same order so the ready prefix is always valid.
+            // The physical dimension still contains all seven segments for visits and later runs.
+            var order = new ArrayList<>(GENERATION_ORDER);
+            if (!SceneryLoopGraph.lapHasTunnel(seed, 0, tunnelProbability)) {
+                order.remove(ScenerySegmentKind.C);
+                order.add(3, ScenerySegmentKind.C);
+            }
+            this.generationOrder = List.copyOf(order);
+            this.completedSegments = reuseExistingChunks ? generationOrder.size() : 0;
             this.currentSegmentChunkXCursor = 0;
             this.chunkSlots = buildOrderedSlots(anchorChunkX, anchorChunkZ);
             if (!reuseExistingChunks) {
@@ -557,11 +566,11 @@ public final class SceneryWorldService {
         }
 
         boolean isComplete() {
-            return completedSegments >= GENERATION_ORDER.size();
+            return completedSegments >= generationOrder.size();
         }
 
         boolean sameAnchor(TrainEnvelope other) {
-            int ox = SectionPos.blockToSectionCoord(other.origin().getX() + other.trainLength() / 2);
+            int ox = SectionPos.blockToSectionCoord(other.origin().getX() + (standalonePreview ? 0 : other.trainLength() / 2));
             int oz = SectionPos.blockToSectionCoord(other.centerZ());
             return ox == anchorChunkX && oz == anchorChunkZ;
         }
@@ -579,11 +588,11 @@ public final class SceneryWorldService {
 
             ServerLevel scenery = sceneryLevel(server);
             if (scenery == null) {
-                completedSegments = GENERATION_ORDER.size();
+                completedSegments = generationOrder.size();
                 return;
             }
 
-            ScenerySegmentKind seg = GENERATION_ORDER.get(completedSegments);
+            ScenerySegmentKind seg = generationOrder.get(completedSegments);
             int startChunkX = sceneryRegionStartChunkX(seg);
             int totalChunksX = seg.totalGeneratedChunksX();
 
@@ -676,21 +685,25 @@ public final class SceneryWorldService {
             }
             int count = 0;
             for (int i = 0; i < completedSegments; i++) {
-                ScenerySegmentKind seg = GENERATION_ORDER.get(i);
+                ScenerySegmentKind seg = generationOrder.get(i);
                 count += seg.totalGeneratedChunksX() * ScenerySegmentKind.TOTAL_CHUNKS_Z;
             }
-            return count;
+            return Math.min(count, chunkSlots.size());
         }
 
-        private static List<StagedChunkSlot> buildOrderedSlots(int anchorX, int anchorZ) {
-            List<StagedChunkSlot> list = new ArrayList<>(850);
-            for (ScenerySegmentKind seg : GENERATION_ORDER) {
+        private List<StagedChunkSlot> buildOrderedSlots(int anchorX, int anchorZ) {
+            List<StagedChunkSlot> list = new ArrayList<>(1000);
+            for (ScenerySegmentKind seg : generationOrder) {
+                if (tunnelProbability <= 0 && seg.isTunnelRelated()) continue;
                 int sceneryBaseX = sceneryRegionStartChunkX(seg);
                 int stageBaseX = anchorX + seg.stageHaloStartRelChunkX();
                 int stageCenterZ = anchorZ + seg.stageBandCenterRelChunkZ();
                 int totalX = seg.totalGeneratedChunksX();
-                for (int dx = 0; dx < totalX; dx++) {
-                    for (int cz = -ScenerySegmentKind.HALF_CHUNKS_Z; cz <= ScenerySegmentKind.HALF_CHUNKS_Z; cz++) {
+                // Approach A/B and the tunnel from their east end. D is behind the initial camera.
+                for (int i = 0; i < totalX; i++) {
+                    int dx = seg == ScenerySegmentKind.D ? i : totalX - 1 - i;
+                    for (int j = 0; j < ScenerySegmentKind.TOTAL_CHUNKS_Z; j++) {
+                        int cz = (j & 1) == 0 ? j / 2 : -(j + 1) / 2;
                         list.add(new StagedChunkSlot(
                                 sceneryBaseX + dx,
                                 cz,

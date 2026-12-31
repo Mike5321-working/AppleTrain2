@@ -25,7 +25,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class LevelRendererEffectsMixin {
     @Inject(method = "offsetFrustum", at = @At("RETURN"), cancellable = true)
     private static void appletrain$wrapAlwaysVisibleFrustum(Frustum frustum, CallbackInfoReturnable<Frustum> cir) {
-        if (SceneryClientManager.isScrollingActive()) {
+        if (SceneryClientManager.usesSodium() && SceneryClientManager.isScrollingActive()) {
             cir.setReturnValue(new AlwaysVisibleFrustum(cir.getReturnValue()));
         }
     }

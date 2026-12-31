@@ -1,17 +1,18 @@
 package com.mike5321.appletrain.mixin.client.scenery;
 
 import com.mike5321.appletrain.client.scenery.SceneryClientManager;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.protocol.game.ClientboundForgetLevelChunkPacket;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
-import net.minecraft.network.protocol.game.ClientboundSetChunkCacheRadiusPacket;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+
 
 /**
  * Prevents vanilla {@code ChunkMap} packets from overwriting, unloading, or shrinking active
@@ -56,21 +57,11 @@ public abstract class ClientChunkProtectionMixin {
         }
     }
 
-    @Inject(
-            method = "handleSetChunkCacheRadius",
-            at = @At("RETURN")
-    )
-    private void appletrain$preserveSceneryChunkStorageRadius(ClientboundSetChunkCacheRadiusPacket packet, CallbackInfo ci) {
-        if (this.level != null && SceneryClientManager.isViewCapacityPrimed()) {
-            int required = Math.max(packet.getRadius(), SceneryClientManager.MIN_CLIENT_CHUNK_STORAGE_RADIUS);
-            this.level.getChunkSource().updateViewRadius(required);
-            Minecraft mc = Minecraft.getInstance();
-            if (mc.player != null) {
-                this.level.getChunkSource().updateViewCenter(
-                        net.minecraft.core.SectionPos.blockToSectionCoord(mc.player.getBlockX()),
-                        net.minecraft.core.SectionPos.blockToSectionCoord(mc.player.getBlockZ())
-                );
-            }
-        }
+    // Clamp before the cache is resized. Shrinking and expanding it again loses the outer slots.
+    @ModifyArg(method = "handleSetChunkCacheRadius", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/multiplayer/ClientChunkCache;updateViewRadius(I)V"))
+    private int appletrain$preserveSceneryChunkStorageRadius(int original) {
+        return SceneryClientManager.isViewCapacityPrimed()
+                ? Math.max(original, SceneryClientManager.storageRadius()) : original;
     }
 }
