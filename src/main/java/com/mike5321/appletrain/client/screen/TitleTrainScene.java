@@ -31,6 +31,7 @@ public final class TitleTrainScene {
     private double seconds;
 
     public static void registerShader(RegisterShadersEvent event) {
+        TitleCover.registerShader(event);
         shader = null;
         try {
             event.registerShader(new ShaderInstance(event.getResourceProvider(), AppleTrainMod.id("title_train"),
@@ -40,7 +41,7 @@ public final class TitleTrainScene {
         }
     }
 
-    void render(GuiGraphics g, int left, int top, int width, int height, double speed) {
+    void render(GuiGraphics g, int left, int top, int width, int height, double speed, float camera) {
         long now = Util.getMillis();
         // A return from another screen must not fast-forward the shot.
         if (previous >= 0) seconds += Math.clamp(now - previous, 0, 150) * speed / 1000;
@@ -50,14 +51,16 @@ public final class TitleTrainScene {
         g.enableScissor(left, top, left + width, top + height);
         g.pose().pushPose();
         try {
-            g.pose().translate(left, top, 0);
-            g.pose().scale(width / 960f, height / 540f, 1);
+            // A short dolly out with overscan keeps the sky covering the frame.
+            float zoom = 1 + .034f * camera;
+            g.pose().translate(left - width * .009f * camera, top - height * .017f * camera, 0);
+            g.pose().scale(width * zoom / 960f, height * zoom / 540f, 1);
             RenderSystem.enableBlend();
             RenderSystem.defaultBlendFunc();
             RenderSystem.setShader(() -> shader != null ? shader : GameRenderer.getPositionTexColorShader());
             RenderSystem.setShaderTexture(0, NIGHT);
             BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
-            new Layers(buffer, g.pose().last().pose()).draw(seconds);
+            new Layers(buffer, g.pose().last().pose()).draw(seconds, camera);
             BufferUploader.drawWithShader(buffer.buildOrThrow());
         } finally {
             RenderSystem.disableBlend();
@@ -68,7 +71,7 @@ public final class TitleTrainScene {
 
     /** Back to front, in one draw call. The UI stays outside the scene transform. */
     private record Layers(BufferBuilder buffer, Matrix4f pose) {
-        void draw(double time) {
+        void draw(double time, float camera) {
             // Start on the open trestle. Change locations at the middle of the rock face,
             // where both the landscape and the train are completely occluded.
             double cycle = time % (2 * LEG);
@@ -79,11 +82,12 @@ public final class TitleTrainScene {
             double fromTunnel = entering ? leg - LEG : leg;
             double extent = (PASS - Math.abs(fromTunnel)) * ROCK_SPEED;
 
-            double offset = 56 * Math.exp(-leg / 9) - 19;
+            // A rightward camera move shifts nearer planes farther left. Rail and wheels share depth.
+            double offset = 56 * Math.exp(-leg / 9) - 19 + 32 * camera;
             double tracking = SPEED * leg + offset - 37;
             int u = lake ? 1024 : 0;
             sprite(u, 0, 960, 540, 0, 0);
-            strip(u, 544, lake ? 320 : 190, 960, tracking * (lake ? .09 : .14));
+            strip(u, 544, lake ? 320 : 190, 960, tracking * (lake ? .09 : .14) + 5 * camera);
             strip(u, lake ? 870 : 942, 120, lake ? 960 : 1020, tracking);
 
             // The far jamb is behind the train. The near jamb, rock and trees pass in front.
@@ -97,7 +101,7 @@ public final class TitleTrainScene {
             windows(cycle, offset);
             sprite(486, 1192, 320, 120, 265 + offset, 321);
             quad(650, 1340, 360, 65, 420 + 34 * Math.sin(cycle * Math.TAU / (2 * LEG)), 410, 470, 67, 0, .15);
-            strip(u, lake ? 1000 : 738, 200, 960, tracking * 1.63);
+            strip(u, lake ? 1000 : 738, 200, 960, tracking * 1.63 + 21 * camera);
             if (extent > 0) tunnel(entering, extent, fromTunnel);
             quad(0, 1066, 480, 270, 0, 0, 960, 540, 0, 1);
         }

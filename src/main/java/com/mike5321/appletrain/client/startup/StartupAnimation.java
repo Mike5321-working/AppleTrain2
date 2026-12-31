@@ -61,8 +61,7 @@ public final class StartupAnimation implements AutoCloseable {
         return this.scene.scheduleFade(finished);
     }
 
-    public void render(Window window, float actualProgress, StartupScene.Arrival arrival) {
-        if (arrival != null) RenderSystem.setShaderColor(1, 1, 1, 1);
+    public void render(Window window, float actualProgress) {
         float w = window.getWidth();
         float h = window.getHeight();
         // NeoForge sets nearest-neighbour filtering on the bound texture before this pass.
@@ -70,7 +69,7 @@ public final class StartupAnimation implements AutoCloseable {
         RenderSystem.setShaderTexture(0, this.atlas.getId());
         BufferBuilder buffer = Tesselator.getInstance()
                 .begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
-        this.scene.emitQuads(w, h, actualProgress, arrival,
+        this.scene.emitQuads(w, h, actualProgress,
                 (x0, y0, u0, v0, x1, y1, u1, v1, x2, y2, u2, v2, x3, y3, u3, v3, argb) -> {
                     buffer.addVertex(x0, y0, 0.0F).setUv(u0, v0).setColor(argb);
                     buffer.addVertex(x1, y1, 0.0F).setUv(u1, v1).setColor(argb);

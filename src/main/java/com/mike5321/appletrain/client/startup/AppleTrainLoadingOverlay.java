@@ -35,7 +35,7 @@ import java.util.function.Supplier;
 /**
  * Initial Minecraft {@link LoadingOverlay} handed off from {@link AppleTrainEarlyWindow}.
  * Continues rendering the exact same {@link StartupScene} clock, animation state, and GPU atlas
- * texture through the initial resource reload and smoothly cross-fades into the title screen.
+ * texture through the initial resource reload, then hands the cover to the title screen.
  */
 public final class AppleTrainLoadingOverlay extends LoadingOverlay {
     private final Minecraft minecraft;
@@ -76,12 +76,13 @@ public final class AppleTrainLoadingOverlay extends LoadingOverlay {
         this.currentProgress = Mth.clamp(this.currentProgress * 0.95F + this.reload.getActualProgress() * 0.05F, 0.0F, 1.0F);
         this.progressMeter.setAbsolute(Mth.ceil(this.currentProgress * 1000));
 
-        float fade = 1.0F - Mth.clamp(fadeOutTimer - 1.0F, 0.0F, 1.0F);
-        StartupScene.Arrival arrival = null;
+        float duration = this.minecraft.screen instanceof AppleTrainTitleScreen ? 1.5F : 1.0F;
+        float progress = Mth.clamp((fadeOutTimer - 1.0F) / duration, 0.0F, 1.0F);
+        float fade = 1 - progress;
         if (fadeOutTimer >= 1.0F) {
             if (this.minecraft.screen instanceof AppleTrainTitleScreen title) {
-                arrival = title.renderArrival(graphics, partialTick, 1 - fade);
-                fade = 1;
+                title.renderArrival(graphics, partialTick, progress);
+                fade = 0; // The wordmark is now printed on the turning cover.
             } else if (this.minecraft.screen != null) {
                 this.minecraft.screen.render(graphics, 0, 0, partialTick);
                 graphics.flush();
@@ -120,7 +121,7 @@ public final class AppleTrainLoadingOverlay extends LoadingOverlay {
                         .begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
                 float targetProgress = AppleTrainEarlyWindow.EARLY_PROGRESS_CAP
                         + (1.0F - AppleTrainEarlyWindow.EARLY_PROGRESS_CAP) * this.reload.getActualProgress();
-                this.scene.emitQuads(fbWidth, fbHeight, targetProgress, arrival,
+                this.scene.emitQuads(fbWidth, fbHeight, targetProgress,
                         (x0, y0, u0, v0, x1, y1, u1, v1, x2, y2, u2, v2, x3, y3, u3, v3, argb) -> {
                             buffer.addVertex(x0, y0, 0.0F).setUv(u0, v0).setColor(argb);
                             buffer.addVertex(x1, y1, 0.0F).setUv(u1, v1).setColor(argb);
@@ -140,7 +141,7 @@ public final class AppleTrainLoadingOverlay extends LoadingOverlay {
             }
         }
 
-        if (fadeOutTimer >= 2.0F) {
+        if (progress >= 1.0F) {
             this.progressMeter.complete();
             this.minecraft.setOverlay(null);
             closeResources();

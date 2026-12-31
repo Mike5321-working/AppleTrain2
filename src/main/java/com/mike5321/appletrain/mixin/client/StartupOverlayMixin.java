@@ -4,7 +4,6 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mike5321.appletrain.client.screen.AppleTrainTitleScreen;
 import com.mike5321.appletrain.client.startup.StartupAnimation;
-import com.mike5321.appletrain.early.StartupScene;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.MeshData;
 import net.minecraft.Util;
@@ -31,14 +30,15 @@ public abstract class StartupOverlayMixin {
 
     @Unique private StartupAnimation appletrain$animation;
     @Unique private boolean appletrain$initialized;
-    @Unique private StartupScene.Arrival appletrain$arrival;
+    @Unique private boolean appletrain$turningCover;
 
     @WrapOperation(method = "render", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/gui/screens/Screen;render(Lnet/minecraft/client/gui/GuiGraphics;IIF)V"))
     private void appletrain$renderScreen(Screen screen, GuiGraphics g, int x, int y, float tick, Operation<Void> original) {
         if (appletrain$animation != null && screen instanceof AppleTrainTitleScreen title) {
             float t = Mth.clamp((Util.getMillis() - fadeOutStart - 1000L) / 1000f, 0, 1);
-            appletrain$arrival = title.renderArrival(g, tick, t);
+            appletrain$turningCover = true;
+            title.renderArrival(g, tick, t);
         } else {
             original.call(screen, g, x, y, tick);
         }
@@ -61,8 +61,8 @@ public abstract class StartupOverlayMixin {
         boolean textured = mesh.drawState().format() == DefaultVertexFormat.POSITION_TEX_COLOR;
         mesh.close();
         if (textured) {
-            appletrain$animation.render(minecraft.getWindow(), reload.getActualProgress(), appletrain$arrival);
-            appletrain$arrival = null;
+            if (!appletrain$turningCover) appletrain$animation.render(minecraft.getWindow(), reload.getActualProgress());
+            appletrain$turningCover = false;
         }
     }
 

@@ -2,7 +2,6 @@ package com.mike5321.appletrain.client.screen;
 
 import com.mike5321.appletrain.AppleTrainMod;
 import com.mike5321.appletrain.config.ClientConfig;
-import com.mike5321.appletrain.early.StartupScene;
 import com.mojang.realmsclient.RealmsMainScreen;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
@@ -23,7 +22,7 @@ import net.neoforged.neoforge.client.gui.ModListScreen;
 import java.util.ArrayList;
 import java.util.List;
 
-/** The startup wordmark and wheel become the destination board and selected stop. */
+/** The moving route stays behind the opening cover and the stationary menu. */
 public final class AppleTrainTitleScreen extends Screen {
     private final TitleTrainScene scene = new TitleTrainScene();
     private static final ResourceLocation SYMBOLS = AppleTrainMod.id("textures/gui/title/symbols.png");
@@ -32,7 +31,6 @@ public final class AppleTrainTitleScreen extends Screen {
     private Button selected;
     private int railX;
     private int spacing;
-    private boolean arriving;
 
     public AppleTrainTitleScreen() {
         super(Component.translatable("narrator.screen.title"));
@@ -82,11 +80,11 @@ public final class AppleTrainTitleScreen extends Screen {
                 boolean current = this == selected;
                 int y = getY() + spacing / 2;
                 int radius = Math.round(spacing * (current ? .22f : .14f));
-                if (current && !arriving) {
+                if (current) {
                     // Wheel and lettering share the 717 x 264 logical startup atlas.
                     g.innerBlit(STARTUP, railX - radius, railX + radius, y - radius, y + radius, 0,
                             0, 96f / 717, 166f / 264, 262f / 264, 1, 1, 1, 1);
-                } else if (!current) {
+                } else {
                     symbol(g, 5, railX, y, radius, active ? .72f : .35f);
                 }
                 int x = railX + Math.round(spacing * .69f);
@@ -128,37 +126,35 @@ public final class AppleTrainTitleScreen extends Screen {
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        drawNight(g);
+        drawNight(g, 0);
         drawWordmark(g, 1);
         super.render(g, mouseX, mouseY, partialTick);
     }
 
-    /** Both startup providers use their existing last second. Regular screen changes never replay it. */
-    public StartupScene.Arrival renderArrival(GuiGraphics g, float partialTick, float progress) {
-        drawNight(g);
-        boolean still = ClientConfig.isScreenShakeDisabled();
-        float night = ease(progress, .04f, .96f);
-        int shade = Math.round(255 * (1 - night));
-        if (shade > 0) g.fill(0, 0, width, height, shade << 24);
+    /** Only the initial loading overlay calls this. Returning from another screen resumes the route. */
+    public void renderArrival(GuiGraphics g, float partialTick, float t) {
+        boolean turn = TitleCover.available() && !ClientConfig.isScreenShakeDisabled();
+        float camera = turn ? 1 - ease(t, .21f, .96f) : 0;
+        drawNight(g, camera);
+        if (turn) {
+            TitleCover.render(g, minecraft.getWindow(), STARTUP, t);
+        } else {
+            int shade = Math.round(255 * (1 - ease(t, 0, .76f)));
+            if (shade > 0) g.fill(0, 0, width, height, shade << 24);
+        }
         g.flush();
-        drawWordmark(g, still ? 1 : ease(progress, .04f, .82f));
-        float opacity = ease(progress, .63f, 1);
-        if (opacity > 0) {
-            // Keep one wheel and one destination until the overlay releases input.
-            arriving = true;
-            g.setColor(1, 1, 1, opacity);
+
+        // Reveal the destination in place only after the lettering on the cover has passed.
+        drawWordmark(g, ease(t, turn ? .64f : .16f, .90f));
+        float controls = ease(t, turn ? .69f : .36f, 1);
+        if (controls > 0) {
+            g.setColor(1, 1, 1, controls);
             try {
                 super.render(g, -1, -1, partialTick);
             } finally {
                 g.setColor(1, 1, 1, 1);
-                arriving = false;
             }
         }
-
-        // The overlay uses framebuffer coordinates, while widgets use scaled GUI coordinates.
-        float scale = (float) minecraft.getWindow().getGuiScale();
-        return new StartupScene.Arrival(railX * scale, (selected.getY() + spacing / 2) * scale,
-                2 * Math.round(spacing * .22f) * scale, still ? 1 : progress);
     }
 
     private static float ease(float progress, float start, float end) {
@@ -166,37 +162,32 @@ public final class AppleTrainTitleScreen extends Screen {
         return t * t * (3 - 2 * t);
     }
 
-    private void drawNight(GuiGraphics g) {
+    private void drawNight(GuiGraphics g, float camera) {
         g.fill(0, 0, width, height, 0xFF010203);
         int sceneWidth = Math.min(Math.round(height * 2.25f), stacked() ? Math.round(width * 1.25f) : width);
         int sceneHeight = Math.round(sceneWidth * 9f / 16);
         int left = stacked() ? (width - sceneWidth) / 2 : width - sceneWidth;
         // Anchor the bridge at the lower fifth while preserving the train's proportions.
         int top = Math.max(height - sceneHeight, Math.round(.81f * height - 423f / 540 * sceneHeight));
-        scene.render(g, left, top, sceneWidth, sceneHeight, minecraft.options.panoramaSpeed().get());
+        scene.render(g, left, top, sceneWidth, sceneHeight, minecraft.options.panoramaSpeed().get(), camera);
     }
 
-    private void drawWordmark(GuiGraphics g, float t) {
-        // The GUI rounds up its logical size. Start at the exact center even at odd resolutions.
-        var window = minecraft.getWindow();
-        float w = (float) (window.getWidth() / window.getGuiScale());
-        float h = (float) (window.getHeight() / window.getGuiScale());
-        float cx = Mth.lerp(t, w * .5f, width * (stacked() ? .5f : .69f));
-        float cy = Mth.lerp(t, h * .5f, height * (stacked() ? .18f : .31f));
-        float start = StartupScene.wordmarkWidth(w, h);
-        float end = Math.min(width * (stacked() ? .76f : .442f), height * .95f);
-        float scale = Mth.lerp(t, start, end) / 717f;
+    private void drawWordmark(GuiGraphics g, float opacity) {
+        if (opacity <= 0) return;
+        float cx = width * (stacked() ? .5f : .69f);
+        float cy = height * (stacked() ? .18f : .31f);
+        float scale = Math.min(width * (stacked() ? .76f : .442f), height * .95f) / 717f;
         g.pose().pushPose();
         g.pose().translate(cx - 358.5f * scale, cy - 82 * scale, 0);
         g.pose().scale(scale, scale, 1);
-        g.innerBlit(STARTUP, 0, 717, 0, 164, 0, 0, 1, 0, 164f / 264, 1, 1, 1, 1);
+        g.innerBlit(STARTUP, 0, 717, 0, 164, 0, 0, 1, 0, 164f / 264, 1, 1, 1, opacity);
         g.pose().popPose();
     }
 
     @Override
     public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         for (Button stop : stops) {
-            if (!arriving && stop.active && (minecraft.getLastInputType().isKeyboard() ? stop.isFocused() : stop.isMouseOver(mouseX, mouseY))) {
+            if (stop.active && (minecraft.getLastInputType().isKeyboard() ? stop.isFocused() : stop.isMouseOver(mouseX, mouseY))) {
                 selected = stop;
             }
         }
