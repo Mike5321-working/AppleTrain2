@@ -4,6 +4,8 @@ import com.mike5321.appletrain.api.GameMode;
 import com.mike5321.appletrain.api.MapEffect;
 import com.mike5321.appletrain.api.event.AllowPlayerOpenLockedDoorEvent;
 import com.mike5321.appletrain.config.ServerConfig;
+import com.mike5321.appletrain.game.ColdExposure;
+import com.mike5321.appletrain.game.ColdSystem;
 import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.game.GameplayHooks;
@@ -101,7 +103,10 @@ public final class StateEventHandler {
     private static void onLevelTickPost(final LevelTickEvent.Post event) {
         if (event.getLevel() instanceof ServerLevel serverLevel) {
             // LevelTickEvent.Post also fires during /tick freeze. Advance only on actual world ticks.
-            if (Workshop.is(serverLevel) || Yard.building(serverLevel) || !serverLevel.tickRateManager().runsNormally()) return;
+            if (!serverLevel.tickRateManager().runsNormally()) return;
+            boolean sampleHeat = serverLevel.getGameTime() % ColdExposure.SAMPLE_TICKS == 0;
+            if (sampleHeat) ColdSystem.previewEditors(serverLevel);
+            if (Workshop.is(serverLevel) || Yard.building(serverLevel)) return;
             TrainService.tick(serverLevel);
             if (TrainService.restoring(serverLevel) || Yard.trial(serverLevel)) return;
             serverLevel.getData(ModAttachments.GAME_STATE).serverTick();
@@ -109,6 +114,7 @@ public final class StateEventHandler {
             serverLevel.getData(ModAttachments.BLACKOUT_STATE).serverTick();
             serverLevel.getData(ModAttachments.GAME_TIME).tick();
             if (!TrainService.occupied(serverLevel)) serverLevel.getData(ModAttachments.AUTO_START).tick();
+            if (sampleHeat) ColdSystem.sample(serverLevel);
         }
     }
 

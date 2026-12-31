@@ -5,6 +5,7 @@ import com.mike5321.appletrain.api.ModRoles;
 import com.mike5321.appletrain.client.downed.DownedClientController;
 import com.mike5321.appletrain.client.downed.DownedOverlayRenderer;
 import com.mike5321.appletrain.client.downed.DownedWorldEffects;
+import com.mike5321.appletrain.client.gui.ColdRenderer;
 import com.mike5321.appletrain.client.gui.CrosshairRenderer;
 import com.mike5321.appletrain.client.gui.LobbyPlayersRenderer;
 import com.mike5321.appletrain.client.gui.RoleNameRenderer;
@@ -21,6 +22,7 @@ import com.mike5321.appletrain.client.util.ClientOptionLocker;
 import com.mike5321.appletrain.client.util.EasingUtil;
 import com.mike5321.appletrain.client.util.ModItemTooltips;
 import com.mike5321.appletrain.config.ClientConfig;
+import com.mike5321.appletrain.game.ColdExposure;
 import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.item.AttackUseItem;
 import com.mike5321.appletrain.network.AttackUsePayload;
@@ -184,6 +186,7 @@ public final class ClientEventHandler {
         }
         Font font = client.font;
         float partialTick = deltaTracker.getGameTimeDeltaPartialTick(true);
+        ColdRenderer.renderHud(player, font, guiGraphics);
         RoleNameRenderer.renderHud(font, player, guiGraphics, deltaTracker);
         RoundTextRenderer.renderHud(font, player, guiGraphics);
         TimeRenderer.renderHud(font, player, guiGraphics, partialTick);
@@ -359,11 +362,20 @@ public final class ClientEventHandler {
             }
         }
 
-        // 2. Existing Train Wind Camera Shake
-        if (!ClientStateCache.isTrainMoving() || ClientConfig.isScreenShakeDisabled()) {
+        // 2. Cold shivers and train wind can be disabled independently of the above effects.
+        if (ClientConfig.isScreenShakeDisabled()) {
             return;
         }
-        if (AppleTrainMod.isSkyVisibleAdjacent(player) && AppleTrainMod.isExposedToWind(player)) {
+        float cold = player.getData(ModAttachments.PLAYER_VARS).getCold();
+        if (cold >= ColdExposure.SHIVER && ClientStateCache.isPlayerAliveAndInSurvival()
+                && level.getData(ModAttachments.GAME_STATE).getGameStatus() == GameState.GameStatus.ACTIVE) {
+            float amplitude = cold >= ColdExposure.SEVERE ? 0.35f : 0.15f;
+            float time = (player.tickCount + partialTick) % 80f;
+            if (time < 12f) {
+                event.setRoll(event.getRoll() + amplitude * Mth.sin(time * 2.6f) * Mth.sin(time * Mth.PI / 12f));
+            }
+        }
+        if (ClientStateCache.isTrainMoving() && AppleTrainMod.isSkyVisibleAdjacent(player) && AppleTrainMod.isExposedToWind(player)) {
             float yawOffset = 1.5f * sampleWindNoise(level, partialTick, 10);
             float pitchOffset = 1.5f * sampleWindNoise(level, partialTick, -10);
             event.setYaw(event.getYaw() + yawOffset);

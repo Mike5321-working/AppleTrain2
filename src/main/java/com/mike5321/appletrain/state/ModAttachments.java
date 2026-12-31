@@ -8,6 +8,7 @@ import com.mike5321.appletrain.state.world.AutoStartState;
 import com.mike5321.appletrain.state.world.BlackoutState;
 import com.mike5321.appletrain.state.world.GameState;
 import com.mike5321.appletrain.state.world.GameTimeState;
+import com.mike5321.appletrain.state.world.HeatSources;
 import com.mike5321.appletrain.state.world.MapVariablesState;
 import com.mike5321.appletrain.state.world.RoundEndState;
 import com.mike5321.appletrain.state.world.TrainState;
@@ -27,7 +28,10 @@ public final class ModAttachments {
     public static final DeferredRegister<AttachmentType<?>> ATTACHMENT_TYPES =
             DeferredRegister.create(NeoForgeRegistries.ATTACHMENT_TYPES, AppleTrainMod.MOD_ID);
 
-    // ---- 7 World-level Attachments (Level) ----
+    // ---- World-level Attachments (Level) ----
+    public static final DeferredHolder<AttachmentType<?>, AttachmentType<HeatSources>> HEAT_SOURCES =
+            ATTACHMENT_TYPES.register("heat_sources", () -> AttachmentType.serializable(HeatSources::new).build());
+
     public static final DeferredHolder<AttachmentType<?>, AttachmentType<GameState>> GAME_STATE =
             ATTACHMENT_TYPES.register("game", () -> AttachmentType.serializable(holder -> new GameState(requireLevel(holder))).build());
 

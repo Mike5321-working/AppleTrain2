@@ -1,6 +1,7 @@
 package com.mike5321.appletrain.train;
 
 import com.mike5321.appletrain.AppleTrainMod;
+import com.mike5321.appletrain.game.HeatField;
 import com.mike5321.appletrain.api.GameMode;
 import com.mike5321.appletrain.api.ModGameModes;
 import com.mike5321.appletrain.api.ModMapEffects;
@@ -17,6 +18,7 @@ import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.world.GameState;
 import com.mike5321.appletrain.state.world.MapVariablesState;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTestSequence;
@@ -116,6 +118,7 @@ public final class TrainIntegrationGameTests {
         try {
             original.write(level, from, Blocks.OAK_FENCE.defaultBlockState().setValue(BlockStateProperties.WATERLOGGED, true), null, 0);
             original.write(level, from.east(), Blocks.IRON_BLOCK.defaultBlockState(), null, 0);
+            level.getData(ModAttachments.HEAT_SOURCES).embed(from.east(), level.getBlockState(from.east()), Direction.UP);
             original.write(level, to.east(2), Blocks.STONE.defaultBlockState(), null, 0);
             level.scheduleTick(from, Fluids.WATER, 950, TickPriority.LOW);
             level.scheduleTick(from.east(), Blocks.IRON_BLOCK, 800, TickPriority.HIGH);
@@ -130,10 +133,13 @@ public final class TrainIntegrationGameTests {
             Placement placement = new Placement();
             placement.add(restored, destination, 1);
             test.assertTrue(placement.tick(level, copy), "Tiny fixture should finish in one tick");
+            test.assertTrue(HeatField.sample(level, destination.bounds()).at(to.east().above()) == HeatField.SOURCE_HEAT,
+                    "Embedded heater lost during snapshot or assembly");
             TemplateTick.apply(level, restored, destination);
             test.assertTrue(level.getFluidTicks().hasScheduledTick(to, Fluids.WATER)
                     && level.getBlockTicks().hasScheduledTick(to.east(), Blocks.IRON_BLOCK), "Updates not translated");
             copy.remove(level, 2);
+            test.assertFalse(HeatField.sample(level, destination.bounds()).enabled(), "Retired car left a heater behind");
             test.assertTrue(!level.getFluidTicks().hasScheduledTick(to, Fluids.WATER)
                     && !level.getBlockTicks().hasScheduledTick(to.east(), Blocks.IRON_BLOCK)
                     && level.getBlockTicks().hasScheduledTick(to.east(2), Blocks.STONE)

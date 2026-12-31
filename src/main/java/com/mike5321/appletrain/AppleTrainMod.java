@@ -7,6 +7,7 @@ import com.mike5321.appletrain.config.ServerConfig;
 import com.mike5321.appletrain.datagen.ModDataGenerators;
 import com.mike5321.appletrain.event.GameplayEventHandler;
 import com.mike5321.appletrain.game.GameConstants;
+import com.mike5321.appletrain.gametest.ColdGameTests;
 import com.mike5321.appletrain.gametest.Phase3GameplayGameTests;
 import com.mike5321.appletrain.network.ModNetwork;
 import com.mike5321.appletrain.registry.ModArgumentTypes;
@@ -72,6 +73,7 @@ public class AppleTrainMod {
     }
 
     private void onRegisterGameTests(final RegisterGameTestsEvent event) {
+        event.register(ColdGameTests.class);
         event.register(Phase3GameplayGameTests.class);
         event.register(com.mike5321.appletrain.gametest.Phase5MultiplayerGameTests.class);
         event.register(com.mike5321.appletrain.gametest.Phase6CompatGameTests.class);

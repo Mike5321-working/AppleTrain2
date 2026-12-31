@@ -2,6 +2,7 @@ package com.mike5321.appletrain.registry;
 
 import com.mike5321.appletrain.AppleTrainMod;
 import com.mike5321.appletrain.block.*;
+import com.mike5321.appletrain.item.HeatSourceItem;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.Item;
@@ -535,8 +536,13 @@ public final class ModBlocks {
     public static final DeferredBlock<Block> LIGHT_BARRIER = registerOperator("light_barrier",
             () -> new LightBarrierBlock(BlockBehaviour.Properties.ofFullCopy(Blocks.BARRIER).noCollission()),
             new Item.Properties().rarity(Rarity.EPIC));
+    public static final DeferredBlock<HeatSourceBlock> HEAT_SOURCE = registerBlockOnly("heat_source",
+            () -> new HeatSourceBlock(BlockBehaviour.Properties.of().noCollission().noOcclusion()
+                    .strength(-1.0F, 3600000.0F).noLootTable().pushReaction(PushReaction.BLOCK)));
 
     static {
+        ModItems.OPERATOR_TAB_ITEMS.add(ModItems.register("heat_source",
+                () -> new HeatSourceItem(HEAT_SOURCE.get(), new Item.Properties().rarity(Rarity.EPIC))));
         BLOCKS.addAlias(AppleTrainMod.id("small_train_door"), AppleTrainMod.id("navy_steel_door"));
     }
 

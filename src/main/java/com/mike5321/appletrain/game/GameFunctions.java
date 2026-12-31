@@ -666,6 +666,8 @@ public final class GameFunctions {
                 trainBox.minZ() - backupTrainBox.minZ()
         );
 
+        var heatSources = serverLevel.getData(ModAttachments.HEAT_SOURCES);
+        var embedded = heatSources.copyEmbedded(serverLevel, backupTrainBox, offset);
         for (int z = backupTrainBox.minZ(); z <= backupTrainBox.maxZ(); z++) {
             for (int y = backupTrainBox.minY(); y <= backupTrainBox.maxY(); y++) {
                 for (int x = backupTrainBox.minX(); x <= backupTrainBox.maxX(); x++) {
@@ -729,6 +731,7 @@ public final class GameFunctions {
             return ResetResult.FAILED;
         }
 
+        heatSources.restoreEmbedded(serverLevel, trainBox, embedded);
         clearRoundEntities(serverLevel);
 
         AppleTrainMod.LOGGER.info("Train reset successful ({} blocks copied).", copiedCount);

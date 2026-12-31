@@ -2,6 +2,7 @@ package com.mike5321.appletrain.train;
 
 import com.mike5321.appletrain.block.SmallDoorBlock;
 import com.mike5321.appletrain.block.TrainDoorBlock;
+import com.mike5321.appletrain.state.ModAttachments;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
@@ -30,6 +31,7 @@ final class TemplateSnapshot implements BlockGetter {
     final TrainTemplate template;
     final BlockState[] states;
     final Map<Integer, CompoundTag> entities;
+    final Map<Integer, Direction> heaters = new HashMap<>();
     final int baseline;
     final long version;
     List<TemplateTick> ticks = List.of();
@@ -103,6 +105,12 @@ final class TemplateSnapshot implements BlockGetter {
             int base = template.anchor() != null ? template.anchor().getY() : bottom;
             // The public visual version depends only on metadata revision and visible block states.
             TemplateSnapshot result = new TemplateSnapshot(template, states, entities, base, version);
+            if (template.isCar()) {
+                TrainBox box = template.box();
+                workshop.getData(ModAttachments.HEAT_SOURCES)
+                        .copyEmbedded(workshop, box.blocks(), BlockPos.ZERO.subtract(box.min()))
+                        .forEach((local, source) -> result.heaters.put(result.index(local), source.face()));
+            }
             result.validate();
             result.ticks = TemplateTick.capture(workshop, result);
             return result;
@@ -139,6 +147,7 @@ final class TemplateSnapshot implements BlockGetter {
         long fingerprint = publicTemplate.revision();
         for (BlockState state : states) fingerprint = 31 * fingerprint + Block.getId(state);
         var frozen = new TemplateSnapshot(publicTemplate, states.clone(), clean, baseline, fingerprint);
+        frozen.heaters.putAll(heaters);
         frozen.validate();
         return frozen;
     }
@@ -296,6 +305,12 @@ final class TemplateSnapshot implements BlockGetter {
         tag.putInt("Base", baseline);
         saveStates(tag, states);
         if (!ticks.isEmpty()) tag.put("Ticks", TrainTags.write(ticks, TemplateTick::save));
+        if (!heaters.isEmpty()) tag.put("Heaters", TrainTags.write(heaters.entrySet(), e -> {
+            CompoundTag entry = new CompoundTag();
+            entry.putInt("Index", e.getKey());
+            entry.putString("Face", e.getValue().getName());
+            return entry;
+        }));
         tag.put("Entities", TrainTags.write(entities.entrySet(), e -> {
             CompoundTag entry = new CompoundTag();
             entry.putInt("Index", e.getKey());
@@ -313,6 +328,11 @@ final class TemplateSnapshot implements BlockGetter {
         if (states.length != template.box().volume()) throw new IllegalArgumentException("损坏的模板 " + template.name());
         TemplateSnapshot result = new TemplateSnapshot(template, states, entities, tag.getInt("Base"), tag.getLong("Version"));
         result.ticks = TrainTags.read(tag, "Ticks", t -> TemplateTick.load(t, states));
+        for (CompoundTag entry : TrainTags.read(tag, "Heaters", t -> t)) {
+            Direction face = Direction.byName(entry.getString("Face"));
+            int index = entry.getInt("Index");
+            if (face != null && index >= 0 && index < states.length) result.heaters.put(index, face);
+        }
         return result;
     }
 }

@@ -13,8 +13,10 @@ import com.mike5321.appletrain.entity.PlayerBodyEntity;
 import com.mike5321.appletrain.entity.SeatEntity;
 import com.mike5321.appletrain.game.Boarding;
 import com.mike5321.appletrain.game.Luggage;
+import com.mike5321.appletrain.game.ColdSystem;
 import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.game.GameFunctions;
+import com.mike5321.appletrain.game.HeatField;
 import com.mike5321.appletrain.network.AnnounceEndingPayload;
 import com.mike5321.appletrain.network.LuggagePayload;
 import com.mike5321.appletrain.network.AnnounceWelcomePayload;
@@ -38,6 +40,7 @@ import com.mike5321.appletrain.state.world.TrainState;
 import com.mojang.authlib.GameProfile;
 import io.netty.channel.embedded.EmbeddedChannel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Vec3i;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -50,6 +53,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
@@ -396,6 +400,65 @@ public final class Phase5MultiplayerGameTests {
         }
     }
 
+    @GameTest(template = "empty", batch = "cold_round")
+    public static void sharedCabinColdAndRecovery(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        List<TestClient> clients = new ArrayList<>();
+        var game = level.getData(ModAttachments.GAME_STATE);
+        var map = level.getData(ModAttachments.MAP_VARIABLES);
+        AABB original = map.getPlayArea();
+        BlockPos heater = helper.absolutePos(new BlockPos(3, 1, 4));
+        try {
+            resetWorldState(level);
+            map.setPlayArea(new AABB(heater).inflate(5));
+            clients.add(connectTestClient(level, "CabinA", heater.east().getCenter(), GameType.ADVENTURE));
+            clients.add(connectTestClient(level, "CabinB", heater.west().getCenter(), GameType.ADVENTURE));
+            var first = clients.getFirst().player();
+            var second = clients.getLast().player();
+            game.addRole(first, ModRoles.CIVILIAN);
+            game.addRole(second, ModRoles.KILLER);
+            game.setGameStatus(GameState.GameStatus.ACTIVE);
+            var a = first.getData(ModAttachments.PLAYER_VARS);
+            var b = second.getData(ModAttachments.PLAYER_VARS);
+            ColdSystem.sample(level);
+            helper.assertTrue(a.getCold() == 0 && b.getCold() == 0, "Unmarked maps should stay compatible");
+
+            level.setBlock(heater, ModBlocks.HEAT_SOURCE.get().defaultBlockState(), Block.UPDATE_ALL);
+            double baseSpeed = first.getAttributeValue(Attributes.MOVEMENT_SPEED);
+            a.setCold(81, false);
+            b.setCold(50, false);
+            helper.assertTrue(first.getAttributeValue(Attributes.MOVEMENT_SPEED) < baseSpeed * 0.75, "No severe slowdown");
+            clients.forEach(TestClient::clearOutbound);
+            ColdSystem.sample(level);
+            helper.assertTrue(a.getCold() < 80 && b.getCold() < 50 && a.isWarming() && b.isWarming(),
+                    "Both players should recover regardless of role or keys");
+            helper.assertTrue(first.getAttributeValue(Attributes.MOVEMENT_SPEED) > baseSpeed * 0.85,
+                    "Recovery should reduce the penalty");
+            for (TestClient client : clients) {
+                var updates = client.drainPayloads().stream().filter(p -> p instanceof SyncPlayerStatePayload state
+                        && state.kind() == PlayerStateKind.PLAYER_VARS).toList();
+                helper.assertTrue(updates.size() == 1 && ((SyncPlayerStatePayload) updates.getFirst()).entityId() == client.player().getId(),
+                        "Cold should only sync to the player it belongs to");
+            }
+            first.teleportTo(heater.getX() + 5.5, heater.getY() + 0.5, heater.getZ() + 5.5);
+            second.setGameMode(GameType.SPECTATOR);
+            float before = a.getCold();
+            ColdSystem.sample(level);
+            helper.assertTrue(a.getCold() > before && !a.isWarming(), "Leaving the warm area must increase cold");
+            helper.assertTrue(b.getCold() == 0 && !b.isWarming(), "Spectators should be exempt");
+            game.setGameStatus(GameState.GameStatus.STOPPING);
+            ColdSystem.sample(level);
+            helper.assertTrue(a.getCold() == 0 && first.getAttributeValue(Attributes.MOVEMENT_SPEED) == baseSpeed,
+                    "Round end must clear cold and restore speed");
+            helper.succeed();
+        } finally {
+            level.removeBlock(heater, false);
+            disconnectTestClients(level, clients);
+            resetWorldState(level);
+            map.setPlayArea(original);
+        }
+    }
+
     @GameTest(template = "empty", batch = "phase5_hot_reset")
     public static void hotResetUnloadedChunkAutoRetry(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
@@ -417,6 +480,9 @@ public final class Phase5MultiplayerGameTests {
             mapVars.setPlayArea(new AABB(dst).inflate(5));
             level.setBlock(src, Blocks.EMERALD_BLOCK.defaultBlockState(), Block.UPDATE_ALL);
             level.setBlock(dst, Blocks.COBBLESTONE.defaultBlockState(), Block.UPDATE_ALL);
+            var heaters = level.getData(ModAttachments.HEAT_SOURCES);
+            heaters.toggleEmbedded(src, level.getBlockState(src), Direction.UP);
+            heaters.toggleEmbedded(dst, level.getBlockState(dst), Direction.EAST);
             mapVars.setResetTemplateArea(new AABB(src.getCenter(), src.getCenter()));
             mapVars.setResetPasteOffset(new Vec3i(4, 0, 0));
             game.queueMapReset();
@@ -486,6 +552,12 @@ public final class Phase5MultiplayerGameTests {
             helper.assertTrue(game.isRunning() && !game.isMapResetPending() && game.getConsecutiveResetRetries() == 0,
                     "Loaded retry must start the round and clear the pending flag");
             helper.assertTrue(level.getBlockState(dst).is(Blocks.EMERALD_BLOCK), "Retry must clone the template");
+            helper.assertTrue(HeatField.sample(level, new AABB(dst)).at(dst.above()) == HeatField.SOURCE_HEAT,
+                    "Heater should follow the template with the correct facing");
+            heaters.toggleEmbedded(src, level.getBlockState(src), Direction.UP);
+            helper.assertFalse(GameFunctions.tryResetTrain(level), "Second reset should succeed");
+            helper.assertFalse(HeatField.sample(level, new AABB(dst)).enabled(),
+                    "Removing a template heater should remove the previous round's heater");
             helper.succeed();
         } finally {
             disconnectTestClients(level, clients);
