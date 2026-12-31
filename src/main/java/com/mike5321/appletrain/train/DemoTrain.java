@@ -12,7 +12,6 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -28,8 +27,7 @@ final class DemoTrain implements AutoCloseable {
     private static final String NAME = "demo";
     private static final String LINE = "snow_line";
     private static final List<String> SNOW_STEPS = List.of(
-                "snow+signs", "snow+signs", "snow+signs", "snow+signs", "tunnel_in", "tunnel", "tunnel",
-                "tunnel_out", "forest", "forest", "station_track+station");
+            "#32", "#32", "#32", "#32", "#32", "#64", "#64", "#32", "#64", "#64", "station");
 
     /** A private example for new and existing demo worlds. Never rewrite the fixed line. */
     static PlanDraft tour(TrainData data, String name) {
@@ -69,11 +67,10 @@ final class DemoTrain implements AutoCloseable {
             for (String name : List.of("engine", "coach", "dining")) data.template(name, true);
             this.plan = new TrainPlan("express", 1, origin,
                     List.of(slot("engine"), slot("coach"), slot("dining"), slot("coach")), "parallel");
-            this.route = new RoutePlan("parallel", RoutePlan.Mode.INFINITE, List.of("double_track"));
+            this.route = new RoutePlan("parallel", RoutePlan.Mode.INFINITE, RoutePlan.AUTOMATIC.steps());
             freight = new TrainPlan("freight", 1, origin,
                     List.of(slot("engine"), slot("cargo"), slot("cargo")), "");
             cargo(site);
-            parallel(site.offset(0, 0, 12));
         } else {
             original(site, origin);
         }
@@ -95,14 +92,7 @@ final class DemoTrain implements AutoCloseable {
         car(site, "engine", 16, Blocks.DARK_PRISMARINE);
         car(site.offset(20, 0, 0), "coach", 24, Blocks.RED_TERRACOTTA);
         car(site.offset(48, 0, 0), "dining", 20, Blocks.BLUE_TERRACOTTA);
-        landscape(site.offset(0, 0, 16), "snow", 32, false);
-        landscape(site.offset(36, 0, 16), "forest", 64, true);
-        signs(site.offset(0, 0, 59));
-        tunnel(site.offset(0, 0, 64), "tunnel_in", 32, "open", "bore");
-        tunnel(site.offset(36, 0, 64), "tunnel", 64, "bore", "bore");
-        tunnel(site.offset(104, 0, 64), "tunnel_out", 32, "bore", "open");
         station(site.offset(0, 0, 108));
-        landscape(site.offset(0, 0, 118), "station_track", 112, false);
     }
 
     private static TrainPlan.Slot slot(String name) { return new TrainPlan.Slot(List.of(name)); }
@@ -283,24 +273,6 @@ final class DemoTrain implements AutoCloseable {
         templates.put("cargo", t.edit(t.anchor(), t.spawns(), markers));
     }
 
-    private void parallel(BlockPos base) {
-        scene("double_track", base, 64, 19, 49,
-                new TrainTemplate.Scenery(TrainTemplate.Layer.TRACK, 4, 24, "open", "open", 0, null));
-        for (int x = 0; x < 64; x++) {
-            for (int z = 0; z <= 48; z++) {
-                int gauge = Math.min(Math.abs(z - 24), Math.abs(z - 12));
-                put(base, x, 0, z, gauge > 4 ? Blocks.SNOW_BLOCK : x % 2 == 0 ? Blocks.SPRUCE_PLANKS : Blocks.ANDESITE);
-                if (gauge == 3) put(base, x, 1, z, Blocks.POLISHED_ANDESITE);
-                int height = Math.max(0, Math.max(5 - z, z - 37));
-                for (int y = 1; y <= height; y++) put(base, x, y, z, y == height ? Blocks.SNOW_BLOCK : Blocks.STONE);
-            }
-            if (x % 9 == 4) {
-                tree(base, x, 3, 2, 9 + x % 4);
-                tree(base, x, 43, 6, 9 + x % 3); // leave the southern flight path clear
-            }
-        }
-    }
-
     private void door(BlockPos pos, Block block, String key) {
         BlockState state = block.defaultBlockState().setValue(SmallDoorBlock.FACING, Direction.NORTH);
         blocks.put(pos, state);
@@ -325,121 +297,6 @@ final class DemoTrain implements AutoCloseable {
     private void scene(String id, BlockPos base, int length, int height, int width, TrainTemplate.Scenery scene) {
         TrainBox box = new TrainBox(base, base.offset(length - 1, height - 1, width - 1));
         templates.put(id, new TrainTemplate(id, 1, box, null, List.of(), List.of(), scene));
-    }
-
-    private static final int CENTER = 20;
-
-    private void landscape(BlockPos base, String id, int length, boolean forest) {
-        scene(id, base, length, 20, CENTER * 2 + 1,
-                new TrainTemplate.Scenery(TrainTemplate.Layer.TRACK, 4, CENTER, "open", "open", 0, null));
-        for (int x = 0; x < length; x++) {
-            snowbank(base, x);
-            if (x < 3 || x >= length - 3) continue;
-            if (x % (forest ? 6 : 12) == 3) tree(base, x, CENTER + 10 + x % 5, 9 + x % 4);
-            if (x % (forest ? 7 : 11) == 5) tree(base, x, CENTER - 14 - x % 2, 10 + x % 5);
-        }
-    }
-
-    /** A continuous embankment on both sides, including the open ends of the tunnel. */
-    private void snowbank(BlockPos base, int x) {
-        for (int z = 0; z <= 2 * CENTER; z++) {
-            int lateral = Math.abs(z - CENTER);
-            int height = ridge(x, z);
-            for (int y = 0; y <= height; y++) {
-                Block block = y == height ? Blocks.SNOW_BLOCK : y == height - 1 ? Blocks.ANDESITE : Blocks.STONE;
-                if (lateral <= 4) block = x % 2 == 0 ? Blocks.SPRUCE_PLANKS : Blocks.ANDESITE;
-                put(base, x, y, z, block);
-            }
-            if (lateral == 3) put(base, x, 1, z, Blocks.POLISHED_ANDESITE);
-        }
-    }
-
-    private static int ridge(int x, int z) {
-        int lateral = Math.abs(z - CENTER);
-        if (lateral < 8) return 0;
-        if (lateral <= 12) return Math.min(2, lateral - 8);
-        double angle = x * Math.PI / 16 + (z < CENTER ? 1.25 : 0);
-        return 2 + (int) ((lateral - 12) * (1.12 + 0.37 * Math.sin(angle) + 0.23 * Math.cos(3 * angle)));
-    }
-
-    private void tree(BlockPos base, int x, int z, int height) {
-        tree(base, x, z, ridge(x, z), height);
-    }
-
-    private void tree(BlockPos base, int x, int z, int ground, int height) {
-        int tip = Math.min(18, ground + height);
-        for (int y = ground + 1; y <= tip; y++) {
-            put(base, x, y, z, Blocks.SPRUCE_LOG);
-            if (y < ground + 3) continue;
-            int radius = y >= tip - 1 ? 1 : y % 3 == 0 && y < tip - 4 ? 3 : 2;
-            for (int dx = -radius; dx <= radius; dx++) {
-                for (int dz = -radius; dz <= radius; dz++) {
-                    if (Math.abs(dx) + Math.abs(dz) > radius || dx == 0 && dz == 0) continue;
-                    blocks.putIfAbsent(base.offset(x + dx, y, z + dz),
-                            Blocks.SPRUCE_LEAVES.defaultBlockState().setValue(LeavesBlock.PERSISTENT, true));
-                }
-            }
-        }
-        blocks.put(base.offset(x, tip, z), Blocks.SPRUCE_LEAVES.defaultBlockState().setValue(LeavesBlock.PERSISTENT, true));
-        put(base, x, tip + 1, z, Blocks.SNOW_BLOCK);
-    }
-
-    private void signs(BlockPos base) {
-        scene("signs", base, 32, 8, 2, new TrainTemplate.Scenery(TrainTemplate.Layer.RIGHT, 4, 10, "open", "open", 0, null));
-        for (int y = 2; y <= 6; y++) put(base, 12, y, 1, y == 6 ? Blocks.SEA_LANTERN : Blocks.DARK_OAK_FENCE);
-        for (int x = 11; x <= 13; x++) put(base, x, 5, 1, x == 12 ? Blocks.WHITE_CONCRETE : Blocks.RED_CONCRETE);
-    }
-
-    private void tunnel(BlockPos base, String id, int length, String entry, String exit) {
-        boolean covered = id.equals("tunnel");
-        int center = covered ? 7 : CENTER;
-        scene(id, base, length, covered ? 12 : 20, center * 2 + 1,
-                new TrainTemplate.Scenery(TrainTemplate.Layer.SLICE, 4, center, entry, exit, 0, null));
-        for (int x = 0; x < length; x++) {
-            int depth = id.equals("tunnel_in") ? 21 - x : x - 10;
-            if (!covered) {
-                snowbank(base, x);
-                mountain(base, x, depth);
-                if (depth < 0) continue;
-            }
-            boolean portal = !covered && depth <= 1;
-            for (int z = center - 7; z <= center + 7; z++) {
-                int lateral = Math.abs(z - center);
-                put(base, x, 0, z, x % 2 == 0 && lateral <= 4 ? Blocks.SPRUCE_PLANKS : Blocks.ANDESITE);
-                if (lateral == 3) put(base, x, 1, z, Blocks.POLISHED_ANDESITE);
-                put(base, x, 11, z, Blocks.DEEPSLATE_BRICKS);
-                if (lateral == 6) put(base, x, 10, z, Blocks.POLISHED_DEEPSLATE);
-                if (portal) {
-                    put(base, x, 11, z, lateral == 0 ? Blocks.CHISELED_STONE_BRICKS : Blocks.STONE_BRICKS);
-                    if (lateral >= 5) put(base, x, 10, z, Blocks.STONE_BRICKS);
-                    if (lateral == 6) {
-                        for (int y = 1; y <= 9; y++) {
-                            put(base, x, y, z, y == 7 ? Blocks.OCHRE_FROGLIGHT : y < 4 ? Blocks.DEEPSLATE_BRICKS : Blocks.STONE_BRICKS);
-                        }
-                    }
-                }
-                if (lateral == 7) for (int y = 1; y < 11; y++) {
-                    put(base, x, y, z, x % 8 == 0 && y == 6 ? Blocks.OCHRE_FROGLIGHT
-                            : x % 8 == 0 || y < 4 ? Blocks.DEEPSLATE_TILES : Blocks.STONE_BRICKS);
-                }
-            }
-        }
-    }
-
-    /** Snow-covered rock connects the portal to both embankments, leaving the train and its roof clear. */
-    private void mountain(BlockPos base, int x, int depth) {
-        for (int z = 0; z <= 2 * CENTER; z++) {
-            int lateral = Math.abs(z - CENTER);
-            int floor = lateral > 7 ? ridge(x, z) + 1 : 12;
-            if (lateral <= 7 && depth < 0) continue;
-            int slope = depth + Math.max(0, lateral - 7) / 3;
-            int peak = 16 + (int) Math.round(Math.sin(x * 0.53 + z * 0.3) + 1.5 * Math.cos(z * 0.59 - x * 0.2));
-            int height = Math.min(peak, slope < 0 ? 12 + 2 * slope : 12 + slope * 2);
-            for (int y = floor; y <= height; y++) {
-                Block rock = (x + y / 3 + z * 5) % 4 == 0 ? Blocks.ANDESITE : Blocks.STONE;
-                put(base, x, y, z, y == height ? Blocks.SNOW_BLOCK : rock);
-            }
-        }
     }
 
     private void station(BlockPos base) {

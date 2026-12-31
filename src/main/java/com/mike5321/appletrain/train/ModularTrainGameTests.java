@@ -131,26 +131,13 @@ public final class ModularTrainGameTests {
 
     @GameTest(template = "empty", batch = "phase7_to_13")
     public static void routesAreFrozenAndCameraIndependent(GameTestHelper test) {
-        var scenes = Map.of("snow", scene("snow", "open", "open", 32, TrainTemplate.Layer.TRACK),
-                "trees", scene("trees", "open", "open", 32, TrainTemplate.Layer.LEFT),
-                "portal", scene("portal", "open", "dark", 16, TrainTemplate.Layer.SLICE),
-                "tunnel", scene("tunnel", "dark", "dark", 64, TrainTemplate.Layer.SLICE),
-                "exit", scene("exit", "dark", "open", 16, TrainTemplate.Layer.SLICE));
-        var loop = new RoutePlan("loop", RoutePlan.Mode.INFINITE, List.of("snow+trees", "portal", "tunnel", "exit"));
-        Itinerary line = loop.resolve(scenes, 1);
-        Itinerary.Occurrence mark = line.window(1, 31).getFirst();
-        test.assertTrue(mark.x(-60, 32) == -60 && mark.x(-60, 96) == 4, "64 m spacing in world coordinates");
-        test.assertTrue(line.window(-10, 1).size() == 2 && line.lap(385) == 3, "Negative offsets and wrap");
-        var random = new RoutePlan("choice", RoutePlan.Mode.RANDOM, List.of("portal|snow", "tunnel|snow", "exit|snow"));
-        for (int i = 0; i < 32; i++) {
-            Itinerary chosen = random.resolve(scenes, i);
-            test.assertTrue(chosen.equals(Itinerary.load(chosen.save())) && chosen.equals(random.resolve(scenes, i)), "Route changed on reload");
-            test.assertTrue(chosen.segments().get(1).layers().contains("tunnel") == chosen.segments().getFirst().layers().contains("portal"),
-                    "Random path crossed incompatible seams");
-        }
-        rejects(test, () -> new RoutePlan("bad", RoutePlan.Mode.RANDOM, List.of("snow|portal", "snow")).resolve(scenes, 1), "hidden dead end");
-        rejects(test, () -> new RoutePlan("bad", RoutePlan.Mode.INFINITE, List.of("snow", "portal")).resolve(scenes, 1), "loop seam");
-        rejects(test, () -> new RoutePlan("bad", RoutePlan.Mode.FIXED, List.of("snow+snow")).resolve(scenes, 1), "same layer");
+        var line = RoutePlan.AUTOMATIC.resolve(Map.of(), 42);
+        test.assertTrue(line.loops() && line.nextStation(0) == null && line.terminus() == Long.MAX_VALUE,
+                "Automatic route requires a station or has an end");
+        var part = line.window(1, 31).getFirst();
+        test.assertTrue(part.segment().layers().isEmpty() && part.x(0, 32) == 32 - line.length(), "Unexpected landscape template");
+        test.assertTrue(line.window(-10, 1).size() == 2 && line.lap(2881) == 3, "Negative offsets and wrap");
+        test.assertTrue(Itinerary.load(line.save()).equals(line), "Automatic route changed on reload");
         test.succeed();
     }
 
@@ -167,26 +154,25 @@ public final class ModularTrainGameTests {
                 new RoutePlan.Zone("ab", 0, 0), new RoutePlan.Zone("cd", 2, 3),
                 new RoutePlan.Zone("once", 5, -1), new RoutePlan.Zone("third", 6, 6),
                 new RoutePlan.Zone("finish", 7, -1)));
-        var initial = RoutePlan.load(plan.save()).resolve(scenes, 42);
-        java.util.function.Function<String, TrainTemplate.Scenery> source = id -> scenes.get(id).scenery();
+        var initial = RoutePlan.load(plan.save()).migrate(scenes).resolve(scenes, 42);
         test.assertTrue(initial.loops() && initial.nextStation(0) == null && initial.terminus() == Long.MAX_VALUE
                 && initial.segmentAt(32000) == 1 && initial.segmentAt(32016) == 2, "Small map exhausted");
-        var changed = initial.switchTo("cd", 32001, source);
+        var changed = initial.switchTo("cd", 32001);
         long start = changed.visits().getLast().at();
-        test.assertTrue(start == 32160 && changed.switchTo("cd", 32002, source) == changed, "Repeated trigger rescheduled");
-        rejects(test, () -> changed.switchTo("third", 32002, source), "conflicting trigger");
-        rejects(test, () -> changed.switchTo("missing", start, source), "invalid zone");
+        test.assertTrue(start == 32160 && changed.switchTo("cd", 32002) == changed, "Repeated trigger rescheduled");
+        rejects(test, () -> changed.switchTo("third", 32002), "conflicting trigger");
+        rejects(test, () -> changed.switchTo("missing", start), "invalid zone");
         var copy = Itinerary.load(changed.save());
         test.assertTrue(copy.equals(changed) && copy.window(start - 512, start - 1).equals(initial.window(start - 512, start - 1)),
                 "Save or switch changed the view behind the head");
-        test.assertTrue(copy.window(start - 16, start + 79).stream().map(o -> o.segment().layers().getFirst()).toList()
-                .equals(List.of("b", "bridge", "c", "d", "c", "d")), "Entry must play exactly once");
-        var third = copy.switchTo("once", start + 18, source);
+        test.assertTrue(copy.window(start - 16, start + 79).stream().map(Itinerary.Occurrence::index).toList()
+                .equals(List.of(1, 2, 3, 4, 3, 4)), "Entry must play exactly once");
+        var third = copy.switchTo("once", start + 18);
         long at = third.visits().getLast().at();
         test.assertTrue(third.segmentAt(at) == 6 && third.segmentAt(at + 16) == 7 && third.segmentAt(at + 8000) == 7,
                 "Single pass did not continue into the third loop");
-        var back = third.switchTo("ab", at + 20, source);
-        var finish = back.switchTo("finish", back.visits().getLast().at() + 16, source);
+        var back = third.switchTo("ab", at + 20);
+        var finish = back.switchTo("finish", back.visits().getLast().at() + 16);
         long stop = finish.visits().getLast().at() + 100;
         test.assertTrue(finish.nextStation(at * 72).stop() == stop && finish.nextStation(stop * 72) == null
                 && finish.terminus() == stop + 12 && !finish.loops() && finish.window(stop + 12, stop + 20).isEmpty(),
@@ -204,33 +190,47 @@ public final class ModularTrainGameTests {
     }
 
     @GameTest(template = "empty", batch = "phase7_to_13")
-    public static void eventZoneDraftValidation(GameTestHelper test) {
-        TrainData data = new TrainData();
-        data.templates.put("a", scene("a", "open", "open", 16, TrainTemplate.Layer.TRACK));
-        data.templates.put("portal", scene("portal", "open", "dark", 32, TrainTemplate.Layer.SLICE));
-        data.templates.put("b", scene("b", "dark", "dark", 16, TrainTemplate.Layer.TRACK));
-        var draft = PlanDraft.create("trial", ORIGIN);
-        draft.edit(data, "line", List.of("road"));
-        draft.edit(data, "mode", List.of("EVENT"));
-        for (String id : List.of("a", "portal", "b")) {
-            draft.edit(data, "step", List.of(Integer.toString(draft.line.steps().size()), "insert", id));
-        }
-        rejects(test, () -> draft.line.resolve(data.templates, 0), "invalid loop seam");
-        rejects(test, () -> draft.edit(data, "zone", List.of("tunnel", "2", "0")), "zero loop index");
-        draft.edit(data, "zone", List.of("tunnel", "2", "once"));
-        test.assertTrue(!draft.line.zones().getLast().loops(), "Single zone unexpectedly loops");
-        draft.edit(data, "zone", List.of("tunnel", "2", "3"));
-        rejects(test, () -> draft.edit(data, "zone", List.of("start", "2", "2")), "duplicate ID");
-        rejects(test, () -> draft.edit(data, "zone", List.of("tunnel", "2", "4")), "bad loop index");
-        var copy = PlanDraft.load(draft.save());
-        copy.edit(data, "lineCopy", List.of("other"));
-        test.assertTrue(copy.line.zones().equals(draft.line.zones()), "Copied draft lost zones");
-        var line = copy.line.resolve(data.templates, 0);
-        var inside = line.switchTo("tunnel", 1, id -> data.templates.get(id).scenery());
-        rejects(test, () -> inside.switchTo("start", 600, id -> data.templates.get(id).scenery()), "bad transition seam");
-        copy.edit(data, "mergeZone", List.of("2"));
-        copy.edit(data, "mode", List.of("FIXED"));
-        test.assertTrue(copy.line.zones().isEmpty() && copy.line.resolve(data.templates, 0).terminus() == 64, "Fixed route regressed");
+    public static void migrateOldCatalogueWithoutReadingSceneryBlocks(GameTestHelper test) {
+        var data = new TrainData();
+        data.templates.put("a", scene("a", "open", "open", 32, TrainTemplate.Layer.TRACK));
+        data.templates.put("trees", scene("trees", "open", "open", 32, TrainTemplate.Layer.LEFT));
+        data.routes.put("old", new RoutePlan("old", RoutePlan.Mode.FIXED, List.of("a+trees")));
+        var registry = test.getLevel().registryAccess();
+        var migrated = TrainData.load(data.save(new net.minecraft.nbt.CompoundTag(), registry), registry);
+        test.assertTrue(migrated.available() && migrated.templates.isEmpty(), "Old scenery left in active library");
+        test.assertTrue(migrated.route("old").resolve(Map.of(), 42).loops(), "Old route needs scenery");
+        var saved = migrated.save(new net.minecraft.nbt.CompoundTag(), registry);
+        test.assertTrue(saved.getList("RetiredScenery", 10).size() == 2, "Template metadata lost");
+        test.assertTrue(TrainData.load(saved, registry).route("old").equals(migrated.route("old")), "Non-idempotent migration");
+        test.succeed();
+    }
+
+    @GameTest(template = "empty", batch = "phase7_to_13")
+    public static void landscapeClockSurvivesStopsAndReloads(GameTestHelper test) {
+        var level = test.getLevel();
+        var registry = level.registryAccess();
+        var train = new com.mike5321.appletrain.state.world.TrainState(level);
+        var old = new CompoundTag();
+        old.putInt("Time", 60);
+        old.putInt("Speed", 72);
+        train.deserializeNBT(registry, old);
+        test.assertTrue(train.landscapeDistance(0) == 60, "Old travel clock was not converted");
+        train.setSpeed(144);
+        train.serverTick();
+        test.assertTrue(train.landscapeDistance(.5f) == 63, "Speed change relocated scenery");
+        train.setSpeed(0);
+        train.serverTick();
+        var saved = train.serializeNBT(registry);
+        var copy = new com.mike5321.appletrain.state.world.TrainState(level);
+        copy.deserializeNBT(registry, saved);
+        test.assertTrue(copy.landscapeDistance(.5f) == 62 && copy.landscapeSeed() == train.landscapeSeed(),
+                "Stopped scenery not preserved");
+        copy.setSpeed(36);
+        copy.serverTick();
+        test.assertTrue(copy.landscapeDistance(0) == 62.5, "Resume reset route position");
+        copy.setSpeed(0);
+        copy.setTime(0);
+        test.assertTrue(copy.landscapeDistance(0) == 0, "Retired route leaked into lobby");
         test.succeed();
     }
 
@@ -401,12 +401,12 @@ public final class ModularTrainGameTests {
                         new RoutePlan.Zone("出洞区", 3, -1)));
         RoutePlan loadedRoute = RoutePlan.load(route.save());
         test.assertTrue(loadedRoute.equals(route), "Chinese route save/load");
-        Itinerary itinerary = loadedRoute.resolve(scenes, 42);
-        Itinerary switched = itinerary.switchTo("隧道区", 1, id -> scenes.get(id).scenery());
+        Itinerary itinerary = loadedRoute.migrate(scenes).resolve(Map.of(), 42);
+        Itinerary switched = itinerary.switchTo("隧道区", 1);
         test.assertTrue(Itinerary.load(switched.save()).equals(switched), "Chinese itinerary save/load");
 
         var randomRoute = new RoutePlan("随机线", RoutePlan.Mode.RANDOM, List.of("隧道入口|雪原", "隧道|雪原", "隧道出口|雪原"));
-        test.assertTrue(randomRoute.resolve(scenes, 7).segments().size() == 3, "Chinese random route");
+        test.assertTrue(randomRoute.migrate(scenes).resolve(Map.of(), 7).loops(), "Chinese random route");
 
         TrainPlan plan = new TrainPlan("我的列车", 1, ORIGIN, List.of(), "雪线_1")
                 .set(1, List.of("车头")).set(2, List.of("车头", "餐车_1"));
@@ -435,18 +435,19 @@ public final class ModularTrainGameTests {
         }
 
         var dispatcher = test.getLevel().getServer().getCommands().getDispatcher();
+        var root = dispatcher.getRoot().getChild("appletrain:train");
+        test.assertTrue(root.getChild("scenery") == null && root.getChild("route").getChild("append") == null,
+                "Retired scenery commands still registered");
         var op = test.getLevel().getServer().createCommandSourceStack();
         for (String cmd : List.of(
                 "appletrain:train car save 车头",
                 "appletrain:train car info 车头",
                 "appletrain:train car mark 车头 北侧门 side north 1 2 3",
-                "appletrain:train scenery configure 雪原 track 0 12 雪原口 隧道口",
                 "appletrain:train plan create 我的列车 0 100 64",
                 "appletrain:train plan copy 我的列车 副本_1",
                 "appletrain:train plan route 我的列车 雪线_1",
                 "appletrain:train slot set 我的列车 1 fixed 车头",
                 "appletrain:train slot set 我的列车 2 pool 车头 餐车_1",
-                "appletrain:train route append 雪线_1 雪原+树木 隧道入口",
                 "appletrain:train zone 隧道区",
                 "appletrain:train power device 1 顶灯_1 fail",
                 "appletrain:train side approach 副车方案 3 右门 2 左门 0",

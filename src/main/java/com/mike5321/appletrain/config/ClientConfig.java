@@ -18,7 +18,7 @@ public final class ClientConfig {
 
         builder.comment("Rendering and performance settings").push("performance");
         ULTRA_PERF_MODE = builder
-                .comment("Ultra performance mode: lowers locked render distance to 2 chunks instead of 32.")
+                .comment("Ultra performance mode: locks render distance to 2 chunks.")
                 .translation("appletrain.configuration.ultraPerfMode")
                 .define("ultraPerfMode", false);
         builder.pop();

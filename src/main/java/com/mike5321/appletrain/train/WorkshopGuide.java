@@ -8,11 +8,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
@@ -32,9 +29,9 @@ final class WorkshopGuide {
     record Result(TrainBox box, @Nullable TrainTemplate template, String summary) {}
 
     /**
-     * @param kind     "car" | "straight" | "transition_in" | "transition_out" | "station"
+     * @param kind     "car"
      * @param name     template ID (required when register == true)
-     * @param length   car length 12..32 (used for "car", ignored for fixed-size scenery presets)
+     * @param length   car length 12..32
      * @param register if true, immediately registers the skeleton as a template with valid metadata
      */
     static Result build(ServerPlayer player, TrainData data, String kind, String name, int length, boolean register) {
@@ -56,107 +53,41 @@ final class WorkshopGuide {
             data.yard.editable(name);
             if (data.templates.containsKey(name)) throw new IllegalArgumentException("已有模板 " + name);
         }
-        int len, h, w;
-        switch (kind) {
-            case "car" -> {
-                if (length < 12 || length > 32) throw new IllegalArgumentException("车厢骨架长度应为 12–32 格");
-                len = length;
-                h = 7;
-                w = 9;
-            }
-            case "straight", "transition_in", "transition_out" -> {
-                len = 32;
-                h = 14;
-                w = 25;
-            }
-            case "station" -> {
-                len = 96;
-                h = 6;
-                w = 6;
-            }
-            default -> throw new IllegalArgumentException("未知骨架类型 " + kind);
-        }
-
+        if (!"car".equals(kind)) throw new IllegalArgumentException("仅支持车厢骨架");
+        if (length < 12 || length > 32) throw new IllegalArgumentException("车厢骨架长度应为 12–32 格");
+        int len = length, h = 7, w = 9;
         BlockPos start = findEmptyOrigin(workshop, data, around, len, h, w);
         TrainBox box = new TrainBox(start, start.offset(len - 1, h - 1, w - 1));
         box.checkWorld(workshop, kind);
         box.checkSize();
 
         Map<BlockPos, BlockState> blocks = new LinkedHashMap<>();
-        BlockPos doorPos = null;
-        BlockPos barrelPos = null;
         TrainTemplate template = null;
-
-        switch (kind) {
-            case "car" -> {
-                buildCar(blocks, start, len);
-                doorPos = start.offset(5, 3, 0);
-                if (register) {
-                    template = new TrainTemplate(name, 1, box, new BlockPos(1, 2, 4),
-                            List.of(new TrainTemplate.Spawn(new BlockPos(3, 3, 4), -90),
-                                    new TrainTemplate.Spawn(new BlockPos(len - 4, 3, 4), 90)),
-                            List.of(
-                                    new TrainTemplate.Marker("right", TrainTemplate.Purpose.SIDE, new BlockPos(5, 3, 0), Direction.NORTH, 1, 2, 3),
-                                    new TrainTemplate.Marker("front_glass", TrainTemplate.Purpose.END_WINDOW, new BlockPos(0, 2, 4), Direction.WEST, 1, 3, 0),
-                                    new TrainTemplate.Marker("rear_glass", TrainTemplate.Purpose.END_WINDOW, new BlockPos(len - 1, 2, 4), Direction.EAST, 1, 3, 0),
-                                    new TrainTemplate.Marker("lamp", TrainTemplate.Purpose.DEVICE, new BlockPos(2, 6, 4), Direction.DOWN, 1, 1, 0)
-                            ), null);
-                }
-            }
-            case "straight" -> {
-                buildStraight(blocks, start, len);
-                // Give the first test run a visible reference at window height on either side.
-                for (int z : new int[]{4, 20}) {
-                    int x = z == 4 ? 8 : 24;
-                    for (int y = 2; y < 6; y++) put(blocks, start, x, y, z, Blocks.POLISHED_DEEPSLATE);
-                    put(blocks, start, x, 6, z, Blocks.OCHRE_FROGLIGHT);
-                    put(blocks, start, x, 7, z, Blocks.DEEPSLATE_TILES);
-                }
-                if (register) {
-                    template = new TrainTemplate(name, 1, box, null, List.of(), List.of(),
-                            new TrainTemplate.Scenery(TrainTemplate.Layer.TRACK, 4, 12, "open", "open", 0, null));
-                }
-            }
-            case "transition_in", "transition_out" -> {
-                boolean entering = kind.equals("transition_in");
-                buildTransition(blocks, start, len, entering);
-                if (register) {
-                    template = new TrainTemplate(name, 1, box, null, List.of(), List.of(),
-                            new TrainTemplate.Scenery(TrainTemplate.Layer.SLICE, 4, 12,
-                                    entering ? "open" : "bore", entering ? "bore" : "open", 0, null));
-                }
-            }
-            case "station" -> {
-                buildStation(blocks, start, len);
-                barrelPos = start.offset(17, 1, 2);
-                if (register) {
-                    template = new TrainTemplate(name, 1, box, null, List.of(), List.of(),
-                            new TrainTemplate.Scenery(TrainTemplate.Layer.SLICE, 0, 10, "open", "open", 12, Direction.NORTH));
-                }
-            }
+        buildCar(blocks, start, len);
+        BlockPos doorPos = start.offset(5, 3, 0);
+        if (register) {
+            template = new TrainTemplate(name, 1, box, new BlockPos(1, 2, 4),
+                    List.of(new TrainTemplate.Spawn(new BlockPos(3, 3, 4), -90),
+                            new TrainTemplate.Spawn(new BlockPos(len - 4, 3, 4), 90)),
+                    List.of(
+                            new TrainTemplate.Marker("right", TrainTemplate.Purpose.SIDE, new BlockPos(5, 3, 0), Direction.NORTH, 1, 2, 3),
+                            new TrainTemplate.Marker("front_glass", TrainTemplate.Purpose.END_WINDOW, new BlockPos(0, 2, 4), Direction.WEST, 1, 3, 0),
+                            new TrainTemplate.Marker("rear_glass", TrainTemplate.Purpose.END_WINDOW, new BlockPos(len - 1, 2, 4), Direction.EAST, 1, 3, 0),
+                            new TrainTemplate.Marker("lamp", TrainTemplate.Purpose.DEVICE, new BlockPos(2, 6, 4), Direction.DOWN, 1, 1, 0)
+                    ), null);
         }
 
+
         blocks.forEach((pos, state) -> workshop.setBlock(pos, state, BlockJournal.FLAGS));
-        if (doorPos != null && workshop.getBlockEntity(doorPos) instanceof SmallDoorBlockEntity door) {
+        if (workshop.getBlockEntity(doorPos) instanceof SmallDoorBlockEntity door) {
             door.setKeyName("");
             door.setChanged();
         }
-        if (barrelPos != null && workshop.getBlockEntity(barrelPos) instanceof BarrelBlockEntity barrel) {
-            barrel.setItem(0, new ItemStack(Items.APPLE));
-            barrel.setChanged();
-        }
-
         if (template != null) {
             data.templates.put(template.name(), template);
             data.setDirty();
         }
-        String label = switch (kind) {
-            case "car" -> "车厢骨架 " + len + "×7×9";
-            case "straight" -> "直道窗景骨架 (open → open)";
-            case "transition_in" -> "隧道入口过渡骨架 (open → bore)";
-            case "transition_out" -> "隧道出口过渡骨架 (bore → open)";
-            default -> "北侧站台骨架 (停车线 X=12)";
-        };
+        String label = "车厢骨架 " + len + "×7×9";
         String summary = template != null
                 ? "已生成" + label + "并自动登记为模板 " + template.name() + " @" + start.toShortString()
                 : "已生成" + label + "并框选好范围 @" + start.toShortString() + "（未登记，可直接装修后保存）";
@@ -236,67 +167,5 @@ final class WorkshopGuide {
         BlockState door = ModBlocks.NAVY_STEEL_DOOR.get().defaultBlockState().setValue(SmallDoorBlock.FACING, Direction.NORTH);
         blocks.put(base.offset(5, 3, 0), door);
         blocks.put(base.offset(5, 4, 0), door.setValue(SmallDoorBlock.HALF, DoubleBlockHalf.UPPER));
-    }
-
-    private static void buildStraight(Map<BlockPos, BlockState> blocks, BlockPos base, int length) {
-        // Grass buried under the embankment decays between validation and publication.
-        int center = 12;
-        for (int x = 0; x < length; x++) {
-            for (int z = 0; z < 25; z++) {
-                int lateral = Math.abs(z - center);
-                Block surface = lateral <= 4
-                        ? (x % 2 == 0 ? Blocks.SPRUCE_PLANKS : Blocks.ANDESITE)
-                        : Blocks.MOSS_BLOCK;
-                put(blocks, base, x, 0, z, surface);
-                if (lateral == 3) put(blocks, base, x, 1, z, Blocks.POLISHED_ANDESITE);
-                if (lateral >= 7) put(blocks, base, x, 1, z, lateral >= 10 ? Blocks.STONE : Blocks.MOSS_BLOCK);
-                if (lateral >= 10) put(blocks, base, x, 2, z, Blocks.MOSS_BLOCK);
-            }
-        }
-        // Subtle corner posts outside clearance (|z-12|=6): yellow on +X entry, lime on -X exit.
-        for (int z : new int[]{6, 18}) {
-            put(blocks, base, length - 1, 1, z, Blocks.YELLOW_CONCRETE);
-            put(blocks, base, 0, 1, z, Blocks.LIME_CONCRETE);
-        }
-    }
-
-    private static void buildTransition(Map<BlockPos, BlockState> blocks, BlockPos base, int length, boolean openToBore) {
-        int center = 12;
-        buildStraight(blocks, base, length);
-        for (int x = 0; x < length; x++) {
-            boolean covered = openToBore ? x < length / 2 : x >= length / 2;
-            if (!covered) continue;
-            boolean portal = openToBore ? x == length / 2 - 1 : x == length / 2;
-            for (int z = center - 6; z <= center + 6; z++) {
-                int lateral = Math.abs(z - center);
-                put(blocks, base, x, 11, z, portal ? Blocks.CHISELED_STONE_BRICKS : Blocks.DEEPSLATE_BRICKS);
-                if (lateral == 6) {
-                    for (int y = 1; y <= 10; y++) {
-                        Block wall = (y == 7 && (portal || x % 8 == 0)) ? Blocks.OCHRE_FROGLIGHT
-                                : portal ? Blocks.STONE_BRICKS
-                                : y < 4 ? Blocks.DEEPSLATE_TILES : Blocks.STONE_BRICKS;
-                        put(blocks, base, x, y, z, wall);
-                    }
-                }
-            }
-        }
-    }
-
-    private static void buildStation(Map<BlockPos, BlockState> blocks, BlockPos base, int length) {
-        for (int x = 0; x < length; x++) {
-            for (int z = 0; z < 6; z++) {
-                Block floor = z == 5 ? (x == 12 ? Blocks.LIME_CONCRETE : Blocks.YELLOW_CONCRETE) : Blocks.SMOOTH_STONE;
-                put(blocks, base, x, 0, z, floor);
-                put(blocks, base, x, 5, z, z == 3 && x % 8 == 0 ? Blocks.SEA_LANTERN : Blocks.WAXED_CUT_COPPER);
-            }
-            if (x % 8 == 0) {
-                for (int y = 1; y < 5; y++) put(blocks, base, x, y, 0, Blocks.POLISHED_ANDESITE);
-            } else {
-                blocks.put(base.offset(x, 1, 0), Blocks.SPRUCE_FENCE.defaultBlockState()
-                        .setValue(BlockStateProperties.WEST, true)
-                        .setValue(BlockStateProperties.EAST, x < length - 1));
-            }
-        }
-        put(blocks, base, 17, 1, 2, Blocks.BARREL);
     }
 }

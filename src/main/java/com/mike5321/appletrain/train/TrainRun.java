@@ -191,14 +191,24 @@ public final class TrainRun {
 
     static TrainRun load(CompoundTag tag) {
         Map<String, TemplateSnapshot> scenes = new LinkedHashMap<>();
-        for (TemplateSnapshot snapshot : TrainTags.read(tag, "Scenery", TemplateSnapshot::load)) {
-            scenes.put(snapshot.template.name(), snapshot);
+        for (CompoundTag entry : TrainTags.read(tag, "Scenery", t -> t)) {
+            TrainTemplate template = TrainTemplate.load(entry.getCompound("Template"));
+            if (!template.isCar() && template.scenery().station()) {
+                scenes.put(template.name(), TemplateSnapshot.load(entry));
+            }
         }
+        var route = Itinerary.load(tag.getCompound("Route"));
+        // Preserve the exact odometer, stop lines and visited zones of an interrupted trip.
+        var segments = route.segments().stream().map(segment -> new Itinerary.Segment(
+                segment.layers().stream().filter(scenes::containsKey).toList(),
+                segment.start(), segment.end(), segment.stop())).toList();
+        route = segments.isEmpty() ? RoutePlan.AUTOMATIC.resolve(Map.of(), tag.getLong("Seed"))
+                : new Itinerary(route.name(), route.mode(), segments, route.zones(), route.visits());
         VehicleState vehicle = VehicleState.load(tag.getCompound("Vehicle"));
         TrainRun result = new TrainRun(tag.getUUID("Id"), Journey.Mode.valueOf(tag.getString("Mode")),
                 tag.hasUUID("Game") ? tag.getUUID("Game") : null, TrainPlan.load(tag.getCompound("Plan")),
                 tag.getLong("Seed"), Journey.load(tag.getCompound("Journey")), vehicle, new ArrayList<>(vehicle.cars()),
-                Itinerary.load(tag.getCompound("Route")), scenes);
+                route, scenes);
         if (tag.contains("Power")) result.grid = PowerGrid.load(vehicle, tag.getCompound("Power"));
         if (result.grid != null && tag.contains("Drive")) {
             var pos = BlockPos.of(tag.getLong("Drive"));

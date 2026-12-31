@@ -1,7 +1,6 @@
 package com.mike5321.appletrain.client.util;
 
 import com.mike5321.appletrain.config.ClientConfig;
-import com.mike5321.appletrain.state.ModAttachments;
 import net.minecraft.client.CloudStatus;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.OptionInstance;
@@ -78,10 +77,7 @@ public final class ClientOptionLocker {
                 captureOriginalOptions(options);
                 locksCurrentlyApplied = true;
             }
-            // Only legacy scenery needs the remote world chunks. Preserve the user's normal
-            // view distance on a modular train, including changes made during the round.
-            boolean modular = minecraft.player.level().getData(ModAttachments.TRAIN_STATE).modular();
-            if (!modular || ClientConfig.isUltraPerfMode()) {
+            if (ClientConfig.isUltraPerfMode()) {
                 if (savedRenderDistance == null) savedRenderDistance = options.renderDistance().get();
                 applyIfDifferent(options.renderDistance(), lockedRenderDistance);
             } else {

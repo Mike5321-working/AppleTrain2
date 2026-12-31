@@ -141,8 +141,12 @@ public final class TrainNetwork {
                 // Prioritize the passenger's current segment over both ends of the preload range.
                 window.sort(Comparator.comparingLong(p -> Math.max(0, Math.max(p.start() - center, center - p.end()))));
                 for (Itinerary.Occurrence part : window) {
-                    for (String layer : part.segment().layers()) {
-                        visible.computeIfAbsent(layer, ignored -> new ArrayList<>()).add(part.end());
+                    // Only physical platforms need a mesh for the approach and departure.
+                    for (String platform : part.segment().layers()) {
+                        var snapshot = run.scenes.get(platform);
+                        if (snapshot != null && snapshot.template.scenery().station()) {
+                            visible.computeIfAbsent(platform, ignored -> new ArrayList<>()).add(part.end());
+                        }
                     }
                 }
                 if (!viewer.visible.equals(visible) || viewer.lastManifest == Long.MIN_VALUE

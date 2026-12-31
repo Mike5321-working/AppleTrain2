@@ -401,7 +401,7 @@ public final class TrainService {
         TrainRun run = data.active;
         if (restoring || run == null || !run.journey.accessible() || run.ended) throw new IllegalStateException("没有可切换的行程");
         long distance = run.journey.units() / 72;
-        Itinerary next = run.route.switchTo(id, distance, key -> run.scenes.get(key).template.scenery());
+        Itinerary next = run.route.switchTo(id, distance);
         if (next != run.route) {
             if (!next.loops() && (run.air != null && run.air.phase != AirRun.Phase.AWAY
                     || run.side != null && run.side.phase != SideRun.Phase.AWAY)) {

@@ -30,9 +30,9 @@ public final class ServerConfig {
                 .translation("appletrain.configuration.refereeKillerNames")
                 .define("refereeKillerNames", false);
         FORCE_SERVER_VIEW_DISTANCE = builder
-                .comment("Forces dedicated server view distance to 32 chunks so moving train scenery stays visible.")
+                .comment("Optional override for dedicated server view distance. Procedural scenery does not require it.")
                 .translation("appletrain.configuration.forceServerViewDistance")
-                .define("forceServerViewDistance", true);
+                .define("forceServerViewDistance", false);
         builder.pop();
 
         builder.comment("Default game balance values for new worlds").push("gameplay");
@@ -81,7 +81,7 @@ public final class ServerConfig {
     }
 
     public static boolean isForceServerViewDistance() {
-        return !SPEC.isLoaded() || FORCE_SERVER_VIEW_DISTANCE.get();
+        return SPEC.isLoaded() && FORCE_SERVER_VIEW_DISTANCE.get();
     }
 
     public static int getDefaultKillerDividend() {

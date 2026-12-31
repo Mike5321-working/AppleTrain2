@@ -15,7 +15,7 @@ import java.util.UUID;
 /** A single private line, with its own TrainData, world state, chunk leases and recovery journal. */
 final class YardTrial {
     private YardTrial() {}
-    static final List<String> LINES = List.of("snow_line", "parallel");
+    static final List<String> LINES = List.of("auto", "snow_line", "parallel");
     private static final int REJOIN_TICKS = 600;
 
     static void sample(ServerPlayer p, String scene) {
@@ -46,14 +46,16 @@ final class YardTrial {
             throw new IllegalStateException("试跑线正忙，稍后再试");
         }
         var publicData = Yard.book(p).data;
-        if (!publicData.templates.containsKey("engine") || !publicData.routes.containsKey(route)) {
+        if (!publicData.templates.containsKey("engine") || !route.equals("auto") && !publicData.routes.containsKey(route)) {
             throw new IllegalStateException("依赖未就绪，请管理员安装演示车头和线路 " + route);
         }
         var scope = new TrainData();
         scope.templates.put("engine", publicData.template("engine", true));
-        var line = publicData.route(route);
-        scope.routes.put(route, line);
-        for (String ref : line.references()) scope.templates.put(ref, publicData.template(ref, false));
+        if (!route.equals("auto")) {
+            var line = publicData.route(route);
+            scope.routes.put(route, line);
+            for (String ref : line.references()) scope.templates.put(ref, publicData.template(ref, false));
+        }
         List<TrainPlan.Slot> cars = new ArrayList<>();
         cars.add(new TrainPlan.Slot(List.of("engine")));
         for (int i = 0; i < order.length(); i++) {
@@ -73,7 +75,7 @@ final class YardTrial {
             }
             cars.add(new TrainPlan.Slot(List.of(id)));
         }
-        var plan = new TrainPlan("private_" + author.number, 1, new BlockPos(0, 100, 0), cars, route);
+        var plan = new TrainPlan("private_" + author.number, 1, new BlockPos(0, 100, 0), cars, route.equals("auto") ? "" : route);
         UUID owner = p.getUUID();
         trial.service.trial(level, scope, plan, message -> {
             var player = level.getServer().getPlayerList().getPlayer(owner);

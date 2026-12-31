@@ -45,6 +45,7 @@ public class TrainState implements INBTSerializable<CompoundTag> {
         // Send one coherent transition. A standalone /setVisual override must not survive retirement.
         if (view == null || view.phase() == Journey.Phase.PREPARING) {
             speed = time = 0;
+            travelUnits = 0;
             snow = fog = hud = false;
             timeOfDay = TimeOfDay.DAY;
         }
@@ -60,6 +61,18 @@ public class TrainState implements INBTSerializable<CompoundTag> {
 
     private int speed = 0; // km/h
     private int time = 0;
+    private long travelUnits;
+    private long landscapeSeed = 82761;
+
+    public long landscapeSeed() {
+        if (view == null) return landscapeSeed;
+        // Public run identity is stable on rejoin. Never send the private car draw seed.
+        return view.run().getMostSignificantBits() ^ view.run().getLeastSignificantBits();
+    }
+
+    public double landscapeDistance(float partial) {
+        return modular() ? displayDistance(partial) : (travelUnits + speed * (double) partial) / 72.0;
+    }
     private boolean snow = false;
     private boolean fog = false;
     private boolean hud = false;
@@ -90,6 +103,8 @@ public class TrainState implements INBTSerializable<CompoundTag> {
     public void setTime(int time) {
         if (modular()) return;
         this.time = time;
+        travelUnits = (long) speed * time;
+        if (time == 0 && !level.isClientSide) landscapeSeed = java.util.concurrent.ThreadLocalRandom.current().nextLong();
         this.sync();
     }
 
@@ -142,6 +157,7 @@ public class TrainState implements INBTSerializable<CompoundTag> {
         if (modular()) return;
         if (this.speed > 0) {
             this.time++;
+            travelUnits += speed;
         } else {
             this.time = 0;
         }
@@ -165,6 +181,8 @@ public class TrainState implements INBTSerializable<CompoundTag> {
         CompoundTag tag = new CompoundTag();
         tag.putInt("Speed", this.speed);
         tag.putInt("Time", this.time);
+        tag.putLong("TravelUnits", travelUnits);
+        tag.putLong("LandscapeSeed", landscapeSeed);
         tag.putBoolean("Snow", this.snow);
         tag.putBoolean("Fog", this.fog);
         tag.putBoolean("Hud", this.hud);
@@ -182,6 +200,8 @@ public class TrainState implements INBTSerializable<CompoundTag> {
         if (tag.contains("Time")) {
             this.time = tag.getInt("Time");
         }
+        travelUnits = tag.contains("TravelUnits") ? tag.getLong("TravelUnits") : (long) time * speed;
+        if (tag.contains("LandscapeSeed")) landscapeSeed = tag.getLong("LandscapeSeed");
         if (tag.contains("Snow")) {
             this.snow = tag.getBoolean("Snow");
         }

@@ -1,0 +1,9 @@
+{
+  "type": "minecraft:overworld",
+  "generator": {
+    "type": "appletrain:valley",
+    "biome": "minecraft:the_void",
+    "route_seed": 42,
+    "relief": 0.87
+  }
+}

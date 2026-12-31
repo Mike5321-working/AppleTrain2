@@ -68,16 +68,16 @@ final class CreatorPanel extends ControlPanel {
         if (plan == null) {
             if (allPlans.isEmpty()) row(g, create);
             else row(g, create, act("打开已有方案", () -> openPlanDialog(false)));
-            paragraph(g, "建好车厢和窗景模板后，请使用【列车编组蓝图】编组发布、用【线路与窗景规划书】排布窗景。", DIM);
+            paragraph(g, "建好车厢后，用【列车编组蓝图】编组发布。沿途地形随行车里程自动生成。", DIM);
         } else {
             row(g, create, act("切换方案", () -> openPlanDialog(false)),
                     act("调整主世界起点", () -> edit.position(false)));
             paragraph(g, "当前起点 " + plan.origin().toShortString() + " · 线路 "
-                    + (plan.route().isEmpty() ? "未关联" : plan.route()), MINT);
+                    + (plan.route().isEmpty() ? "自动线路" : plan.route()), MINT);
         }
 
         if (strings(data, "Plans").contains("demo")) {
-            section(g, "分区演示草稿", "雪原 → 隧道 → 森林 → 车站");
+            section(g, "分区演示草稿", "循环行驶 → 过渡段 → 车站");
             row(g, act("基于 demo 创建分区草稿", () ->
                     form("创建分区草稿 · 保留原雪线", a -> screen.tour(a[0]), Field.id("方案与线路 ID", "tour"))));
         }

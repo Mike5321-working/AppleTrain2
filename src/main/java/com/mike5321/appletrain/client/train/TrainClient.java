@@ -273,52 +273,8 @@ public final class TrainClient {
     private void drawWorkshopGuides(Minecraft mc, RenderLevelStageEvent event, TrainBox box, Vec3 eye) {
         double midY = box.max().getY() + 1.35;
         double midZ = (box.min().getZ() + box.max().getZ() + 1) * 0.5;
-        if (marked != null && !marked.isCar()) {
-            TrainTemplate.Scenery sc = marked.scenery();
-            TrainBox mbox = marked.box();
-            int baseY = sc.baseY();
-            int centerZ = sc.centerZ();
-            int stopLine = sc.stopLine();
-            Direction openSide = sc.side();
-            BlockPos aimed = mc.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK
-                    ? hit.getBlockPos() : null;
-            if (mode.equals("SCENE_ALIGN") && aimed != null) {
-                baseY = aimed.getY() - mbox.min().getY();
-                centerZ = aimed.getZ() - mbox.min().getZ();
-            } else if (mode.equals("SCENE_STOP") && aimed != null) {
-                stopLine = Math.clamp(aimed.getX() - mbox.min().getX(), 0, mbox.length() - 1);
-                if (openSide == null) openSide = (mbox.width() / 2) < centerZ ? Direction.NORTH : Direction.SOUTH;
-            }
-            int wy = mbox.min().getY() + baseY;
-            int wz = mbox.min().getZ() + centerZ;
-            int minX = mbox.min().getX(), maxX = mbox.max().getX();
-            var lines = mc.renderBuffers().bufferSource().getBuffer(RenderType.lines());
-            var pose = event.getPoseStack();
-            Vec3 shift = eye.scale(-1);
-            // Gold floor baseline & track centerline.
-            AABB rail = new AABB(minX, wy, wz, maxX + 1, wy + 1, wz + 1);
-            LevelRenderer.renderLineBox(pose, lines, rail.inflate(0.015).move(shift), 1f, 0.82f, 0.25f, 1f);
-            // Red standard 9x7 train clearance envelope (y in [wy-2, wy+4], z in [wz-4, wz+4]).
-            AABB clearance = new AABB(minX, wy - 2, wz - 4, maxX + 1, wy + 5, wz + 5);
-            LevelRenderer.renderLineBox(pose, lines, clearance.inflate(0.01).move(shift), 1f, 0.32f, 0.28f, 0.85f);
-            drawLabel(mc, event, new Vec3((minX + maxX + 1) * 0.5, wy + 5.4, wz + 0.5), eye,
-                    "红框: 车体净空禁区 (9×7)  ·  金线: 地板Y=" + baseY + " 中心Z=" + centerZ, 0xffffb3a7);
-            drawLabel(mc, event, new Vec3(minX, midY, midZ), eye, "← 离开端 (-X) 出口:" + sc.exit(), 0xff78dfbe);
-            drawLabel(mc, event, new Vec3(maxX + 1, midY, midZ), eye, "进入端 (+X) 入口:" + sc.entry() + " ←", 0xffffcd7b);
-            if (openSide != null) {
-                int sx = minX + Math.clamp(stopLine, 0, mbox.length() - 1);
-                AABB stopPlane = new AABB(sx, wy, wz - 4, sx + 1, wy + 5, wz + 5);
-                LevelRenderer.renderLineBox(pose, lines, stopPlane.inflate(0.025).move(shift), 0.3f, 1f, 0.72f, 1f);
-                int edgeZ = openSide == Direction.NORTH ? wz - 5 : wz + 5;
-                AABB edgeLine = new AABB(minX, wy, edgeZ, maxX + 1, wy + 1, edgeZ + 1);
-                LevelRenderer.renderLineBox(pose, lines, edgeLine.inflate(0.02).move(shift), 0.45f, 1f, 0.65f, 1f);
-                drawLabel(mc, event, new Vec3(sx + 0.5, wy + 5.8, wz + 0.5), eye,
-                        "停车线 X=" + stopLine + " (" + (openSide == Direction.NORTH ? "北侧开门" : "南侧开门") + ")", 0xff78dfbe);
-            }
-        } else {
             drawLabel(mc, event, new Vec3(box.min().getX(), midY, midZ), eye, "← 车头 (-X)", 0xff78dfbe);
             drawLabel(mc, event, new Vec3(box.max().getX() + 1, midY, midZ), eye, "车尾 (+X) →", 0xffffcd7b);
-        }
     }
 
     private void drawMarkers(Minecraft mc, RenderLevelStageEvent event, TrainTemplate template, Vec3 eye) {
@@ -383,8 +339,8 @@ public final class TrainClient {
                 if (holdingMarker) {
                     stepLine = marked == null
                             ? "右键已保存模板的方块自动选中并标注  ·  右键空气切换模板"
-                            : "当前模板 " + marked.name() + " · 右键空气打开【组件与景物标记器】";
-                    detailLine = "潜行右键取消高亮  ·  支持车厢地板/出生点/端口与景物中线/停车线";
+                            : "当前模板 " + marked.name() + " · 右键空气打开【车厢组件标记器】";
+                    detailLine = "潜行右键取消高亮  ·  支持车厢地板/出生点/端口";
                 } else if (first == null) {
                     stepLine = "① 右键方块定第 1 角  ·  右键空气打开【列车选区与模板器】";
                     detailLine = "虚空中可在模板器内新建空白羊毛框、生成骨架，或用脚下位置定角";
@@ -392,7 +348,7 @@ public final class TrainClient {
                     stepLine = "② 移动准星查看范围，右键对角方块定第 2 角  ·  潜行右键取消";
                     detailLine = box == null ? "" : "当前预览 " + box.dimensions();
                 } else {
-                    stepLine = marked == null ? "③ 已锁定选区 " + (box == null ? "" : box.dimensions()) + "  ·  右键空气保存为车厢/景物"
+                    stepLine = marked == null ? "③ 已锁定选区 " + (box == null ? "" : box.dimensions()) + "  ·  右键空气保存为车厢"
                             : "正在查看 " + marked.name() + " · " + marked.box().dimensions();
                     detailLine = marked != null ? "右键重新选角 · 右键空气打开模板器可放置羊毛边框" : "潜行右键取消 · 右键空气打开模板器保存或加羊毛边框";
                 }
@@ -400,20 +356,12 @@ public final class TrainClient {
                 stepLine = Component.translatable("appletrain.controller." + mode.toLowerCase(Locale.ROOT)).getString();
                 if (marked != null && aimed != null) {
                     BlockPos local = marked.box().local(aimed);
-                    if (mode.equals("SCENE_ALIGN")) {
-                        detailLine = "指向基准 Y=" + local.getY() + "  中心 Z=" + local.getZ() + "  ·  红框为标准车体净空，右键确认";
-                    } else if (mode.equals("SCENE_STOP")) {
-                        detailLine = "指向停车线 X=" + local.getX() + "  (范围 0–" + (marked.box().length() - 1) + ")  ·  右键确认";
-                    } else {
                         detailLine = "局部坐标 (" + local.toShortString() + ")  ·  潜行右键取消";
-                    }
                 } else {
                     detailLine = "右键目标方块确认  ·  潜行右键取消";
                 }
             }
-            String axisLine = marked != null && !marked.isCar()
-                    ? "景物方向：+X(东) 进入 → -X(西) 离开  |  左侧 +Z(南) · 右侧 -Z(北)"
-                    : "车厢方向：-X(西) 车头 ←→ +X(东) 车尾  |  北侧门 -Z · 南侧门 +Z";
+            String axisLine = "车厢方向：-X(西) 车头 ←→ +X(东) 车尾  |  北侧门 -Z · 南侧门 +Z";
             int boxW = Math.max(mc.font.width(stepLine), Math.max(mc.font.width(detailLine), mc.font.width(axisLine))) + 14;
             int boxH = detailLine.isEmpty() ? 32 : 44;
             gui.fill(4, 4, 4 + boxW, 4 + boxH, 0xb80b1c22);

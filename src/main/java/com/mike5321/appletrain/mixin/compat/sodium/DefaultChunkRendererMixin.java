@@ -1,11 +1,9 @@
 package com.mike5321.appletrain.mixin.compat.sodium;
 
-import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.sugar.Local;
-import com.mike5321.appletrain.client.state.ClientStateCache;
 import com.mike5321.appletrain.compat.SodiumSceneryHelper;
 import com.mike5321.appletrain.compat.SodiumShaderInterface;
-import com.mike5321.appletrain.state.world.TrainState;
+import com.mike5321.appletrain.client.window.WindowClient;
 import net.caffeinemc.mods.sodium.client.gl.buffer.GlBufferUsage;
 import net.caffeinemc.mods.sodium.client.gl.buffer.GlMutableBuffer;
 import net.caffeinemc.mods.sodium.client.gl.device.CommandList;
@@ -20,7 +18,6 @@ import net.caffeinemc.mods.sodium.client.render.chunk.shader.ChunkShaderInterfac
 import net.caffeinemc.mods.sodium.client.render.chunk.terrain.TerrainRenderPass;
 import net.caffeinemc.mods.sodium.client.render.viewport.CameraTransform;
 import net.caffeinemc.mods.sodium.client.util.iterator.ByteIterator;
-import net.minecraft.client.Minecraft;
 import org.lwjgl.system.MemoryUtil;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
@@ -54,31 +51,6 @@ public abstract class DefaultChunkRendererMixin {
         return this.appletrain$offsetBuffer;
     }
 
-    @ModifyExpressionValue(
-            method = "render",
-            at = @At(
-                    value = "FIELD",
-                    target = "Lnet/caffeinemc/mods/sodium/client/gui/SodiumOptions$PerformanceSettings;useBlockFaceCulling:Z"
-            )
-    )
-    private boolean appletrain$disableBlockFaceCullingWhileMoving(boolean original) {
-        return !ClientStateCache.usesLegacyScrolling() && original;
-    }
-
-    @ModifyExpressionValue(
-            method = "render",
-            at = @At(
-                    value = "INVOKE",
-                    target = "Lnet/caffeinemc/mods/sodium/client/render/chunk/region/RenderRegion;getCachedBatch(Lnet/caffeinemc/mods/sodium/client/render/chunk/terrain/TerrainRenderPass;)Lnet/caffeinemc/mods/sodium/client/gl/device/MultiDrawBatch;"
-            )
-    )
-    private MultiDrawBatch appletrain$invalidateCachedBatchWhileMoving(MultiDrawBatch batch) {
-        if (ClientStateCache.usesLegacyScrolling()) {
-            batch.clear();
-        }
-        return batch;
-    }
-
     @Inject(
             method = "render",
             at = @At(
@@ -101,16 +73,9 @@ public abstract class DefaultChunkRendererMixin {
         ByteBuffer buffer = appletrain$ensureOffsetBuffer();
         MemoryUtil.memSet(MemoryUtil.memAddress(buffer), 0, buffer.capacity());
 
-        TrainState trainState = ClientStateCache.getTrainState();
-        if (trainState != null && trainState.legacyScrolling()) {
-            float trainSpeed = trainState.getSpeed();
-            Minecraft minecraft = Minecraft.getInstance();
-            float partialTick = minecraft != null ? minecraft.getTimer().getGameTimeDeltaPartialTick(true) : 0f;
-            float time = trainState.getTime() + partialTick;
-
+        if (WindowClient.hideLegacyBands()) {
             ByteIterator iterator = renderList.sectionsWithGeometryIterator(renderPass.isTranslucent());
             if (iterator != null) {
-                int regionOriginX = region.getOriginX();
                 int regionOriginY = region.getOriginY();
                 int regionOriginZ = region.getOriginZ();
                 while (iterator.hasNext()) {
@@ -118,24 +83,12 @@ public abstract class DefaultChunkRendererMixin {
                     if (sectionIndex < 0 || sectionIndex >= RenderRegion.REGION_SIZE) {
                         continue;
                     }
-                    int blockX = regionOriginX + LocalSectionIndex.unpackX(sectionIndex) * SodiumSceneryHelper.CHUNK_SIZE;
                     int blockY = regionOriginY + LocalSectionIndex.unpackY(sectionIndex) * SodiumSceneryHelper.CHUNK_SIZE;
                     int blockZ = regionOriginZ + LocalSectionIndex.unpackZ(sectionIndex) * SodiumSceneryHelper.CHUNK_SIZE;
 
-                    SodiumSceneryHelper.writeSectionOffset(
-                            buffer,
-                            sectionIndex,
-                            blockX,
-                            blockY,
-                            blockZ,
-                            camera.intZ,
-                            camera.fracX,
-                            camera.fracY,
-                            camera.fracZ,
-                            true,
-                            trainSpeed,
-                            time
-                    );
+                    if (SodiumSceneryHelper.hidden(blockY, blockZ, net.minecraft.core.SectionPos.blockToSectionCoord(camera.intZ))) {
+                        buffer.putFloat(sectionIndex * SodiumSceneryHelper.SECTION_STRIDE_BYTES + 4, -8192f);
+                    }
                 }
             }
         }
@@ -173,9 +126,6 @@ public abstract class DefaultChunkRendererMixin {
         if (this.appletrain$glBuffer != null) {
             commandList.deleteBuffer(this.appletrain$glBuffer);
             this.appletrain$glBuffer = null;
-        }
-        if (ClientStateCache.usesLegacyScrolling()) {
-            batch.clear();
         }
     }
 

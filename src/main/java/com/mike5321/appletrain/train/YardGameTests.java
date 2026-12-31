@@ -82,18 +82,13 @@ public final class YardGameTests {
                                 test.assertTrue(level.getBlockState(window).is(Blocks.BARRIER)
                                         && level.getBlockState(window.above()).is(Blocks.BARRIER), "unsafe panoramic bay");
                             }
-                            test.assertTrue(run.route.loops() && run.scenes.containsKey(scene), "missing live scenery");
-                            var snapshot = run.scenes.get(scene);
-                            test.assertTrue(java.util.Arrays.stream(snapshot.states).anyMatch(state -> state.is(
-                                    scene.equals("snow") ? Blocks.SPRUCE_LEAVES : Blocks.CHERRY_LEAVES)), "wrong trees");
-                            test.assertTrue(java.util.Arrays.stream(snapshot.states).anyMatch(state -> state.is(
-                                    scene.equals("snow") ? Blocks.BLUE_CONCRETE : Blocks.MAGENTA_CONCRETE)), "missing number board");
+                            test.assertTrue(run.route.loops() && run.scenes.isEmpty(), "sample used scenery templates");
                             run.journey.ready();
                             run.journey.setSpeed(36);
                             for (int i = 0; i < 160; i++) run.journey.advance(run.route.terminus());
                             var loaded = TrainRun.load(run.save());
-                            test.assertTrue(SampleRide.active(loaded) && loaded.route.lap((long) loaded.distance()) == 1
-                                    && loaded.scenes.get(scene).version == snapshot.version, "lost running sample");
+                            test.assertTrue(SampleRide.active(loaded) && loaded.distance() == 80
+                                    && loaded.route.equals(run.route) && loaded.scenes.isEmpty(), "lost running sample");
                             test.assertTrue(run.body.remove(level, Placement.BUDGET), "failed to clear sample");
                             for (var pos : car.box().positions()) test.assertTrue(level.isEmptyBlock(pos), "left sample blocks");
                         }
@@ -198,80 +193,28 @@ public final class YardGameTests {
 
         // 2. Auto-register all 4 starter kinds and verify they never overlap prior blocks/templates.
         var carRes = WorkshopGuide.buildInLevel(level, data, plot, "car", "g_car", 16, true);
-        var straightRes = WorkshopGuide.buildInLevel(level, data, plot, "straight", "g_straight", 0, true);
-        var transInRes = WorkshopGuide.buildInLevel(level, data, plot, "transition_in", "g_tin", 0, true);
-        var transOutRes = WorkshopGuide.buildInLevel(level, data, plot, "transition_out", "g_tout", 0, true);
-        var stationRes = WorkshopGuide.buildInLevel(level, data, plot, "station", "g_station", 0, true);
-        test.assertTrue(carRes.template() != null && straightRes.template() != null
-                && transInRes.template() != null && transOutRes.template() != null && stationRes.template() != null,
-                "missing auto-registered guide template");
-        test.assertTrue(!carRes.box().bounds().intersects(raw.box().bounds()), "overlapped existing skeleton");
-
-        // Generated scenery must retain its block-state fingerprint while the builder tests the train.
-        for (var scene : List.of(straightRes, transInRes, transOutRes, stationRes)) {
-            for (BlockPos pos : scene.box().positions()) {
-                if (level.getBlockState(pos).isRandomlyTicking()) {
-                    test.fail("unstable generated scenery at " + pos + ": " + level.getBlockState(pos));
-                    return;
-                }
-            }
+        test.assertTrue(carRes.template() != null && !carRes.box().bounds().intersects(raw.box().bounds()), "invalid skeleton");
+        for (String retired : List.of("straight", "transition_in", "transition_out", "station")) {
+            rejects(test, () -> WorkshopGuide.buildInLevel(level, data, plot, retired, "g_old", 0, true), retired);
         }
-        PlanDraft draft = PlanDraft.create("starter", plot);
+        var draft = PlanDraft.create("starter", plot);
         draft.edit(data, "slot", List.of("1", "g_car"));
-        rejects(test, () -> draft.edit(data, "loop", List.of("loop", "g_tin")), "unclosed loop");
-        rejects(test, () -> draft.edit(data, "loop", List.of("loop", "g_station")), "station shortcut");
-        test.assertTrue(draft.line == null && draft.plan.route().isEmpty(), "failed loop changed draft");
-        draft.edit(data, "loop", List.of("loop", "g_straight"));
         draft.validate(data);
-        test.assertTrue(draft.line.resolve(data.templates, 42).loops() && data.routes.isEmpty(), "loop not private");
-        rejects(test, () -> draft.edit(data, "loop", List.of("another", "g_straight")), "replacing an existing route");
         data.editor.publish(draft, Map.of());
-        PlanDraft next = PlanDraft.open(data, "starter");
-        test.assertTrue(next.matchesRelease(data), "published loop not recognized");
-        next.edit(data, "mode", List.of("FIXED"));
-        test.assertTrue(!next.matchesRelease(data), "route-only edit shown as published");
-
-        // 3. Instant inspection should pass on clean skeletons and flag intrusion/fluid issues when mutated.
+        test.assertTrue(PlanDraft.open(data, "starter").matchesRelease(data), "automatic plan not published");
         var carHealth = TrainEditor.inspect(level, carRes.template(), null);
         test.assertTrue(carHealth.stream().noneMatch(s -> s.startsWith("-")), "clean car skeleton failed health: " + carHealth);
-        var straightHealth = TrainEditor.inspect(level, straightRes.template(), null);
-        test.assertTrue(straightHealth.stream().noneMatch(s -> s.startsWith("-")), "clean straight skeleton failed health: " + straightHealth);
-        var stationHealth = TrainEditor.inspect(level, stationRes.template(), null);
-        test.assertTrue(stationHealth.stream().noneMatch(s -> s.startsWith("-")), "clean station skeleton failed health: " + stationHealth);
-
-        BlockPos intrudePos = straightRes.box().world(new BlockPos(10, 4, 12));
-        BlockPos waterPos = straightRes.box().world(new BlockPos(10, 3, 2));
-        level.setBlock(intrudePos, Blocks.STONE.defaultBlockState(), BlockJournal.FLAGS);
-        level.setBlock(waterPos, Blocks.WATER.defaultBlockState(), BlockJournal.FLAGS);
-        var dirtyHealth = TrainEditor.inspect(level, straightRes.template(), null);
-        test.assertTrue(dirtyHealth.stream().anyMatch(s -> s.startsWith("-") && s.contains("侵入")),
-                "missed clearance intrusion: " + dirtyHealth);
-        test.assertTrue(dirtyHealth.stream().anyMatch(s -> s.startsWith("!") && s.contains("流体")),
-                "missed fluid warning: " + dirtyHealth);
-        level.setBlock(intrudePos, Blocks.AIR.defaultBlockState(), BlockJournal.FLAGS);
-        level.setBlock(waterPos, Blocks.AIR.defaultBlockState(), BlockJournal.FLAGS);
-
-        // 4. World-click scene alignment (including outside-box reference) and stop-line picking.
-        BlockPos outsideAlign = stationRes.box().min().offset(0, 0, 10);
-        var aligned = Workshop.applySceneAlign(stationRes.template(), outsideAlign);
-        test.assertTrue(aligned.scenery().baseY() == 0 && aligned.scenery().centerZ() == 10, "wrong outside-box align");
-        var stopped = Workshop.applySceneStop(aligned, stationRes.box().min().offset(15, 0, 5));
-        test.assertTrue(stopped.scenery().stopLine() == 15 && stopped.scenery().side() == net.minecraft.core.Direction.NORTH,
-                "wrong stop line pick");
-        rejects(test, () -> Workshop.applySceneStop(aligned, stationRes.box().min().offset(-1, 0, 0)), "out-of-range stop line");
-
-        // 5. Full Assembly check using the generated skeletons end-to-end (car join + seam transition + station doors).
-        var route = new RoutePlan("g_line", RoutePlan.Mode.FIXED, List.of("g_straight", "g_tin", "g_tout", "g_station"));
-        data.routes.put(route.name(), route);
         BlockPos destOrigin = test.absolutePos(new BlockPos(-160, 120, -160));
         var plan = new TrainPlan("g_plan", 1, destOrigin,
-                List.of(new TrainPlan.Slot(List.of("g_car")), new TrainPlan.Slot(List.of("g_car"))), route.name());
+                List.of(new TrainPlan.Slot(List.of("g_car")), new TrainPlan.Slot(List.of("g_car"))), "");
         data.plans.put(plan.name(), plan);
         var assembly = new Assembly(level, level, data, plan, Journey.Mode.PREVIEW, 42);
-        var createdBoxes = List.of(raw.box(), carRes.box(), straightRes.box(), transInRes.box(), transOutRes.box(), stationRes.box());
+        var createdBoxes = List.of(raw.box(), carRes.box());
         test.startSequence()
                 .thenWaitUntil(() -> test.assertTrue(assembly.prepare(ignored -> {}), "waiting for guide assembly"))
                 .thenExecute(() -> {
+                    var generated = assembly.begin();
+                    test.assertTrue(generated.route.loops() && generated.scenes.isEmpty(), "no automatic itinerary");
                     assembly.close();
                     for (TrainBox b : createdBoxes) {
                         for (BlockPos pos : b.positions()) level.setBlock(pos, Blocks.AIR.defaultBlockState(), BlockJournal.FLAGS);

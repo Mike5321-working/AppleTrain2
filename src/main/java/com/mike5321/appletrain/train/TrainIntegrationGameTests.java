@@ -236,7 +236,7 @@ public final class TrainIntegrationGameTests {
                         service.speed(level, 0);
                         var saved = TrainRun.load(data.active.save());
                         test.assertTrue(saved.cruiseSpeed == 360 && saved.speed() == 0
-                                && saved.route.equals(data.active.route) && saved.scenes.containsKey("tunnel"),
+                                && saved.route.equals(data.active.route) && saved.scenes.keySet().equals(java.util.Set.of("station")),
                                 "Pause lost the target or cruise speed");
                         service.speed(level, saved.cruiseSpeed);
                     })
@@ -288,7 +288,7 @@ public final class TrainIntegrationGameTests {
             TrainTemplate coach = data.templates.get("coach");
             var truncated = TrainTemplate.car("truncated", new TrainBox(coach.box().min(), site.offset(43, 3, 8)));
             rejects(test, () -> TemplateSnapshot.read(level, truncated, feedback), "missing upper door half");
-            verifyLayerDiagnostics();
+            verifyAutomaticRoute();
             var unsafe = coach.edit(coach.anchor(), List.of(new TrainTemplate.Spawn(new BlockPos(2, 3, 0), 90)), List.of());
             rejects(test, () -> TemplateSnapshot.read(level, unsafe, feedback), "spawn inside wall");
             var atWindow = coach.edit(coach.anchor(), List.of(new TrainTemplate.Spawn(new BlockPos(23, 3, 4), 90)), coach.markers());
@@ -299,22 +299,13 @@ public final class TrainIntegrationGameTests {
             service.prepare(level, "demo", Journey.Mode.PREVIEW, false, 42, feedback::add);
         }
 
-        void verifyLayerDiagnostics() {
-            TrainTemplate snow = data.template("snow", false);
-            TrainTemplate signs = data.template("signs", false);
-            var route = new RoutePlan("layers", RoutePlan.Mode.RANDOM, List.of("snow|snow+signs", "signs+snow"));
-            var warnings = new ArrayList<String>();
-            var ground = TemplateSnapshot.read(level, snow, warnings);
-            for (int base : new int[]{4, 5}) {
-                TrainTemplate shifted = signs.scene(new TrainTemplate.Scenery(TrainTemplate.Layer.RIGHT, base, 10, "open", "open", 0, null));
-                LayerCheck check = new LayerCheck();
-                check.include(route, Map.of("snow", snow, "signs", shifted));
-                test.assertTrue(check.tick(Map.of("snow", ground, "signs", TemplateSnapshot.read(level, shifted, warnings)), warnings),
-                        "Small layer check took more than one batch");
-                if (base == 4) test.assertTrue(warnings.isEmpty(), "Original post intersects snow " + warnings);
-                else test.assertTrue(warnings.size() == 1 && warnings.getFirst().contains(site.offset(12, 2, 60).toShortString())
-                        && warnings.getFirst().contains(site.offset(12, 1, 27).toShortString()), "Missing, duplicated or mislocated warning " + warnings);
-            }
+        void verifyAutomaticRoute() {
+            test.assertTrue(data.templates.values().stream().allMatch(t -> t.isCar() || t.scenery().station()),
+                    "Demo wrote a scenery template");
+            var timetable = data.route("snow_line");
+            var route = timetable.resolve(data.templates, 42);
+            test.assertTrue(timetable.references().equals(java.util.Set.of("station"))
+                    && route.nextStation(0).stop() == 548, "Unexpected platform dependencies");
         }
 
         void interruptedAssembly() {

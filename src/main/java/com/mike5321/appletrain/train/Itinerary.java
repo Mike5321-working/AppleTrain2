@@ -119,8 +119,8 @@ public record Itinerary(String name, RoutePlan.Mode mode, List<Segment> segments
     }
 
     /** Only splice at a zone boundary, outside the 144 m station approach. Never move an already passed section. */
-    Itinerary switchTo(String id, long distance, java.util.function.Function<String, TrainTemplate.Scenery> scenery) {
-        if (!event()) throw new IllegalStateException("请先在 K 的线路中设置事件分区");
+    Itinerary switchTo(String id, long distance) {
+        if (!event()) throw new IllegalStateException("当前时刻表没有事件分区");
         int target = -1;
         for (int i = 0; i < zones.size(); i++) if (zones.get(i).id().equals(id)) target = i;
         if (target < 0) throw new IllegalArgumentException("未知分区 " + id);
@@ -134,10 +134,6 @@ public record Itinerary(String name, RoutePlan.Mode mode, List<Segment> segments
         Zone source = zones.get(current);
         int end = current + 1 == zones.size() ? segments.size() : zones.get(current + 1).first();
         Segment outgoing = segments.get(end - 1);
-        Segment incoming = segments.get(zones.get(target).first());
-        if (!scenery.apply(outgoing.layers.getFirst()).exit().equals(scenery.apply(incoming.layers.getFirst()).entry())) {
-            throw new IllegalArgumentException(source.id() + " 出口与 " + id + " 入口不匹配，请添加过渡片段");
-        }
         long at = occurrence(distance).offset + outgoing.end;
         long earliest = distance + 145;
         if (at < earliest) {

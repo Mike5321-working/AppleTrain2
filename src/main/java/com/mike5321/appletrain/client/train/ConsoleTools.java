@@ -89,19 +89,17 @@ final class ConsoleTools {
     }
 
     /** Commands for TRAIN_CONTROLLER (列车选区与模板器). */
-    void templateCommands(GuiGraphics g, List<String> cars, List<String> sceneries) {
+    void templateCommands(GuiGraphics g, List<String> cars) {
         p.section(g, "模板后台查询", "在聊天栏输出列表或引用关系");
         p.row(g, info("车厢模板列表", "train car list"),
-                info("景物模板列表", "train scenery list"),
-                form("查车厢引用", "查看车厢模板被哪些方案引用。", "train car refs", pickId("车厢 ID", cars)),
-                form("查景物引用", "查看景物模板被哪些线路引用。", "train scenery refs", pickId("景物 ID", sceneries)));
+                form("查车厢引用", "查看车厢模板被哪些方案引用。", "train car refs", pickId("车厢 ID", cars)));
     }
 
-    /** Command for COMPONENT_MARKER (组件与景物标记器). */
+    /** Command for COMPONENT_MARKER (车厢组件标记器). */
     void markerInfoCommand(GuiGraphics g, TrainTemplate focus) {
         if (focus == null) return;
         p.gap();
-        p.row(g, info("在聊天栏查看模板完整参数", (focus.isCar() ? "train car info " : "train scenery info ") + focus.name()));
+        p.row(g, info("在聊天栏查看模板完整参数", "train car info " + focus.name()));
     }
 
     /** Commands for TRAIN_BLUEPRINT (列车编组蓝图). */
@@ -111,15 +109,6 @@ final class ConsoleTools {
                 form("查看方案详情", "在聊天栏显示已发布方案的编组与坐标。", "train plan info", pickId("方案 ID", plans)),
                 form("删除已发布方案", "若该方案被选为下一局需先取消选图。", "train plan delete", pickId("方案 ID", plans)),
                 apply("取消模块化选图", "下一局改回旧地图复制规则，不影响已发布方案。", "train unselect"));
-    }
-
-    /** Commands for ROUTE_PLANNER (线路与窗景规划书). */
-    void routeCommands(GuiGraphics g, List<String> routes) {
-        p.section(g, "线路后台命令", "查询、接缝检查或删除已发布线路");
-        p.row(g, info("全部已发布线路", "train route list"),
-                form("查看线路详情", "在聊天栏显示线路模式与全部片段。", "train route info", pickId("线路 ID", routes)),
-                form("线路接缝检查", "快速验证该线路的接缝衔接与样例长度。", "train route check", pickId("线路 ID", routes)),
-                form("删除线路", "被方案引用的线路会拒绝删除。", "train route delete", pickId("线路 ID", routes)));
     }
 
     /** Commands for TRAIN_REMOTE (行车与观景遥控器): visuals, timer, status. */

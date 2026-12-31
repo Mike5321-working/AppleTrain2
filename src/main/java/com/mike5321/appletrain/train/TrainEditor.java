@@ -14,7 +14,6 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.BlockGetter;
-import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import org.jetbrains.annotations.Nullable;
@@ -45,7 +44,6 @@ final class TrainEditor {
         int page;
         Map<String, TrainTemplate> templates = Map.of();
         Map<String, TrainPlan> plans = Map.of();
-        Map<String, RoutePlan> lines = Map.of();
         Map<String, Long> checked = Map.of();
         Map<String, Integer> rooms = Map.of();
         List<String> report = List.of();
@@ -183,12 +181,12 @@ final class TrainEditor {
                     p.displayClientMessage(Component.literal(res.summary()), true);
                 }
                 case "enter", "return", "tool", "board", "leave", "locate", "locateFault",
-                        "anchor", "spawn", "marker", "sceneAlign", "sceneStop" -> {
+                        "anchor", "spawn", "marker" -> {
                     executeInWorld(p, s, op, args);
                     return;
                 }
-                case "saveCar", "saveScene", "reselect", "copyTemplate", "removeSpawn", "removePoint",
-                        "clearAnchor", "scene", "sceneCenter", "deleteTemplate" -> {
+                case "saveCar", "reselect", "copyTemplate", "removeSpawn", "removePoint",
+                        "clearAnchor", "deleteTemplate" -> {
                     template(p, s, op, args);
                     s.reset();
                     if (d != null && !s.focus.isEmpty() && d.watched.containsKey(s.focus)) {
@@ -280,12 +278,7 @@ final class TrainEditor {
                 }
                 default -> {
                     require(d);
-                    if (op.equals("route") && !Objects.equals(s.lines.get(args.getFirst()), data.routes.get(args.getFirst()))) {
-                        throw new IllegalArgumentException("线路已更新，请重新选择");
-                    }
-                    if (op.equals("loop")) current(s, args.get(1));
                     d.edit(data, op, args);
-                    if (op.equals("loop")) s.result = "循环线路已加入草稿，可以检查整列车了";
                     s.reset();
                 }
             }
@@ -399,7 +392,7 @@ final class TrainEditor {
 
     private TrainTemplate current(Session s, String name) {
         TrainTemplate template = data.templates.get(name);
-        if (template == null || !template.equals(s.templates.get(name))) {
+        if (template == null || !template.isCar() || !template.equals(s.templates.get(name))) {
             throw new IllegalStateException("模板已更新，请重新载入 " + name);
         }
         return template;
@@ -494,15 +487,8 @@ final class TrainEditor {
                 } else {
                     Workshop.selection(p);
                     ensureTool(p, true);
-                    if (op.equals("sceneAlign") || op.equals("sceneStop")) {
-                        if (t.isCar()) throw new IllegalArgumentException("请选择景物模板");
-                        Workshop.ToolMode mode = op.equals("sceneAlign") ? Workshop.ToolMode.SCENE_ALIGN : Workshop.ToolMode.SCENE_STOP;
-                        Workshop.mark(p, t, mode, null);
-                        p.displayClientMessage(Component.literal(mode == Workshop.ToolMode.SCENE_ALIGN
-                                ? "请手持模板器/标记器右键【轨道中心且与地板齐平】的方块（可点框外），潜行右键取消"
-                                : "请手持模板器/标记器右键【车头停靠位置】的方块设定停车线，潜行右键取消"), true);
-                    } else {
-                        if (!t.isCar() && !op.equals("marker")) throw new IllegalArgumentException("请选择车厢");
+                    if (!t.isCar()) throw new IllegalArgumentException("请选择车厢");
+                    {
                         Workshop.ToolMode mode = op.equals("anchor") ? Workshop.ToolMode.ANCHOR :
                                 op.equals("spawn") ? Workshop.ToolMode.SPAWN : Workshop.ToolMode.MARKER;
                         TrainTemplate.Marker marker = mode != Workshop.ToolMode.MARKER ? null : new TrainTemplate.Marker(
@@ -529,10 +515,10 @@ final class TrainEditor {
         if (op.startsWith("save")) {
             if (data.templates.containsKey(id)) throw new IllegalArgumentException("已有模板 " + id);
             TrainBox box = Workshop.selection(p).box();
-            changed = op.equals("saveCar") ? TrainTemplate.car(id, box)
-                    : new TrainTemplate(id, 1, box, null, List.of(), List.of(), scene(a));
+            changed = TrainTemplate.car(id, box);
         } else {
             TrainTemplate t = current(s, id);
+            if (!t.isCar()) throw new IllegalArgumentException("请选择车厢");
             switch (op) {
                 case "reselect" -> changed = t.reselect(Workshop.selection(p).box());
                 case "copyTemplate" -> {
@@ -549,13 +535,6 @@ final class TrainEditor {
                     var markers = new ArrayList<>(t.markers());
                     markers.remove(Integer.parseInt(a.get(1)));
                     changed = t.edit(t.anchor(), t.spawns(), markers);
-                }
-                case "scene" -> changed = t.scene(scene(a));
-                case "sceneCenter" -> {
-                    if (t.isCar()) throw new IllegalArgumentException("请选择景物模板");
-                    TrainTemplate.Scenery sc = t.scenery();
-                    changed = t.scene(new TrainTemplate.Scenery(sc.layer(), sc.baseY(), t.box().width() / 2,
-                            sc.entry(), sc.exit(), sc.stopLine(), sc.side()));
                 }
                 case "deleteTemplate" -> {
                     var refs = data.references(id);
@@ -580,13 +559,6 @@ final class TrainEditor {
         }
     }
 
-    private static TrainTemplate.Scenery scene(List<String> a) {
-        return new TrainTemplate.Scenery(TrainTemplate.Layer.valueOf(a.get(1)),
-                Integer.parseInt(a.get(2)), Integer.parseInt(a.get(3)), a.get(4), a.get(5),
-                Integer.parseInt(a.get(6)), a.get(7).isEmpty() ? null : Direction.valueOf(a.get(7)));
-    }
-
-    /** A side elevation made from map colours plus a quick static health check. */
     private void focus(ServerPlayer p, Session s, String name) {
         TrainTemplate t = current(s, name);
         s.focus = name;
@@ -619,9 +591,6 @@ final class TrainEditor {
         if (t.isCar()) {
             lines.add(t.anchor() != null ? "+已设地板基准 Y=" + t.anchor().getY() : "!未设地板基准（默认取最低非空气方块，含车轮）");
             lines.add(t.spawns().isEmpty() ? "-尚未设置出生点（上车和对局必需）" : "+已设 " + t.spawns().size() + " 个出生点");
-        } else {
-            var sc = t.scenery();
-            lines.add("i接缝 [" + sc.entry() + " → " + sc.exit() + "] · 基准 Y=" + sc.baseY() + " · 中心 Z=" + sc.centerZ());
         }
         if (!readOnly) lines.add(tooLarge ? "i模板体积超过 65,536 格，请用“检查全部”完整体检" : "i定位到原建筑后可自动扫描方块体检");
         return List.copyOf(lines);
@@ -672,50 +641,6 @@ final class TrainEditor {
             if (northDoors > 0 || southDoors > 0) lines.add("+靠边列车外门：北侧 " + northDoors + " · 南侧 " + southDoors);
             else lines.add("!未检测到贴边列车外门（若要停靠站台上下车，请在 Z 最外侧放列车外门）");
             if (roomDoors > 0) lines.add("i客房锁门 " + roomDoors + " 扇");
-        } else {
-            TrainTemplate.Scenery sc = t.scenery();
-            lines.add("i接缝 [" + sc.entry() + " → " + sc.exit() + "] · 基准 Y=" + sc.baseY() + " · 中心 Z=" + sc.centerZ());
-            int intrude = 0, wrongSide = 0, nonAir = 0;
-            Set<String> specialNames = new LinkedHashSet<>();
-            for (BlockPos pos : box.positions()) {
-                BlockPos local = box.local(pos);
-                BlockPos query = edition == null ? pos : local;
-                BlockState state = getter.getBlockState(query);
-                if (state.isAir()) continue;
-                nonAir++;
-                int ry = local.getY() - sc.baseY();
-                int rz = local.getZ() - sc.centerZ();
-                // Standard 9-wide x 7-high train envelope: z in [-4, 4], y in [-2, 4] relative to floor Y=0.
-                if (ry >= -2 && ry <= 4 && rz >= -4 && rz <= 4) intrude++;
-                if ((sc.layer() == TrainTemplate.Layer.LEFT || sc.layer() == TrainTemplate.Layer.FAR_LEFT) && rz <= 4
-                        || (sc.layer() == TrainTemplate.Layer.RIGHT || sc.layer() == TrainTemplate.Layer.FAR_RIGHT) && rz >= -4) {
-                    wrongSide++;
-                }
-                if (!sc.station() && (state.getRenderShape() != RenderShape.MODEL || !state.getFluidState().isEmpty())
-                        && specialNames.size() < 4) {
-                    specialNames.add(state.getBlock().getName().getString());
-                }
-            }
-            if (nonAir == 0) lines.add("-选区内全为空气，请先建造方块再使用");
-            else {
-                if (intrude > 0) lines.add("-有 " + intrude + " 格方块侵入标准车体净空（9×7），请移开方块或点选对齐基准");
-                else lines.add("+未侵入标准车体净空（宽 9 高 7）");
-                if (wrongSide > 0) lines.add("-有 " + wrongSide + " 格方块落在当前图层的相反侧，请核对图层与轨道中心 Z");
-                if (!specialNames.isEmpty()) {
-                    lines.add("!含特殊渲染或流体方块（普通窗景不显示流体与动态渲染）：" + String.join("、", specialNames));
-                }
-            }
-            if (sc.station()) {
-                int stop = sc.stopLine();
-                if (stop < 0 || stop >= box.length()) {
-                    lines.add("-停车线 X=" + stop + " 超出长度 0–" + (box.length() - 1));
-                } else {
-                    lines.add("+站台开门侧：" + (sc.side() == Direction.NORTH ? "北" : "南") + " · 停靠可用长度 " + (box.length() - stop) + " 格");
-                }
-                int expectedDelta = sc.side() == Direction.NORTH ? (box.width() - 1 - sc.centerZ()) - (-5) : (-sc.centerZ()) - 5;
-                if (expectedDelta == 0) lines.add("+按 9 宽标准车厢计，站台边沿已紧贴车体");
-                else lines.add("!按 9 宽标准车厢计，站台边沿偏离车体 " + Math.abs(expectedDelta) + " 格（请用“点选轨道中线”或调整中心 Z）");
-            }
         }
         return List.copyOf(lines);
     }
@@ -725,7 +650,6 @@ final class TrainEditor {
         var mine = owned(p.getUUID());
         PlanDraft d = mine.get(s.current);
         s.plans = Map.copyOf(data.plans);
-        s.lines = Map.copyOf(data.routes);
         boolean focusChanged = !Objects.equals(s.templates.get(s.focus), data.templates.get(s.focus));
         s.templates = Map.copyOf(data.templates);
         if (!s.focus.isEmpty() && data.templates.containsKey(s.focus) && (focusChanged || (open && s.health.isEmpty()))) {
@@ -789,40 +713,25 @@ final class TrainEditor {
         }
         packet.put("Plans", TrainTags.strings(data.plans.keySet()));
         packet.put("Drafts", TrainTags.strings(mine.keySet()));
-        packet.put("Routes", TrainTags.strings(data.routes.keySet()));
         Workshop.Selection selection = data.selections.get(p.getUUID());
         // A template preview also draws a box, but is not an unsaved selection.
         if (selection != null && !selection.template().isEmpty()) packet.putString("Viewing", selection.template());
         else if (selection != null && selection.second() != null) packet.put("Box", selection.box().save());
         else if (selection != null && selection.first() != null) packet.putString("FirstCorner", selection.first().toShortString());
-        int carCount = 0, markedCarCount = 0, sceneryCount = 0;
-        Set<String> seams = new LinkedHashSet<>();
-        seams.add("open");
-        seams.add("bore");
-        for (TrainTemplate tmpl : data.templates.values()) {
-            if (tmpl.isCar()) {
-                carCount++;
-                if (!tmpl.spawns().isEmpty()) markedCarCount++;
-            } else {
-                sceneryCount++;
-                seams.add(tmpl.scenery().entry());
-                seams.add(tmpl.scenery().exit());
-            }
-        }
-        packet.putInt("CarCount", carCount);
-        packet.putInt("MarkedCarCount", markedCarCount);
-        packet.putInt("SceneryCount", sceneryCount);
-        packet.put("Seams", TrainTags.strings(List.copyOf(seams)));
-        int last = Math.max(0, (data.templates.size() - 1) / 64);
+        var cars = data.templates.values().stream().filter(TrainTemplate::isCar).toList();
+        packet.putInt("CarCount", cars.size());
+        packet.putInt("MarkedCarCount", (int) cars.stream().filter(t -> !t.spawns().isEmpty()).count());
+        int last = Math.max(0, (cars.size() - 1) / 64);
         s.page = Math.clamp(s.page, 0, last);
         packet.putInt("Page", s.page);
         packet.putInt("Last", last);
-        var page = data.templates.values().stream().skip(s.page * 64L).limit(64).toList();
+        var page = cars.stream().skip(s.page * 64L).limit(64).toList();
         var shown = new java.util.LinkedHashSet<>(page);
         if (data.templates.containsKey(s.focus)) shown.add(data.templates.get(s.focus));
         if (d != null) {
             for (String id : d.references()) if (data.templates.containsKey(id)) shown.add(data.templates.get(id));
         }
+        shown.removeIf(t -> !t.isCar());
         packet.put("Library", TrainTags.strings(page.stream().map(TrainTemplate::name).toList()));
         packet.put("Templates", TrainTags.write(shown, t -> {
             CompoundTag box = t.box().save();
@@ -834,7 +743,6 @@ final class TrainEditor {
                 box.putString("Author", edition.author);
                 box.putIntArray("Allowed", edition.positions(s.current));
             }
-            if (!t.isCar()) box.put("Scenery", t.scenery().save());
             return box;
         }));
         TrainTemplate t = data.templates.get(s.focus);
@@ -887,11 +795,16 @@ final class TrainEditor {
         CompoundTag users = tag.getCompound("Users");
         for (String key : users.getAllKeys()) {
             Map<String, PlanDraft> mine = owned(UUID.fromString(key));
-            for (PlanDraft draft : TrainTags.read(users, key, PlanDraft::load)) mine.put(draft.plan.name(), draft);
+            for (PlanDraft draft : TrainTags.read(users, key, PlanDraft::load)) {
+                if (draft.line != null) draft.line = draft.line.migrate(data.templates);
+                if (draft.baseLine != null) draft.baseLine = draft.baseLine.migrate(data.templates);
+                draft.watched.keySet().retainAll(draft.references());
+                mine.put(draft.plan.name(), draft);
+            }
         }
         for (CompoundTag old : TrainTags.read(tag, "History", t -> t)) {
             TrainPlan plan = TrainPlan.load(old);
-            history.put(plan.name(), new Archive(plan, old.contains("OldLine") ? RoutePlan.load(old.getCompound("OldLine")) : null,
+            history.put(plan.name(), new Archive(plan, old.contains("OldLine") ? RoutePlan.load(old.getCompound("OldLine")).migrate(data.templates) : null,
                     versions(old.getCompound("Sources"))));
         }
         CompoundTag releases = tag.getCompound("Releases");

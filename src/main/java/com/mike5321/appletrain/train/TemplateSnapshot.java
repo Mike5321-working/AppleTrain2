@@ -60,6 +60,9 @@ final class TemplateSnapshot implements BlockGetter {
         private long version;
 
         Capture(ServerLevel workshop, TrainTemplate template) {
+            if (!template.isCar() && !template.scenery().station()) {
+                throw new IllegalArgumentException("只允许读取车厢和实体站台");
+            }
             this.workshop = workshop;
             this.template = template;
             TrainBox box = template.box();
@@ -71,7 +74,6 @@ final class TemplateSnapshot implements BlockGetter {
 
         int read(ServerLevel workshop, int budget, List<String> warnings) {
             int start = next;
-            boolean physical = template.isCar() || template.scenery().station();
             while (next - start < budget && positions.hasNext()) {
                 BlockPos pos = positions.next();
                 BlockState state = workshop.getBlockState(pos);
@@ -84,7 +86,7 @@ final class TemplateSnapshot implements BlockGetter {
                         && special.add(state.getBlock()) && special.size() <= 8) {
                     warnings.add(template.name() + " " + pos.toShortString() + " 仅显示静态模型，跳过特殊渲染或流体 " + state.getBlock());
                 }
-                if (physical && state.hasBlockEntity()) {
+                if (state.hasBlockEntity()) {
                     BlockEntity be = workshop.getBlockEntity(pos);
                     // Multi-blocks such as our door deliberately have a BE only on the lower half.
                     if (be != null) entities.put(index, be.saveWithoutMetadata(workshop.registryAccess()));
@@ -102,7 +104,7 @@ final class TemplateSnapshot implements BlockGetter {
             // The public visual version depends only on metadata revision and visible block states.
             TemplateSnapshot result = new TemplateSnapshot(template, states, entities, base, version);
             result.validate();
-            if (template.isCar() || template.scenery().station()) result.ticks = TemplateTick.capture(workshop, result);
+            result.ticks = TemplateTick.capture(workshop, result);
             return result;
         }
     }

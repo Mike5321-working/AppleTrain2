@@ -126,7 +126,7 @@ final class DispatchPanel extends ControlPanel {
     void renderZones(GuiGraphics g, ControlPanel host) {
         String run = data.getString("Run");
         String current = data.getString("Zone");
-        host.section(g, "当前窗景 · " + zoneName(current), data.contains("Next")
+        host.section(g, "行车分区 · " + zoneName(current), data.contains("Next")
                 ? "再行驶 " + data.getLong("Remaining") + " m → " + zoneName(data.getString("Next"))
                 : data.getBoolean("Entering") ? "正在经过入口过渡段" : "点击目标区，在前方接缝切换");
         var zones = data.getList("Zones", Tag.TAG_COMPOUND);
@@ -141,8 +141,8 @@ final class DispatchPanel extends ControlPanel {
 
     private String zoneName(String id) {
         return switch (id) {
-            case "snow" -> "雪原 (snow)";
-            case "forest" -> "森林 (forest)";
+            case "snow" -> "起始段 (snow)";
+            case "forest" -> "巡航段 (forest)";
             case "station" -> "车站 (station)";
             default -> id;
         };

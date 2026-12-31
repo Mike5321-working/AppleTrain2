@@ -1,7 +1,5 @@
 package com.mike5321.appletrain.client.train;
 
-import com.mike5321.appletrain.train.Itinerary;
-import com.mike5321.appletrain.train.RoutePlan;
 import com.mike5321.appletrain.train.TrainBox;
 import com.mike5321.appletrain.train.TrainPlan;
 import com.mike5321.appletrain.train.TrainTemplate;
@@ -12,14 +10,11 @@ import net.minecraft.nbt.Tag;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Comparator;
-import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.ToIntFunction;
@@ -33,19 +28,16 @@ final class EditorPanel extends ControlPanel {
     private final Map<String, String> authors = new LinkedHashMap<>();
     private final Map<String, int[]> allowed = new LinkedHashMap<>();
     private TrainPlan plan, published;
-    private RoutePlan route;
     private TrainTemplate focus;
-    private List<String> library = List.of(), chosen = List.of(), seams = List.of("open", "bore");
-    private Itinerary path;
-    private String lineError = "";
-    private int filter, slot, step, meter;
-    private int nextSlot = -1, nextStep = -1;
+    private List<String> library = List.of(), chosen = List.of();
+    private int slot;
+    private int nextSlot = -1;
     private List<String> options;
     private Function<String, String> optionLabel;
     private Consumer<String> pick;
     private String prompt;
     private final ConsoleTools tools;
-    private boolean showSpecs = false, scenePresetPicker = false;
+    private boolean showSpecs = false;
     private int pickerPage;
 
     EditorPanel(ControlScreen screen, CompoundTag tag) {
@@ -63,7 +55,7 @@ final class EditorPanel extends ControlPanel {
         for (Tag entry : data.getList("Templates", Tag.TAG_COMPOUND)) {
             CompoundTag t = (CompoundTag) entry;
             TrainTemplate model = new TrainTemplate(t.getString("Name"), t.getInt("Revision"), TrainBox.load(t),
-                    null, List.of(), List.of(), t.contains("Scenery") ? TrainTemplate.Scenery.load(t.getCompound("Scenery")) : null);
+                    null, List.of(), List.of(), null);
             index.put(model.name(), model);
             places.put(model.name(), t.getInt("Places"));
             if (t.contains("Author")) {
@@ -72,35 +64,22 @@ final class EditorPanel extends ControlPanel {
             }
         }
         library = strings(data, "Library");
-        List<String> serverSeams = strings(data, "Seams");
-        seams = serverSeams.isEmpty() ? List.of("open", "bore") : serverSeams;
         focus = data.contains("Focus") ? TrainTemplate.load(data.getCompound("Focus")) : null;
         CompoundTag draft = data.getCompound("Draft");
         plan = draft.contains("Plan") ? TrainPlan.load(draft.getCompound("Plan")) : null;
         published = data.contains("Published") ? TrainPlan.load(data.getCompound("Published")) : null;
-        route = draft.contains("Line") ? RoutePlan.load(draft.getCompound("Line")) : null;
         // The old snapshot can be drawn for many frames before a remote edit is accepted.
         if (!tag.getBoolean("Failed")) {
             if (nextSlot >= 0) slot = nextSlot;
-            if (nextStep >= 0) step = nextStep;
         }
-        nextSlot = nextStep = -1;
+        nextSlot = -1;
         slot = Math.clamp(slot, 0, plan == null ? 0 : Math.max(0, plan.slots().size() - 1));
-        step = Math.clamp(step, 0, route == null ? 0 : Math.max(0, route.steps().size() - 1));
         long seed = draft.getLong("Seed");
-        path = null;
         chosen = new ArrayList<>();
-        lineError = "";
         if (plan != null && !plan.slots().isEmpty()) {
             chosen = new ArrayList<>(plan.draw(seed));
             CompoundTag picks = draft.getCompound("Picks");
             for (String key : picks.getAllKeys()) chosen.set(Integer.parseInt(key) - 1, picks.getString(key));
-        }
-        if (route != null && !route.steps().isEmpty()) {
-            try {
-                path = route.resolve(index, seed);
-                meter = Math.clamp(meter, 0, path.length());
-            } catch (IllegalArgumentException ex) { lineError = ex.getMessage(); }
         }
     }
 
@@ -114,7 +93,6 @@ final class EditorPanel extends ControlPanel {
     void cancelPicker() {
         options = null;
         optionLabel = null;
-        scenePresetPicker = false;
     }
 
     @Override void change(int page) {
@@ -128,7 +106,6 @@ final class EditorPanel extends ControlPanel {
         options = ids;
         optionLabel = labeler;
         pick = action;
-        scenePresetPicker = false;
         screen.jump(prefix, page);
     }
 
@@ -143,12 +120,8 @@ final class EditorPanel extends ControlPanel {
         return index.values().stream().filter(TrainTemplate::isCar).map(TrainTemplate::name).toList();
     }
 
-    private List<String> sceneryIds() {
-        return index.values().stream().filter(t -> !t.isCar()).map(TrainTemplate::name).toList();
-    }
-
     private void chooseFocus() {
-        choose(1, "选择要标注的车厢或景物模板", templateChoices(),
+        choose(1, "选择要标注的车厢模板", templateChoices(),
                 id -> index.containsKey(id) ? description(index.get(id)) : "", id -> send("focus", id));
     }
 
@@ -160,15 +133,11 @@ final class EditorPanel extends ControlPanel {
 
     private String description(TrainTemplate t) {
         if (authors.containsKey(t.name())) return "只读 · " + authors.get(t.name()) + "   " + dims(t);
-        if (!t.isCar()) {
-            var sc = t.scenery();
-            return type(t) + "  [" + sc.entry() + "→" + sc.exit() + "]   " + dims(t);
-        }
         return type(t) + "   " + dims(t);
     }
 
     private void name(String title, String action) {
-        form(title, args -> send(action, args), Field.id("新 ID", action.startsWith("line") ? unusedId("line_", strings(data, "Routes")) : unusedId("train_", allPlans())));
+        form(title, args -> send(action, args), Field.id("新 ID", unusedId("train_", allPlans())));
     }
 
     void position(boolean create) {
@@ -184,10 +153,6 @@ final class EditorPanel extends ControlPanel {
     }
 
     @Override void body(GuiGraphics g) {
-        if (scenePresetPicker && tab == 0) {
-            drawScenePresetPicker(g);
-            return;
-        }
         if (options != null && tab == pickerPage) {
             section(g, prompt, options.size() + " 项");
             row(g, act("‹ 返回", () -> { cancelPicker(); home(); }));
@@ -239,17 +204,11 @@ final class EditorPanel extends ControlPanel {
 
     void carFrame() {
         skeletonForm("car", "生成车厢 · 宽 9 格，高 7 格",
-                "在附近空地生成可装修的车厢。自动登记会同时设好地板、两个出生点和北侧门标记。", "car", true, false);
+                "在附近空地生成可装修的车厢。自动登记会同时设好地板、两个出生点和北侧门标记。", "car");
     }
 
-    void landscape() {
-        skeletonForm("straight", "生成直道窗景 · 32 × 14 × 25",
-                "生成轨道、路基和两侧的路灯。可在红框外加树木、路牌。两端接缝都是 open，可循环播放。", "straight", false, false);
-    }
-
-    void saveCar() { form("保存车厢 · 车头朝西", "保存后请用【组件与景物标记器】设置地板基准和出生点。",
+    void saveCar() { form("保存车厢 · 车头朝西", "保存后请用【车厢组件标记器】设置地板基准和出生点。",
             a -> send("saveCar", a), Field.id("车厢 ID", suggestId("car"))); }
-    void saveScene() { change(0); scenePresetPicker = true; }
     void appendCar() {
         chooseTemplate(plan.slots().size() + 1, "选择要加到车尾的车厢", id -> {
             nextSlot = plan.slots().size();
@@ -258,14 +217,7 @@ final class EditorPanel extends ControlPanel {
     }
 
     private static String type(TrainTemplate t) {
-        return t.isCar() ? "车厢" : t.scenery().station() ? "站台" : switch (t.scenery().layer()) {
-            case SLICE -> "整段景物";
-            case TRACK -> "轨道";
-            case LEFT -> "左侧";
-            case RIGHT -> "右侧";
-            case FAR_LEFT -> "左远景";
-            case FAR_RIGHT -> "右远景";
-        };
+        return "车厢";
     }
 
     private static String dims(TrainTemplate t) {
@@ -281,24 +233,12 @@ final class EditorPanel extends ControlPanel {
         return prefix;
     }
 
-    private void skeletonForm(String kind, String title, String hint, String defaultPrefix, boolean chooseLength, boolean chooseTransition) {
+    private void skeletonForm(String kind, String title, String hint, String defaultPrefix) {
         String id = suggestId(defaultPrefix);
-        if (chooseLength) {
             form(title, hint, a -> send("guide", kind, a[0], a[1], String.valueOf(a[2].equals("自动登记为模板"))),
                     Field.id("模板 ID", id),
                     new Field("车厢长度", "16", "16", "20", "24"),
                     new Field("保存方式", "自动登记为模板", "自动登记为模板", "仅放骨架不登记"));
-        } else if (chooseTransition) {
-            form(title, hint, a -> send("guide", a[1].startsWith("进隧道") ? "transition_in" : "transition_out",
-                            a[0], "32", String.valueOf(a[2].equals("自动登记为模板"))),
-                    Field.id("模板 ID", id),
-                    new Field("过渡方向", "进隧道 (open→bore)", "进隧道 (open→bore)", "出隧道 (bore→open)"),
-                    new Field("保存方式", "自动登记为模板", "自动登记为模板", "仅放骨架不登记"));
-        } else {
-            form(title, hint, a -> send("guide", kind, a[0], "0", String.valueOf(a[1].equals("自动登记为模板"))),
-                    Field.id("模板 ID", id),
-                    new Field("保存方式", "自动登记为模板", "自动登记为模板", "仅放骨架不登记"));
-        }
     }
 
     private void drawSpecs(GuiGraphics g) {
@@ -311,10 +251,6 @@ final class EditorPanel extends ControlPanel {
         paragraph(g, "• 列车外门(TrainDoorBlock，如深蓝/无烟煤钢门)：靠站上下车必需，须放在车厢 Z 最外侧边沿。", MINT);
         paragraph(g, "• 客房小门(SmallDoorBlock)：设锁名自动配房间钥匙；车轮(WheelBlock)放在底盘 Y=0。", DIM);
         paragraph(g, "• 霓虹灯柱(NEON_PILLAR)：配合 DEVICE:lamp 联动供电与停电；吧凳/沙发/餐盘可直接交互。", DIM);
-        paragraph(g, "【景物与过渡】工地从 +X(东) 进入、-X(西) 离开。3D 红框内为 9×7 车体净空禁区，勿放方块。", TEXT);
-        paragraph(g, "• 普通窗景仅客户端静态渲染、无碰撞；流体、实体、箱子/告示牌/床等特殊渲染方块会被跳过。", GOLD);
-        paragraph(g, "• 仅“可停靠站台”会真实落地并保留容器；站台边沿须紧贴车体，停车线后长度须 ≥ 最长编组。", MINT);
-        paragraph(g, "• 过渡衔接：上一段出口接缝名须等于下一段入口接缝名（如 open → open→bore → bore → bore→open）。", DIM);
         row(g, act("收起建造规格 ▴", () -> showSpecs = false));
     }
 
@@ -363,7 +299,7 @@ final class EditorPanel extends ControlPanel {
                         () -> send("frame", id))));
             }
             actions.add(act("新建空白羊毛框", () -> form("从零搭建 · 框内尺寸",
-                    "在附近空地放置真实羊毛并选中内侧。默认可搭标准车厢。直道窗景可填 32、14、25。原选区会被替换。",
+                    "在附近空地放置真实羊毛并选中内侧。默认可搭标准车厢。原选区会被替换。",
                     a -> send("blankFrame", a), Field.number("长 X · 1–96", 16), Field.number("高 Y · 1–32", 7), Field.number("宽 Z · 1–48", 9))));
             panel.row(g, actions.toArray(Action[]::new));
         }
@@ -385,15 +321,11 @@ final class EditorPanel extends ControlPanel {
                     good(firstCorner.isEmpty() || box != null ? "以脚下定第 1 角" : "以脚下定第 2 角", () -> send("corner")),
                     act("离开建造区", this::leaveWorkshop));
             if (box != null) {
-                row(g, good("保存为车厢", this::saveCar), good("保存为景物", this::saveScene));
+                row(g, good("保存为车厢", this::saveCar));
             }
             woolFrame(this, g, box);
             section(g, "生成可改建的建筑", "默认自动登记为模板");
-            row(g, good("生成车厢", this::carFrame), act("生成直道窗景", this::landscape),
-                    act("过渡场景", () -> skeletonForm("transition", "生成隧道过渡骨架 (32×14×25)",
-                            "+X(东) 为进入端，-X(西) 为离开端，清晰区分进出隧道方向与接缝名。", "tunnel_trans", false, true)),
-                    act("北侧站台", () -> skeletonForm("station", "生成北侧站台骨架 (96×6×6)",
-                            "边沿紧贴 9 宽标准车厢北门，停车线 X=12（绿色警戒块），支持停靠上下车。", "station", false, false)));
+            row(g, good("生成车厢", this::carFrame));
         }
         drawSpecs(g);
         if (focus != null) {
@@ -420,16 +352,10 @@ final class EditorPanel extends ControlPanel {
                 row(g, call("刷新侧视", "focus", id));
             } else {
                 row(g, call("定位原建筑", "locate", id, "-1"),
-                        focus.isCar() ? call("刷新体检", "focus", id) : act("景物与接缝", () -> sceneryForm(focus, null, null)),
+                        call("刷新体检", "focus", id),
                         act("复制模板", () -> form("复制引用 · 保留相同原建筑", a -> send("copyTemplate", id, a[0]), Field.id("新 ID", ""))));
                 if (focus.isCar() && (focus.anchor() == null || focus.spawns().isEmpty())) {
-                    paragraph(g, "提示：请使用【组件与景物标记器】右键该建筑，设定地板基准与玩家出生点。", GOLD);
-                }
-                if (!focus.isCar() && inside) {
-                    row(g, good("点选轨道中线/基准", () -> send("sceneAlign", id)),
-                            act("水平居中 Z", () -> send("sceneCenter", id)),
-                            act("点选站台停车线", () -> send("sceneStop", id)),
-                            call("刷新体检", "focus", id));
+                    paragraph(g, "提示：请使用【车厢组件标记器】右键该建筑，设定地板基准与玩家出生点。", GOLD);
                 }
                 Action delete = warn("删除模板", () -> confirm("删除 " + id, "有引用时拒绝删除。原建筑会保留。", () -> send("deleteTemplate", id)));
                 if (box != null) row(g, act("用选区更新模板", () -> confirm("更新共用模板", "将移动选框，标记保持原世界位置。请核对关联方案。", () -> send("reselect", id))), delete);
@@ -437,12 +363,8 @@ final class EditorPanel extends ControlPanel {
             }
         }
         section(g, "模板库", library.size() + " 项   ·   点击查看侧视、体检、接缝与位置");
-        row(g, filter, act("全部", () -> filter = 0), act("车厢", () -> filter = 1), act("分层景物", () -> filter = 2),
-                act("整段景物", () -> filter = 3), act("站台", () -> filter = 4));
         for (String id : library) {
             var t = index.get(id);
-            if (filter != 0 && filter != (t.isCar() ? 1 : t.scenery().station() ? 4 :
-                    t.scenery().layer() == TrainTemplate.Layer.SLICE ? 3 : 2)) continue;
             item(g, id + "    v" + t.revision(), description(t), focus != null && id.equals(focus.name()),
                     () -> { send("focus", id); home(); });
         }
@@ -451,96 +373,18 @@ final class EditorPanel extends ControlPanel {
             row(g, call("上一页", "library", "" + (page - 1)), call("下一页", "library", "" + (page + 1)));
         }
         gap();
-        tools.templateCommands(g, carIds(), sceneryIds());
-    }
-
-    private void drawScenePresetPicker(GuiGraphics g) {
-        TrainBox box = data.contains("Box") ? TrainBox.load(data.getCompound("Box")) : null;
-        section(g, "保存景物向导 · 选择场景类型", box == null ? "请先框选景物" : "选区 " + box.dimensions());
-        row(g, act("‹ 返回模板管理", () -> { scenePresetPicker = false; home(); }));
-        if (box == null) {
-            paragraph(g, "当前没有锁定选区，请先用【列车选区与模板器】右键两角或脚下定角。", RED);
-            return;
-        }
-        paragraph(g, "景物从 +X(东) 进入、-X(西) 离开。保存后可用【组件与景物标记器】直接点选轨道中线与停车线。", DIM);
-        int midZ = box.width() / 2;
-        item(g, "1. 轨道 / 整段常规景物 (TRACK)", "居中 Z=" + midZ + " · open→open · 需留出 9×7 车体净空", false, () -> {
-            scenePresetPicker = false;
-            sceneryForm(null, new TrainTemplate.Scenery(TrainTemplate.Layer.TRACK, Math.min(4, Math.max(0, box.height() - 1)),
-                            midZ, "open", "open", 0, null),
-                    "常规铁轨与两侧景色。普通窗景仅显示静态模型、无碰撞，保存后可用“点选轨道中线”微调基准。");
-        });
-        item(g, "2. 单侧装饰层 (LEFT / RIGHT / 远景)", "可与轨道层用 + 叠加 · 同段须长度与接缝一致", false, () -> {
-            scenePresetPicker = false;
-            sceneryForm(null, new TrainTemplate.Scenery(TrainTemplate.Layer.RIGHT, Math.min(4, Math.max(0, box.height() - 1)),
-                            box.width() + 8, "open", "open", 0, null),
-                    "单侧路牌/建筑/山体层。左侧须位于轨道 +Z 侧，右侧须位于 -Z 侧；保存后可直接点选假想轨道中线对齐。");
-        });
-        item(g, "3. 过渡场景 (SLICE · 换地貌/进出隧道)", "居中 Z=" + midZ + " · 设置不同入口→出口接缝名", false, () -> {
-            scenePresetPicker = false;
-            sceneryForm(null, new TrainTemplate.Scenery(TrainTemplate.Layer.SLICE, Math.min(4, Math.max(0, box.height() - 1)),
-                            midZ, "open", "bore", 0, null),
-                    "用于连接两种地貌（如雪原 open → 隧道 bore）。+X 侧对应入口接缝，-X 侧对应出口接缝。");
-        });
-        item(g, "4. 可停靠站台 (SLICE + 开门侧)", "真实可下车保留容器 · 边沿紧贴车体 · 需设停车线", false, () -> {
-            scenePresetPicker = false;
-            sceneryForm(null, new TrainTemplate.Scenery(TrainTemplate.Layer.SLICE, 0,
-                            box.width() + 4, "open", "open", Math.min(12, Math.max(0, box.length() - 1)), net.minecraft.core.Direction.NORTH),
-                    "真实可下车站台。按 9 宽标准车厢计，北侧站台中心 Z=宽+4、南侧 Z=-5；保存后可用标记器直接点选停车线。");
-        });
-    }
-
-    private void sceneryForm(TrainTemplate t, TrainTemplate.Scenery preset, String hint) {
-        TrainTemplate.Scenery s = t != null ? t.scenery() : preset;
-        String dialogHint = hint != null ? hint
-                : "基准 Y/中心 Z 为相对选框最小角的偏移（可为负或在框外）。点“常用 ›”可切换已有接缝，也可直接输入新接缝名。";
-        form(t == null ? "保存景物模板" : "编辑景物参数 · " + t.name(), dialogHint,
-                a -> send(t == null ? "saveScene" : "scene", a),
-                t == null ? Field.id("景物 ID", suggestId("scene")) : new Field("景物 ID", t.name(), List.of(t.name())),
-                Field.options("图层", s == null ? "TRACK" : s.layer().name(), "TRACK", "LEFT", "RIGHT", "FAR_LEFT", "FAR_RIGHT", "SLICE"),
-                new Field("地板基准 Y", s == null ? 0 : s.baseY()),
-                new Field("轨道中心 Z", s == null ? 0 : s.centerZ()),
-                Field.editable("入口接缝", s == null ? "open" : s.entry(), seams),
-                Field.editable("出口接缝", s == null ? "open" : s.exit(), seams),
-                new Field("停车线 X", s == null ? 0 : s.stopLine()),
-                Field.options("站台开门侧", s == null || s.side() == null ? "" : s.side().name(), "", "NORTH", "SOUTH"));
+        tools.templateCommands(g, carIds());
     }
 
     private void markers(GuiGraphics g) {
         if (focus == null) {
-            section(g, "组件定位与景物对齐", "尚未选中模板");
-            paragraph(g, "在建造世界手持【组件与景物标记器】直接右键已保存的建筑即可自动选中，或从下方列表挑选。", DIM);
-            row(g, good("选择车厢或景物模板", this::chooseFocus));
+            section(g, "车厢组件定位", "尚未选中模板");
+            paragraph(g, "在建造世界手持【车厢组件标记器】直接右键已保存的建筑即可自动选中，或从下方列表挑选。", DIM);
+            row(g, good("选择车厢模板", this::chooseFocus));
             return;
         }
         String id = focus.name();
         row(g, act("切换模板 · 当前：" + id, this::chooseFocus), call("刷新体检", "focus", id));
-        if (!focus.isCar()) {
-            var sc = focus.scenery();
-            section(g, "景物对齐 · " + id, type(focus) + "  [" + sc.entry() + "→" + sc.exit() + "]  Y=" + sc.baseY() + " Z=" + sc.centerZ());
-            drawHealth(g);
-            if (!data.getBoolean("Workshop")) {
-                paragraph(g, "先前往原建筑，再手持标记器直接点选轨道中线或停车线（世界内实时显示金线与红色车体净空框）。", DIM);
-                row(g, good("前往原建筑并查看 3D 净空", () -> send("locate", id, "-1")));
-                tools.markerInfoCommand(g, focus);
-                return;
-            }
-            paragraph(g, "点选轨道中线时允许点击选框外的参照方块；红框代表标准 9×7 车体净空，金线代表地板与轨心。", DIM);
-            row(g, good("点选轨道中线/基准", () -> send("sceneAlign", id)),
-                    act("一键水平居中 Z", () -> send("sceneCenter", id)),
-                    act("点选站台停车线", () -> send("sceneStop", id)));
-            row(g, call("定位并显示 3D 净空", "locate", id, "-1"),
-                    act("编辑图层与接缝", () -> sceneryForm(focus, null, null)));
-            section(g, "装饰挂点", "可选，用于记录静态装饰坐标");
-            row(g, act("新建装饰标记", () -> form("组件标记 · 右键定位", a ->
-                            send("marker", id, a[0], a[1], a[2], a[3], a[4], a[5]),
-                    Field.id("名称", "deco_1"), new Field("用途", "DECORATION", Arrays.stream(TrainTemplate.Purpose.values()).map(Enum::name).toList(), true),
-                    Field.options("朝向", "UP", "NORTH", "SOUTH", "UP", "DOWN", "WEST", "EAST"),
-                    new Field("宽度", 1), new Field("高度", 1), new Field("外侧净空", 0))));
-            drawMarkerList(g, id);
-            tools.markerInfoCommand(g, focus);
-            return;
-        }
         section(g, "车厢标记 · " + id, "地板基准 " + (focus.anchor() == null ? "最低点(含车轮)" : focus.anchor().toShortString()) + "   " + focus.box());
         if (data.contains("Edition")) {
             paragraph(g, "只读副本   " + data.getString("Edition"), GOLD);
@@ -645,7 +489,7 @@ final class EditorPanel extends ControlPanel {
             return;
         }
         CompoundTag rooms = data.getCompound("Rooms");
-        section(g, plan.name(), "起点 " + plan.origin().toShortString() + "    " + (plan.route().isEmpty() ? "未选线路" : plan.route()));
+        section(g, plan.name(), "起点 " + plan.origin().toShortString() + "    " + (plan.route().isEmpty() ? "自动线路" : plan.route()));
         line(g, "长度 " + range(this::length) + " m    出生 " + range(id -> places.getOrDefault(id, -1))
                 + "    房间 " + range(id -> rooms.contains(id) ? rooms.getInt(id) : -1), MINT);
         cars(g);
@@ -685,255 +529,16 @@ final class EditorPanel extends ControlPanel {
 
     @Override void drop(String group, int from, int to) {
         if (group.equals("car")) { nextSlot = to; send("move", "" + (from + 1), "" + (to + 1)); }
-        else if (group.equals("step")) { nextStep = to; send("stepMove", "" + from, "" + to); }
-    }
-
-    @Override void slide(int mouseX, int begin, int width) {
-        if (path != null) meter = Math.clamp((long)(mouseX - begin) * path.length() / width, 0, path.length());
-    }
-
-    private record StepMeta(String entry, String exit, int length, Set<TrainTemplate.Layer> layers, boolean valid) {
-        boolean transition() { return valid && !entry.equals(exit); }
-        String badge() { return valid ? "[" + entry + "→" + exit + "]" : "[待核对]"; }
-    }
-
-    private StepMeta stepMeta(String raw) {
-        String firstAlt = raw.split("\\|", -1)[0];
-        String[] parts = firstAlt.split("\\+", -1);
-        Set<TrainTemplate.Layer> layers = EnumSet.noneOf(TrainTemplate.Layer.class);
-        String entry = "", exit = "";
-        int len = -1;
-        boolean ok = true;
-        for (String id : parts) {
-            TrainTemplate t = index.get(id);
-            if (t == null || t.isCar()) return new StepMeta("?", "?", 0, layers, false);
-            var sc = t.scenery();
-            layers.add(sc.layer());
-            if (len < 0) {
-                len = t.box().length();
-                entry = sc.entry();
-                exit = sc.exit();
-            } else if (len != t.box().length() || !entry.equals(sc.entry()) || !exit.equals(sc.exit())) {
-                ok = false;
-            }
-        }
-        return new StepMeta(entry, exit, Math.max(0, len), layers, ok && len > 0);
-    }
-
-    private boolean canLayerOn(StepMeta base, TrainTemplate candidate) {
-        if (!base.valid || candidate.isCar()) return false;
-        var sc = candidate.scenery();
-        if (candidate.box().length() != base.length || !sc.entry().equals(base.entry) || !sc.exit().equals(base.exit)) return false;
-        if (base.layers.contains(sc.layer())) return false;
-        if (sc.layer() == TrainTemplate.Layer.SLICE) {
-            return base.layers.stream().allMatch(l -> l == TrainTemplate.Layer.TRACK);
-        }
-        if (base.layers.contains(TrainTemplate.Layer.SLICE)) {
-            return sc.layer() == TrainTemplate.Layer.TRACK;
-        }
-        return true;
-    }
-
-    private void editStep(String op, int n) {
-        List<String> scenes = new ArrayList<>(templateChoices().stream()
-                .filter(id -> index.containsKey(id) && !index.get(id).isCar()).toList());
-        String requiredEntry = null;
-        StepMeta overlayBase = null;
-        if (op.equals("insert") && n > 0 && route != null && n - 1 < route.steps().size()) {
-            StepMeta prev = stepMeta(route.steps().get(n - 1));
-            if (prev.valid) requiredEntry = prev.exit;
-        } else if (op.equals("replace") && n > 0 && route != null && n - 1 < route.steps().size()) {
-            StepMeta prev = stepMeta(route.steps().get(n - 1));
-            if (prev.valid) requiredEntry = prev.exit;
-        } else if (op.equals("layer") && route != null && n < route.steps().size()) {
-            overlayBase = stepMeta(route.steps().get(n));
-        }
-
-        final String wantEntry = requiredEntry;
-        final StepMeta base = overlayBase;
-        if (wantEntry != null) {
-            scenes.sort(Comparator.comparingInt(id -> index.get(id).scenery().entry().equals(wantEntry) ? 0 : 1));
-        } else if (base != null) {
-            scenes.sort(Comparator.comparingInt(id -> canLayerOn(base, index.get(id)) ? 0 : 1));
-        }
-        String title = op.equals("layer") ? "叠加图层到 #" + (n + 1)
-                : wantEntry != null ? "选择片段 #" + (n + 1) + "（需入口: " + wantEntry + "）"
-                : "选择线路片段 #" + (n + 1);
-        choose(3, title, scenes, id -> {
-            TrainTemplate t = index.get(id);
-            if (t == null || t.isCar()) return "选择";
-            var sc = t.scenery();
-            String prefix = "";
-            if (wantEntry != null) prefix = sc.entry().equals(wantEntry) ? "✓可衔接  " : "需过渡  ";
-            else if (base != null) prefix = canLayerOn(base, t) ? "✓可叠加  " : "不兼容  ";
-            return prefix + type(t) + " [" + sc.entry() + "→" + sc.exit() + "] " + t.box().length() + "m";
-        }, id -> {
-            nextStep = n;
-            send("step", Integer.toString(n), op, id);
-        });
-    }
-
-    private Action mode(String label, String mode) {
-        if (route.zones().isEmpty()) return call(label, "mode", mode);
-        return act(label, () -> confirm("切换线路模式", "将清除当前草稿中的分区设置，保留所有景物片段。", () -> send("mode", mode)));
-    }
-
-    private void editZone(int first, String id, int repeat) {
-        form("分区从 #" + (first + 1) + " 开始 · 过渡与循环设置",
-                "入口到“循环起始段”之间的片段只经过 1 次（作为进场过渡）；从循环起始段到本区末段会持续循环。",
-                a -> send("zone", a[0], Integer.toString(first + 1), a[1].equals("单次") ? "once" : a[2]),
-                Field.id("分区 ID", id), new Field("播放", repeat < 0 ? "单次" : "循环", "循环", "单次"),
-                new Field("循环起始段", Math.max(first, repeat) + 1));
-    }
-
-    private void zones(GuiGraphics g) {
-        section(g, "事件分区与切换流转", "点击已有分区可编辑过渡与循环");
-        paragraph(g, "每个区 = [进场过渡(可选, 仅 1 次)] → [循环段 / 单次播完接下区]。切区要求：当前区末段出口 == 目标区首段入口。", DIM);
-        int count = route.steps().size();
-        for (int i = 0; i < route.zones().size(); i++) {
-            var z = route.zones().get(i);
-            int end = i + 1 < route.zones().size() ? route.zones().get(i + 1).first() : count;
-            StepMeta outMeta = end > 0 && end <= count ? stepMeta(route.steps().get(end - 1)) : new StepMeta("?", "?", 0, EnumSet.noneOf(TrainTemplate.Layer.class), false);
-            String flow = z.loops()
-                    ? (z.repeat() > z.first() ? "过渡#" + (z.first() + 1) + "–" + z.repeat() + " → " : "")
-                            + "循环#" + (z.repeat() + 1) + "–" + end
-                    : "单次#" + (z.first() + 1) + "–" + end + (i + 1 < route.zones().size() ? " → 自动接下区" : " → 终点");
-            item(g, z.id() + "   [" + (outMeta.valid ? "出口:" + outMeta.exit : "?") + "]",
-                    flow, step >= z.first() && step < end, () -> editZone(z.first(), z.id(), z.repeat()));
-            if (outMeta.valid && route.zones().size() > 1) {
-                List<String> reachable = new ArrayList<>();
-                List<String> blocked = new ArrayList<>();
-                for (int j = 0; j < route.zones().size(); j++) {
-                    if (j == i) continue;
-                    var other = route.zones().get(j);
-                    StepMeta inMeta = other.first() < count ? stepMeta(route.steps().get(other.first())) : null;
-                    if (inMeta != null && inMeta.valid && outMeta.exit.equals(inMeta.entry)) reachable.add(other.id());
-                    else if (inMeta != null && inMeta.valid) blocked.add(other.id() + "(需入口" + inMeta.entry + ")");
-                }
-                String targetLine = "   可切换 → " + (reachable.isEmpty() ? "无" : String.join("、", reachable))
-                        + (blocked.isEmpty() ? "" : "   |   不可直切: " + String.join("、", blocked));
-                paragraph(g, targetLine, reachable.isEmpty() ? GOLD : DIM);
-            }
-        }
-        var here = route.zones().stream().filter(z -> z.first() == step).findFirst();
-        if (here.isEmpty()) {
-            row(g, good("从 #" + (step + 1) + " 新建分区", () -> editZone(step, "zone_" + (step + 1), step)));
-        } else if (step > 0) {
-            row(g, warn("并入前区", () -> confirm("合并分区", "将移除 " + here.get().id() + " 的分区入口，保留景物。",
-                    () -> send("mergeZone", Integer.toString(step + 1)))));
-        }
     }
 
     private void timeline(GuiGraphics g) {
-        if (plan == null) {
-            section(g, "线路与场景过渡", "请先新建或打开一个列车方案");
-            var ids = allPlans();
-            Action create = good("新建我的列车", () -> position(true));
-            if (ids.isEmpty()) row(g, create);
-            else row(g, create, act("打开已有方案", this::openPlan));
-            gap();
-            tools.routeCommands(g, strings(data, "Routes"));
-            return;
-        }
-        section(g, "线路与场景过渡 · " + plan.name(), route == null ? "请选择或新建线路" : route.name() + "   关联方案 " + String.join(", ", strings(data, "LineRefs")));
-        Action switchPlan = act("切换方案", this::openPlan);
-        Action chooseLine = act("选择已有线路", () -> choose(3, "选择已发布线路", strings(data, "Routes"), id -> "使用此线路", id -> send("route", id)));
-        Action newLine = good("新建线路", () -> name("新建线路", "line"));
-        if (route == null) {
-            paragraph(g, "线路决定经过哪些景物。新建后点「+ 追加片段」按顺序放入景物，想一直行驶就选「无限循环」。", DIM);
-            if (strings(data, "Routes").isEmpty()) row(g, newLine, switchPlan);
-            else row(g, chooseLine, newLine, switchPlan);
-            gap();
-            tools.routeCommands(g, strings(data, "Routes"));
-            return;
-        }
-        List<Action> actions = new ArrayList<>();
-        if (!strings(data, "Routes").isEmpty()) actions.add(chooseLine);
-        actions.add(newLine);
-        actions.add(act("另存线路", () -> name("复制线路到草稿", "lineCopy")));
-        actions.add(act("解除关联", () -> confirm("解除线路关联", "草稿将不再播放窗景。未发布的线路改动会丢失，已发布的线路保留。", () -> send("route", ""))));
-        row(g, actions.toArray(Action[]::new));
-        row(g, route.mode().ordinal(), mode("固定", "FIXED"), mode("无限循环", "INFINITE"),
-                mode("随机分支", "RANDOM"), call("事件分区", "mode", "EVENT"));
-        String modeExplain = switch (route.mode()) {
-            case FIXED -> "固定线路：按顺序播放一次直至终点（相邻段出口须等于下段入口）。";
-            case INFINITE -> "无限循环：首尾相连循环播放（末段出口须等于首段入口）。";
-            case RANDOM -> "随机分支：同位置可用“随机候选”设多个备选，系统仅在接缝匹配的分支间抽取。";
-            case EVENT -> "事件分区：可划分多个场景区，在【行车与观景遥控器】或【副车与事件导演杖】中实时切换。";
-        };
-        paragraph(g, modeExplain, DIM);
-        if (path != null) {
-            int len = path.length();
-            int tail = meter - chosen.stream().mapToInt(this::length).sum() + 1;
-            section(g, meter + " / " + len + " m", "拖动时间轴   ·   金色表示站台");
-            for (int i = 0; i < path.segments().size(); i++) {
-                var p = path.segments().get(i);
-                int left = x + w * p.start() / len, right = x + w * p.end() / len;
-                g.fill(left, y, Math.max(left + 1, right - 1), y + 13, p.stop() >= 0 ? GOLD : i % 2 == 0 ? 0xff477881 : 0xff355b62);
-            }
-            int cursor = x + w * meter / len;
-            g.fill(cursor - 1, y - 2, cursor + 1, y + 15, TEXT);
-            hit(x, y, w, 15, () -> {}, "distance", 0);
-            y += 17;
-            line(g, "车头   " + String.join(" + ", path.segments().get(path.rawIndex(meter)).layers()), MINT);
-            line(g, "车尾   " + String.join(" + ", path.segments().get(path.rawIndex(tail)).layers()), DIM);
-        } else if (!lineError.isEmpty()) {
-            paragraph(g, "✗ " + lineError, RED);
-        }
-        row(g, good("+ 追加片段", () -> editStep("insert", route.steps().size())),
-                act("在 #" + (step + 1) + " 前插入", () -> editStep("insert", step)),
-                switchPlan);
-        if (route.steps().isEmpty()) {
-            paragraph(g, "线路暂无片段。点“+ 追加片段”按行驶顺序加入景物，选择器会优先标出可衔接的模板。", GOLD);
-            gap();
-            tools.routeCommands(g, strings(data, "Routes"));
-            return;
-        }
-        if (route.mode() == RoutePlan.Mode.EVENT) zones(g);
-        StepMeta curMeta = stepMeta(route.steps().get(step));
-        section(g, "选中片段 #" + (step + 1) + "  " + curMeta.badge(), route.steps().get(step));
-        List<Action> edits = new ArrayList<>();
-        edits.add(act("替换片段", () -> editStep("replace", step)));
-        edits.add(act("叠加图层", () -> editStep("layer", step)));
-        if (route.mode() == RoutePlan.Mode.RANDOM) edits.add(act("随机候选", () -> editStep("choice", step)));
-        edits.add(warn("移除片段", () -> send("stepMove", "" + step, "-1")));
-        row(g, edits.toArray(Action[]::new));
-        section(g, "景物播放顺序", "拖动排序 · 绿✓衔接正常 · 红✗需过渡段");
-        StepMeta prevMeta = null;
-        for (int i = 0; i < route.steps().size(); i++) {
-            int k = i;
-            StepMeta meta = stepMeta(route.steps().get(i));
-            if (prevMeta != null && prevMeta.valid && meta.valid) {
-                if (!prevMeta.exit.equals(meta.entry)) {
-                    paragraph(g, "  ✗ 接缝断口：上段出口 [" + prevMeta.exit + "] ≠ 本段入口 [" + meta.entry
-                            + "]（请在中间插入 " + prevMeta.exit + "→" + meta.entry + " 过渡段）", RED);
-                } else if (prevMeta.transition()) {
-                    line(g, "  ↳ 过渡完成 · 接缝 [" + meta.entry + "]", MINT);
-                }
-            }
-            String range = meta.badge() + "  ";
-            if (path != null) {
-                var p = path.segments().get(i);
-                range += (p.stop() < 0 ? "" : "停" + p.stop() + " ") + p.start() + "–" + p.end() + "m";
-            } else if (meta.length > 0) {
-                range += meta.length + "m";
-            }
-            String prefix = "#" + (i + 1) + "  " + (meta.transition() ? "[过渡] " : "") + route.steps().get(i);
-            item(g, prefix, range, i == step, () -> { step = k; home(); }, "step", i);
-            prevMeta = meta;
-        }
-        if (route.mode() == RoutePlan.Mode.INFINITE && route.steps().size() > 0) {
-            StepMeta firstMeta = stepMeta(route.steps().getFirst());
-            if (prevMeta != null && prevMeta.valid && firstMeta.valid) {
-                if (!prevMeta.exit.equals(firstMeta.entry)) {
-                    paragraph(g, "  ✗ 无限循环回环断口：末段出口 [" + prevMeta.exit + "] ≠ 首段入口 [" + firstMeta.entry + "]", RED);
-                } else {
-                    line(g, "  ↻ 首尾回环正常：[" + prevMeta.exit + "] → #1 [" + firstMeta.entry + "]", MINT);
-                }
-            }
-        }
-        gap();
-        tools.routeCommands(g, strings(data, "Routes"));
+        section(g, "自动生成沿途风景", "随列车里程更新");
+        paragraph(g, "发车后自动生成山谷、林地、隧道和水电站。同一趟车的乘客共享路线，停车后从原地继续。", TEXT);
+        if (plan != null) {
+            line(g, "行车安排   " + (plan.route().isEmpty() ? "无限行驶" : plan.route()), MINT);
+            paragraph(g, "站台按行车时刻表停靠。更换车厢无需制作或拼接窗景。", DIM);
+            row(g, good("检查与试车", () -> change(4)));
+        } else row(g, good("打开方案", this::openPlan));
     }
 
     void refreshSources() {
@@ -953,20 +558,18 @@ final class EditorPanel extends ControlPanel {
         var draft = data.getCompound("Draft");
         String seed = "" + draft.getLong("Seed");
         boolean running = screen.running();
-        boolean ready = !plan.slots().isEmpty() && (route == null || path != null);
-        section(g, "1  检查整列车", plan.slots().size() + " 节  ·  " + (route == null ? "无窗景" : route.name()));
+        boolean ready = !plan.slots().isEmpty();
+        section(g, "1  检查整列车", plan.slots().size() + " 节  ·  " + (plan.route().isEmpty() ? "自动线路" : plan.route()));
         if (data.getBoolean("Failed")) paragraph(g, data.getString("Status"), RED);
         else if (data.getBoolean("CheckedAll")) paragraph(g, "整列检查已通过。修改原建筑后，请重新检查。", MINT);
         if (!chosen.isEmpty() && chosen.stream().noneMatch(id -> places.getOrDefault(id, 0) > 0)) {
-            paragraph(g, "当前编组没有出生点，无法上车。请用【组件与景物标记器】为一节车厢添加出生点。", GOLD);
+            paragraph(g, "当前编组没有出生点，无法上车。请用【车厢组件标记器】为一节车厢添加出生点。", GOLD);
         }
         if (plan.slots().isEmpty()) row(g, good("先添加车厢", this::appendCar));
-        else if (route != null && path == null) {
-            paragraph(g, "当前线路存在接缝或缺失问题，请使用【线路与窗景规划书】修正后再检查。", RED);
-        } else if (!data.getBoolean("Busy")) {
+        else if (!data.getBoolean("Busy")) {
             row(g, good("检查全部", () -> send("check")),
                     call("只查 #" + (slot + 1) + " 接缝", "seams", Integer.toString(slot + 1)),
-                    act("试车种子 " + seed, () -> form("设置随机种子", "同一种子可复现随机车厢与窗景。", a -> send("seed", a), new Field("种子", seed))));
+                    act("试车种子 " + seed, () -> form("设置随机种子", "同一种子可复现随机车厢。", a -> send("seed", a), new Field("种子", seed))));
         } else paragraph(g, "正在复核，请稍候…", GOLD);
         if (!data.getString("Target").isEmpty() && !authors.containsKey(data.getString("Target"))) {
             row(g, call("定位错误   " + data.getString("Target"), "locateFault", data.getString("Target")));

@@ -58,7 +58,7 @@ final class YardPanel extends ControlPanel {
         } else if (!data.contains("Author")) {
             section(g, "尚未开通个人车间", "");
             paragraph(g, "个人车间可以制作车厢、私人试跑并提交审核。请联系管理员为你开通工位。", TEXT);
-            paragraph(g, "地图组制作整列车和窗景需要 OP 2 权限，可在创造分页【列车与创作工具】领取对应道具。", DIM);
+            paragraph(g, "地图组制作整列车需要 OP 2 权限，可在创造分页【列车与创作工具】领取对应道具。", DIM);
             if (screen.isAdmin()) {
                 gap();
                 row(g, good("前往「车间管理」授权", () -> change(headings.length - 1)));
@@ -169,7 +169,7 @@ final class YardPanel extends ControlPanel {
         gap();
         var routes = strings(data, "Lines");
         if (routes.isEmpty() || !data.getBoolean("Engine")) {
-            section(g, "试跑线路尚未就绪", "请管理员创建演示车头和 snow_line");
+            section(g, "试跑线路尚未就绪", "请管理员创建演示车头");
             return;
         }
         if (!routes.contains(line)) line = routes.getFirst();
@@ -181,7 +181,7 @@ final class YardPanel extends ControlPanel {
         }
         actions.add(act("退一节", () -> { if (!order.isEmpty()) order = order.substring(0, order.length() - 1); }));
         row(g, actions.toArray(Action[]::new));
-        row(g, routes.indexOf(line), routes.stream().map(r -> act(r.equals("snow_line") ? "雪线 · 经停" : "双线 · 循环",
+        row(g, routes.indexOf(line), routes.stream().map(r -> act(r.equals("auto") ? "自动线路" : r.equals("snow_line") ? "经停站台" : "双线 · 循环",
                 () -> line = r)).toArray(Action[]::new));
         if (!order.isEmpty()) row(g, good("生成试跑副本", () -> send("trial", order, line)));
     }

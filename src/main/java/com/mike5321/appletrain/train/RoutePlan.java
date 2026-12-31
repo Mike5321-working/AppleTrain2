@@ -3,15 +3,13 @@ package com.mike5321.appletrain.train;
 import net.minecraft.nbt.CompoundTag;
 
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.EnumSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Random;
 import java.util.Set;
 
-/** A step is one or more layers joined by '+'. Random routes may use '|' between alternatives. */
+/** Operating timetable only. #N denotes N metres of open running, other entries are physical platforms.
+ * The landscape is generated continuously from the odometer, even across timetable laps. */
 public record RoutePlan(String name, Mode mode, List<String> steps, List<Zone> zones) {
     public enum Mode { FIXED, INFINITE, RANDOM, EVENT }
 
@@ -65,106 +63,65 @@ public record RoutePlan(String name, Mode mode, List<String> steps, List<Zone> z
         if (steps.size() > 256) throw new IllegalArgumentException("线路最多 256 段");
     }
 
+    public static final RoutePlan AUTOMATIC = new RoutePlan("自动线路", Mode.INFINITE, List.of("#960"));
+
+    /** Convert old layered templates to distances before they leave the active catalogue.
+     * Preserve stops and event boundaries. Scenery-only lines become unbounded. */
+    RoutePlan migrate(Map<String, TrainTemplate> templates) {
+        List<String> schedule = new ArrayList<>();
+        boolean legacy = false;
+        for (String step : steps) {
+            if (step.startsWith("#")) {
+                schedule.add(step);
+                continue;
+            }
+            String platform = null;
+            int metres = 320;
+            for (String name : step.split("[+|]")) {
+                TrainTemplate t = templates.get(name);
+                if (t == null || t.isCar()) continue;
+                metres = t.box().length();
+                if (t.scenery().station()) {
+                    platform = name;
+                    break;
+                }
+            }
+            String replacement = platform == null ? "#" + metres : platform;
+            legacy |= !step.equals(replacement);
+            schedule.add(replacement);
+        }
+        if (steps.isEmpty() || legacy && zones.isEmpty() && schedule.stream().allMatch(s -> s.startsWith("#"))) {
+            return new RoutePlan(name, Mode.INFINITE, AUTOMATIC.steps);
+        }
+        return new RoutePlan(name, mode, schedule, zones);
+    }
+
     public Set<String> references() {
         Set<String> ids = new LinkedHashSet<>();
-        for (String step : steps) ids.addAll(Arrays.asList(step.split("[+|]", -1)));
+        for (String step : steps) if (!step.startsWith("#")) ids.add(step);
         return ids;
     }
 
-    void validateStep(String step, Map<String, TrainTemplate> templates) {
-        String[] alternatives = step.split("\\|", -1);
-        if (alternatives.length > 16) throw new IllegalArgumentException("每段最多 16 个候选");
-        for (String option : alternatives) Option.parse(option, templates);
-    }
-
-    /** Validate every path before drawing. A bad branch must not be masked by a lucky seed. */
     public Itinerary resolve(Map<String, TrainTemplate> templates, long seed) {
-        if (steps.isEmpty()) throw new IllegalArgumentException(name + " 没有线路片段");
-        List<List<Option>> options = new ArrayList<>();
-        List<Option> previous = List.of();
-        for (String step : steps) {
-            String[] alternatives = step.split("\\|", -1);
-            if (alternatives.length > 16 || alternatives.length > 1 && mode != Mode.RANDOM) {
-                throw new IllegalArgumentException("仅随机线路可设候选，每段最多 16 项 " + step);
-            }
-            List<Option> current = Arrays.stream(alternatives).map(s -> Option.parse(s, templates)).toList();
-            if (!previous.isEmpty()) {
-                for (Option before : previous) {
-                    if (current.stream().noneMatch(next -> before.exit.equals(next.entry))) {
-                        throw new IllegalArgumentException(name + " 第 " + options.size() + " 段 " + before.layers + " 出口 " + before.exit + " 无法接入 " + step);
-                    }
-                }
-                for (Option after : current) {
-                    if (previous.stream().noneMatch(before -> before.exit.equals(after.entry))) {
-                        throw new IllegalArgumentException(name + " 入口不可达 " + after.layers + " (" + after.entry + ")");
-                    }
-                }
-            }
-            options.add(current);
-            previous = current;
-        }
-        if (mode == Mode.INFINITE && !previous.getFirst().exit.equals(options.getFirst().getFirst().entry)) {
-            throw new IllegalArgumentException(name + " 末段无法接回首段");
-        }
-        if (mode == Mode.EVENT) {
-            checkZones(zones, steps.size());
-            for (int i = 0; i < zones.size(); i++) {
-                Zone zone = zones.get(i);
-                int end = i + 1 == zones.size() ? steps.size() : zones.get(i + 1).first;
-                if (zone.loops() && !options.get(end - 1).getFirst().exit.equals(options.get(zone.repeat).getFirst().entry)) {
-                    throw new IllegalArgumentException(zone.id + " 末段无法接回第 " + (zone.repeat + 1) + " 段");
-                }
-            }
-        }
-        Random random = new Random(seed);
+        if (steps.isEmpty()) throw new IllegalArgumentException(name + " 无行车时刻表");
         List<Itinerary.Segment> segments = new ArrayList<>();
         int start = 0;
-        String seam = null;
-        for (List<Option> step : options) {
-            String required = seam;
-            List<Option> valid = step.stream().filter(c -> required == null || required.equals(c.entry)).toList();
-            Option selected = valid.get(random.nextInt(valid.size()));
-            int end = start + selected.length;
-            segments.add(new Itinerary.Segment(selected.layers, start, end, selected.line < 0 ? -1 : end - selected.line));
-            seam = selected.exit;
-            start = end;
+        for (String step : steps) {
+            if (step.startsWith("#")) {
+                int metres = Integer.parseInt(step.substring(1));
+                if (metres < 1 || metres > 1_000_000) throw new IllegalArgumentException("无效里程");
+                segments.add(new Itinerary.Segment(List.of(), start, start + metres, -1));
+            } else {
+                TrainTemplate t = templates.get(step);
+                if (t == null || t.isCar() || !t.scenery().station()) throw new IllegalArgumentException("无效站台 " + step);
+                int end = start + t.box().length();
+                int stop = end - t.scenery().stopLine();
+                if (stop <= start || stop > end) throw new IllegalArgumentException("停车线越界 " + step);
+                segments.add(new Itinerary.Segment(List.of(step), start, end, stop));
+            }
+            start = segments.getLast().end();
         }
         return new Itinerary(name, mode, segments, zones, List.of());
-    }
-
-    private record Option(List<String> layers, int length, String entry, String exit, int line) {
-        static Option parse(String text, Map<String, TrainTemplate> templates) {
-            List<String> layers = List.of(text.split("\\+", -1));
-            Set<TrainTemplate.Layer> present = EnumSet.noneOf(TrainTemplate.Layer.class);
-            int length = 0;
-            String entry = "", exit = "";
-            int line = -1;
-            for (String id : layers) {
-                TrainTemplate template = templates.get(id);
-                if (template == null || template.isCar()) throw new IllegalArgumentException("景物不存在 " + id);
-                TrainTemplate.Scenery scene = template.scenery();
-                TrainBox box = template.box();
-                if (!present.add(scene.layer()) || scene.layer() == TrainTemplate.Layer.SLICE
-                        && layers.stream().anyMatch(other -> !other.equals(id) && templates.get(other) != null
-                        && !templates.get(other).isCar() && templates.get(other).scenery().layer() != TrainTemplate.Layer.TRACK)) {
-                    throw new IllegalArgumentException("同层重复或完整切片与普通窗景重叠 " + text);
-                }
-                if (length != 0 && (length != box.length() || !entry.equals(scene.entry()) || !exit.equals(scene.exit()))) {
-                    throw new IllegalArgumentException("同段各层长度或接缝不一致 " + text);
-                }
-                length = box.length();
-                entry = scene.entry();
-                exit = scene.exit();
-                if (scene.station()) {
-                    line = scene.stopLine();
-                    if (line < 0 || line >= length) throw new IllegalArgumentException("停车线越界 " + id);
-                }
-                if (Math.abs((long) scene.centerZ()) > 512 || Math.abs((long) scene.baseY()) > 256) {
-                    throw new IllegalArgumentException("景物基准偏移过大 " + id);
-                }
-            }
-            return new Option(layers, length, entry, exit, line);
-        }
     }
 
     public CompoundTag save() {

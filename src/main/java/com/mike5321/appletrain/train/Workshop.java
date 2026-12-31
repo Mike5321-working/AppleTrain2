@@ -196,7 +196,7 @@ public final class Workshop {
         }
     }
 
-    enum ToolMode { SELECT, ANCHOR, SPAWN, MARKER, SCENE_ALIGN, SCENE_STOP }
+    enum ToolMode { SELECT, ANCHOR, SPAWN, MARKER }
     record Selection(@Nullable BlockPos first, @Nullable BlockPos second, ToolMode mode, String template,
                      int revision, @Nullable TrainTemplate.Marker marker) {
         static Selection empty() { return new Selection(null, null, ToolMode.SELECT, "", 0, null); }
@@ -230,7 +230,7 @@ public final class Workshop {
         Selection locked = new Selection(selection.first, pos, ToolMode.SELECT, "", 0, null);
         TrainBox box = locked.box();
         select(player, locked);
-        return "已锁定选区 " + box.dimensions() + " · 可保存为车厢或景物模板";
+        return "已锁定选区 " + box.dimensions() + " · 可保存为车厢模板";
     }
 
     static void locate(ServerPlayer player, TrainTemplate template, BlockPos target) {
@@ -279,7 +279,7 @@ public final class Workshop {
                     && selection(player).mode == ToolMode.SELECT) {
                 TrainData data = TrainData.get(player.serverLevel());
                 if (!data.available()) throw new IllegalStateException("列车存档处于只读保护状态");
-                var hit = data.templates.values().stream().filter(t -> t.box().contains(pos)).findFirst();
+                var hit = data.templates.values().stream().filter(t -> t.isCar() && t.box().contains(pos)).findFirst();
                 if (hit.isPresent()) {
                     TrainTemplate t = hit.get();
                     if (!data.yard.editions.containsKey(t.name())) mark(player, t, ToolMode.SELECT, null);
@@ -313,27 +313,12 @@ public final class Workshop {
             Selection locked = new Selection(selection.first, pos, ToolMode.SELECT, "", 0, null);
             TrainBox box = locked.box();
             select(player, locked);
-            return "② 已锁定选区 " + box.dimensions() + " · 右键空气保存为车厢或景物模板";
+            return "② 已锁定选区 " + box.dimensions() + " · 右键空气保存为车厢模板";
         }
         data.yard.editable(selection.template);
         TrainTemplate template = data.templates.get(selection.template);
         if (template == null || selection.revision != template.revision()) throw new IllegalArgumentException("模板已被修改，请重新选择标记模式");
         BlockPos local = template.box().local(pos);
-        if (selection.mode == ToolMode.SCENE_ALIGN) {
-            TrainTemplate changed = applySceneAlign(template, pos);
-            data.templates.put(template.name(), changed);
-            data.setDirty();
-            mark(player, changed, ToolMode.SELECT, null);
-            return template.name() + " 已对齐基准 Y=" + changed.scenery().baseY() + " · 轨道中心 Z=" + changed.scenery().centerZ();
-        }
-        if (selection.mode == ToolMode.SCENE_STOP) {
-            TrainTemplate changed = applySceneStop(template, pos);
-            data.templates.put(template.name(), changed);
-            data.setDirty();
-            mark(player, changed, ToolMode.SELECT, null);
-            return template.name() + " 已设停车线 X=" + changed.scenery().stopLine()
-                    + " · 开门侧 " + (changed.scenery().side() == net.minecraft.core.Direction.NORTH ? "北" : "南");
-        }
         if (!template.box().contains(pos)) throw new IllegalArgumentException("标记越界 " + pos.toShortString());
         TrainTemplate changed;
         if (selection.mode == ToolMode.SPAWN) {
@@ -363,30 +348,4 @@ public final class Workshop {
         };
     }
 
-    static TrainTemplate applySceneAlign(TrainTemplate template, BlockPos worldPos) {
-        if (template.isCar()) throw new IllegalArgumentException("请选择景物模板");
-        BlockPos local = template.box().local(worldPos);
-        if (Math.abs((long) local.getZ()) > 512 || Math.abs((long) local.getY()) > 256) {
-            throw new IllegalArgumentException("景物基准偏移过大（Y ±256，Z ±512）");
-        }
-        TrainTemplate.Scenery s = template.scenery();
-        return template.scene(new TrainTemplate.Scenery(
-                s.layer(), local.getY(), local.getZ(), s.entry(), s.exit(), s.stopLine(), s.side()));
-    }
-
-    static TrainTemplate applySceneStop(TrainTemplate template, BlockPos worldPos) {
-        if (template.isCar()) throw new IllegalArgumentException("请选择景物模板");
-        int stopX = template.box().local(worldPos).getX();
-        if (stopX < 0 || stopX >= template.box().length()) {
-            throw new IllegalArgumentException("停车线 X 须落在景物长度范围内 0–" + (template.box().length() - 1));
-        }
-        TrainTemplate.Scenery s = template.scenery();
-        net.minecraft.core.Direction side = s.side();
-        if (side == null) {
-            // Box center north (-Z) of track centerZ means platform is on the NORTH side of the train.
-            side = (template.box().width() / 2) < s.centerZ() ? net.minecraft.core.Direction.NORTH : net.minecraft.core.Direction.SOUTH;
-        }
-        return template.scene(new TrainTemplate.Scenery(
-                TrainTemplate.Layer.SLICE, s.baseY(), s.centerZ(), s.entry(), s.exit(), stopX, side));
-    }
 }

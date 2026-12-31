@@ -33,8 +33,6 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import net.neoforged.neoforge.network.connection.ConnectionType;
 import net.neoforged.neoforge.network.registration.ChannelAttributes;
 
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.util.List;
 import java.util.UUID;
 
@@ -78,8 +76,6 @@ public final class Phase6CompatGameTests {
         List<String> sodiumOnlyMixins = List.of(
                 ModMixinPlugin.SODIUM_COMPAT_PACKAGE + "DefaultChunkRendererMixin",
                 ModMixinPlugin.SODIUM_COMPAT_PACKAGE + "DefaultShaderInterfaceMixin",
-                ModMixinPlugin.SODIUM_COMPAT_PACKAGE + "OcclusionCullerMixin",
-                ModMixinPlugin.SODIUM_COMPAT_PACKAGE + "RenderSectionManagerMixin",
                 ModMixinPlugin.SODIUM_COMPAT_PACKAGE + "ShaderLoaderMixin"
         );
         List<String> irisSodiumMixins = List.of(
@@ -154,57 +150,10 @@ public final class Phase6CompatGameTests {
         assertTrue(helper, patched.equals(SodiumSceneryHelper.patchSodiumVertexShader(patched)),
                 "patchSodiumVertexShader must be idempotent");
 
-        // 2. Verify std140 UBO buffer math across train & scenery sections
-        ByteBuffer ubo = ByteBuffer.allocateDirect(256 * SodiumSceneryHelper.SECTION_STRIDE_BYTES)
-                .order(ByteOrder.nativeOrder());
-
-        // Pre-fill slot 0 with non-zero garbage and verify trainMoving=false zeroes all 4 floats
-        ubo.putFloat(0, 99f);
-        ubo.putFloat(4, 99f);
-        ubo.putFloat(8, 99f);
-        ubo.putFloat(12, 99f);
-        SodiumSceneryHelper.writeSectionOffset(ubo, 0, 16, 128, -528, -535, 0.25f, 0.5f, 0.75f, false, 0f, 100f);
-        assertFloatNear(helper, ubo.getFloat(0), 0f, 1e-4f, "Stopped train X offset must be 0");
-        assertFloatNear(helper, ubo.getFloat(4), 0f, 1e-4f, "Stopped train Y offset must be 0");
-        assertFloatNear(helper, ubo.getFloat(8), 0f, 1e-4f, "Stopped train Z offset must be 0");
-        assertFloatNear(helper, ubo.getFloat(12), 0f, 1e-4f, "Stopped train W padding must be 0");
-
-        // Train section (Y=128 -> sectionY=8 >= 4, zSection=0) must stay anchored at (0, 0, 0) while moving
-        SodiumSceneryHelper.writeSectionOffset(ubo, 1, 32, 128, -528, -535, 0.35f, 0.1f, 0.6f, true, 130f, 250.5f);
-        int base1 = SodiumSceneryHelper.SECTION_STRIDE_BYTES;
-        assertFloatNear(helper, ubo.getFloat(base1), 0f, 1e-4f, "Train section X offset must remain 0");
-        assertFloatNear(helper, ubo.getFloat(base1 + 4), 0f, 1e-4f, "Train section Y offset must remain 0");
-        assertFloatNear(helper, ubo.getFloat(base1 + 8), 0f, 1e-4f, "Train section Z offset must remain 0");
-
-        // Center scenery underneath train (Y=16 -> sectionY=1 < 4, zSection=0): lifted +116, dz=0, X scrolls with time
-        SodiumSceneryHelper.writeSectionOffset(ubo, 2, 0, 16, -528, -535, 0f, 0f, 0f, true, 130f, 0f);
-        int base2 = 2 * SodiumSceneryHelper.SECTION_STRIDE_BYTES;
-        float xAtT0 = ubo.getFloat(base2);
-        assertFloatNear(helper, ubo.getFloat(base2 + 4), SodiumSceneryHelper.HEIGHT, 1e-4f,
-                "Center scenery Y must lift by +116");
-        assertFloatNear(helper, ubo.getFloat(base2 + 8), 0f, 1e-4f,
-                "Center scenery Z must not shift laterally");
-
-        SodiumSceneryHelper.writeSectionOffset(ubo, 2, 0, 16, -528, -535, 0f, 0f, 0f, true, 130f, 73.8f);
-        float xAtT1 = ubo.getFloat(base2);
-        assertFloatNear(helper, xAtT1 - xAtT0, 130f, 1e-3f,
-                "Scenery X must advance by trainSpeed blocks after 73.8 ticks");
-
-        // Side scenery bands: zSection <= -8 shifts Z by +TILE_WIDTH; zSection >= 8 shifts Z by -TILE_WIDTH
-        // cameraIntZ = 0 -> camera section Z = 0; blockZ = -128 -> zSection = -8; blockZ = +128 -> zSection = +8
-        SodiumSceneryHelper.writeSectionOffset(ubo, 3, 0, 16, -128, 0, 0f, 0f, 0f, true, 130f, 10f);
-        int base3 = 3 * SodiumSceneryHelper.SECTION_STRIDE_BYTES;
-        assertFloatNear(helper, ubo.getFloat(base3 + 4), SodiumSceneryHelper.HEIGHT, 1e-4f,
-                "Left scenery band Y must lift by +116");
-        assertFloatNear(helper, ubo.getFloat(base3 + 8), SodiumSceneryHelper.TILE_WIDTH, 1e-4f,
-                "Left scenery band (zSection <= -8) must shift Z by +TILE_WIDTH");
-
-        SodiumSceneryHelper.writeSectionOffset(ubo, 4, 0, 16, 128, 0, 0f, 0f, 0f, true, 130f, 10f);
-        int base4 = 4 * SodiumSceneryHelper.SECTION_STRIDE_BYTES;
-        assertFloatNear(helper, ubo.getFloat(base4 + 4), SodiumSceneryHelper.HEIGHT, 1e-4f,
-                "Right scenery band Y must lift by +116");
-        assertFloatNear(helper, ubo.getFloat(base4 + 8), -SodiumSceneryHelper.TILE_WIDTH, 1e-4f,
-                "Right scenery band (zSection >= 8) must shift Z by -TILE_WIDTH");
+        assertTrue(helper, !SodiumSceneryHelper.hidden(64, -112, 0), "Train must remain visible");
+        assertTrue(helper, SodiumSceneryHelper.hidden(48, 0, 0), "Underground copies must be hidden");
+        assertTrue(helper, SodiumSceneryHelper.hidden(128, -128, 0)
+                && SodiumSceneryHelper.hidden(128, 128, 0), "Old backdrop strips must be hidden");
 
         helper.succeed();
     }

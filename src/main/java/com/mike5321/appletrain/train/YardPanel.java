@@ -46,7 +46,7 @@ final class YardPanel {
             case SELECT -> session.first == null ? "选择第一角" : "选择第二角";
             case ANCHOR -> "标记地板基准";
             case SPAWN -> "标记出生点下方地板";
-            case MARKER, SCENE_ALIGN, SCENE_STOP -> "";
+            case MARKER -> "";
         };
         tag.putString("Mode", "工位 " + a.selected + " · " + label);
         if (session.first != null) tag.putLong("First", session.first.asLong());
@@ -262,7 +262,7 @@ final class YardPanel {
         if (Yard.trial(p.level()) && SampleRide.active(TrainService.active(p.serverLevel()))) {
             var r = TrainService.active(p.serverLevel());
             tag.putBoolean("Sample", true);
-            tag.putString("Line", r.plan.route());
+            tag.putString("Line", r.route.name());
             tag.putInt("Speed", r.speed());
             tag.putInt("Metres", (int) r.distance());
         } else if (a != null && a.allowed) {
@@ -293,7 +293,7 @@ final class YardPanel {
                     tag.putIntArray("Floor", map);
                 }
             }
-            tag.put("Lines", TrainTags.strings(YardTrial.LINES.stream().filter(b.data.routes::containsKey).toList()));
+            tag.put("Lines", TrainTags.strings(YardTrial.LINES.stream().filter(r -> r.equals("auto") || b.data.routes.containsKey(r)).toList()));
             tag.putBoolean("Engine", b.data.templates.containsKey("engine"));
             tag.put("Mine", TrainTags.write(b.editions.values().stream().filter(e -> e.owner.equals(p.getUUID())).toList(), e -> {
                 var item = new CompoundTag();
@@ -308,7 +308,7 @@ final class YardPanel {
             if (Yard.trial(p.level())) {
                 var r = TrainService.active(p.serverLevel());
                 if (r != null) {
-                    tag.putString("Line", r.plan.route());
+                    tag.putString("Line", r.route.name());
                     tag.putString("Station", switch (r.station) {
                         case NONE -> r.ended ? "已到终点" : r.speed() == 0 ? "停车" : "行驶中";
                         case WAITING, BUILDING -> "正在靠站";

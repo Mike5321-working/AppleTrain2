@@ -79,14 +79,12 @@ public final class ExpressGameTests {
         first.edit(data, "candidate", List.of("1", "dining"));
         first.edit(data, "pick", List.of("1", "coach"));
         first.edit(data, "lock", List.of("2"));
-        first.edit(data, "line", List.of("snow"));
         rejects(test, () -> first.edit(data, "move", List.of("1", "2")), "dragging through a lock");
         rejects(test, () -> first.edit(data, "move", List.of("1", "0")), "renumbering a lock");
         rejects(test, () -> first.edit(data, "slot", List.of("2", "coach")), "changing a lock");
         test.assertTrue(data.plan("blue").equals(original) && data.routes.isEmpty(), "working copy leaked into dispatch");
         PlanDraft reloaded = PlanDraft.load(first.save());
         test.assertTrue(reloaded.picks.equals(Map.of(1, "coach")) && reloaded.plan.slots().get(1).locked(), "lost pin/lock");
-        first.edit(data, "route", List.of(""));
         data.editor.publish(first, Map.of("coach", 1234L));
         test.assertTrue(data.plan("blue").revision() == 5, "private edit count became the release number");
         rejects(test, () -> data.editor.publish(second, Map.of()), "stale editor");
@@ -105,27 +103,13 @@ public final class ExpressGameTests {
     }
 
     @GameTest(template = "empty", batch = "phase14_editor")
-    public static void editableRouteRespectsOtherAuthors(GameTestHelper test) {
-        TrainData data = new TrainData();
-        var box = new TrainBox(BlockPos.ZERO, new BlockPos(11, 5, 4));
-        data.templates.put("field", new TrainTemplate("field", 1, box, null, List.of(), List.of(),
-                new TrainTemplate.Scenery(TrainTemplate.Layer.LEFT, 1, -12, "open", "open", 0, null)));
-        data.templates.put("track", new TrainTemplate("track", 1, box, null, List.of(), List.of(),
-                new TrainTemplate.Scenery(TrainTemplate.Layer.TRACK, 1, 2, "open", "open", 0, null)));
-        var route = new RoutePlan("road", RoutePlan.Mode.FIXED, List.of("track"));
-        data.routes.put("road", route);
-        PlanDraft d = PlanDraft.create("a", BlockPos.ZERO);
-        d.edit(data, "route", List.of("road"));
-        d.edit(data, "step", List.of("0", "layer", "field"));
-        rejects(test, () -> d.edit(data, "step", List.of("0", "layer", "field")), "duplicate layers");
-        d.edit(data, "step", List.of("1", "insert", "track"));
-        d.edit(data, "stepMove", List.of("1", "0"));
-        test.assertTrue(d.line.resolve(data.templates, 42).length() == 24 && d.line.steps().get(0).equals("track"), "timeline reordered incorrectly");
-        data.routes.put("road", new RoutePlan("road", RoutePlan.Mode.INFINITE, route.steps()));
-        rejects(test, () -> d.validate(data), "overwrote a shared route");
-        d.edit(data, "lineCopy", List.of("backup"));
-        d.validate(data);
-        test.assertTrue(d.line.steps().size() == 2 && d.baseLine == null, "timeline lost on route fork");
+    public static void rejectRetiredSceneryActions(GameTestHelper test) {
+        var data = new TrainData();
+        var draft = PlanDraft.create("a", BlockPos.ZERO);
+        for (String action : List.of("line", "lineCopy", "step", "loop", "route", "saveScene", "sceneAlign", "sceneStop")) {
+            rejects(test, () -> draft.edit(data, action, List.of("old")), action);
+        }
+        test.assertTrue(draft.line == null && draft.plan.route().isEmpty(), "Custom route mutation");
         test.succeed();
     }
 }

@@ -42,7 +42,6 @@ final class Assembly implements AutoCloseable {
     private final Map<String, TemplateSnapshot> scenery = new LinkedHashMap<>();
     private final List<String> report = new ArrayList<>();
     private final SiteCheck targets = new SiteCheck();
-    private final LayerCheck layers = new LayerCheck();
     private TemplateSnapshot.Capture capture;
     private final List<CarInstance> cars = new ArrayList<>();
     private final Set<BlockPos> endWindows = new LinkedHashSet<>();
@@ -98,10 +97,8 @@ final class Assembly implements AutoCloseable {
             if (line == null || !line.name().equals(plan.route())) throw new IllegalArgumentException("线路不符 " + plan.route());
             route = line.resolve(data.templates, seed);
             for (String id : line.references()) definitions.put(id, data.template(id, false));
-            layers.include(line, definitions);
         } else {
-            route = Itinerary.EMPTY;
-            report.add("未绑定线路，可静态检查车体");
+            route = RoutePlan.AUTOMATIC.resolve(Map.of(), seed);
         }
         if (definitions.size() > 64 || definitions.values().stream().mapToLong(t -> t.box().volume()).sum() > 1_048_576L) {
             throw new IllegalArgumentException(plan.name() + " 超出 64 种模板或 1048576 格读取预算");
@@ -169,9 +166,9 @@ final class Assembly implements AutoCloseable {
         }
         if (cars.isEmpty()) {
             planLayout();
-            checkScenery();
+            checkPlatforms();
         }
-        if (!layers.tick(snapshots, report) || !destinations.ready() || !targets.tick(world)) return false;
+        if (!destinations.ready() || !targets.tick(world)) return false;
         report.forEach(output);
         output.accept(plan.name() + " v" + plan.revision() + " 长度 " + minLength + "–" + maxLength
                 + "，最长车尾 X=" + (plan.origin().getX() + maxLength - 1)
@@ -286,7 +283,7 @@ final class Assembly implements AutoCloseable {
         if (tail.stream().noneMatch(p -> p.getZ() == 0 && head.contains(p))) report.add(label + " 通道偏心");
     }
 
-    private void checkScenery() {
+    private void checkPlatforms() {
         Set<String> used = new LinkedHashSet<>();
         route.segments().forEach(s -> used.addAll(s.layers()));
         for (TemplateSnapshot snap : scenery.values()) {
@@ -296,10 +293,6 @@ final class Assembly implements AutoCloseable {
                 BlockPos pos = snap.local(i);
                 int y = pos.getY() - scene.baseY(), z = pos.getZ() - scene.centerZ();
                 if (y >= minY && y <= maxY && z >= minZ && z <= maxZ) throw snap.error("侵入车体净空", pos);
-                if ((scene.layer() == TrainTemplate.Layer.LEFT || scene.layer() == TrainTemplate.Layer.FAR_LEFT) && z <= maxZ
-                        || (scene.layer() == TrainTemplate.Layer.RIGHT || scene.layer() == TrainTemplate.Layer.FAR_RIGHT) && z >= minZ) {
-                    throw snap.error("左右层位置与轨道中心不符", pos);
-                }
             }
             if (scene.station()) {
                 TrainBox box = platformAt(plan.origin(), snap);

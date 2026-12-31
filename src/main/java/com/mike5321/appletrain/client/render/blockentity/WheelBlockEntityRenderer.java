@@ -91,8 +91,8 @@ public class WheelBlockEntityRenderer extends AnimatableBlockEntityRenderer<Whee
                 double distance = train.displayDistance(partialTick);
                 degrees = (float) ((distance * 64.8) % 360.0);
             }
-        } else if (train != null && train.legacyScrolling()) {
-            degrees = (train.getTime() + partialTick) * train.getSpeed() * 0.9f;
+        } else if (train != null) {
+            degrees = (float) ((train.landscapeDistance(partialTick) * 64.8) % 360.0);
         }
         poseStack.mulPose(Axis.ZP.rotationDegrees(degrees));
         super.render(entity, partialTick, poseStack, bufferSource, packedLight, packedOverlay);

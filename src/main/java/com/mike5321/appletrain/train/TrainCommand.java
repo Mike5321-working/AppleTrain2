@@ -36,7 +36,7 @@ import static net.minecraft.commands.Commands.literal;
 public final class TrainCommand {
     private TrainCommand() {}
 
-    private enum Kind { CAR, SCENERY, PLAN, ROUTE, NAME }
+    private enum Kind { CAR, PLAN, ROUTE, NAME }
 
     private record Input(CommandContext<CommandSourceStack> context, TrainData data, ServerLevel world) {
         CommandSourceStack source() { return context.getSource(); }
@@ -57,10 +57,6 @@ public final class TrainCommand {
             WorkshopFrame.checkSelection(data, t.box());
             data.templates.put(t.name(), t);
             changed(t.name() + " v" + t.revision() + " " + t.box() + " " + t.box().dimensions());
-        }
-        void route(RoutePlan r) {
-            data.routes.put(r.name(), r);
-            changed(r.name() + " " + r.mode() + " " + r.steps());
         }
     }
 
@@ -88,7 +84,7 @@ public final class TrainCommand {
         return switch (kind) {
             case PLAN -> List.copyOf(data.plans.keySet());
             case ROUTE -> List.copyOf(data.routes.keySet());
-            case CAR, SCENERY -> data.templates.values().stream().filter(t -> t.isCar() == (kind == Kind.CAR))
+            case CAR -> data.templates.values().stream().filter(TrainTemplate::isCar)
                     .map(TrainTemplate::name).toList();
             case NAME -> List.of();
         };
@@ -151,8 +147,7 @@ public final class TrainCommand {
                     i.data.service.createDemo(i.world, i.pos("site"), i.pos("origin"), i::say);
                     i.say("正在检查演示工地，完成后可运行 check demo");
                 }))))));
-        root.then(templates(true));
-        root.then(templates(false));
+        root.then(templates());
         root.then(plans());
         root.then(slots());
         root.then(routes());
@@ -362,8 +357,8 @@ public final class TrainCommand {
             long at = Math.min(view.units() / 72, run.route.terminus() - 1);
             var current = run.route.window(at, at).getFirst();
             var next = run.route.window(current.end(), current.end());
-            i.say("当前段 " + current.segment().layers() + " · 下一段 "
-                    + (next.isEmpty() ? "终点" : next.getFirst().segment().layers()));
+            i.say("自动窗景 · 当前段 " + (current.index() + 1) + " · 下一段 "
+                    + (next.isEmpty() ? "终点" : Integer.toString(next.getFirst().index() + 1)));
             if (run.route.event()) {
                 var v = run.route.visits().getLast();
                 i.say("分区 " + run.route.zoneAt(current.index()).id() + (v.at() > at
@@ -374,29 +369,27 @@ public final class TrainCommand {
         if (!run.problem.isEmpty()) i.say(run.problem);
     }
 
-    private static LiteralArgumentBuilder<CommandSourceStack> templates(boolean car) {
-        Kind kind = car ? Kind.CAR : Kind.SCENERY;
-        var root = literal(car ? "car" : "scenery");
+    private static LiteralArgumentBuilder<CommandSourceStack> templates() {
+        Kind kind = Kind.CAR;
+        var root = literal("car");
         root.then(literal("list").executes(action(i -> i.say(names(i.context, kind).toString()))));
         var save = id(Kind.NAME);
-        if (car) save.executes(action(i -> save(i, true, "")));
-        else save.then(choice("format", "layers", "slice").executes(action(i -> save(i, false, i.text("format")))));
+        save.executes(action(TrainCommand::save));
         root.then(literal("save").then(save));
-        root.then(literal("update").then(id(kind).executes(action(i -> i.template(i.data.template(i.id(), car)
+        root.then(literal("update").then(id(kind).executes(action(i -> i.template(i.data.template(i.id(), true)
                 .reselect(Workshop.selection(i.player()).box()))))));
         root.then(literal("info").then(id(kind).executes(action(i -> {
-            TrainTemplate t = i.data.template(i.id(), car);
+            TrainTemplate t = i.data.template(i.id(), true);
             i.say(t.name() + " v" + t.revision() + " " + t.box() + " " + t.box().dimensions()
                     + " · 引用 " + i.data.references(i.id()));
             var edition = i.data.yard.editions.get(i.id());
             if (edition != null) i.say(edition.summary());
-            if (car) i.say("基准 " + (t.anchor() == null ? "最低点" : t.anchor()) + " · 出生 " + t.spawns());
-            else i.say(t.scenery().toString());
+            i.say("基准 " + (t.anchor() == null ? "最低点" : t.anchor()) + " · 出生 " + t.spawns());
             if (!t.markers().isEmpty()) i.say(t.markers().toString());
         }))));
         root.then(literal("refs").then(id(kind).executes(action(i -> i.say(i.data.references(i.id()).toString())))));
         root.then(literal("delete").then(id(kind).executes(action(i -> {
-            i.data.template(i.id(), car);
+            i.data.template(i.id(), true);
             List<String> refs = i.data.references(i.id());
             if (!refs.isEmpty()) throw new IllegalStateException("仍被引用 " + refs);
             i.data.yard.editable(i.id());
@@ -409,75 +402,47 @@ public final class TrainCommand {
                                 .then(argument("width", IntegerArgumentType.integer(1, 32))
                                         .then(argument("height", IntegerArgumentType.integer(1, 32))
                                                 .then(argument("clearance", IntegerArgumentType.integer(0, 32))
-                                                        .executes(action(i -> marker(i, car)))))))))));
+                                                        .executes(action(i -> marker(i)))))))))));
         root.then(literal("unmark").then(id(kind).then(argument("name", TrainIdArgumentType.trainId()).executes(action(i -> {
-            TrainTemplate t = i.data.template(i.id(), car);
+            TrainTemplate t = i.data.template(i.id(), true);
             var markers = t.markers().stream().filter(m -> !m.name().equals(i.text("name"))).toList();
             if (markers.size() == t.markers().size()) throw new IllegalArgumentException("没有这个标记");
             i.template(t.edit(t.anchor(), t.spawns(), markers));
         })))));
-        if (car) {
-            root.then(literal("anchor").then(id(kind).executes(action(i -> {
-                Workshop.mark(i.player(), i.data.template(i.id(), true), Workshop.ToolMode.ANCHOR, null);
-                i.say("请点选基准方块");
-            }))));
-            root.then(literal("spawn").then(id(kind).executes(action(i -> {
-                Workshop.mark(i.player(), i.data.template(i.id(), true), Workshop.ToolMode.SPAWN, null);
-                i.say("请点选站立处的地板，潜行右键结束");
-            }))));
-            root.then(literal("clearAnchor").then(id(kind).executes(action(i -> {
-                TrainTemplate t = i.data.template(i.id(), true);
-                i.template(t.edit(null, t.spawns(), t.markers()));
-            }))));
-            root.then(literal("removeSpawn").then(id(kind).then(argument("index", IntegerArgumentType.integer(1))
-                    .executes(action(i -> {
-                        TrainTemplate t = i.data.template(i.id(), true);
-                        var starts = new ArrayList<>(t.spawns());
-                        if (i.number("index") > starts.size()) throw new IllegalArgumentException("出生点编号越界");
-                        starts.remove(i.number("index") - 1);
-                        i.template(t.edit(t.anchor(), starts, t.markers()));
-                    })))));
-        } else {
-            root.then(literal("configure").then(id(kind)
-                    .then(choice("layer", "track", "left", "right", "far_left", "far_right", "slice")
-                            .then(argument("base", IntegerArgumentType.integer(-256, 256))
-                                    .then(argument("center", IntegerArgumentType.integer(-512, 512))
-                                            .then(argument("entry", TrainIdArgumentType.trainId())
-                                                    .then(argument("exit", TrainIdArgumentType.trainId()).executes(action(i -> {
-                                                        TrainTemplate t = i.data.template(i.id(), false);
-                                                        var layer = TrainTemplate.Layer.valueOf(i.text("layer").toUpperCase(Locale.ROOT));
-                                                        i.template(t.scene(new TrainTemplate.Scenery(layer, i.number("base"), i.number("center"),
-                                                                i.text("entry"), i.text("exit"), 0, null)));
-                                                    })))))))));
-            root.then(literal("station").then(id(kind).then(argument("line", IntegerArgumentType.integer(0, 255))
-                    .then(choice("side", "north", "south").executes(action(i -> {
-                        TrainTemplate t = i.data.template(i.id(), false);
-                        var s = t.scenery();
-                        i.template(t.scene(new TrainTemplate.Scenery(s.layer(), s.baseY(), s.centerZ(),
-                                s.entry(), s.exit(), i.number("line"), Direction.valueOf(i.text("side").toUpperCase(Locale.ROOT)))));
-                    }))))));
-        }
+        root.then(literal("anchor").then(id(kind).executes(action(i -> {
+            Workshop.mark(i.player(), i.data.template(i.id(), true), Workshop.ToolMode.ANCHOR, null);
+            i.say("请点选基准方块");
+        }))));
+        root.then(literal("spawn").then(id(kind).executes(action(i -> {
+            Workshop.mark(i.player(), i.data.template(i.id(), true), Workshop.ToolMode.SPAWN, null);
+            i.say("请点选站立处的地板，潜行右键结束");
+        }))));
+        root.then(literal("clearAnchor").then(id(kind).executes(action(i -> {
+            TrainTemplate t = i.data.template(i.id(), true);
+            i.template(t.edit(null, t.spawns(), t.markers()));
+        }))));
+        root.then(literal("removeSpawn").then(id(kind).then(argument("index", IntegerArgumentType.integer(1))
+                .executes(action(i -> {
+                    TrainTemplate t = i.data.template(i.id(), true);
+                    var starts = new ArrayList<>(t.spawns());
+                    if (i.number("index") > starts.size()) throw new IllegalArgumentException("出生点编号越界");
+                    starts.remove(i.number("index") - 1);
+                    i.template(t.edit(t.anchor(), starts, t.markers()));
+                })))));
         return root;
     }
 
-    private static void save(Input i, boolean car, String format) throws CommandSyntaxException {
+    private static void save(Input i) throws CommandSyntaxException {
         if (i.data.templates.containsKey(i.id())) throw new IllegalArgumentException("模板已存在 " + i.id());
         TrainBox box = Workshop.selection(i.player()).box();
-        TrainTemplate.Scenery scene = null;
-        if (!car) {
-            if (!format.equals("layers") && !format.equals("slice")) throw new IllegalArgumentException("需要 layers 或 slice");
-            scene = new TrainTemplate.Scenery(format.equals("layers") ? TrainTemplate.Layer.TRACK : TrainTemplate.Layer.SLICE,
-                    0, box.width() / 2, "open", "open", 0, null);
-        }
-        i.template(new TrainTemplate(i.id(), 1, box, null, List.of(), List.of(), scene));
+        i.template(TrainTemplate.car(i.id(), box));
     }
 
-    private static void marker(Input i, boolean car) throws CommandSyntaxException {
-        TrainTemplate t = i.data.template(i.id(), car);
+    private static void marker(Input i) throws CommandSyntaxException {
+        TrainTemplate t = i.data.template(i.id(), true);
         var marker = new TrainTemplate.Marker(i.text("name"), TrainTemplate.Purpose.valueOf(i.text("purpose").toUpperCase(Locale.ROOT)),
                 BlockPos.ZERO, Direction.valueOf(i.text("face").toUpperCase(Locale.ROOT)),
                 i.number("width"), i.number("height"), i.number("clearance"));
-        if (!car && marker.purpose() == TrainTemplate.Purpose.END_WINDOW) throw new IllegalArgumentException("端窗只用于车厢");
         Workshop.mark(i.player(), t, Workshop.ToolMode.MARKER, marker);
         i.say("请点选标记 " + marker.name());
     }
@@ -541,24 +506,9 @@ public final class TrainCommand {
     private static LiteralArgumentBuilder<CommandSourceStack> routes() {
         var root = literal("route");
         root.then(literal("list").executes(action(i -> i.say(i.data.routes.keySet().toString()))));
-        root.then(literal("create").then(id(Kind.NAME).then(choice("mode", "fixed", "infinite", "random")
-                .executes(action(i -> {
-                    if (i.data.routes.containsKey(i.id())) throw new IllegalArgumentException("线路已存在");
-                    i.route(new RoutePlan(i.id(), RoutePlan.Mode.valueOf(i.text("mode").toUpperCase(Locale.ROOT)), List.of()));
-                })))));
-        root.then(literal("append").then(id(Kind.ROUTE).then(words(Kind.SCENERY).executes(action(i -> {
-            RoutePlan route = i.data.route(i.id());
-            var steps = new ArrayList<>(route.steps());
-            steps.addAll(List.of(i.text("values").trim().split("\\s+")));
-            RoutePlan changed = new RoutePlan(route.name(), route.mode(), steps, route.zones());
-            changed.references().forEach(id -> i.data.template(id, false));
-            i.route(changed);
-        })))));
-        root.then(literal("clear").then(id(Kind.ROUTE).executes(action(i ->
-                i.route(new RoutePlan(i.id(), i.data.route(i.id()).mode(), List.of()))))));
         root.then(literal("check").then(id(Kind.ROUTE).executes(action(i -> {
             Itinerary order = i.data.route(i.id()).resolve(i.data.templates, 0);
-            i.say("线路接缝检查通过，样例长度 " + order.length() + "，请用 check <方案> 检查实际净空与站台");
+            i.say("时刻表检查通过，长度 " + order.length() + "，请用 check <方案> 检查实际净空与站台");
         }))));
         root.then(literal("info").then(id(Kind.ROUTE).executes(action(i -> i.say(i.data.route(i.id()).toString())))));
         root.then(literal("delete").then(id(Kind.ROUTE).executes(action(i -> {

@@ -7,8 +7,6 @@ import net.caffeinemc.mods.sodium.client.gl.shader.ShaderConstants;
 import net.caffeinemc.mods.sodium.client.gl.shader.ShaderLoader;
 import net.caffeinemc.mods.sodium.client.gl.shader.ShaderType;
 import net.caffeinemc.mods.sodium.client.render.chunk.DefaultChunkRenderer;
-import net.caffeinemc.mods.sodium.client.render.chunk.RenderSectionManager;
-import net.caffeinemc.mods.sodium.client.render.chunk.occlusion.OcclusionCuller;
 import net.caffeinemc.mods.sodium.client.render.chunk.shader.DefaultShaderInterface;
 import net.irisshaders.iris.gl.blending.AlphaTest;
 import net.irisshaders.iris.pipeline.programs.SodiumShader;
@@ -106,12 +104,10 @@ public final class ClientCompatVerifier {
 
     private static final class SodiumVerifier {
         private static void verify() {
-            // Force-load all 5 Sodium mixin target classes so Mixin verifies every injection/local/field target
+            // Force-load all 3 Sodium mixin target classes so Mixin verifies every injection/local/field target
             Class<?>[] targets = {
                     DefaultChunkRenderer.class,
                     DefaultShaderInterface.class,
-                    OcclusionCuller.class,
-                    RenderSectionManager.class,
                     ShaderLoader.class
             };
             for (Class<?> target : targets) {
@@ -152,7 +148,7 @@ public final class ClientCompatVerifier {
             var modList = FMLLoader.getLoadingModList();
             var sodiumMod = modList != null ? modList.getModFileById("sodium") : null;
             String sodiumVer = sodiumMod != null ? sodiumMod.versionString() : "unknown";
-            AppleTrainMod.LOGGER.info("[CompatVerify] Sodium {} Mixins (5/5) and GLSL UBO vertex shader compilation verified.", sodiumVer);
+            AppleTrainMod.LOGGER.info("[CompatVerify] Sodium {} Mixins (3/3) and GLSL UBO vertex shader compilation verified.", sodiumVer);
         }
     }
 

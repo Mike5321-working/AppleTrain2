@@ -46,6 +46,8 @@ public final class TrainData extends SavedData {
     final Map<String, TemplateSnapshot> prototypes = new HashMap<>();
     final TrainEditor editor = new TrainEditor(this);
     private @Nullable CompoundTag unreadable;
+    // Preserve old template metadata outside the active catalogue. Workshop blocks are never erased.
+    private net.minecraft.nbt.ListTag retired = new net.minecraft.nbt.ListTag();
 
     TrainData() { this(Workshop::level); }
 
@@ -94,6 +96,7 @@ public final class TrainData extends SavedData {
     @Override public CompoundTag save(CompoundTag tag, HolderLookup.Provider provider) {
         if (unreadable != null) return unreadable.copy();
         tag.putInt("Version", VERSION);
+        if (!retired.isEmpty()) tag.put("RetiredScenery", retired.copy());
         tag.putString("Workshop", Workshop.KEY.location().toString());
         tag.put("Yard", yard.save());
         tag.put("Templates", TrainTags.write(templates.values().stream()
@@ -132,13 +135,20 @@ public final class TrainData extends SavedData {
             }
             for (TrainTemplate t : TrainTags.read(tag, "Templates", TrainTemplate::load)) result.templates.put(t.name(), t);
             for (TrainPlan p : TrainTags.read(tag, "Plans", TrainPlan::load)) result.plans.put(p.name(), p);
-            for (RoutePlan r : TrainTags.read(tag, "Routes", RoutePlan::load)) result.routes.put(r.name(), r);
+            for (RoutePlan r : TrainTags.read(tag, "Routes", RoutePlan::load)) result.routes.put(r.name(), r.migrate(result.templates));
             for (CompoundTag frame : TrainTags.read(tag, "Frames", t -> t)) {
                 result.frames.put(frame.getUUID("Owner"), WorkshopFrame.load(frame));
             }
             result.selected = tag.getString("Selected");
             result.yard.load(tag.getCompound("Yard"));
             result.editor.load(tag.getCompound("Editor"));
+            result.retired = tag.getList("RetiredScenery", Tag.TAG_COMPOUND).copy();
+            result.templates.values().removeIf(t -> {
+                if (t.isCar() || t.scenery().station()) return false;
+                result.retired.add(t.save());
+                result.setDirty();
+                return true;
+            });
             for (CompoundTag p : TrainTags.read(tag, "Returns", t -> t)) result.returns.put(p.getUUID("Player"), Workshop.ReturnPoint.load(p));
             for (CompoundTag p : TrainTags.read(tag, "Boarding", t -> t)) result.boarding.put(p.getUUID("Player"), Workshop.ReturnPoint.load(p));
             for (Tag p : tag.getList("PendingLobby", Tag.TAG_INT_ARRAY)) result.pendingLobby.add(NbtUtils.loadUUID(p));

@@ -8,10 +8,7 @@ import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 import java.util.List;
 import java.util.Set;
 
-/**
- * Conditional Mixin plugin that switches between vanilla scenery scrolling
- * and Sodium/Iris UBO scenery scrolling based on whether Sodium and Iris are loaded.
- */
+/** Select the legacy map visibility mask for the active graphics backend. */
 public class ModMixinPlugin implements IMixinConfigPlugin {
     public static final String SODIUM_COMPAT_PACKAGE = "com.mike5321.appletrain.mixin.compat.sodium.";
     public static final String VANILLA_SCENERY_MIXIN = "com.mike5321.appletrain.mixin.client.scenery.SceneryLevelRendererMixin";
@@ -44,8 +41,8 @@ public class ModMixinPlugin implements IMixinConfigPlugin {
      * Pure decision helper for conditional scenery Mixin gating across all mod combinations:
      * <ul>
      *   <li>Vanilla (no Sodium): enables {@code SceneryLevelRendererMixin}, disables all {@code compat.sodium.*}.</li>
-     *   <li>Sodium only: disables {@code SceneryLevelRendererMixin} and Iris-specific mixins, enables the 5 Sodium mixins.</li>
-     *   <li>Sodium + Iris: disables {@code SceneryLevelRendererMixin}, enables all 7 Sodium + Iris mixins.</li>
+     *   <li>Sodium only: disables {@code SceneryLevelRendererMixin} and Iris-specific mixins, enables the 3 Sodium mixins.</li>
+     *   <li>Sodium + Iris: disables {@code SceneryLevelRendererMixin}, enables all 5 Sodium + Iris mixins.</li>
      * </ul>
      */
     public static boolean shouldApplyMixinForMods(String mixinClassName, boolean sodiumLoaded, boolean irisLoaded) {
