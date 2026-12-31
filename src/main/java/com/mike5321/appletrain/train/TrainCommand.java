@@ -282,8 +282,22 @@ public final class TrainCommand {
         var root = literal("side");
         root.then(literal("status").executes(action(i -> {
             TrainRun run = SideService.live(i.data);
-            i.say(run.side == null ? "没有副车" : run.side.status());
+            SideService service = i.data.service.side;
+            if (service.preparing()) i.say("正在检查副车与接驳位置");
+            else if (!service.problem().isEmpty()) i.say(service.problem());
+            else i.say(run.side == null ? "没有副车" : run.side.status());
         })));
+        root.then(literal("trigger").then(argument("npc", TrainIdArgumentType.trainId())
+                .suggests((c, b) -> {
+                    TrainData data = TrainData.get(c.getSource().getLevel());
+                    return SharedSuggestionProvider.suggest(java.util.stream.Stream.concat(
+                            data.npcPlans.keySet().stream(), data.plans.keySet().stream()).distinct(), b);
+                }).executes(action(i -> {
+            String name = i.text("npc");
+            TrainPlan plan = i.data.npcPlans.get(name);
+            i.data.service.side.trigger(i.world, plan != null ? plan : i.data.plan(name));
+            i.say("正在随机匹配对接方块 " + name);
+        }))));
         root.then(literal("start").executes(action(i -> requestGuest(i, true, 0)))
                 .then(argument("error", IntegerArgumentType.integer(-8, 8))
                         .executes(action(i -> requestGuest(i, true, i.number("error"))))));

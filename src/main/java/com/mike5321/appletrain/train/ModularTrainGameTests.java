@@ -483,6 +483,7 @@ public final class ModularTrainGameTests {
                 "appletrain:train slot set 我的列车 2 pool 车头 餐车_1",
                 "appletrain:train zone 隧道区",
                 "appletrain:train power device 1 顶灯_1 fail",
+                "appletrain:train side trigger 货运列车",
                 "appletrain:train side approach 副车方案 3 右门 2 左门 0",
                 "appletrain:train yard review yard_1_1_v1 我的列车 1")) {
             var parsed = dispatcher.parse(cmd, op);

@@ -55,7 +55,7 @@ import static com.mike5321.appletrain.train.ModularTrainGameTests.rejects;
 public final class TrainIntegrationGameTests {
     private TrainIntegrationGameTests() {}
 
-    @GameTest(template = "empty", templateNamespace = AppleTrainMod.MOD_ID, batch = "phase9_12_world", timeoutTicks = 2400)
+    @GameTest(template = "empty", templateNamespace = AppleTrainMod.MOD_ID, batch = "phase9_12_world", timeoutTicks = 3100)
     public static void fullDispatchAndRoundTrip(GameTestHelper test) {
         new Trip(test).run();
     }
@@ -501,7 +501,8 @@ public final class TrainIntegrationGameTests {
             map.setReadyArea(AABB.encapsulatingFullBlocks(lobby.east(2), lobby.offset(10, 3, 2)));
             map.setPlayArea(AABB.encapsulatingFullBlocks(head.offset(-16, -6, -12), head.offset(100, 12, 12)));
             map.setSpectatorSpawnPos(new MapVariablesState.PosWithOrientation(Vec3.atBottomCenterOf(head.above()), 0, 0));
-            data.routes.put("direct", new RoutePlan("direct", RoutePlan.Mode.FIXED, List.of("#96")));
+            // Docking requires at least 768 m remaining after departure. Keep the terminus reachable in this test.
+            data.routes.put("direct", new RoutePlan("direct", RoutePlan.Mode.FIXED, List.of("#960")));
             data.plans.put("short", new TrainPlan("short", 1, head, data.plan("demo").move(4, 0).move(2, 0).slots(), "direct"));
             for (int i = 0; i < 7; i++) {
                 TestClient client = Phase5MultiplayerGameTests.connectTestClient(level, UUID.randomUUID(), "TrainTest" + i,
@@ -554,6 +555,28 @@ public final class TrainIntegrationGameTests {
 
         void round(GameMode mode, String plan, int count) {
             round(mode, plan, count, false);
+        }
+
+        long editorToken(TestClient director) {
+            var reply = director.drainPayloads().stream().filter(p -> p instanceof TrainNetwork.Update)
+                    .map(p -> ((TrainNetwork.Update) p).tag()).filter(t -> "Editor".equals(t.getString("Kind")))
+                    .findFirst().orElseThrow();
+            test.assertTrue(!reply.getBoolean("Failed"), reply.getString("Status"));
+            return reply.getLong("Token");
+        }
+
+        void triggerInRound(TrainRun run) {
+            var fixture = WorkshopGuide.buildInLevel(level, data, site.south(60), "npc", "rescue_car", 16, true);
+            var director = Phase5MultiplayerGameTests.connectDirector(level);
+            try {
+                TrainConsole.openTool(director.player(), "events", false);
+                new TrainControl("edit.npcNew", editorToken(director), "rescue\t" + fixture.template().name()).handle(director.player());
+                new TrainControl("edit.npcTest", editorToken(director), "rescue\t" + run.id).handle(director.player());
+                editorToken(director);
+                test.assertTrue(service.side.preparing(), "director did not dispatch a visitor");
+            } finally {
+                Phase5MultiplayerGameTests.disconnectTestClients(level, new ArrayList<>(List.of(director)));
+            }
         }
 
         void round(GameMode mode, String plan, int count, boolean checkReconnect) {
@@ -612,6 +635,7 @@ public final class TrainIntegrationGameTests {
                         if (checkReconnect) verifyReconnect(run);
                         checkUnrelated();
                         if (plan.equals("short")) {
+                            triggerInRound(run);
                             // Leave the train moving. The real odometer and terminus must settle this round.
                             var round = game.journey();
                             UUID doctor = round.doctor(), partner = round.counterpart();
@@ -626,7 +650,19 @@ public final class TrainIntegrationGameTests {
                         } else if (checkReconnect) {
                             level.getData(ModAttachments.GAME_TIME).setTime(0);
                         } else GameFunctions.finalizeGame(level);
-                    }).thenWaitUntil(() -> {
+                    });
+            if (plan.equals("short")) {
+                steps.thenWaitUntil(() -> {
+                    var side = data.active == null ? null : data.active.side;
+                    test.assertTrue(side != null && side.phase == SideRun.Phase.WAITING,
+                            side == null ? "no visitor during game: " + service.side.problem() : side.status());
+                }).thenExecute(() -> {
+                    var run = data.active;
+                    test.assertTrue(game.isRunning() && run.players.size() == count && run.side.deck.size() == 15
+                            && !run.mayExitAt(run.side.main.position()), "opened before client confirmation");
+                });
+            }
+            steps.thenWaitUntil(() -> {
                         if (plan.equals("short")) {
                             var round = game.journey();
                             test.assertTrue(round.outcome() == DoctorRound.Outcome.ARRIVED

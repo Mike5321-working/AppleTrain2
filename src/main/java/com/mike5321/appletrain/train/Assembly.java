@@ -139,6 +139,14 @@ final class Assembly implements AutoCloseable {
 
     /** Optional check-only calls never mutate the destination. */
     boolean prepare(Consumer<String> output) {
+        return prepare(output, false);
+    }
+
+    // Visitor coordinates are relative until a pair has been drawn. SideService surveys the
+    // translated envelope and bridge before announcing it, then checks again before placement.
+    boolean prepareVisitor() { return prepare(ignored -> {}, true); }
+
+    private boolean prepare(Consumer<String> output, boolean visitor) {
         if (prepared) return true;
         if (!sources.ready()) return false;
         if (snapshots.size() < definitions.size()) {
@@ -165,8 +173,8 @@ final class Assembly implements AutoCloseable {
             return true;
         }
         if (cars.isEmpty()) {
-            planLayout();
-            checkPlatforms();
+            planLayout(visitor);
+            if (!visitor) checkPlatforms();
         }
         if (!destinations.ready() || !targets.tick(world)) return false;
         report.forEach(output);
@@ -177,7 +185,7 @@ final class Assembly implements AutoCloseable {
         return true;
     }
 
-    private void planLayout() {
+    private void planLayout(boolean visitor) {
         int actual = 0;
         long maxVolume = 0;
         for (int index = 0; index < chosen.size(); index++) {
@@ -194,9 +202,9 @@ final class Assembly implements AutoCloseable {
                 TrainBox first = carAt(snap, minLength);
                 TrainBox last = carAt(snap, maxLength);
                 TrainBox envelope = new TrainBox(first.min(), last.max());
-                envelope.checkWorld(world, candidate);
+                if (!visitor) envelope.checkWorld(world, candidate);
                 if (mode == Journey.Mode.GAME) checkPlayArea(envelope, number, candidate);
-                targets.add(envelope, plan.name() + " #" + number + " " + candidate, destinations);
+                if (!visitor) targets.add(envelope, plan.name() + " #" + number + " " + candidate, destinations);
                 minY = Math.min(minY, first.min().getY() - plan.origin().getY());
                 maxY = Math.max(maxY, first.max().getY() - plan.origin().getY());
                 minZ = Math.min(minZ, first.min().getZ() - plan.origin().getZ());
@@ -209,9 +217,9 @@ final class Assembly implements AutoCloseable {
             TrainBox dest = carAt(snap, actual);
             if ((maxVolume += largest) > 524288L) throw new IllegalArgumentException(plan.name() + " 最大编组体积超过 524288 格");
             CarInstance car = new CarInstance(UUID.randomUUID(), number, snap.template.name(), snap.version, dest,
-                    snap.template.spawns(), snap.locks.stream().map(s -> CarInstance.room(number, s)).toList(), snap.template.markers());
+                    snap.template.spawns(), snap.locks.stream().map(s -> CarInstance.room(number, s)).toList(), snap.carMarkers);
             cars.add(car);
-            placement.add(snap, dest, number);
+            if (!visitor) placement.add(snap, dest, number);
             if (index == 0) sealEnd(snap, dest, Direction.WEST);
             if (number == chosen.size()) sealEnd(snap, dest, Direction.EAST);
             actual += dest.length();

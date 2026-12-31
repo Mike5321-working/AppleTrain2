@@ -1,6 +1,7 @@
 package com.mike5321.appletrain.train;
 
 import com.mike5321.appletrain.AppleTrainMod;
+import com.mike5321.appletrain.registry.ModBlocks;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.world.GameState;
 import net.minecraft.core.BlockPos;
@@ -37,6 +38,11 @@ public final class ExpressJourneyGameTests {
     @GameTest(template = "empty", templateNamespace = AppleTrainMod.MOD_ID, batch = "express_journey", timeoutTicks = 3600)
     public static void visitingTrainRoundTrip(GameTestHelper test) {
         new Trip(test).start();
+    }
+
+    @GameTest(template = "empty", templateNamespace = AppleTrainMod.MOD_ID, batch = "manual_docking", timeoutTicks = 2400)
+    public static void directorRandomDocking(GameTestHelper test) {
+        new Trip(test).manual();
     }
 
     private static final class Trip implements GameTestListener {
@@ -86,6 +92,99 @@ public final class ExpressJourneyGameTests {
                     test.assertTrue(level.isPositionEntityTicking(chunk.getMiddleBlockPosition(0)), "Track not ticking at " + chunk);
                 }
             }
+        }
+
+        void trigger() {
+            var server = level.getServer();
+            server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), "appletrain:train side trigger 测试货车");
+            test.assertTrue(service.side.preparing(), "manual trigger rejected");
+        }
+
+        void manual() {
+            test.testInfo.addListener(this);
+            level.getDataStorage().set(TrainData.STORAGE, data);
+            state.setGameStatus(GameState.GameStatus.INACTIVE);
+            state.cancelPendingMapReset();
+            var plot = site.below(40);
+            var origin = head.below(40);
+            var area = new TrainBox(track.min().below(40), track.max().below(40));
+            preload(new TrainBox(plot, plot.offset(84, 20, 24)), 0);
+            preload(area, 2);
+            var first = origin.offset(5, 1, -4);
+            var second = first.east(16);
+            var obstruction = first.north(2);
+            test.startSequence().thenWaitUntil(() -> test.assertTrue(hold.ready(), "loading plots"))
+                    .thenExecute(() -> {
+                        var main = WorkshopGuide.buildInLevel(level, data, plot, "car", "regular", 16, true);
+                        var npc = WorkshopGuide.buildInLevel(level, data, plot, "npc", "visitor", 16, true);
+                        var t = npc.template();
+                        data.templates.put(t.name(), t.edit(t.anchor(), t.spawns(), t.markers().stream()
+                                .filter(m -> m.purpose() != TrainTemplate.Purpose.SIDE).toList()));
+                        test.assertTrue(level.getBlockState(main.box().min().offset(5, 2, 0)).is(
+                                ModBlocks.DOCKING_BLOCK.get()), "missing main docking block");
+                        var slot = new TrainPlan.Slot(List.of("regular"));
+                        data.plans.put("home", new TrainPlan("home", 1, origin, List.of(slot, slot), ""));
+                        var visitor = new TrainPlan("测试货车", 1, BlockPos.ZERO,
+                                List.of(new TrainPlan.Slot(List.of("visitor"))), "");
+                        data.npcPlans.put(visitor.name(), visitor);
+                        var saved = TrainData.read(data.save(new CompoundTag(), level.registryAccess()), world -> world);
+                        test.assertTrue(visitor.equals(saved.npcPlans.get(visitor.name())) && !saved.plans.containsKey(visitor.name()),
+                                "director formation lost or published as main");
+                        service.prepare(level, "home", Journey.Mode.STANDALONE, false, 42, feedback::add);
+                    })
+                    .thenWaitUntil(() -> test.assertTrue(data.active != null && data.active.journey.accessible(), feedback.toString()))
+                    .thenExecute(() -> {
+                        service.speed(level, 72);
+                        level.setBlock(obstruction, Blocks.STONE.defaultBlockState(), BlockJournal.FLAGS);
+                        trigger();
+                        command("cancel");
+                        test.assertTrue(side() == null && !service.side.preparing(), "cancelled request leaked");
+                        trigger();
+                    })
+                    .thenWaitUntil(() -> phase(Phase.OPEN))
+                    .thenExecute(() -> {
+                        SideRun s = side();
+                        actor = s.crew;
+                        vehicle = s.vehicle.id();
+                        test.assertTrue(s.main.position().equals(second) && s.guest.position().equals(second.north(4))
+                                && s.deck.size() == 15 && !data.active.mayExitAt(first), "blocked pair was selected");
+                        test.assertTrue(level.getBlockState(obstruction).is(Blocks.STONE), "obstruction replaced");
+                        level.setBlock(obstruction, Blocks.AIR.defaultBlockState(), BlockJournal.FLAGS);
+                        var copy = s.copies.getFirst();
+                        int floor = copy.index(new BlockPos(5, 2, 8));
+                        var savedBlock = copy.states[floor];
+                        copy.states[floor] = Blocks.STONE.defaultBlockState();
+                        rejects(test, () -> new Docking(level, data.active, s.name, s.cars, s.copies), "guest without docking block");
+                        copy.states[floor] = savedBlock;
+                        level.setBlock(second.below(), Blocks.STONE.defaultBlockState(), BlockJournal.FLAGS);
+                        rejects(test, () -> BoardingBridge.verify(level, s), "ordinary floor permitted docking");
+                        level.setBlock(second.below(), savedBlock, BlockJournal.FLAGS);
+                        var pairs = new Docking(level, data.active, s.name, s.cars, s.copies);
+                        test.assertTrue(!pairs.draw(level).main.equals(pairs.draw(level).main) && !pairs.remaining(),
+                                "draw must include both instances exactly once");
+                        s.health = 13;
+                        command("leave");
+                    })
+                    .thenWaitUntil(() -> phase(Phase.AWAY))
+                    .thenExecute(() -> {
+                        level.setBlock(second.north(2), Blocks.STONE.defaultBlockState(), BlockJournal.FLAGS);
+                        command("return");
+                    })
+                    .thenWaitUntil(() -> phase(Phase.OPEN))
+                    .thenExecute(() -> {
+                        SideRun s = side();
+                        test.assertTrue(s.main.position().equals(first) && s.crew.equals(actor) && s.health == 13
+                                && s.vehicle.id().equals(vehicle), "recall failed to re-pair the existing visitor");
+                        level.setBlock(second.north(2), Blocks.AIR.defaultBlockState(), BlockJournal.FLAGS);
+                        service.end(level, Journey.Mode.STANDALONE);
+                    })
+                    .thenWaitUntil(() -> test.assertTrue(!TrainService.occupied(level), feedback.toString()))
+                    .thenExecute(() -> {
+                        test.assertTrue(level.isEmptyBlock(first.north(2).below()) && level.getEntity(actor) == null, "bridge leaked");
+                        for (var t : data.templates.values()) for (var pos : t.box().positions())
+                            level.setBlock(pos, Blocks.AIR.defaultBlockState(), BlockJournal.FLAGS);
+                        restoreFixture();
+                    }).thenSucceed();
         }
 
         void start() {

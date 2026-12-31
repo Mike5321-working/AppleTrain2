@@ -80,6 +80,17 @@ public final class VehicleState {
         }
     }
 
+    // Events and damage addresses are car-local. A new approach changes only the world boxes.
+    VehicleState shifted(BlockPos delta) {
+        var moved = cars.values().stream().map(c -> new CarInstance(c.id(), c.number(), c.template(), c.version(),
+                new TrainBox(c.box().min().offset(delta), c.box().max().offset(delta)),
+                c.spawns(), c.rooms(), c.markers())).toList();
+        var result = new VehicleState(run, vehicle, moved);
+        result.latest.putAll(latest);
+        result.sequence = sequence;
+        return result;
+    }
+
     void onChange(Runnable listener) { onChange = listener; }
     public UUID id() { return vehicle; }
     public UUID run() { return run; }

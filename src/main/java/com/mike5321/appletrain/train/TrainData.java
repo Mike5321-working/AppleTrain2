@@ -28,6 +28,7 @@ public final class TrainData extends SavedData {
 
     final Map<String, TrainTemplate> templates = new LinkedHashMap<>();
     final Map<String, TrainPlan> plans = new LinkedHashMap<>();
+    final Map<String, TrainPlan> npcPlans = new LinkedHashMap<>();
     final Map<String, RoutePlan> routes = new LinkedHashMap<>();
     final Map<UUID, WorkshopFrame> frames = new LinkedHashMap<>();
     final Map<UUID, Workshop.ReturnPoint> boarding = new HashMap<>();
@@ -94,6 +95,9 @@ public final class TrainData extends SavedData {
                 if (p.slots().get(i).candidates().contains(id)) refs.add(p.name() + " #" + (i + 1));
             }
         }
+        for (TrainPlan npc : npcPlans.values()) {
+            if (npc.slots().stream().anyMatch(slot -> slot.candidates().contains(id))) refs.add("NPC " + npc.name());
+        }
         for (RoutePlan route : routes.values()) if (route.references().contains(id)) refs.add("线路 " + route.name());
         return refs;
     }
@@ -107,6 +111,7 @@ public final class TrainData extends SavedData {
         tag.put("Templates", TrainTags.write(templates.values().stream()
                 .filter(t -> !yard.reserved(t.name())).toList(), TrainTemplate::save));
         tag.put("Plans", TrainTags.write(plans.values(), TrainPlan::save));
+        tag.put("NpcPlans", TrainTags.write(npcPlans.values(), TrainPlan::save));
         tag.put("Routes", TrainTags.write(routes.values(), RoutePlan::save));
         tag.putString("Selected", selected);
         tag.put("Editor", editor.save());
@@ -140,6 +145,7 @@ public final class TrainData extends SavedData {
             }
             for (TrainTemplate t : TrainTags.read(tag, "Templates", TrainTemplate::load)) result.templates.put(t.name(), t);
             for (TrainPlan p : TrainTags.read(tag, "Plans", TrainPlan::load)) result.plans.put(p.name(), p);
+            for (TrainPlan p : TrainTags.read(tag, "NpcPlans", TrainPlan::load)) result.npcPlans.put(p.name(), p);
             for (RoutePlan r : TrainTags.read(tag, "Routes", RoutePlan::load)) result.routes.put(r.name(), r.migrate(result.templates));
             for (CompoundTag frame : TrainTags.read(tag, "Frames", t -> t)) {
                 result.frames.put(frame.getUUID("Owner"), WorkshopFrame.load(frame));

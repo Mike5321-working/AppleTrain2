@@ -256,6 +256,7 @@ final class ControlScreen extends Screen {
             }
             case "power" -> pages.add(new Page(power != null ? power : idlePower, 0));
             case "events" -> {
+                if (editor != null && dispatch != null) pages.add(new Page(editor, 5));
                 if (dispatch != null) pages.add(new Page(eventsPanel, 0));
             }
             case "match" -> {

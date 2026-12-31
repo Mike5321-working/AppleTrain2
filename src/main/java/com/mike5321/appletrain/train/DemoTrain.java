@@ -202,6 +202,7 @@ final class DemoTrain implements AutoCloseable {
             put(base, 19, 4, 2, Blocks.WAXED_COPPER_BULB);
             device(markers, "tail_crane", 19, 3, 2);
         } else if (id.equals("dining")) {
+            put(base, 5, 2, 0, ModBlocks.DOCKING_BLOCK.get());
             put(base, 8, 5, 0, Blocks.WAXED_COPPER_BULB);
             put(base, 9, 5, 0, Blocks.WAXED_COPPER_BULB);
             device(markers, "medical", 8, 5, 0);
@@ -257,6 +258,7 @@ final class DemoTrain implements AutoCloseable {
             if (x % 6 <= 1 && x > 7) put(base, x, 3, 1, Blocks.SPRUCE_PLANKS);
         }
         BlockPos hatch = base.offset(5, 3, 8);
+        put(base, 5, 2, 8, ModBlocks.DOCKING_BLOCK.get());
         door(hatch, ModBlocks.NAVY_STEEL_DOOR.get(), "");
         for (BlockPos p : List.of(hatch, hatch.above())) blocks.put(p, blocks.get(p).setValue(SmallDoorBlock.FACING, Direction.SOUTH));
         BlockPos barrelPos = base.offset(8, 3, 7);

@@ -33,7 +33,7 @@ final class ModBlockStates extends BlockStateProvider {
         for (var block : List.of(
                 SMALL_GLASS_DOOR, SMALL_WOOD_DOOR, ANTHRACITE_STEEL_DOOR, KHAKI_STEEL_DOOR, MAROON_STEEL_DOOR,
                 MUNTZ_STEEL_DOOR, NAVY_STEEL_DOOR, COFFEE_TABLE, BAR_TABLE, BAR_STOOL, WHEEL, RUSTED_WHEEL,
-                FOOD_PLATTER, LIGHT_BARRIER)) {
+                FOOD_PLATTER, LIGHT_BARRIER, DOCKING_BLOCK)) {
             simpleBlock(block.get(), models().getExistingFile(block.getId()));
         }
 
@@ -57,7 +57,7 @@ final class ModBlockStates extends BlockStateProvider {
                 SMOOTH_EBONY_SLAB, EBONY_CABINET, EBONY_BOOKSHELF, PANEL_STRIPES, WHITE_OTTOMAN,
                 RED_LEATHER_COUCH, BROWN_LEATHER_COUCH, BEIGE_LEATHER_COUCH, COFFEE_TABLE, BAR_TABLE, BAR_STOOL,
                 HORN, SMALL_BUTTON, ELEVATOR_BUTTON, STAINLESS_STEEL_SPRINKLER, GOLD_SPRINKLER, FOOD_PLATTER,
-                DRINK_TRAY)) {
+                DRINK_TRAY, DOCKING_BLOCK)) {
             itemModels().simpleBlockItem(block.getId());
         }
     }

@@ -534,6 +534,9 @@ public final class ModBlocks {
     public static final DeferredBlock<Block> CHIMNEY = registerDecoration("chimney",
             () -> new ChimneyBlock(BlockBehaviour.Properties.ofFullCopy(Blocks.BEDROCK).noCollission()));
 
+    public static final DeferredBlock<Block> DOCKING_BLOCK = registerBuilding("docking_block",
+            () -> new Block(BlockBehaviour.Properties.ofFullCopy(DARK_STEEL.get())));
+
     // Operator blocks (replaces Fabric BlockSettingsAdditions mixin with native noCollission())
     public static final DeferredBlock<Block> BARRIER_PANEL = registerOperator("barrier_panel",
             () -> new BarrierPanelBlock(BlockBehaviour.Properties.ofFullCopy(ANTHRACITE_STEEL_PANEL.get())

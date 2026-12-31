@@ -119,6 +119,15 @@ public final class Phase5MultiplayerGameTests {
 
     /** Keep the position, inventory and game mode restored by PlayerList and login events. */
     public static TestClient reconnectTestClient(ServerLevel level, UUID uuid, String name) {
+        return connect(level, uuid, name, false);
+    }
+
+    /** Operator fixture for controller tests. Never edit the server's operator list. */
+    public static TestClient connectDirector(ServerLevel level) {
+        return connect(level, UUID.randomUUID(), "Director", true);
+    }
+
+    private static TestClient connect(ServerLevel level, UUID uuid, String name, boolean director) {
         CommonListenerCookie cookie = new CommonListenerCookie(
                 new GameProfile(uuid, name),
                 0,
@@ -126,7 +135,9 @@ public final class Phase5MultiplayerGameTests {
                 false,
                 ConnectionType.NEOFORGE
         );
-        ServerPlayer player = new ServerPlayer(level.getServer(), level, cookie.gameProfile(), cookie.clientInformation());
+        ServerPlayer player = director ? new ServerPlayer(level.getServer(), level, cookie.gameProfile(), cookie.clientInformation()) {
+            @Override public boolean hasPermissions(int required) { return required <= 2; }
+        } : new ServerPlayer(level.getServer(), level, cookie.gameProfile(), cookie.clientInformation());
         Connection connection = new Connection(PacketFlow.SERVERBOUND);
         EmbeddedChannel channel = new EmbeddedChannel(connection);
         net.neoforged.neoforge.network.registration.NetworkRegistry.configureMockConnection(connection);

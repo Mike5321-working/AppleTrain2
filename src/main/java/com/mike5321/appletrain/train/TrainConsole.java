@@ -75,7 +75,7 @@ public final class TrainConsole {
 
     private static boolean needsEditor(String toolId) {
         return switch (toolId) {
-            case "workshop", "templates", "markers", "blueprint", "route", "dispatch", "match" -> true;
+            case "workshop", "templates", "markers", "blueprint", "route", "dispatch", "match", "events" -> true;
             default -> false;
         };
     }
@@ -105,6 +105,7 @@ public final class TrainConsole {
             } else if (!op.equals("refresh")) {
                 if (run == null || !run.id.toString().equals(args.getFirst())) throw new IllegalStateException("行程已更换，请重新确认");
                 switch (op) {
+                    case "sideCancel" -> data.service.side.command(level, "cancel");
                     case "speed" -> data.service.speed(level, Integer.parseInt(args.get(1)));
                     case "resume" -> data.service.speed(level, run.cruiseSpeed);
                     case "zone" -> message = data.service.switchZone(level, args.get(1));
@@ -167,6 +168,13 @@ public final class TrainConsole {
         } else {
             tag.putString("Run", run.id.toString());
             tag.putString("Plan", run.plan.name());
+            tag.putBoolean("PreparingSide", data.service.side.preparing());
+            tag.putString("SideProblem", data.service.side.problem());
+            if (run.side != null) {
+                tag.putString("SideName", run.side.name);
+                tag.putString("SidePhase", run.side.phase.name());
+                tag.putString("SideStatus", run.side.status());
+            }
             tag.putString("Route", run.route.name());
             tag.putString("Mode", run.mode.name());
             tag.putString("Phase", run.phase().name());
