@@ -85,7 +85,7 @@ public record TrainEnvelope(
 
     /** Leave enough room for both masonry walls and the rock above the portal crown. */
     public boolean fitsTunnel() {
-        int edge = ScenerySegmentKind.HALF_CHUNKS_Z * 16 + SCENERY_CENTER_Z;
+        int edge = ScenerySegmentKind.VISIBLE_HALF_Z * 16 + SCENERY_CENTER_Z;
         return mainMinZ() - 3 >= -edge && mainMaxZ() + 3 < edge
                 && SCENERY_RAIL_Y + clearanceHeight + archRise() + 12 <= SceneryTerrainBuilder.MAX_BUILD_Y;
     }

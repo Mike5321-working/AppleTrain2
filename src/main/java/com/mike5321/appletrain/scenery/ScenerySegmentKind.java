@@ -9,8 +9,8 @@ package com.mike5321.appletrain.scenery;
  *   <li>{@link #TUNNEL_EXIT}: Seamless transition emerging from the tunnel exit portal into {@code C}'s entry profile.</li>
  * </ul>
  *
- * <p>Each segment is generated in {@code appletrain:scenery} with a 1-chunk halo padding on both
- * West ({@code -X}) and East ({@code +X}) ends so cross-seam ambient occlusion, lighting, and fluid
+ * <p>Each segment is generated in {@code appletrain:scenery} with a 1-chunk halo on both
+ * X and Z edges so cross-seam ambient occlusion, lighting, and fluid
  * meshing are seamless. Only the active interior chunks ({@link #activeChunksX()}) are displayed.
  */
 public enum ScenerySegmentKind {
@@ -22,9 +22,10 @@ public enum ScenerySegmentKind {
     TUNNEL_BODY("T_MID", 10, false, 20),
     TUNNEL_EXIT("T_OUT", 6, false, 32);
 
-    /** Number of Z chunks per segment strip (-5 .. +5 around chunk Z=0 -> 11 chunks = 176 blocks wide). */
-    public static final int HALF_CHUNKS_Z = 5;
-    public static final int TOTAL_CHUNKS_Z = HALF_CHUNKS_Z * 2 + 1; // 11 chunks = 176 blocks
+    /** Keep the 176-block vista. The outermost row on each side only supplies light and mesh neighbors. */
+    public static final int VISIBLE_HALF_Z = 5;
+    public static final int HALF_CHUNKS_Z = VISIBLE_HALF_Z + 1;
+    public static final int TOTAL_CHUNKS_Z = HALF_CHUNKS_Z * 2 + 1;
     public static final int HALO_CHUNKS_X = 1;
 
     /** Baseloop length in blocks for A + B + C + D (4 * 160 = 640 blocks). */
@@ -87,6 +88,6 @@ public enum ScenerySegmentKind {
 
     /** Center Z chunk offset of this segment's staging band relative to {@code anchorChunkZ}. */
     public int stageBandCenterRelChunkZ() {
-        return northStagingBand ? -11 : 11;
+        return northStagingBand ? -12 : 12;
     }
 }

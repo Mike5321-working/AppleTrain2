@@ -11,13 +11,14 @@ import java.util.Map;
  * live scrolling world positions outside the train windows.
  *
  * <p>Because the shortest cycle between two occurrences of the same {@link ScenerySegmentKind}
- * is {@code A + B + C + D = 640} blocks, within a visible window of {@code [-300, +300]} blocks
- * around the camera every {@link ScenerySegmentKind} occurs at most once. Thus each staged
+ * is {@code A + B + C + D = 640} blocks, within a visible window of {@code [-304, +304]} blocks
+ * around the camera each column occurs at most once, although two ends of a segment may both appear. Thus each staged
  * 16x16x16 {@code RenderSection} maps to at most one exact {@code (dx, dy, dz)} translation per
  * frame — compatible with both Vanilla {@code CHUNK_OFFSET} and Sodium/Iris {@code ubo_SectionOffsets}.
  */
 public final class SceneryScrollMath {
-    /** Half-span of the active scrolling window around the camera's route position (< 320m so each segment is unique). */
+    private static final ScenerySegmentKind[] KINDS = ScenerySegmentKind.values();
+    /** Half-span of the active scrolling window around the camera's route position (< 320m so each column is unique). */
     public static final double VISIBLE_HALF_SPAN_METRES = 304.0;
     /** Vertical displacement used to hide inactive/halo staged sections in GPU shaders. */
     public static final float HIDDEN_OFFSET_Y = -8192.0f;
@@ -36,7 +37,9 @@ public final class SceneryScrollMath {
             double headDistanceMetres,
             double cameraWorldX,
             boolean hideLegacyHarpyBands,
-            Map<ScenerySegmentKind, SceneryLoopGraph.Occurrence> activeSegments
+            Map<ScenerySegmentKind, SectionShift[]> columns,
+            double firstIncompleteAhead,
+            double firstIncompleteBehind
     ) {
         public static FrameContext build(
                 long seed,
@@ -56,34 +59,47 @@ public final class SceneryScrollMath {
                     cameraRouteMetres - VISIBLE_HALF_SPAN_METRES,
                     cameraRouteMetres + VISIBLE_HALF_SPAN_METRES
             );
-            Map<ScenerySegmentKind, SceneryLoopGraph.Occurrence> active = new EnumMap<>(ScenerySegmentKind.class);
-            for (SceneryLoopGraph.Occurrence occ : window) {
-                SceneryLoopGraph.Occurrence prev = active.get(occ.kind());
-                if (prev == null || distanceToInterval(cameraRouteMetres, occ) < distanceToInterval(cameraRouteMetres, prev)) {
-                    active.put(occ.kind(), occ);
+            // A 608 m window may straddle two copies of a 160 m segment on a 640 m lap.
+            // Resolve each 16 m column once, shared by Vanilla and Sodium/Iris.
+            Map<ScenerySegmentKind, SectionShift[]> columns = new EnumMap<>(ScenerySegmentKind.class);
+            for (var occ : window) {
+                ScenerySegmentKind kind = occ.kind();
+                SectionShift[] shifts = columns.computeIfAbsent(kind, k -> new SectionShift[k.activeChunksX()]);
+                double dx = envelope.origin().getX() + headDistanceMetres - occ.endMetres()
+                        - (anchorChunkX + kind.stageActiveStartRelChunkX()) * 16;
+                double dz = envelope.centerZ() - ((anchorChunkZ + kind.stageBandCenterRelChunkZ()) * 16
+                        + TrainEnvelope.SCENERY_CENTER_Z);
+                SectionShift shift = new SectionShift(true, dx, envelope.railY() - TrainEnvelope.SCENERY_RAIL_Y, dz);
+                for (int i = 0; i < shifts.length; i++) {
+                    double center = occ.endMetres() - i * 16 - 8;
+                    if (Math.abs(center - cameraRouteMetres) <= VISIBLE_HALF_SPAN_METRES + 8) {
+                        shifts[i] = shift;
+                    }
                 }
             }
-            return new FrameContext(
-                    seed,
-                    tunnelProbability,
-                    envelope,
-                    anchorChunkX,
-                    anchorChunkZ,
-                    headDistanceMetres,
-                    cameraWorldX,
-                    hideLegacyHarpyBands,
-                    active
-            );
+            return new FrameContext(seed, tunnelProbability, envelope, anchorChunkX, anchorChunkZ,
+                    headDistanceMetres, cameraWorldX, hideLegacyHarpyBands, columns,
+                    Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY);
         }
 
-        private static double distanceToInterval(double m, SceneryLoopGraph.Occurrence occ) {
-            if (m < occ.startMetres()) return occ.startMetres() - m;
-            if (m > occ.endMetres()) return m - occ.endMetres();
-            return 0.0;
+        /** Keep the full window available for loading while suppressing incomplete distant strips on draw. */
+        public FrameContext withDrawLimits(double ahead, double behind) {
+            if (!Double.isFinite(ahead) && !Double.isFinite(behind)) return this;
+            return new FrameContext(seed, tunnelProbability, envelope, anchorChunkX, anchorChunkZ,
+                    headDistanceMetres, cameraWorldX, hideLegacyHarpyBands, columns, ahead, behind);
+        }
+
+        public SectionShift column(ScenerySegmentKind kind, int index) {
+            SectionShift[] shifts = columns.get(kind);
+            return shifts == null || shifts[index] == null ? SectionShift.HIDDEN : shifts[index];
         }
     }
 
     private SceneryScrollMath() {
+    }
+
+    public static boolean withinDrawLimits(double dx, double ahead, double behind) {
+        return Math.abs(dx) <= 96 || (dx > -ahead && dx < behind);
     }
 
     /**
@@ -93,12 +109,12 @@ public final class SceneryScrollMath {
     public static boolean isStagingBandChunk(int chunkX, int chunkZ, int anchorChunkX, int anchorChunkZ) {
         int relX = chunkX - anchorChunkX;
         int relZ = chunkZ - anchorChunkZ;
-        // North band: dz in [-16, -6], dx in [-18, +17]
+        // North band: dz in [-18, -6], dx in [-18, +17]
         int northCenterZ = ScenerySegmentKind.A.stageBandCenterRelChunkZ();
         if (Math.abs(relZ - northCenterZ) <= ScenerySegmentKind.HALF_CHUNKS_Z && relX >= -18 && relX < 18) {
             return true;
         }
-        // South band: dz in [+6, +16], dx in [-20, +19]
+        // South band: dz in [+6, +18], dx in [-20, +19]
         int southCenterZ = ScenerySegmentKind.D.stageBandCenterRelChunkZ();
         return Math.abs(relZ - southCenterZ) <= ScenerySegmentKind.HALF_CHUNKS_Z && relX >= -20 && relX < 20;
     }
@@ -110,8 +126,8 @@ public final class SceneryScrollMath {
     public static ScenerySegmentKind activeSegmentForChunk(int chunkX, int chunkZ, int anchorChunkX, int anchorChunkZ) {
         int relX = chunkX - anchorChunkX;
         int relZ = chunkZ - anchorChunkZ;
-        for (ScenerySegmentKind kind : ScenerySegmentKind.values()) {
-            if (Math.abs(relZ - kind.stageBandCenterRelChunkZ()) > ScenerySegmentKind.HALF_CHUNKS_Z) {
+        for (ScenerySegmentKind kind : KINDS) {
+            if (Math.abs(relZ - kind.stageBandCenterRelChunkZ()) > ScenerySegmentKind.VISIBLE_HALF_Z) {
                 continue;
             }
             int activeStart = kind.stageActiveStartRelChunkX();
@@ -143,19 +159,10 @@ public final class SceneryScrollMath {
                 // Halo padding chunk: used for neighbor meshing & lighting only, never drawn directly.
                 return SectionShift.HIDDEN;
             }
-            SceneryLoopGraph.Occurrence occ = ctx.activeSegments().get(kind);
-            if (occ == null) {
-                return SectionShift.HIDDEN;
-            }
-
-            TrainEnvelope env = ctx.envelope();
-            int stageMinBlockX = (ctx.anchorChunkX() + kind.stageActiveStartRelChunkX()) * 16;
-            // worldX = originX + headDistance - occ.endMetres + localX, where localX = blockX - stageMinBlockX
-            double deltaX = env.origin().getX() + ctx.headDistanceMetres() - occ.endMetres() - stageMinBlockX;
-            double deltaY = env.railY() - TrainEnvelope.SCENERY_RAIL_Y;
-            int stagedCenterBlockZ = (ctx.anchorChunkZ() + kind.stageBandCenterRelChunkZ()) * 16 + TrainEnvelope.SCENERY_CENTER_Z;
-            double deltaZ = env.centerZ() - stagedCenterBlockZ;
-            return new SectionShift(true, deltaX, deltaY, deltaZ);
+            var shift = ctx.column(kind, chunkX - ctx.anchorChunkX() - kind.stageActiveStartRelChunkX());
+            double dx = chunkX * 16 + 8 + shift.deltaX() - ctx.cameraWorldX();
+            return withinDrawLimits(dx, ctx.firstIncompleteAhead(), ctx.firstIncompleteBehind())
+                    ? shift : SectionShift.HIDDEN;
         }
 
         // Hide old Harpy Express map underground/lateral backdrop storage strips if playing on a legacy map.

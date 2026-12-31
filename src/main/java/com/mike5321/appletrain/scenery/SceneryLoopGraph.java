@@ -144,33 +144,19 @@ public final class SceneryLoopGraph {
      * {@code 0.0} = open sky, {@code 1.0} = deep inside the enclosed tunnel bore.
      */
     public static float tunnelEnclosureAt(long seed, float tunnelProbability, double routeMetres) {
-        List<Occurrence> nearby = queryWindow(seed, tunnelProbability, routeMetres - 48.0, routeMetres + 48.0);
-        float maxEnclosure = 0.0f;
-        for (int i = 0; i < nearby.size(); i++) {
-            Occurrence occ = nearby.get(i);
-            if (occ.kind() == ScenerySegmentKind.TUNNEL_ENTER) {
-                // Find the end of the contiguous tunnel span (T_IN -> T_MID -> T_OUT)
-                double boreStart = occ.startMetres() + PORTAL_ENTER_DEPTH;
-                double boreEnd = occ.endMetres();
-                for (int j = i + 1; j < nearby.size(); j++) {
-                    Occurrence next = nearby.get(j);
-                    if (next.kind() == ScenerySegmentKind.TUNNEL_BODY) {
-                        boreEnd = next.endMetres();
-                    } else if (next.kind() == ScenerySegmentKind.TUNNEL_EXIT) {
-                        boreEnd = next.startMetres() + PORTAL_EXIT_DEPTH;
-                        break;
-                    } else {
-                        break;
-                    }
-                }
-                float enter = smoothstep((routeMetres - (boreStart - ENCLOSURE_RAMP_METRES * 0.5)) / ENCLOSURE_RAMP_METRES);
-                float exit = smoothstep(((boreEnd + ENCLOSURE_RAMP_METRES * 0.5) - routeMetres) / ENCLOSURE_RAMP_METRES);
-                maxEnclosure = Math.max(maxEnclosure, enter * exit);
-            } else if (occ.kind() == ScenerySegmentKind.TUNNEL_BODY && routeMetres >= occ.startMetres() && routeMetres <= occ.endMetres()) {
-                maxEnclosure = 1.0f;
-            }
+        // Every point of the ramp and bore is within 38 m of T_MID. The exit can be
+        // hundreds of metres past the entrance, so never require both portals in the query.
+        double halfRamp = ENCLOSURE_RAMP_METRES * 0.5;
+        double approach = ScenerySegmentKind.TUNNEL_ENTER.lengthBlocks() - PORTAL_ENTER_DEPTH;
+        for (Occurrence occ : queryWindow(seed, tunnelProbability, routeMetres - PORTAL_EXIT_DEPTH - halfRamp,
+                routeMetres + approach + halfRamp)) {
+            if (occ.kind() != ScenerySegmentKind.TUNNEL_BODY) continue;
+            double start = occ.startMetres() - approach;
+            double end = occ.endMetres() + PORTAL_EXIT_DEPTH;
+            return (float) (smoothstep((routeMetres - start + halfRamp) / ENCLOSURE_RAMP_METRES)
+                    * smoothstep((end + halfRamp - routeMetres) / ENCLOSURE_RAMP_METRES));
         }
-        return Mth.clamp(maxEnclosure, 0.0f, 1.0f);
+        return 0.0f;
     }
 
     private static float smoothstep(double u) {

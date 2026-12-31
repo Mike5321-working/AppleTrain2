@@ -16,6 +16,7 @@ import com.mike5321.appletrain.state.world.MapVariablesState;
 import com.mike5321.appletrain.train.CarInstance;
 import com.mike5321.appletrain.train.TrainBox;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Vec3i;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -23,7 +24,9 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Rotation;
@@ -32,7 +35,10 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemp
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
+import java.util.ArrayDeque;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -115,6 +121,15 @@ public final class ProceduralSceneryGameTests {
                 "Tunnel portal entrance must ramp enclosure smoothly, got " + midPortal);
         assertTrue(helper, SceneryLoopGraph.tunnelEnclosureAt(777L, 1.0f, 496.0) == 1.0f,
                 "Interior of T_MID must have full 1.0 tunnel enclosure");
+
+        float last = 1.0f;
+        for (int m = 576; m <= 615; m++) {
+            float exit = SceneryLoopGraph.tunnelEnclosureAt(777L, 1, m);
+            assertTrue(helper, exit <= last && last - exit < 0.06f, "Abrupt T_OUT lighting at " + m);
+            last = exit;
+        }
+        assertTrue(helper, last == 0 && SceneryLoopGraph.tunnelEnclosureAt(777L, 1, 600) == 0.5f,
+                "Exit ramp must be centered on the portal");
 
         // 4. Verify contiguous world-X block seam between adjacent scrolled chunks in SceneryScrollMath
         SceneryScrollMath.FrameContext frame = SceneryScrollMath.FrameContext.build(
@@ -222,6 +237,63 @@ public final class ProceduralSceneryGameTests {
         helper.succeed();
     }
 
+    @GameTest(template = "empty", batch = "procedural_scenery")
+    public static void stagingNeighborsAndMovingWindow(GameTestHelper helper) {
+        int ax = -31, az = 28;
+        Set<Long> slots = new HashSet<>();
+        for (var kind : ScenerySegmentKind.values()) {
+            for (int i = 0; i < kind.totalGeneratedChunksX(); i++) {
+                for (int dz = -ScenerySegmentKind.HALF_CHUNKS_Z; dz <= ScenerySegmentKind.HALF_CHUNKS_Z; dz++) {
+                    int x = ax + kind.stageHaloStartRelChunkX() + i, z = az + kind.stageBandCenterRelChunkZ() + dz;
+                    assertTrue(helper, slots.add(ChunkPos.asLong(x, z))
+                            && SceneryScrollMath.isStagingBandChunk(x, z, ax, az), "Overlapping or unprotected slot");
+                    boolean visible = i > 0 && i <= kind.activeChunksX() && Math.abs(dz) <= ScenerySegmentKind.VISIBLE_HALF_Z;
+                    assertTrue(helper, SceneryScrollMath.activeSegmentForChunk(x, z, ax, az) == (visible ? kind : null),
+                            "Incorrect halo classification for " + kind);
+                }
+            }
+        }
+        for (long slot : slots) {
+            int x = ChunkPos.getX(slot), z = ChunkPos.getZ(slot);
+            if (SceneryScrollMath.activeSegmentForChunk(x, z, ax, az) == null) continue;
+            for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
+                assertTrue(helper, slots.contains(ChunkPos.asLong(x + dx, z + dz)), "Missing mesh neighbor");
+            }
+        }
+
+        var env = TrainEnvelope.defaultAt(new BlockPos(-495, 98, 449), true);
+        var loading = SceneryScrollMath.FrameContext.build(20261231, 1, env, ax, az, 0, -495, false)
+                .withDrawLimits(152, 120);
+        int aStart = (ax + ScenerySegmentKind.A.stageActiveStartRelChunkX()) * 16;
+        int aZ = (az + ScenerySegmentKind.A.stageBandCenterRelChunkZ()) * 16;
+        assertTrue(helper, loading.column(ScenerySegmentKind.A, 0).visible()
+                && !SceneryScrollMath.computeSectionShift(loading, aStart, 96, aZ, az).visible()
+                && SceneryScrollMath.computeSectionShift(loading, aStart + 16, 96, aZ, az).visible(),
+                "Only draw complete distant strips, while keeping unfinished sections queued");
+        for (float prob : new float[]{0, 0.45f, 1}) {
+            for (int m = -160; m < 2200; m += 7) {
+                double camX = env.origin().getX() + 0.25;
+                var frame = SceneryScrollMath.FrameContext.build(20261231, prob, env, ax, az, m, camX, false);
+                Set<Integer> positions = new HashSet<>();
+                for (var kind : ScenerySegmentKind.values()) {
+                    for (int i = 0; i < kind.activeChunksX(); i++) {
+                        int x = (ax + kind.stageActiveStartRelChunkX() + i) * 16;
+                        int z = (az + kind.stageBandCenterRelChunkZ()) * 16;
+                        var shift = SceneryScrollMath.computeSectionShift(frame, x, 96, z, az);
+                        if (shift.visible()) {
+                            assertTrue(helper, positions.add((int)(x + shift.deltaX()) - env.origin().getX() - m),
+                                    "Duplicate column in scrolling window");
+                        }
+                    }
+                }
+                for (int col = Math.floorDiv(-304 - m, 16); col <= Math.floorDiv(304 - m, 16); col++) {
+                    assertTrue(helper, positions.contains(col * 16), "Window gap at " + m + "m, probability " + prob);
+                }
+            }
+        }
+        helper.succeed();
+    }
+
     @GameTest(template = "empty", batch = "procedural_scenery", timeoutTicks = 400)
     public static void valleyPassingLoopSplitsAndRejoins(GameTestHelper helper) {
         var env = TrainEnvelope.defaultAt(BlockPos.ZERO, true);
@@ -279,6 +351,39 @@ public final class ProceduralSceneryGameTests {
             }
         }
         assertTrue(helper, points == 2 && parallel >= 24 && last == 0, "Expected one complete valley passing loop");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", batch = "procedural_scenery")
+    public static void seededFjordAndSoil(GameTestHelper helper) {
+        var env = TrainEnvelope.defaultAt(BlockPos.ZERO, true);
+        for (long seed : new long[]{20261231L, -918273645L, 42L}) {
+            var field = new SeamlessTerrainField(seed, env);
+            int same = 0, repeats = 0;
+            for (int s = 0; s < 640; s++) {
+                int mix = field.sampleOpenLoop(s, 47).soilMix();
+                assertTrue(helper, mix == field.surfaceMix(s, 47), "Terrain did not use the seeded soil pattern");
+                if (mix == field.surfaceMix((s + 1) % 640, 47)) same++;
+                if (mix == field.surfaceMix((s + 8) % 640, 47)) repeats++;
+            }
+            assertTrue(helper, same > repeats && repeats < 320, "Soil must clump without repeating every eight blocks");
+            int bank = field.sampleOpenLoop(562, 64).surfaceRelY() < field.sampleOpenLoop(562, -64).surfaceRelY() ? 1 : -1;
+            int broad = 0, water = 0;
+            for (int s = 546; s <= 578; s++) {
+                for (int z = 38; z <= 80; z++) {
+                    int h = field.sampleOpenLoop(s, z * bank).surfaceRelY() - SeamlessTerrainField.WATER_REL_Y;
+                    if (h < 0) water++;
+                    if (h < 4) continue;
+                    broad++;
+                    for (int d : new int[]{-2, 2}) {
+                        assertTrue(helper, field.sampleOpenLoop(s + d, z * bank).surfaceRelY() > SeamlessTerrainField.WATER_REL_Y
+                                && field.sampleOpenLoop(s, z * bank + d).surfaceRelY() > SeamlessTerrainField.WATER_REL_Y,
+                                "Tall island without a broad shoreline");
+                    }
+                }
+            }
+            assertTrue(helper, broad > 20 && water > 700, "Expected a broad island surrounded by open water");
+        }
         helper.succeed();
     }
 
@@ -350,6 +455,18 @@ public final class ProceduralSceneryGameTests {
                     "Tunnel bore must be covered by solid mountain rock overhead");
         }
 
+        for (int dx = 16; dx < 160; dx += 32) {
+            int beamY = railY + wideDualEnv.clearanceHeight() + 2;
+            var section = profileB.sections()[ScenerySegmentKind.HALO_CHUNKS_X * 16 + dx];
+            for (int z : new int[]{section.minZ() - 2, section.maxZ() + 2}) {
+                for (int y = railY - 2; y <= beamY; y++) {
+                    BlockState mast = level.getBlockState(pos.set(bActiveStartX + dx, y, centerZ + z));
+                    assertTrue(helper, y < railY || y == beamY ? !mast.isAir() : mast.is(CreateBlocks.metalGirder()),
+                            "Gantry missing a mast or footing at " + pos);
+                }
+            }
+        }
+
         // Scan Segment B for majestic distant mountains (> +55 above rail), 3-tier foaming waterfalls, and viaduct piers
         boolean sawWaterfallFoam = false;
         for (int dx = 0; dx < 160; dx += 2) {
@@ -384,6 +501,9 @@ public final class ProceduralSceneryGameTests {
         assertTrue(helper, sawWaterfallFoam, "Segment B waterfalls must generate 3D whitewater splash foam & mist");
         assertTrue(helper, sawWaterUnderBridge, "Bridge clearance must not dry out the river");
         assertTrue(helper, sawViaductPierInGorge, "Segment B must construct deep arch viaduct piers below rail level");
+
+        builder.populateVegetation(level, ScenerySegmentKind.B, baseChunkB, profileB, List.of());
+        verifyTreeConnectivity(helper, level, bActiveStartX);
 
         // Verify multi-biome diversity, both STEEL_TRUSS and STONE_ARCH_VIADUCT styles, and open non-walled vistas!
         java.util.Set<SeamlessTerrainField.BiomeZone> seenBiomes = java.util.EnumSet.noneOf(SeamlessTerrainField.BiomeZone.class);
@@ -509,6 +629,38 @@ public final class ProceduralSceneryGameTests {
         }
 
         helper.succeed();
+    }
+
+    private static void verifyTreeConnectivity(GameTestHelper helper, ServerLevel level, int startX) {
+        // Only inspect the visible interior. A leaf with a trunk in the hidden halo is a failure.
+        Set<BlockPos> leaves = new HashSet<>();
+        var connected = new ArrayDeque<BlockPos>();
+        for (int x = startX; x < startX + ScenerySegmentKind.B.lengthBlocks(); x += 16) {
+            for (int cz = -ScenerySegmentKind.VISIBLE_HALF_Z; cz <= ScenerySegmentKind.VISIBLE_HALF_Z; cz++) {
+                var chunk = level.getChunk(x >> 4, cz);
+                for (int i = 0; i < chunk.getSections().length; i++) {
+                    var section = chunk.getSection(i);
+                    if (section.hasOnlyAir() || !section.maybeHas(s -> s.is(BlockTags.LEAVES) || s.is(BlockTags.LOGS))) continue;
+                    int baseY = chunk.getSectionYFromSectionIndex(i) * 16;
+                    for (int j = 0; j < 4096; j++) {
+                        int dx = j & 15, dz = (j >> 4) & 15, dy = j >> 8;
+                        var state = section.getBlockState(dx, dy, dz);
+                        if (state.is(BlockTags.LEAVES)) leaves.add(new BlockPos(x + dx, baseY + dy, cz * 16 + dz));
+                        if (state.is(BlockTags.LOGS)) connected.add(new BlockPos(x + dx, baseY + dy, cz * 16 + dz));
+                    }
+                }
+            }
+        }
+        assertTrue(helper, !leaves.isEmpty(), "Cliff checks removed all trees");
+        Direction[] faces = Direction.values();
+        while (!connected.isEmpty()) {
+            var p = connected.remove();
+            for (Direction face : faces) {
+                var neighbor = p.relative(face);
+                if (leaves.remove(neighbor)) connected.add(neighbor);
+            }
+        }
+        assertTrue(helper, leaves.isEmpty(), "Detached leaves in the gorge: " + leaves.size());
     }
 
     private static void assertTrue(GameTestHelper helper, boolean condition, String message) {
