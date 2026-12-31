@@ -42,27 +42,33 @@ public final class TitleTrainScene {
         }
     }
 
-    void render(GuiGraphics g, int left, int top, int width, int height, double speed, float approach) {
+    void render(GuiGraphics g, int left, int top, int width, int height, double speed, float approach, float close) {
         long now = Util.getMillis();
         // A return from another screen must not fast-forward the shot.
         if (previous >= 0) seconds += Math.clamp(now - previous, 0, 150) * speed / 1000;
         previous = now;
 
         g.flush();
-        g.enableScissor(left, top, left + width, top + height);
+        // A tall window has extra sky above the original frame when we push in.
+        g.enableScissor(left, 0, left + width, top + height);
         g.pose().pushPose();
         try {
             // Pull back from the headlamp. Decelerate into the same tracking shot the menu uses.
             float camera = approach * approach * (3 - 2 * approach);
-            float zoom = 1 + .22f * camera;
-            g.pose().translate(left - width * .60f * (zoom - 1), top - height * .68f * (zoom - 1), 0);
+            // Frame the driver wheels and cab on the right. The title and the server list
+            // stay in screen space and never inherit the lens transform.
+            float arrival = .22f * camera;
+            float push = 1.46f * close;
+            float zoom = 1 + arrival + push;
+            g.pose().translate(left - width * (.60f * arrival + .535f * push),
+                    top - height * (.68f * arrival + .835f * push), 0);
             g.pose().scale(width * zoom / 960f, height * zoom / 540f, 1);
             RenderSystem.enableBlend();
             RenderSystem.defaultBlendFunc();
             RenderSystem.setShader(() -> shader != null ? shader : GameRenderer.getPositionTexColorShader());
             RenderSystem.setShaderTexture(0, NIGHT);
             BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
-            new Layers(buffer, g.pose().last().pose()).draw(seconds, camera);
+            new Layers(buffer, g.pose().last().pose()).draw(seconds, camera, close);
             BufferUploader.drawWithShader(buffer.buildOrThrow());
         } finally {
             RenderSystem.disableBlend();
@@ -73,7 +79,7 @@ public final class TitleTrainScene {
 
     /** Back to front, in one draw call. The UI stays outside the scene transform. */
     private record Layers(BufferBuilder buffer, Matrix4f pose) {
-        void draw(double time, float camera) {
+        void draw(double time, float camera, float close) {
             // Start halfway out of the tunnel, easing into normal speed on the trestle.
             // Use one travel distance for the portal, rods, rail, and steam emission.
             double cycle = time % (2 * LEG);
@@ -85,7 +91,7 @@ public final class TitleTrainScene {
             double extent = (PASS - Math.abs(fromTunnel)) * ROCK_SPEED;
 
             // A rightward camera move shifts nearer planes farther left. Rail and wheels share depth.
-            double offset = 56 * Math.exp(-leg / 9) - 19 + 54 * camera;
+            double offset = (56 * Math.exp(-leg / 9) - 19) * (1 - close) + 54 * camera;
             double tracking = SPEED * leg + offset - 37;
             int u = lake ? 1024 : 0;
             sprite(u, 0, 960, 540, 0, 0);
@@ -97,32 +103,38 @@ public final class TitleTrainScene {
                 quad(2, 1480, 1, 1, 0, 0, 960, 540, 0, camera);
             }
 
-            // The far jamb is behind the train. The near jamb, rock and trees pass in front.
+            // In the close shot the camera travels inside the tunnel with the train.
+            // Black out the landscape across the route cut, keeping the headlamp in view.
+            double darkness = close * smooth((extent - 260) / 620);
+            if (darkness > 0) {
+                quad(2, 1480, 1, 1, 0, 0, 960, 540, 0, darkness);
+                quad(1024, 1476, 736, 270, 112 + fromTunnel * ROCK_SPEED, 270, 736, 270, 0, darkness);
+            }
             if (extent > -26) {
                 quad(entering ? 524 : 614, 1476, entering ? 90 : -90, 120,
-                        entering ? extent - 64 : 934 - extent, 304, 90, 120, 0, 1);
+                        entering ? extent - 64 : 934 - extent, 304, 90, 120, 0, 1 - close);
             }
-            exhaust(leg, offset);
+            exhaust(leg, offset, 1 - darkness);
             sprite(486, 1066, 468, 80, 530 + offset, 346);
             wheels(SPEED * leg, offset);
             windows(cycle, offset);
             sprite(486, 1192, 320, 120, 265 + offset, 321);
             quad(650, 1340, 360, 65, 420 + 34 * Math.sin(cycle * Math.TAU / (2 * LEG)), 410, 470, 67, 0, .15);
             strip(u, lake ? 1000 : 738, 200, 960, tracking * 1.63 + 40 * camera);
-            if (extent > 0) tunnel(entering, extent, fromTunnel);
+            if (extent > 0 && close < 1) tunnel(entering, extent, fromTunnel, 1 - close);
             quad(0, 1066, 480, 270, 0, 0, 960, 540, 0, 1);
         }
 
-        private void tunnel(boolean entering, double extent, double fromTunnel) {
+        private void tunnel(boolean entering, double extent, double fromTunnel, double opacity) {
             // Mirror only the facing stonework. Both portals travel left to right.
             if (extent > 512) {
-                quad(2, 1480, 1, 1, entering ? 0 : 960 + 512 - extent, 0, extent - 512, 540, 0, 1);
+                quad(2, 1480, 1, 1, entering ? 0 : 960 + 512 - extent, 0, extent - 512, 540, 0, opacity);
             }
             quad(entering ? 0 : 512, 1476, entering ? 512 : -512, 540,
-                    entering ? extent - 512 : 960 - extent, 0, 512, 540, 0, 1);
+                    entering ? extent - 512 : 960 - extent, 0, 512, 540, 0, opacity);
             // The moving pool of light crosses the cut without reversing or resetting.
             double lamp = 112 + fromTunnel * ROCK_SPEED;
-            if (lamp > -736) sprite(1024, 1476, 736, 270, lamp, 270);
+            if (lamp > -736) quad(1024, 1476, 736, 270, lamp, 270, 736, 270, 0, opacity);
         }
 
         // Split the repeating strip at the wrap point. The atlas has a one-pixel gutter on both ends.
@@ -191,7 +203,7 @@ public final class TitleTrainScene {
             return t * t * (3 - 2 * t);
         }
 
-        private void exhaust(double leg, double offset) {
+        private void exhaust(double leg, double offset, double visibility) {
             // Four exhaust beats per driving-wheel revolution. Several overlapping wisps per beat
             // rise quickly at the stack, then spread and drift back in the slipstream.
             double step = EXHAUST_INTERVAL / 4;
@@ -209,7 +221,7 @@ public final class TitleTrainScene {
                 double y = 352 - 66 * rise - age * 1.6 + rise * (6 * Math.sin(i * .32) + 3 * Math.sin(i * .95 + age));
                 double opacity = smooth(clearance / 28) * smooth(age / .32) * smooth((19 - age) / 13) * (.65 + .1 * pulse) / (1 + age * .21);
                 quad((int) (i & 3) * 128, 1340, 128, 128, x - radius, y - radius,
-                        radius * 2, radius * 2, .27 * Math.sin(i * 2.7 + age * .55), opacity);
+                        radius * 2, radius * 2, .27 * Math.sin(i * 2.7 + age * .55), opacity * visibility);
             }
             // A little condensate at the front cylinder on alternate beats.
             for (long i = newest / 8 - 1; i <= newest / 8; i++) {

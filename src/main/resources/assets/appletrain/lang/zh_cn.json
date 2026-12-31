@@ -1,4 +1,6 @@
 {
+  "appletrain.menu.vanilla": "← 原版菜单",
+  "appletrain.menu.empty": "暂无已保存的服务器",
   "appletrain.menu.options": "游戏设置",
   "appletrain.controller.select": "右击选角 · 潜行右击重选",
   "appletrain.controller.anchor": "选择车厢地板基准方块",
