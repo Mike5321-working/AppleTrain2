@@ -88,6 +88,7 @@ final class SideRun {
     float health = 20;
     boolean committed;
     boolean dockRequested;
+    boolean randomPair;
 
     SideRun(String name, UUID run, List<CarInstance> cars, List<TemplateSnapshot> snapshots, Port main, Port guest, int error) {
         this(name, new VehicleState(run, UUID.randomUUID(), cars), snapshots, main, guest,
@@ -119,6 +120,30 @@ final class SideRun {
         for (CarInstance car : cars) union = union.minmax(car.box().bounds());
         envelope = new TrainBox(BlockPos.containing(union.minX, union.minY, union.minZ),
                 BlockPos.containing(union.maxX - 1, union.maxY - 1, union.maxZ - 1));
+    }
+
+    static SideRun paired(String name, VehicleState vehicle, List<TemplateSnapshot> copies, Port main, Port guest,
+                          SideRun previous) {
+        BlockPos target = main.position.relative(main.facing, GAP + 1);
+        VehicleState shifted = vehicle.shifted(target.subtract(guest.position));
+        Port moved = new Port(guest.number, guest.name, target, guest.facing);
+        SideRun result = new SideRun(name, shifted, copies, main, moved,
+                previous == null ? UUID.randomUUID() : previous.crew, new BlockJournal(), new BlockJournal());
+        result.dockRequested = true;
+        result.randomPair = true;
+        if (previous == null) {
+            result.crewSlot = guest.number - 1;
+            result.crewAt = Vec3.atBottomCenterOf(copies.get(result.crewSlot).template.spawns().getFirst().feet());
+        } else {
+            result.crewSlot = previous.crewSlot;
+            result.crewAt = previous.crewAt;
+            result.walking = previous.walking;
+            result.health = previous.health;
+            result.generation = previous.generation + 1;
+            result.visual = previous.visual + 1;
+            if (previous.grid != null) result.grid = PowerGrid.load(shifted, previous.grid.save());
+        }
+        return result;
     }
 
     /** Calculate the guest's origin from the actual drawn prefix, baseline and outward normal. */
@@ -225,6 +250,7 @@ final class SideRun {
         t.putFloat("Health", health);
         t.putBoolean("Committed", committed);
         t.putBoolean("Requested", dockRequested);
+        t.putBoolean("RandomPair", randomPair);
         t.put("Aboard", TrainTags.write(aboard, net.minecraft.nbt.NbtUtils::createUUID));
         t.put("Returning", TrainTags.write(returning, net.minecraft.nbt.NbtUtils::createUUID));
         return t;
@@ -251,6 +277,7 @@ final class SideRun {
         side.health = t.getFloat("Health");
         side.committed = t.getBoolean("Committed");
         side.dockRequested = t.getBoolean("Requested");
+        side.randomPair = t.getBoolean("RandomPair");
         for (var id : t.getList("Aboard", net.minecraft.nbt.Tag.TAG_INT_ARRAY)) side.aboard.add(net.minecraft.nbt.NbtUtils.loadUUID(id));
         for (var id : t.getList("Returning", net.minecraft.nbt.Tag.TAG_INT_ARRAY)) side.returning.add(net.minecraft.nbt.NbtUtils.loadUUID(id));
         return side;

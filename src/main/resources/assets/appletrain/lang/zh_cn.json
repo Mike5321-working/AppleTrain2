@@ -1,4 +1,8 @@
 {
+  "block.appletrain.docking_block": "车厢对接方块",
+  "block.appletrain.docking_block.tooltip": "放在列车外门正下方，替换一格地板。\n主车与 NPC 车均需安装，用导演杖测试接驳。",
+  "gui.appletrain.console.page.npc": "NPC 列车与接驳",
+  "gui.appletrain.console.help.npc": "进入建造世界生成 NPC 车厢，或为已有外门补装对接方块。\n新建 NPC 列车并选择车厢，车厢按添加顺序编组。\n主世界列车就绪后手动触发，系统随机选择一对相向的对接方块。",
   "appletrain.menu.vanilla": "← 原版菜单",
   "appletrain.menu.empty": "暂无已保存的服务器",
   "appletrain.menu.options": "游戏设置",
@@ -23,7 +27,7 @@
   "item.appletrain.power_tablet": "列车能源调度器",
   "item.appletrain.power_tablet.tooltip": "【行车与事件】OP 2 / 获授权乘客\n• 右键：实时分配各车厢电力、备用电池与设备回路\n• 整合命令：train power status / enable / preset / passengers / outage / device",
   "item.appletrain.event_director": "副车与事件导演杖",
-  "item.appletrain.event_director.tooltip": "【行车与事件】OP 2\n• 右键：实时切换事件分区、双线副车接驳、交战演练与外设空邮\n• 整合命令：train side / train combat / train zone / train compat",
+  "item.appletrain.event_director.tooltip": "【行车与事件】OP 2\n• 右键制作 NPC 车厢、管理编组和手动触发接驳\n• 也可切换事件分区、交战演练与外设空邮\n• 整合命令：train side / train combat / train zone / train compat",
   "item.appletrain.match_flag": "场地与对局旗帜",
   "item.appletrain.match_flag.tooltip": "【场地与对局】OP 2\n• 右键：布置大厅/准备区/活动区、查看人数、选择玩法与开局\n• 整合命令：mapVariables / gameSettings / forceRole / giveRoomKey / updateDoors / start / stop",
   "item.appletrain.yard_pass": "私人造车通行证",

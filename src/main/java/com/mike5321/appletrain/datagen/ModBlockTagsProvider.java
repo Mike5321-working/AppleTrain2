@@ -75,7 +75,7 @@ final class ModBlockTagsProvider extends BlockTagsProvider {
                 METAL_SHEET_DOOR.get(), COCKPIT_DOOR.get(), METAL_SHEET_WALKWAY.get(),
                 STAINLESS_STEEL_LADDER.get(), STAINLESS_STEEL.get(), STAINLESS_STEEL_STAIRS.get(),
                 STAINLESS_STEEL_SLAB.get(), STAINLESS_STEEL_WALKWAY.get(), STAINLESS_STEEL_PILLAR.get(),
-                DARK_STEEL.get(), DARK_STEEL_STAIRS.get(), DARK_STEEL_SLAB.get(), DARK_STEEL_WALKWAY.get(),
+                DOCKING_BLOCK.get(), DARK_STEEL.get(), DARK_STEEL_STAIRS.get(), DARK_STEEL_SLAB.get(), DARK_STEEL_WALKWAY.get(),
                 DARK_STEEL_PILLAR.get(), RHOMBUS_GLASS.get(), HULL_GLASS.get(), RHOMBUS_HULL_GLASS.get(),
                 GOLDEN_GLASS_PANEL.get(), CULLING_GLASS.get(), MARBLE.get(), MARBLE_STAIRS.get(),
                 MARBLE_SLAB.get(), MARBLE_TILES.get(), MARBLE_TILE_STAIRS.get(), MARBLE_TILE_SLAB.get(),

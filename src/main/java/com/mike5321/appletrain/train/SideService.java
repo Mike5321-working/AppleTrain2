@@ -25,6 +25,10 @@ final class SideService {
     private Assembly preparation;
     private SideRun staged;
     private Request request;
+    private Docking drawing;
+    private String problem = "";
+
+    String problem() { return problem; }
     private ChunkLease lease;
     private SiteCheck survey;
     private Placement builder;
@@ -48,20 +52,51 @@ final class SideService {
         if (run.ended || run.station != TrainRun.Station.NONE) throw new IllegalStateException("已到站或在站区，禁止接驳");
     }
 
+    boolean preparing() { return request != null; }
+
+    void trigger(ServerLevel world, TrainPlan plan) {
+        TrainRun run = live(data);
+        free(run);
+        if (preparing()) throw new IllegalStateException("正在准备副车");
+        if (run.side != null) {
+            if (run.side.phase != Phase.AWAY || !run.side.name.equals(plan.name()))
+                throw new IllegalStateException("本趟仅能在副车完全离场后再次接驳同一辆车 " + run.side.name);
+            recall(world, run, run.side);
+            return;
+        } else {
+            preparation = new Assembly(world, data.service.source(world), data,
+                    Docking.formation(data, plan, run.seed), Journey.Mode.PREVIEW, run.seed);
+        }
+        problem = "";
+        request = new Request(run.id, plan.name(), null, 0, "", 0);
+    }
+
+    private void recall(ServerLevel world, TrainRun run, SideRun s) {
+        if (s.phase != Phase.AWAY) throw new IllegalStateException("副车尚未离场");
+        drawing = new Docking(world, run, s.name, s.cars, s.copies);
+        problem = "";
+        request = new Request(run.id, s.name, null, 0, "", 0);
+    }
+
     void prepare(ServerLevel world, String name, int car, String door, int other, String hatch, int error) {
         TrainRun run = live(data);
         free(run);
-        if (preparation != null || run.side != null) throw new IllegalStateException("已有副车。本趟再次接近请用 side return");
+        if (preparing() || run.side != null) throw new IllegalStateException("已有副车。本趟再次接近请用 side return");
         SideRun.Port port = SideRun.Port.of(run.cars, car, door);
         if (!run.body.owns(port.position())) throw new IllegalArgumentException("缺少本车侧门");
+        BoardingBridge.door(world, port);
         TrainPlan plan = SideRun.layout(data, data.plan(name), run.seed, port, other, hatch);
         preparation = new Assembly(world, data.service.source(world), data, plan, Journey.Mode.PREVIEW, run.seed);
+        problem = "";
         request = new Request(run.id, name, port, other, hatch, error);
     }
 
     void command(ServerLevel world, String action) {
         TrainRun run = live(data);
-        if (preparation != null && action.equals("cancel")) { finishPreparation(); return; }
+        if (preparing()) {
+            if (action.equals("cancel")) { finishPreparation(); return; }
+            throw new IllegalStateException("正在检查接驳位置，可取消后重试");
+        }
         SideRun s = run.side;
         if (s == null) throw new IllegalStateException("请先请求副车");
         switch (action) {
@@ -99,6 +134,12 @@ final class SideService {
             }
             case "return" -> {
                 free(run);
+                if (s.randomPair) {
+                    recall(world, run, s);
+                    return;
+                }
+                BoardingBridge.door(world, s.main);
+                Docking.requireGuest(s);
                 checkTrack(run, s);
                 s.approach();
                 announce(world, run, "同一副车正在返回");
@@ -153,28 +194,49 @@ final class SideService {
     }
 
     private void start(ServerLevel world, TrainRun run) {
-        if (preparation == null) return;
+        if (!preparing()) return;
         if (!run.id.equals(request.run)) { finishPreparation(); return; }
-        if (!preparation.prepare(unused -> {})) return;
         free(run);
-        // Don't announce APPROACH with an uninitialized odometer while the NPC corridor is loading.
-        // Expose the encounter on the same tick that the first relative step can actually run.
-        if (staged == null) {
+        if (drawing == null && staged == null) {
+            if (!preparation.prepareVisitor()) return;
             var cars = preparation.begin().cars;
-            staged = new SideRun(request.name, run.id, cars, preparation.vehicleCopies(), request.port,
-                    SideRun.Port.of(cars, request.car, request.hatch), request.error);
-            reserve(world, staged);
+            var copies = preparation.vehicleCopies();
+            if (request.port == null) {
+                drawing = new Docking(world, run, request.name, cars, copies);
+            } else {
+                staged = new SideRun(request.name, run.id, cars, copies, request.port,
+                        SideRun.Port.of(cars, request.car, request.hatch), request.error);
+            }
+            preparation.close();
+            preparation = null;
         }
-        if (!lease.entitiesReady()) return;
+        try {
+            if (staged == null) staged = drawing.draw(world);
+            if (lease == null) {
+                Docking.requireGuest(staged);
+                checkTrack(run, staged);
+                reserve(world, staged);
+                survey = new SiteCheck();
+                survey.add(staged.envelope, "副车", lease);
+            }
+            if (!lease.entitiesReady() || !survey.tick(world)) return;
+            BoardingBridge.survey(world, staged);
+        } catch (IllegalArgumentException | IllegalStateException blocked) {
+            if (drawing == null || !drawing.remaining()) throw blocked;
+            // Try at most one translated site per tick, without changing the saved visitor.
+            close();
+            staged = null;
+            return;
+        }
+        survey = null;
         SideRun s = staged;
         if (run.grid != null) PowerService.fitVisitor(s);
-        checkTrack(run, s);
-        BoardingBridge.survey(world, s);
         staged = null;
         finishPreparation();
         run.side = s;
         data.setDirty();
-        announce(world, run, "副车 " + s.name + " 从后方接近 · 对齐前禁止登车");
+        announce(world, run, "副车 " + s.name + " 接近 · 主车 #" + s.main.number() + " " + s.main.name()
+                + " ↔ NPC #" + s.guest.number() + " " + s.guest.name() + " · 开门后可登车");
     }
 
     private void finishPreparation() {
@@ -185,6 +247,7 @@ final class SideService {
         if (preparation != null) preparation.close();
         preparation = null;
         request = null;
+        drawing = null;
     }
 
     private void reserve(ServerLevel world, SideRun s) {
@@ -198,6 +261,7 @@ final class SideService {
 
     private void begin(ServerLevel world, TrainRun run, SideRun s) {
         if (!s.aligned() || s.speed != run.speed()) throw new IllegalStateException("同速锁定中断");
+        Docking.requireGuest(s);
         if (survey == null) {
             survey = new SiteCheck();
             survey.add(s.envelope, "副车", lease);
@@ -406,7 +470,11 @@ final class SideService {
             finishPreparation();
             String message = TrainControl.message(failure);
             SideRun s = run.side;
-            if (s == null) { announce(world, run, "请求副车失败 · " + message); return; }
+            if (s == null || s.phase == Phase.AWAY) {
+                problem = "请求副车失败 · " + message;
+                announce(world, run, problem);
+                return;
+            }
             if (s.phase == Phase.OPEN) evacuate(world, run, s);
             if (s.phase != Phase.EVACUATING && s.phase != Phase.REMOVING && s.phase != Phase.BLOCKED) {
                 s.dockRequested = false;
@@ -483,6 +551,7 @@ final class SideService {
             }
         }
         close();
+        problem = "";
         packets.clear();
         lastTransition = -1;
         missingCrew = 0;

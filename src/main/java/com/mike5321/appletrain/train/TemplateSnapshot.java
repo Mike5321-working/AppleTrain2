@@ -2,6 +2,7 @@ package com.mike5321.appletrain.train;
 
 import com.mike5321.appletrain.block.SmallDoorBlock;
 import com.mike5321.appletrain.block.TrainDoorBlock;
+import com.mike5321.appletrain.registry.ModBlocks;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
@@ -16,6 +17,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.material.FluidState;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -33,6 +35,8 @@ final class TemplateSnapshot implements BlockGetter {
     final int baseline;
     final long version;
     List<TemplateTick> ticks = List.of();
+    // Discovered ports belong to the assembled car, never to the editable workshop metadata.
+    final List<TrainTemplate.Marker> carMarkers = new ArrayList<>();
     final Set<String> locks = new LinkedHashSet<>();
     final Map<Direction, Set<BlockPos>> endWindows = new HashMap<>();
     private final TrainBox box;
@@ -40,6 +44,7 @@ final class TemplateSnapshot implements BlockGetter {
     private TemplateSnapshot(TrainTemplate template, BlockState[] states, Map<Integer, CompoundTag> entities,
                              int baseline, long version) {
         this.template = template;
+        carMarkers.addAll(template.markers());
         this.box = template.box();
         this.states = states;
         this.entities = entities;
@@ -202,6 +207,14 @@ final class TemplateSnapshot implements BlockGetter {
             CompoundTag door = entities.get(i);
             if (door == null) throw error("缺少门方块实体", pos);
             if (state.getBlock() instanceof TrainDoorBlock) {
+                Direction face = state.getValue(SmallDoorBlock.FACING);
+                if (face.getAxis() == Direction.Axis.Z && !box.contains(box.world(pos.relative(face)))
+                        && getBlockState(pos.below()).is(ModBlocks.DOCKING_BLOCK.get())
+                        && carMarkers.stream().noneMatch(m -> m.purpose() == TrainTemplate.Purpose.SIDE && m.pos().equals(pos))) {
+                    String name = "dock_" + i;
+                    if (carMarkers.stream().anyMatch(m -> m.name().equals(name))) throw error("对接点名称重复 " + name, pos);
+                    carMarkers.add(new TrainTemplate.Marker(name, TrainTemplate.Purpose.SIDE, pos, face, 1, 2, SideRun.GAP));
+                }
                 if (door.getBoolean("blasted")) throw error("外门已损坏", pos);
             } else if (!door.getString("keyName").isBlank()) {
                 locks.add(door.getString("keyName"));

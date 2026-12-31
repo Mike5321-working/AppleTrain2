@@ -43,7 +43,7 @@ final class TrainEditor {
         String current = "", focus = "";
         int page;
         Map<String, TrainTemplate> templates = Map.of();
-        Map<String, TrainPlan> plans = Map.of();
+        Map<String, TrainPlan> plans = Map.of(), npcPlans = Map.of();
         Map<String, Long> checked = Map.of();
         Map<String, Integer> rooms = Map.of();
         List<String> report = List.of();
@@ -168,6 +168,37 @@ final class TrainEditor {
                 case "focus" -> focus(p, s, args.getFirst());
                 case "corner" -> s.result = Workshop.selectHere(p);
                 case "frame", "blankFrame", "clearFrame", "selectFrame" -> frame(p, s, op, args);
+                case "npcNew", "npcAppend", "npcMove", "npcDelete", "npcTest" -> {
+                    String name = TrainTemplate.id(args.getFirst());
+                    TrainPlan prior = data.npcPlans.get(name);
+                    if (!Objects.equals(prior, s.npcPlans.get(name))) throw new IllegalStateException("NPC 编组已更改，请重新确认");
+                    if (op.equals("npcNew")) {
+                        if (prior != null) throw new IllegalArgumentException("已有同名 NPC 列车");
+                        prior = new TrainPlan(name, 0, BlockPos.ZERO, List.of(), "");
+                    } else if (prior == null) throw new IllegalArgumentException("没有 NPC 列车 " + name);
+                    if (op.equals("npcTest")) {
+                        if (p.level() != world || data.active == null || !data.active.id.toString().equals(args.get(1)))
+                            throw new IllegalStateException("请在主世界确认当前行程");
+                        data.service.side.trigger(world, prior);
+                        s.result = "正在随机匹配对接方块，请查看接驳状态";
+                    } else if (op.equals("npcDelete")) {
+                        data.npcPlans.remove(name);
+                        s.result = "已删除 NPC 编组，车厢模板保留";
+                    } else {
+                        TrainPlan next;
+                        if (op.equals("npcMove")) {
+                            next = prior.move(Integer.parseInt(args.get(1)), Integer.parseInt(args.get(2)));
+                        } else {
+                            String car = args.get(1);
+                            if (data.yard.reserved(car) || !data.template(car, true).equals(s.templates.get(car)))
+                                throw new IllegalStateException("请选择有效的建造区模板");
+                            next = prior.set(prior.slots().size() + 1, List.of(car));
+                        }
+                        Docking.formation(data, next, 0);
+                        data.npcPlans.put(name, next);
+                        s.result = "已保存 NPC 列车 " + name + " · " + next.slots().size() + " 节";
+                    }
+                }
                 case "guide" -> {
                     String kind = args.get(0);
                     String id = args.get(1);
@@ -711,6 +742,8 @@ final class TrainEditor {
                         .filter(plan -> plan.route().equals(d.line.name())).map(TrainPlan::name).toList()));
             }
         }
+        s.npcPlans = Map.copyOf(data.npcPlans);
+        packet.put("NpcPlans", TrainTags.write(data.npcPlans.values(), TrainPlan::save));
         packet.put("Plans", TrainTags.strings(data.plans.keySet()));
         packet.put("Drafts", TrainTags.strings(mine.keySet()));
         Workshop.Selection selection = data.selections.get(p.getUUID());

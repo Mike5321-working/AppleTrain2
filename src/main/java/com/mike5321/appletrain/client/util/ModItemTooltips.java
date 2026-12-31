@@ -1,6 +1,7 @@
 package com.mike5321.appletrain.client.util;
 
 import com.mike5321.appletrain.registry.ModItems;
+import com.mike5321.appletrain.registry.ModBlocks;
 import com.mike5321.appletrain.util.TooltipTextUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -54,6 +55,7 @@ public final class ModItemTooltips {
         addTooltipForItem(ModItems.ROUTE_PLANNER.get(), itemStack, tooltipList);
         addTooltipForItem(ModItems.TRAIN_REMOTE.get(), itemStack, tooltipList);
         addTooltipForItem(ModItems.POWER_TABLET.get(), itemStack, tooltipList);
+        addTooltipForItem(ModBlocks.DOCKING_BLOCK.get().asItem(), itemStack, tooltipList);
         addTooltipForItem(ModItems.EVENT_DIRECTOR.get(), itemStack, tooltipList);
         addTooltipForItem(ModItems.MATCH_FLAG.get(), itemStack, tooltipList);
         addTooltipForItem(ModItems.YARD_PASS.get(), itemStack, tooltipList);

@@ -28,6 +28,8 @@ final class EditorPanel extends ControlPanel {
     private final Map<String, String> authors = new LinkedHashMap<>();
     private final Map<String, int[]> allowed = new LinkedHashMap<>();
     private TrainPlan plan, published;
+    private List<TrainPlan> npcPlans = List.of();
+    private String selectedNpc = "";
     private TrainTemplate focus;
     private List<String> library = List.of(), chosen = List.of();
     private int slot;
@@ -41,7 +43,7 @@ final class EditorPanel extends ControlPanel {
     private int pickerPage;
 
     EditorPanel(ControlScreen screen, CompoundTag tag) {
-        super(screen, "edit", tag, "templates", "markers", "formation", "route", "review");
+        super(screen, "edit", tag, "templates", "markers", "formation", "route", "review", "npc");
         tools = new ConsoleTools(this);
         receive(tag);
     }
@@ -64,6 +66,8 @@ final class EditorPanel extends ControlPanel {
             }
         }
         library = strings(data, "Library");
+        npcPlans = data.getList("NpcPlans", Tag.TAG_COMPOUND).stream()
+                .map(t -> TrainPlan.load((CompoundTag) t)).toList();
         focus = data.contains("Focus") ? TrainTemplate.load(data.getCompound("Focus")) : null;
         CompoundTag draft = data.getCompound("Draft");
         plan = draft.contains("Plan") ? TrainPlan.load(draft.getCompound("Plan")) : null;
@@ -84,6 +88,7 @@ final class EditorPanel extends ControlPanel {
     }
 
     @Override String subtitle() {
+        if (tab == 5) return "手动测试 · 随机配对";
         return plan == null ? "未打开方案" : plan.name() + (published == null ? "  ·  新草稿" : "  ·  v" + published.revision()
                 + (data.getBoolean("Released") ? "  ·  已发布" : "  ·  有改动"));
     }
@@ -175,7 +180,73 @@ final class EditorPanel extends ControlPanel {
             case 1 -> markers(g);
             case 2 -> formation(g);
             case 3 -> timeline(g);
+            case 5 -> npc(g);
             case 4 -> review(g);
+        }
+    }
+
+    private void npc(GuiGraphics g) {
+        var live = screen.dispatch().data;
+        var names = npcPlans.stream().map(TrainPlan::name).toList();
+        var cars = templateChoices().stream().filter(id -> !authors.containsKey(id)).toList();
+        boolean inside = data.getBoolean("Workshop");
+        section(g, "制作接驳车厢", inside ? "建造世界 · 自动登记为模板" : "在建造世界搭建原车");
+        if (inside) {
+            row(g, good("生成 NPC 车厢", () -> form("生成 NPC 车厢 · 南门",
+                            "自带对接方块、地板基准和出生点。生成后在下方新建或追加到 NPC 列车。",
+                            a -> send("guide", "npc", a[0], a[1], "true"), Field.id("车厢 ID", suggestId("npc_car")),
+                            new Field("长度", "16", "16", "20", "24"))),
+                    act("生成主车车厢", this::carFrame), act("离开建造区", this::leaveWorkshop));
+        } else if (!live.getBoolean("Boarded")) {
+            row(g, act("进入建造世界", () -> send("enter")));
+        }
+        paragraph(g, "手搭时把列车外门正下方的地板换成【车厢对接方块】，两车门朝向相反。NPC 接驳厢要有地板基准和出生点。", DIM);
+        section(g, "NPC 列车库", "独立保存 · 最多 8 节、112 米");
+        int page = data.getInt("Page");
+        if (data.getInt("Last") > 0) row(g, call("上一页模板", "library", "" + (page - 1)),
+                call("下一页模板", "library", "" + (page + 1)));
+        if (!cars.isEmpty()) {
+            row(g, good("新建 NPC 列车", () -> form("新建 NPC 列车", "保存后可追加更多车厢。同一模板可重复使用。",
+                    a -> { selectedNpc = a[0]; send("npcNew", a); },
+                    Field.id("列车 ID", unusedId("npc_", names)),
+                    new Field("第 1 节", focus != null && cars.contains(focus.name()) ? focus.name() : cars.getFirst(), cars))));
+        } else paragraph(g, "本页暂无可用模板。请先生成 NPC 车厢或保存手搭车厢。", GOLD);
+        if (npcPlans.isEmpty()) return;
+        if (!names.contains(selectedNpc)) selectedNpc = names.contains(live.getString("SideName"))
+                ? live.getString("SideName") : names.getFirst();
+        var plan = npcPlans.get(names.indexOf(selectedNpc));
+        String name = plan.name();
+        row(g, act("选择列车 · " + name, () -> form("切换 NPC 列车", a -> selectedNpc = a[0],
+                new Field("列车", name, names))), warn("删除编组", () -> confirm("删除 " + name,
+                "保留工地上的所有原作和模板。", () -> send("npcDelete", name))));
+        var slots = plan.draw(0);
+        paragraph(g, "车头   " + String.join("  →  ", slots) + "   车尾", MINT);
+        if (!cars.isEmpty() && slots.size() < 8) row(g, act("追加车厢", () ->
+                form("追加到 " + name, a -> send("npcAppend", name, a[0]), new Field("车厢", cars.getFirst(), cars))));
+        if (slots.size() > 1) row(g, act("调整顺序", () -> form("移动一节车厢",
+                a -> send("npcMove", name, a[0], a[1]), Field.number("原车号", 1), Field.number("新车号", 2))),
+                act("移除一节", () -> form("移出编组 · 保留模板", a -> send("npcMove", name, a[0], "0"),
+                        Field.number("车号", slots.size()))));
+        section(g, "手动接驳测试", "随机选择一对可用的对接方块");
+        if (!live.getBoolean("Overworld") || !live.getBoolean("Ready") || live.getBoolean("Ended")
+                || "PREVIEW".equals(live.getString("Mode"))) {
+            paragraph(g, "请回主世界准备独立列车或开始正式对局。草稿预览不支持接驳。", GOLD);
+            return;
+        }
+        String run = live.getString("Run");
+        String phase = live.getString("SidePhase");
+        if (!live.getString("SideProblem").isEmpty()) paragraph(g, live.getString("SideProblem"), RED);
+        if (live.contains("SideStatus")) paragraph(g, live.getString("SideStatus"), MINT);
+        if (live.getBoolean("PreparingSide")) {
+            row(g, warn("取消匹配", () -> screen.dispatch().send("sideCancel", run)));
+        } else if (phase.isEmpty() || phase.equals("AWAY") && name.equals(live.getString("SideName"))) {
+            row(g, good("触发接驳 · " + name, () -> confirm("接驳 " + name,
+                    "自动追齐、架桥并开门。请等到可通行再过桥。同一趟再次接驳会保留副车物资和损伤。",
+                    () -> send("npcTest", name, run))));
+        } else if (phase.equals("AWAY")) {
+            paragraph(g, "本趟只能再次接驳 " + live.getString("SideName") + "，更换列车请开启新行程。", GOLD);
+        } else if (!List.of("DEPARTING", "REMOVING", "EVACUATING").contains(phase)) {
+            row(g, warn(phase.equals("OPEN") ? "通知撤离并收桥" : "取消接驳", () -> screen.dispatch().send("sideCancel", run)));
         }
     }
 
@@ -204,7 +275,7 @@ final class EditorPanel extends ControlPanel {
 
     void carFrame() {
         skeletonForm("car", "生成车厢 · 宽 9 格，高 7 格",
-                "在附近空地生成可装修的车厢。自动登记会同时设好地板、两个出生点和北侧门标记。", "car");
+                "在附近空地生成可装修的车厢。自动登记会同时设好地板、出生点、北侧门和对接方块。", "car");
     }
 
     void saveCar() { form("保存车厢 · 车头朝西", "保存后请用【车厢组件标记器】设置地板基准和出生点。",

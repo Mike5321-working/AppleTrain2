@@ -157,10 +157,10 @@ final class ConsoleTools {
             p.row(g, info("列车状态", "train status"), info("检查兼容模组", "train compat status"));
             return;
         }
-        p.section(g, "双线接驳与副车", "需主世界正在运行的独立列车");
+        p.section(g, "接驳调试指令", "随机配对请用「NPC 列车与接驳」页");
         p.row(g, info("副车状态", "train side status"),
                 form("演示副车进场", "需要扩展示例 (freight) 和运行中的主车。", "train side start", Field.number("偏差 -8…8", 0)),
-                form("指定副车接近", "填写副车方案及主/副车已标记的侧门名。", "train side approach",
+                form("指定副车接近", "调试已发布方案。两车的指定侧门下均须有对接方块。", "train side approach",
                         Field.id("副车方案", "freight"), Field.number("主车车号", 3), Field.id("主车门", "right"),
                         Field.number("副车车号", 2), Field.id("副车门", "left"), Field.number("偏差", 0)));
         p.row(g, form("副车接驳动作", "对齐、对接、离去、取消或归还乘客。", "train side",

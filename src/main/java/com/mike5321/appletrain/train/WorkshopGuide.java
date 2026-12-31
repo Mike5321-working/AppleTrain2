@@ -29,7 +29,7 @@ final class WorkshopGuide {
     record Result(TrainBox box, @Nullable TrainTemplate template, String summary) {}
 
     /**
-     * @param kind     "car"
+     * @param kind     "car" or "npc"
      * @param name     template ID (required when register == true)
      * @param length   car length 12..32
      * @param register if true, immediately registers the skeleton as a template with valid metadata
@@ -53,7 +53,8 @@ final class WorkshopGuide {
             data.yard.editable(name);
             if (data.templates.containsKey(name)) throw new IllegalArgumentException("已有模板 " + name);
         }
-        if (!"car".equals(kind)) throw new IllegalArgumentException("仅支持车厢骨架");
+        boolean npc = "npc".equals(kind);
+        if (!npc && !"car".equals(kind)) throw new IllegalArgumentException("仅支持车厢骨架");
         if (length < 12 || length > 32) throw new IllegalArgumentException("车厢骨架长度应为 12–32 格");
         int len = length, h = 7, w = 9;
         BlockPos start = findEmptyOrigin(workshop, data, around, len, h, w);
@@ -64,13 +65,19 @@ final class WorkshopGuide {
         Map<BlockPos, BlockState> blocks = new LinkedHashMap<>();
         TrainTemplate template = null;
         buildCar(blocks, start, len);
-        BlockPos doorPos = start.offset(5, 3, 0);
+        Direction facing = npc ? Direction.SOUTH : Direction.NORTH;
+        BlockPos localDoor = new BlockPos(5, 3, npc ? 8 : 0);
+        BlockPos doorPos = box.world(localDoor);
+        BlockState doorState = ModBlocks.NAVY_STEEL_DOOR.get().defaultBlockState().setValue(SmallDoorBlock.FACING, facing);
+        blocks.put(doorPos.below(), ModBlocks.DOCKING_BLOCK.get().defaultBlockState());
+        blocks.put(doorPos, doorState);
+        blocks.put(doorPos.above(), doorState.setValue(SmallDoorBlock.HALF, DoubleBlockHalf.UPPER));
         if (register) {
             template = new TrainTemplate(name, 1, box, new BlockPos(1, 2, 4),
                     List.of(new TrainTemplate.Spawn(new BlockPos(3, 3, 4), -90),
                             new TrainTemplate.Spawn(new BlockPos(len - 4, 3, 4), 90)),
                     List.of(
-                            new TrainTemplate.Marker("right", TrainTemplate.Purpose.SIDE, new BlockPos(5, 3, 0), Direction.NORTH, 1, 2, 3),
+                            new TrainTemplate.Marker(npc ? "left" : "right", TrainTemplate.Purpose.SIDE, localDoor, facing, 1, 2, 3),
                             new TrainTemplate.Marker("front_glass", TrainTemplate.Purpose.END_WINDOW, new BlockPos(0, 2, 4), Direction.WEST, 1, 3, 0),
                             new TrainTemplate.Marker("rear_glass", TrainTemplate.Purpose.END_WINDOW, new BlockPos(len - 1, 2, 4), Direction.EAST, 1, 3, 0),
                             new TrainTemplate.Marker("lamp", TrainTemplate.Purpose.DEVICE, new BlockPos(2, 6, 4), Direction.DOWN, 1, 1, 0)
@@ -87,7 +94,7 @@ final class WorkshopGuide {
             data.templates.put(template.name(), template);
             data.setDirty();
         }
-        String label = "车厢骨架 " + len + "×7×9";
+        String label = (npc ? "NPC 接驳车厢 " : "主车车厢 ") + len + "×7×9";
         String summary = template != null
                 ? "已生成" + label + "并自动登记为模板 " + template.name() + " @" + start.toShortString()
                 : "已生成" + label + "并框选好范围 @" + start.toShortString() + "（未登记，可直接装修后保存）";
@@ -164,8 +171,5 @@ final class WorkshopGuide {
                 }
             }
         }
-        BlockState door = ModBlocks.NAVY_STEEL_DOOR.get().defaultBlockState().setValue(SmallDoorBlock.FACING, Direction.NORTH);
-        blocks.put(base.offset(5, 3, 0), door);
-        blocks.put(base.offset(5, 4, 0), door.setValue(SmallDoorBlock.HALF, DoubleBlockHalf.UPPER));
     }
 }

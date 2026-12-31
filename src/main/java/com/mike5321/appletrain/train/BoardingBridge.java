@@ -1,5 +1,6 @@
 package com.mike5321.appletrain.train;
 
+import com.mike5321.appletrain.registry.ModBlocks;
 import com.mike5321.appletrain.block.SmallDoorBlock;
 import com.mike5321.appletrain.block.TrainDoorBlock;
 import com.mike5321.appletrain.blockentity.SmallDoorBlockEntity;
@@ -25,9 +26,14 @@ final class BoardingBridge {
 
     static SmallDoorBlockEntity door(ServerLevel level, SideRun.Port p) {
         BlockPos pos = p.position();
+        if (!level.getBlockState(pos.below()).is(ModBlocks.DOCKING_BLOCK.get())) {
+            throw new IllegalStateException("请在 #" + p.number() + " 侧门 " + p.name() + " 正下方安装车厢对接方块 @" + pos.below().toShortString());
+        }
         var state = level.getBlockState(pos);
+        var upper = level.getBlockState(pos.above());
         if (!(state.getBlock() instanceof TrainDoorBlock) || state.getValue(SmallDoorBlock.HALF) != DoubleBlockHalf.LOWER
-                || state.getValue(SmallDoorBlock.FACING) != p.facing() || !level.getBlockState(pos.above()).is(state.getBlock())
+                || state.getValue(SmallDoorBlock.FACING) != p.facing() || !upper.is(state.getBlock())
+                || upper.getValue(SmallDoorBlock.HALF) != DoubleBlockHalf.UPPER || upper.getValue(SmallDoorBlock.FACING) != p.facing()
                 || !(level.getBlockEntity(pos) instanceof SmallDoorBlockEntity door)
                 || level.isEmptyBlock(pos.above(2)) || door.isBlasted() || door.isJammed() || !level.getBlockState(pos.below()).isFaceSturdy(level, pos.below(), Direction.UP)
                 || !TemplateSnapshot.safe(level, pos.relative(p.facing().getOpposite()))) {
