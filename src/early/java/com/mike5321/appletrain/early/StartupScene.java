@@ -29,6 +29,9 @@ public final class StartupScene {
                   int argb);
     }
 
+    /** Destination of the loading wheel in top-left framebuffer pixels, during the final second. */
+    public record Arrival(float x, float y, float diameter, float progress) {}
+
     private final LongSupplier clockMillis;
     private volatile float volume;
     private volatile long started = -1L;
@@ -47,6 +50,10 @@ public final class StartupScene {
     public StartupScene(float initialVolume, LongSupplier clockMillis) {
         this.volume = clamp(initialVolume);
         this.clockMillis = clockMillis;
+    }
+
+    public static float wordmarkWidth(float w, float h) {
+        return Math.min(w * (w <= h ? .736f : .46f), h * 2f);
     }
 
     public static long nowMillis() {
@@ -109,7 +116,11 @@ public final class StartupScene {
      * Emits all quads for the current frame in Y-up framebuffer pixel coordinates
      * ({@code [0..w] x [0..h]}), matching an orthographic projection {@code setOrtho(0, w, 0, h)}.
      */
-    public synchronized void emitQuads(float w, float h, float targetProgress, QuadSink sink) {
+    public void emitQuads(float w, float h, float targetProgress, QuadSink sink) {
+        emitQuads(w, h, targetProgress, null, sink);
+    }
+
+    public synchronized void emitQuads(float w, float h, float targetProgress, Arrival arrival, QuadSink sink) {
         startIfNeeded();
         if (w <= 0f || h <= 0f) return;
 
@@ -121,18 +132,21 @@ public final class StartupScene {
             StartupAudio.play("lock.wav", volume, started + Math.round(stop * 1000f) - 60L, clockMillis);
         }
 
-        // Solid black background sampled from the opaque black swatch in atlas.png
-        pose.identity().translate(0f, h).scale(1f, -1f);
-        quad(sink, pose, 0f, 0f, w, h, 565f, 185f, 10f, 10f, 0xff000000);
+        // During the handoff the title screen already draws the night and the moving wordmark.
+        if (arrival == null) {
+            // Solid black background sampled from the opaque black swatch in atlas.png
+            pose.identity().translate(0f, h).scale(1f, -1f);
+            quad(sink, pose, 0f, 0f, w, h, 565f, 185f, 10f, 10f, 0xff000000);
 
-        // Centered AppleTrain wordmark with animated horizontal rails and split-flap letters
-        float scale = Math.min(w * (w <= h ? 0.736f : 0.46f), h * 2f) / ATLAS_WIDTH;
-        pose.identity().translate(w / 2f, h / 2f).scale(scale, -scale).translate(-358.5f, -82f);
-        drawLogo(sink, pose, seconds);
+            // Centered AppleTrain wordmark with animated horizontal rails and split-flap letters
+            float scale = wordmarkWidth(w, h) / ATLAS_WIDTH;
+            pose.identity().translate(w / 2f, h / 2f).scale(scale, -scale).translate(-358.5f, -82f);
+            drawLogo(sink, pose, seconds);
+        }
 
         // Spinning wheel + percentage readout
         float alpha = ease((elapsed + 0.24f) / 0.52f) * (1f - ease((-remaining - 0.45f) / 0.75f));
-        if (alpha > 0f) {
+        if (arrival != null || alpha > 0f) {
             float u = clamp(elapsed / SPIN);
             float limit = 0.6f * u + 0.21f * ease(u / 0.3f) + 0.11f * ease((u - 0.34f) / 0.17f)
                     + 0.08f * ease((u - 0.77f) / 0.18f);
@@ -140,8 +154,25 @@ public final class StartupScene {
             int percent = remaining <= 0f ? 100 : Math.min(99, (int) (100f * progress));
             float size = h <= 480f ? 26f : Math.clamp(Math.min(0.032f * w, 0.054f * h), 32f, 70f);
             float y = h <= 480f ? 0.83f : w <= h ? 0.70f : 0.76f;
-            pose.identity().translate(w / 2f, h * (1f - y)).scale(size / 48f, -size / 48f).translate(-59f, -24f);
-            drawLoader(sink, pose, percent, wheelAngle(elapsed, remaining), white(alpha));
+            float cx = w / 2f - size * 35f / 48f;
+            float cy = h * y;
+            float angle = wheelAngle(elapsed, remaining);
+            float digits = alpha;
+            if (arrival != null) {
+                // Leave the percentage in place until it disappears, then roll to the selected stop.
+                float t = arrival.progress();
+                float roll = ease((t - .16f) / .72f);
+                cx += (arrival.x() - cx) * roll;
+                cy += (arrival.y() - cy) * ease((t - .23f) / .65f);
+                size += (arrival.diameter() - size) * roll;
+                // End a quarter-turn later with the eight spokes aligned to the static menu icon.
+                float spoke = (float) Math.PI / 4;
+                angle -= (angle % spoke + 2 * spoke) * roll;
+                alpha = 1f;
+                digits = 1f - ease(t / .16f);
+            }
+            pose.identity().translate(cx, h - cy).scale(size / 48f, -size / 48f).translate(-24f, -24f);
+            drawLoader(sink, pose, percent, angle, white(alpha), white(digits));
         }
     }
 
@@ -192,9 +223,10 @@ public final class StartupScene {
         return (float) Math.toRadians(travel * 194f);
     }
 
-    private void drawLoader(QuadSink sink, Transform2D p, int pct, float radians, int tint) {
+    private void drawLoader(QuadSink sink, Transform2D p, int pct, float radians, int wheelTint, int tint) {
         wheelPose.set(p).translate(24f, 24f).rotateZ(radians);
-        quad(sink, wheelPose, -24f, -24f, 48f, 48f, 0f, 166f, 96f, 96f, tint);
+        quad(sink, wheelPose, -24f, -24f, 48f, 48f, 0f, 166f, 96f, 96f, wheelTint);
+        if ((tint >>> 24) == 0) return;
         int x = pct < 10 ? 48 : pct == 100 ? 68 : 61;
         if (pct == 100) digit(sink, p, 1, x - 14, tint);
         if (pct >= 10) digit(sink, p, pct / 10 % 10, x, tint);

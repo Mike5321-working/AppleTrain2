@@ -1,5 +1,6 @@
 package com.mike5321.appletrain.client.startup;
 
+import com.mike5321.appletrain.client.screen.AppleTrainTitleScreen;
 import com.mike5321.appletrain.early.AppleTrainEarlyWindow;
 import com.mike5321.appletrain.early.StartupScene;
 import com.mojang.blaze3d.platform.GlConst;
@@ -76,8 +77,12 @@ public final class AppleTrainLoadingOverlay extends LoadingOverlay {
         this.progressMeter.setAbsolute(Mth.ceil(this.currentProgress * 1000));
 
         float fade = 1.0F - Mth.clamp(fadeOutTimer - 1.0F, 0.0F, 1.0F);
+        StartupScene.Arrival arrival = null;
         if (fadeOutTimer >= 1.0F) {
-            if (this.minecraft.screen != null) {
+            if (this.minecraft.screen instanceof AppleTrainTitleScreen title) {
+                arrival = title.renderArrival(graphics, partialTick, 1 - fade);
+                fade = 1;
+            } else if (this.minecraft.screen != null) {
                 this.minecraft.screen.render(graphics, 0, 0, partialTick);
                 graphics.flush();
             }
@@ -115,7 +120,7 @@ public final class AppleTrainLoadingOverlay extends LoadingOverlay {
                         .begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
                 float targetProgress = AppleTrainEarlyWindow.EARLY_PROGRESS_CAP
                         + (1.0F - AppleTrainEarlyWindow.EARLY_PROGRESS_CAP) * this.reload.getActualProgress();
-                this.scene.emitQuads(fbWidth, fbHeight, targetProgress,
+                this.scene.emitQuads(fbWidth, fbHeight, targetProgress, arrival,
                         (x0, y0, u0, v0, x1, y1, u1, v1, x2, y2, u2, v2, x3, y3, u3, v3, argb) -> {
                             buffer.addVertex(x0, y0, 0.0F).setUv(u0, v0).setColor(argb);
                             buffer.addVertex(x1, y1, 0.0F).setUv(u1, v1).setColor(argb);
