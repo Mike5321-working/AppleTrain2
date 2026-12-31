@@ -1,6 +1,7 @@
 package com.mike5321.appletrain.compat;
 
 import com.mike5321.appletrain.AppleTrainMod;
+import com.mike5321.appletrain.compat.voice.ClientVoiceEffects;
 import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.world.GameState;
@@ -19,6 +20,8 @@ import de.maxhenkel.voicechat.api.events.PlayerConnectedEvent;
 import de.maxhenkel.voicechat.api.events.VoicechatServerStartedEvent;
 import de.maxhenkel.voicechat.api.events.VoicechatServerStoppedEvent;
 import net.minecraft.server.level.ServerPlayer;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.fml.loading.FMLEnvironment;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -85,6 +88,9 @@ public class TrainVoicePlugin implements VoicechatPlugin {
 
     @Override
     public void registerEvents(@NotNull EventRegistration registration) {
+        if (FMLEnvironment.dist == Dist.CLIENT) {
+            ClientVoiceEffects.register(registration);
+        }
         registration.registerEvent(VoicechatServerStartedEvent.class, event -> {
             SERVER_API = event.getVoicechat();
             GROUP = null;

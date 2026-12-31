@@ -9,6 +9,7 @@ import net.neoforged.neoforge.common.ModConfigSpec;
 public final class ClientConfig {
     public static final ModConfigSpec SPEC;
 
+    public static final ModConfigSpec.BooleanValue VOICE_OCCLUSION;
     public static final ModConfigSpec.BooleanValue ULTRA_PERF_MODE;
     public static final ModConfigSpec.BooleanValue DISABLE_SCREEN_SHAKE;
     public static final ModConfigSpec.BooleanValue ENABLE_CLIENT_OPTION_LOCKS;
@@ -21,6 +22,13 @@ public final class ClientConfig {
                 .comment("Ultra performance mode: locks render distance to 2 chunks.")
                 .translation("appletrain.configuration.ultraPerfMode")
                 .define("ultraPerfMode", false);
+        builder.pop();
+
+        builder.comment("Simple Voice Chat proximity effects").push("audio");
+        VOICE_OCCLUSION = builder
+                .comment("Muffle nearby players behind walls and doors. Disable if another mod already filters voice chat.")
+                .translation("appletrain.configuration.voiceOcclusion")
+                .define("voiceOcclusion", true);
         builder.pop();
 
         builder.comment("Visual and camera comfort settings").push("visuals");
@@ -41,6 +49,10 @@ public final class ClientConfig {
     }
 
     private ClientConfig() {
+    }
+
+    public static boolean isVoiceOcclusionEnabled() {
+        return !SPEC.isLoaded() || VOICE_OCCLUSION.get();
     }
 
     public static boolean isUltraPerfMode() {
