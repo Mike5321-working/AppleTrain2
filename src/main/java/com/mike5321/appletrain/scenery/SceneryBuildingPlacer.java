@@ -36,7 +36,10 @@ public final class SceneryBuildingPlacer {
             AppleTrainMod.id("scenery/create_waterwheel_mill"),
             AppleTrainMod.id("scenery/create_engine_workshop"),
             AppleTrainMod.id("scenery/create_signal_tower"),
-            AppleTrainMod.id("scenery/create_alpine_chalet")
+            AppleTrainMod.id("scenery/create_alpine_chalet"),
+            AppleTrainMod.id("scenery/create_lakeside_lighthouse"),
+            AppleTrainMod.id("scenery/create_cherry_pavilion"),
+            AppleTrainMod.id("scenery/create_railway_water_tower")
     );
 
     private static final Set<ResourceLocation> EXTRA_REGISTERED_IDS = new LinkedHashSet<>();
@@ -259,14 +262,21 @@ public final class SceneryBuildingPlacer {
         }
 
         int avgSurf = sumSurf / count;
+        boolean lakesideSite = bp.role() == StructureSupportAnalyzer.SiteRole.LAKESIDE_BEACON;
+        // Avoid submerging ordinary houses deep in the open fjord lake (allow lighthouses on shoals/islands!)
+        if (!waterMillSite && !lakesideSite && avgSurf < SeamlessTerrainField.WATER_REL_Y) {
+            return;
+        }
+        if (lakesideSite && avgSurf < SeamlessTerrainField.WATER_REL_Y - 5) {
+            return;
+        }
+
         int targetFloorRelY;
-        if (waterMillSite) {
+        if (waterMillSite || lakesideSite) {
             targetFloorRelY = Math.max(SeamlessTerrainField.WATER_REL_Y + 2, avgSurf + 1);
         } else if (bp.role() == StructureSupportAnalyzer.SiteRole.TRACKSIDE_SIGNAL) {
             targetFloorRelY = Math.max(0, maxSurf + 1);
         } else {
-            // Sit slightly above average/upper-third slope so front faces train on stilted pillars/plinth
-            // while at most 3..4 blocks of rear hillside get a neat stepped retaining wall!
             targetFloorRelY = Math.max(SeamlessTerrainField.WATER_REL_Y + 3,
                     Math.min(maxSurf + 1, avgSurf + (maxSurf - avgSurf) / 2 + 1));
         }
@@ -299,18 +309,37 @@ public final class SceneryBuildingPlacer {
             int slotKey,
             SeamlessTerrainField field
     ) {
+        if (probe.biome() == SeamlessTerrainField.BiomeZone.FJORD_LAKE) {
+            StructureSupportAnalyzer.BuildingBlueprint beacon = pickByRole(
+                    StructureSupportAnalyzer.SiteRole.LAKESIDE_BEACON, slotKey, field);
+            if (beacon != null) return beacon;
+        }
+        if (probe.biome() == SeamlessTerrainField.BiomeZone.CHERRY_GROVE) {
+            StructureSupportAnalyzer.BuildingBlueprint pavilion = pickByRole(
+                    StructureSupportAnalyzer.SiteRole.CHERRY_PAVILION, slotKey, field);
+            if (pavilion != null && field.hashUnit(slotKey * 317L + 11) < 0.72) return pavilion;
+        }
+
         List<StructureSupportAnalyzer.BuildingBlueprint> pool = new ArrayList<>();
         for (StructureSupportAnalyzer.BuildingBlueprint bp : blueprints.values()) {
             if (bp.role() == StructureSupportAnalyzer.SiteRole.WATER_MILL
-                    || bp.role() == StructureSupportAnalyzer.SiteRole.TRACKSIDE_SIGNAL) {
+                    || bp.role() == StructureSupportAnalyzer.SiteRole.TRACKSIDE_SIGNAL
+                    || bp.role() == StructureSupportAnalyzer.SiteRole.LAKESIDE_BEACON) {
                 continue;
             }
-            if (probe.snowiness() > 0.50 && bp.role() == StructureSupportAnalyzer.SiteRole.ALPINE_LODGE) {
+            if (bp.role() == StructureSupportAnalyzer.SiteRole.CHERRY_PAVILION
+                    && probe.biome() != SeamlessTerrainField.BiomeZone.CHERRY_GROVE) {
+                continue;
+            }
+            if (probe.snowiness() > 0.48 && bp.role() == StructureSupportAnalyzer.SiteRole.ALPINE_LODGE) {
                 pool.add(bp);
-                pool.add(bp); // double weight in snowy alpine zones
-            } else if (probe.surfaceRelY() > 12 && bp.role() == StructureSupportAnalyzer.SiteRole.HIGHLAND_WINDMILL) {
                 pool.add(bp);
-                pool.add(bp); // double weight on breezy highland ridges
+                pool.add(bp);
+            } else if (probe.biome() == SeamlessTerrainField.BiomeZone.MEADOW_PLAINS
+                    && bp.role() == StructureSupportAnalyzer.SiteRole.HIGHLAND_WINDMILL) {
+                pool.add(bp);
+                pool.add(bp);
+                pool.add(bp);
             } else {
                 pool.add(bp);
             }

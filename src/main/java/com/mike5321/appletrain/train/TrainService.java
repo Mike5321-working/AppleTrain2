@@ -38,6 +38,7 @@ public final class TrainService {
     private @Nullable Assembly assembly;
     private @Nullable DemoTrain demo;
     private @Nullable Journey.Mode pending;
+    private long pendingScenerySeed;
     private boolean checking;
     boolean restoring;
     private Consumer<String> output = AppleTrainMod.LOGGER::info;
@@ -120,11 +121,12 @@ public final class TrainService {
         TrainPlan selectedPlan = data.plan(plan);
         assembly = new Assembly(level, workshop.apply(level), data, selectedPlan, mode, seed);
         pending = mode;
+        pendingScenerySeed = seed;
         checking = check;
         this.output = output;
         if (!check) {
             level.getData(ModAttachments.GAME_STATE).cancelPendingMapReset();
-            com.mike5321.appletrain.scenery.SceneryWorldService.beginForModularPlan(level, data, selectedPlan, seed);
+            com.mike5321.appletrain.scenery.SceneryWorldService.beginForModularPlan(level, data, selectedPlan, pendingScenerySeed);
         }
         output.accept((check ? "检查 " : "准备 ") + plan + "，正在加载区块");
     }
@@ -135,11 +137,13 @@ public final class TrainService {
         if (!Yard.trial(level) || !data.available() || data.active != null || assembly != null || restoring) {
             throw new IllegalStateException("试跑线正在使用或回收中");
         }
+        long scenerySeed = level.random.nextLong();
         assembly = new Assembly(level, source(level), catalogue, plan, Journey.Mode.PREVIEW, 42);
         pending = Journey.Mode.PREVIEW;
+        pendingScenerySeed = scenerySeed;
         checking = false;
         this.output = output;
-        com.mike5321.appletrain.scenery.SceneryWorldService.beginForModularPlan(level, catalogue, plan, 42);
+        com.mike5321.appletrain.scenery.SceneryWorldService.beginForModularPlan(level, catalogue, plan, scenerySeed);
     }
 
     ServerLevel source(ServerLevel level) { return workshop.apply(level); }
@@ -149,10 +153,11 @@ public final class TrainService {
         idle(level);
         assembly = new Assembly(level, source(level), data, plan, Journey.Mode.PREVIEW, seed, line, picks);
         pending = Journey.Mode.PREVIEW;
+        pendingScenerySeed = seed;
         checking = false;
         this.output = output;
         level.getData(ModAttachments.GAME_STATE).cancelPendingMapReset();
-        com.mike5321.appletrain.scenery.SceneryWorldService.beginForModularPlan(level, data, plan, seed);
+        com.mike5321.appletrain.scenery.SceneryWorldService.beginForModularPlan(level, data, plan, pendingScenerySeed);
         output.accept("正在准备草稿预览 " + plan.name());
     }
 
@@ -209,7 +214,7 @@ public final class TrainService {
             if (data.active == null) {
                 data.active = assembly.begin();
                 data.active.vehicle.onChange(data::setDirty);
-                com.mike5321.appletrain.scenery.SceneryWorldService.beginForModularRun(level, data.active);
+                com.mike5321.appletrain.scenery.SceneryWorldService.beginForModularRun(level, data.active, pendingScenerySeed);
                 publish(level);
             }
             data.setDirty();

@@ -47,16 +47,18 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * Server-side coordinator that owns {@code ServerLevel(appletrain:scenery)}, pre-generates the 7
- * interconnected real-chunk segments ({@code A, B, C, D, T_IN, T_MID, T_OUT}) before train departure,
- * lights them, and streams them into passengers' client staging bands.
+ * Server-side coordinator that owns {@code ServerLevel(appletrain:scenery)}, incrementally
+ * pre-generates the 7 interconnected real-chunk segments ({@code A, B, C, D, T_IN, T_MID, T_OUT})
+ * across fine-grained tick slices (zero server TPS spikes), lights them cleanly across consecutive
+ * regenerations, and streams them into passengers' client staging bands.
  */
 public final class SceneryWorldService {
     public static final ResourceKey<Level> SCENERY_DIMENSION =
             ResourceKey.create(Registries.DIMENSION, AppleTrainMod.id("scenery"));
 
     private static final String VISIT_RETURN_TAG = "appletrain:scenery_visit_return";
-    private static final int CHUNKS_PER_TICK_PER_PLAYER = 28;
+    private static final int CHUNKS_PER_TICK_PER_PLAYER = 16;
+    private static final int CHUNKS_X_PER_GENERATION_SLICE = 4; // 4 * 11 = 44 chunks/tick (~2-3ms)
     private static final int SEGMENT_STRIDE_CHUNKS_X = 16;
 
     /** Priority generation & streaming order so A, D, and B around departure mileage 0 are ready first! */
@@ -106,16 +108,27 @@ public final class SceneryWorldService {
         startSession(railwayLevel, resolvedSeed, tunnelProb, envelope, false, 0);
     }
 
-    /** Begins or updates real-chunk scenery for an assembled {@link TrainRun} using its exact car boxes. */
-    public static void beginForModularRun(ServerLevel railwayLevel, TrainRun run) {
+    /** Begins or updates real-chunk scenery for an assembled {@link TrainRun} preserving its pre-generation seed. */
+    public static void beginForModularRun(ServerLevel railwayLevel, TrainRun run, long preferredRawSeed) {
         if (!Yard.railway(railwayLevel)) return;
         boolean dual = ServerConfig.isSceneryDualTrackPassing();
         TrainEnvelope envelope = TrainEnvelope.fromCars(run.cars().isEmpty()
                 ? BlockPos.ZERO : run.view(railwayLevel).origin(), run.cars(), dual);
-        long resolvedSeed = ServerConfig.resolveScenerySeed(run.view(railwayLevel).run().getMostSignificantBits()
-                ^ run.view(railwayLevel).run().getLeastSignificantBits());
+        long fallbackSeed = run.view(railwayLevel).run().getMostSignificantBits()
+                ^ run.view(railwayLevel).run().getLeastSignificantBits();
+        long resolvedSeed = ServerConfig.resolveScenerySeed(preferredRawSeed != 0L ? preferredRawSeed : fallbackSeed);
         float tunnelProb = ServerConfig.getSceneryTunnelProbability();
         startSession(railwayLevel, resolvedSeed, tunnelProb, envelope, false, 0);
+    }
+
+    /** Recovery overload when reconstructing a scenery session after a server reload. */
+    public static void beginForModularRun(ServerLevel railwayLevel, TrainRun run) {
+        LevelSession existing = SESSIONS.get(railwayLevel.dimension());
+        long fallbackSeed = existing != null && !existing.standalonePreview
+                ? existing.seed
+                : (run.view(railwayLevel).run().getMostSignificantBits()
+                        ^ run.view(railwayLevel).run().getLeastSignificantBits());
+        beginForModularRun(railwayLevel, run, fallbackSeed);
     }
 
     /** Begins pre-generating real chunks for a legacy (non-modular) train round before boarding completes. */
@@ -132,15 +145,15 @@ public final class SceneryWorldService {
     /** True once all 7 segments of the active session on {@code railwayLevel} have finished generating in {@code appletrain:scenery}. */
     public static boolean isGenerationComplete(ServerLevel railwayLevel) {
         LevelSession session = SESSIONS.get(railwayLevel.dimension());
-        return session == null || session.generationStep >= GENERATION_ORDER.size();
+        return session == null || session.isComplete();
     }
 
-    /** Advances 1 segment of pre-generation if still in progress; returns true when all 7 segments are ready. */
+    /** Advances 1 tick-slice of pre-generation if still in progress; returns true when all 7 segments are ready. */
     public static boolean tickGeneration(ServerLevel railwayLevel) {
         LevelSession session = SESSIONS.get(railwayLevel.dimension());
         if (session == null) return true;
         session.stepGeneration(railwayLevel.getServer());
-        return session.generationStep >= GENERATION_ORDER.size();
+        return session.isComplete();
     }
 
     /** Synchronously generates all 7 segments immediately into {@code appletrain:scenery}. */
@@ -201,10 +214,16 @@ public final class SceneryWorldService {
         if (existing != null
                 && existing.seed == seed
                 && Float.compare(existing.tunnelProbability, tunnelProb) == 0
-                && existing.envelope.equals(envelope)
                 && existing.standalonePreview == standalonePreview
                 && existing.previewSpeedKmh == previewSpeedKmh) {
-            return;
+            if (existing.envelope.equals(envelope)) {
+                return;
+            }
+            // If clearance geometry matches (e.g. fromPlan -> fromCars), keep in-progress generation!
+            if (envelopeSameSceneryGeometry(existing.envelope, envelope) && existing.sameAnchor(envelope)) {
+                existing.envelope = envelope;
+                return;
+            }
         }
 
         // Reuse already-generated chunks in appletrain:scenery if seed & clearance geometry match!
@@ -237,16 +256,6 @@ public final class SceneryWorldService {
                 && a.minCorridorRelZ() == b.minCorridorRelZ()
                 && a.maxCorridorRelZ() == b.maxCorridorRelZ()
                 && a.clearanceHeight() == b.clearanceHeight();
-    }
-
-    private static void generateSingleSegment(
-            ServerLevel scenery,
-            SeamlessTerrainField field,
-            SceneryTerrainBuilder terrainBuilder,
-            SceneryBuildingPlacer buildingPlacer,
-            ScenerySegmentKind seg
-    ) {
-        generateSingleSegmentAt(scenery, sceneryRegionStartChunkX(seg), field, terrainBuilder, buildingPlacer, seg);
     }
 
     private static void generateSingleSegmentAt(
@@ -301,7 +310,6 @@ public final class SceneryWorldService {
         }
         LevelSession session = SESSIONS.get(level.dimension());
         if (session == null) {
-            // Auto-recover scenery session after a server reload if a modular TrainRun or legacy round is active
             TrainRun activeRun = TrainService.active(level);
             if (activeRun != null) {
                 beginForModularRun(level, activeRun);
@@ -314,7 +322,6 @@ public final class SceneryWorldService {
             if (session == null) return;
         }
 
-        // Auto-stop non-preview sessions once neither a modular run nor a legacy round is active
         if (!session.standalonePreview) {
             boolean modularBusy = TrainService.active(level) != null || TrainService.occupied(level);
             boolean gameBusy = level.getData(ModAttachments.GAME_STATE).isRunning()
@@ -377,7 +384,9 @@ public final class SceneryWorldService {
                         .executes(c -> cmdVisitDimension(c.getSource(), ScenerySegmentKind.A))
                         .then(Commands.literal("falls").executes(c -> cmdVisitDimension(c.getSource(), ScenerySegmentKind.B)))
                         .then(Commands.literal("tunnel").executes(c -> cmdVisitDimension(c.getSource(), ScenerySegmentKind.TUNNEL_ENTER)))
-                        .then(Commands.literal("highlands").executes(c -> cmdVisitDimension(c.getSource(), ScenerySegmentKind.C))))
+                        .then(Commands.literal("meadow").executes(c -> cmdVisitDimension(c.getSource(), ScenerySegmentKind.C)))
+                        .then(Commands.literal("highlands").executes(c -> cmdVisitDimension(c.getSource(), ScenerySegmentKind.C)))
+                        .then(Commands.literal("cherry").executes(c -> cmdVisitDimension(c.getSource(), ScenerySegmentKind.D))))
                 .then(Commands.literal("leave")
                         .executes(c -> cmdLeaveDimension(c.getSource())))
                 .then(Commands.literal("config")
@@ -424,7 +433,7 @@ public final class SceneryWorldService {
         long seed = requestedSeed != 0L ? requestedSeed : ServerConfig.resolveScenerySeed(level.random.nextLong());
         startSession(level, seed, tunnelProb, env, activeRun == null, speedKmh);
         source.sendSuccess(() -> Component.literal(String.format(Locale.ROOT,
-                "正在生成无缝循环地形 A-B-C-D + 隧道分支 (种子=%d, 隧道概率=%.0f%%, 双线会车=%s) · 输入 /appletrain:scenery stop 退出预览",
+                "正在分片平滑生成多元景观 A-B-C-D + 机械动力桥隧 (种子=%d, 隧道概率=%.0f%%, 双线会车=%s) · 输入 /appletrain:scenery stop 退出预览",
                 seed, tunnelProb * 100f, env.dualTrack() ? "开启" : "关闭")), false);
         return 1;
     }
@@ -493,13 +502,13 @@ public final class SceneryWorldService {
         return 1;
     }
 
-    // --- Per-Railway-Level Session & Per-Player Rate-Limited Chunk Streamer ---
+    // --- Per-Railway-Level Session, Sliced Generator & Per-Player Rate-Limited Chunk Streamer ---
 
     private static final class LevelSession {
         final long generationId;
         final long seed;
         final float tunnelProbability;
-        final TrainEnvelope envelope;
+        TrainEnvelope envelope;
         final boolean standalonePreview;
         final int previewSpeedKmh;
         final long startGameTick;
@@ -510,7 +519,11 @@ public final class SceneryWorldService {
         final SceneryBuildingPlacer buildingPlacer;
         final List<StagedChunkSlot> chunkSlots;
         final Map<UUID, Integer> streamers = new HashMap<>();
-        int generationStep;
+
+        int completedSegments;
+        int currentSegmentChunkXCursor;
+        SeamlessTerrainField.ColumnSample[] @Nullable [] activeSampleGrid;
+        long lastSteppedServerTick = Long.MIN_VALUE;
 
         LevelSession(
                 long generationId,
@@ -535,31 +548,81 @@ public final class SceneryWorldService {
             this.field = new SeamlessTerrainField(seed, envelope);
             this.terrainBuilder = new SceneryTerrainBuilder(field);
             this.buildingPlacer = new SceneryBuildingPlacer(sceneryLevel);
-            this.generationStep = reuseExistingChunks ? GENERATION_ORDER.size() : 0;
+            this.completedSegments = reuseExistingChunks ? GENERATION_ORDER.size() : 0;
+            this.currentSegmentChunkXCursor = 0;
             this.chunkSlots = buildOrderedSlots(anchorChunkX, anchorChunkZ);
             if (!reuseExistingChunks) {
                 cachedSceneryComplete = false;
             }
         }
 
+        boolean isComplete() {
+            return completedSegments >= GENERATION_ORDER.size();
+        }
+
+        boolean sameAnchor(TrainEnvelope other) {
+            int ox = SectionPos.blockToSectionCoord(other.origin().getX() + other.trainLength() / 2);
+            int oz = SectionPos.blockToSectionCoord(other.centerZ());
+            return ox == anchorChunkX && oz == anchorChunkZ;
+        }
+
         void stepGeneration(MinecraftServer server) {
-            if (generationStep >= GENERATION_ORDER.size()) {
+            if (isComplete()) {
                 return;
             }
+            // Guard against double-stepping in the same server tick (e.g. TrainService.update + onLevelTick)
+            long serverTick = server.getTickCount();
+            if (serverTick == lastSteppedServerTick) {
+                return;
+            }
+            lastSteppedServerTick = serverTick;
+
             ServerLevel scenery = sceneryLevel(server);
             if (scenery == null) {
-                generationStep = GENERATION_ORDER.size();
+                completedSegments = GENERATION_ORDER.size();
                 return;
             }
-            ScenerySegmentKind seg = GENERATION_ORDER.get(generationStep);
-            generateSingleSegment(scenery, field, terrainBuilder, buildingPlacer, seg);
-            generationStep++;
-            if (generationStep >= GENERATION_ORDER.size()) {
+
+            ScenerySegmentKind seg = GENERATION_ORDER.get(completedSegments);
+            int startChunkX = sceneryRegionStartChunkX(seg);
+            int totalChunksX = seg.totalGeneratedChunksX();
+
+            if (activeSampleGrid == null) {
+                activeSampleGrid = new SeamlessTerrainField.ColumnSample[totalChunksX * 16][ScenerySegmentKind.TOTAL_CHUNKS_Z * 16];
+                terrainBuilder.prepareSegmentSampleGrid(seg, activeSampleGrid);
+                currentSegmentChunkXCursor = 0;
+            }
+
+            if (currentSegmentChunkXCursor < totalChunksX) {
+                int nextCursor = Math.min(totalChunksX, currentSegmentChunkXCursor + CHUNKS_X_PER_GENERATION_SLICE);
+                terrainBuilder.buildSegmentTerrainSlice(
+                        scenery,
+                        seg,
+                        startChunkX,
+                        currentSegmentChunkXCursor,
+                        nextCursor,
+                        activeSampleGrid
+                );
+                currentSegmentChunkXCursor = nextCursor;
+                return;
+            }
+
+            // Final sub-step for this segment: place supported Create/Vanilla buildings, flora & prime lighting!
+            List<SceneryTerrainBuilder.PlacedSiteMask> buildingMasks =
+                    buildingPlacer.placeSegmentBuildings(scenery, field, seg, startChunkX, activeSampleGrid);
+            terrainBuilder.populateVegetation(scenery, seg, startChunkX, activeSampleGrid, buildingMasks);
+            primeHeightmapsAndLighting(scenery, startChunkX, totalChunksX);
+
+            activeSampleGrid = null;
+            currentSegmentChunkXCursor = 0;
+            completedSegments++;
+
+            if (isComplete()) {
                 cachedScenerySeed = seed;
                 cachedSceneryEnvelope = envelope;
                 cachedSceneryComplete = true;
                 AppleTrainMod.LOGGER.info(
-                        "[Scenery] Generated seamless A-B-C-D + Tunnel real-chunk landscape (seed={}, tunnelProb={}, corridorWidth={}, buildings={})",
+                        "[Scenery] Generated seamless A-B-C-D + Tunnel landscape (seed={}, tunnelProb={}, corridorWidth={}, buildings={})",
                         seed, tunnelProbability, envelope.corridorWidth(), buildingPlacer.blueprints().size()
                 );
             }
@@ -608,11 +671,11 @@ public final class SceneryWorldService {
         }
 
         private int countReadySlots() {
-            if (generationStep >= GENERATION_ORDER.size()) {
+            if (isComplete()) {
                 return chunkSlots.size();
             }
             int count = 0;
-            for (int i = 0; i < generationStep; i++) {
+            for (int i = 0; i < completedSegments; i++) {
                 ScenerySegmentKind seg = GENERATION_ORDER.get(i);
                 count += seg.totalGeneratedChunksX() * ScenerySegmentKind.TOTAL_CHUNKS_Z;
             }

@@ -31,9 +31,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.nio.ByteBuffer;
 
 /**
- * Populates and binds the per-region {@code ubo_SectionOffsets} GPU uniform buffer during Sodium
- * 0.8.x's chunk rendering loop so staged real-chunk scenery scrolls seamlessly outside the train
- * windows across both Sodium and Iris shaders.
+ * Populates and binds a persistent per-renderer {@code ubo_SectionOffsets} GPU uniform buffer
+ * during Sodium 0.8.x's chunk rendering loop so staged real-chunk scenery scrolls seamlessly
+ * outside the train windows across both Sodium and Iris shaders without per-draw GL buffer churn.
  */
 @Mixin(value = DefaultChunkRenderer.class, remap = false)
 public abstract class DefaultChunkRendererMixin {
@@ -47,11 +47,25 @@ public abstract class DefaultChunkRendererMixin {
     private GlMutableBuffer appletrain$glBuffer;
 
     @Unique
+    private boolean appletrain$uboContainsNonZeroOffsets;
+
+    @Unique
     private ByteBuffer appletrain$ensureOffsetBuffer() {
         if (this.appletrain$offsetBuffer == null) {
             this.appletrain$offsetBuffer = MemoryUtil.memCalloc(APPLETRAIN_UBO_BYTES);
         }
         return this.appletrain$offsetBuffer;
+    }
+
+    @Unique
+    private GlMutableBuffer appletrain$ensureGlBuffer(CommandList commandList, ByteBuffer zeroedBuffer) {
+        if (this.appletrain$glBuffer == null) {
+            this.appletrain$glBuffer = commandList.createMutableBuffer();
+            MemoryUtil.memSet(MemoryUtil.memAddress(zeroedBuffer), 0, zeroedBuffer.capacity());
+            commandList.uploadData(this.appletrain$glBuffer, zeroedBuffer, GlBufferUsage.DYNAMIC_DRAW);
+            this.appletrain$uboContainsNonZeroOffsets = false;
+        }
+        return this.appletrain$glBuffer;
     }
 
     @ModifyExpressionValue(
@@ -99,10 +113,11 @@ public abstract class DefaultChunkRendererMixin {
             @Local(ordinal = 0) RenderRegion region
     ) {
         ByteBuffer buffer = appletrain$ensureOffsetBuffer();
-        MemoryUtil.memSet(MemoryUtil.memAddress(buffer), 0, buffer.capacity());
+        GlMutableBuffer glBuf = appletrain$ensureGlBuffer(commandList, buffer);
 
         SceneryScrollMath.FrameContext ctx = SceneryClientManager.currentFrame();
         if (SceneryClientManager.isScrollingActive() && ctx != null) {
+            MemoryUtil.memSet(MemoryUtil.memAddress(buffer), 0, buffer.capacity());
             ByteIterator iterator = renderList.sectionsWithGeometryIterator(renderPass.isTranslucent());
             if (iterator != null) {
                 int regionOriginX = region.getOriginX();
@@ -123,17 +138,16 @@ public abstract class DefaultChunkRendererMixin {
                     );
                 }
             }
+            commandList.uploadData(glBuf, buffer, GlBufferUsage.STREAM_DRAW);
+            this.appletrain$uboContainsNonZeroOffsets = true;
+        } else if (this.appletrain$uboContainsNonZeroOffsets) {
+            MemoryUtil.memSet(MemoryUtil.memAddress(buffer), 0, buffer.capacity());
+            commandList.uploadData(glBuf, buffer, GlBufferUsage.DYNAMIC_DRAW);
+            this.appletrain$uboContainsNonZeroOffsets = false;
         }
-
-        if (this.appletrain$glBuffer != null) {
-            commandList.deleteBuffer(this.appletrain$glBuffer);
-            this.appletrain$glBuffer = null;
-        }
-        this.appletrain$glBuffer = commandList.createMutableBuffer();
-        commandList.uploadData(this.appletrain$glBuffer, buffer, GlBufferUsage.STREAM_DRAW);
 
         if (shader instanceof SodiumShaderInterface shaderInterface) {
-            shaderInterface.appletrain$setSectionOffsets(this.appletrain$glBuffer);
+            shaderInterface.appletrain$setSectionOffsets(glBuf);
         }
     }
 
@@ -145,7 +159,7 @@ public abstract class DefaultChunkRendererMixin {
                     shift = At.Shift.AFTER
             )
     )
-    private void appletrain$releaseSectionOffsetsAfterDraw(
+    private void appletrain$invalidateBatchAfterScrollingDraw(
             ChunkRenderMatrices matrices,
             CommandList commandList,
             ChunkRenderListIterable renderLists,
@@ -155,10 +169,6 @@ public abstract class DefaultChunkRendererMixin {
             CallbackInfo ci,
             @Local(ordinal = 0) MultiDrawBatch batch
     ) {
-        if (this.appletrain$glBuffer != null) {
-            commandList.deleteBuffer(this.appletrain$glBuffer);
-            this.appletrain$glBuffer = null;
-        }
         if (SceneryClientManager.isScrollingActive()) {
             batch.clear();
         }
@@ -169,6 +179,7 @@ public abstract class DefaultChunkRendererMixin {
         if (this.appletrain$glBuffer != null) {
             commandList.deleteBuffer(this.appletrain$glBuffer);
             this.appletrain$glBuffer = null;
+            this.appletrain$uboContainsNonZeroOffsets = false;
         }
         if (this.appletrain$offsetBuffer != null) {
             MemoryUtil.memFree(this.appletrain$offsetBuffer);

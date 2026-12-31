@@ -6,20 +6,23 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Vanilla-MC + Tectonic inspired cylindrical periodic multi-noise terrain field.
+ * Vanilla 1.18+ multi-noise spline + FastNoiseLite domain-warped cylindrical terrain field.
  *
- * <p>Longitudinal coordinate {@code s in [0, 640)} is mapped onto a circle {@code (u(s), v(s))}
- * of circumference 640 blocks in 3D/4D gradient-noise space:
+ * <p>Longitudinal coordinate {@code s in [0, 640)} maps onto a circle {@code (u(s), v(s))}
+ * of circumference 640 blocks in 3D gradient-noise space:
  * <pre>
  *   u(s) = R * cos(2*pi * s / 640),  v(s) = R * sin(2*pi * s / 640),  R = 640 / (2*pi)
  * </pre>
- * This guarantees {@code C^infinity} continuity across {@code A -> B -> C -> D -> A} without any
- * linear cross-fade flattening, while {@code T_IN -> T_MID -> T_OUT} anchors seamlessly to the
- * exact {@code B | C} boundary profile at {@code s = 320} via quintic Hermite blending.
+ * Instead of enclosing the railway inside two symmetric walls, left ({@code -Z}) and right
+ * ({@code +Z}) banks evaluate asymmetric Continentalness, Erosion, and Peaks-and-Valleys splines
+ * so the train journeys through open flower-meadow plains, cherry-blossom terraced valleys,
+ * vast island-dotted fjord lakes crossed on Create steel truss bridges, old-growth spruce taiga,
+ * wide U-shaped glacial valleys with distant jagged snow peaks, and deep river gorges with
+ * multi-tier split-stream waterfalls.
  */
 public final class SeamlessTerrainField {
-    /** Water level in gorge pools relative to {@link TrainEnvelope#SCENERY_RAIL_Y}. */
-    public static final int WATER_REL_Y = -20;
+    /** Canonical lake, fjord, and canyon river water level relative to {@link TrainEnvelope#SCENERY_RAIL_Y}. */
+    public static final int WATER_REL_Y = -16;
     /** Longitudinal boundary coordinate where B meets C (and where the optional tunnel branches). */
     public static final double BC_SEAM_S = 320.0;
 
@@ -29,24 +32,37 @@ public final class SeamlessTerrainField {
     public enum BiomeZone {
         ALPINE_SNOW,
         WATERFALL_GORGE,
-        CREATE_HIGHLANDS,
-        PINE_CRAGS
+        FJORD_LAKE,
+        MEADOW_PLAINS,
+        CHERRY_GROVE,
+        OLD_GROWTH_TAIGA
     }
 
-    /** Seed-generated natural mountain waterfall basin pouring from a high cliff shelf into a river gorge. */
+    public enum BridgeStyle {
+        EMBANKMENT,
+        STONE_ARCH_VIADUCT,
+        STEEL_TRUSS
+    }
+
+    /**
+     * Seed-generated 3-tier natural mountain waterfall fed by an upper cirque tarn, splitting
+     * around a mid-cliff boulder crag into twin foaming cascades and a wide turquoise plunge pool.
+     */
     public record WaterfallSource(
             double loopS,
             int side,          // -1 = North cliff (-Z), +1 = South cliff (+Z)
-            int lipRelZ,       // cliff lip Z relative to train centerline
-            int lipRelY,       // upper basin water lip Y relative to railY
-            int halfWidth,     // half-width of the cascading water curtain along X
-            int poolRadius     // plunge pool radius at base
+            int lipRelZ,       // upper cliff lip Z relative to train centerline
+            int lipRelY,       // upper tarn overflow lip Y relative to railY
+            int halfWidth,     // base half-width of the upper cascade along X
+            int poolRadius,    // lower plunge pool radius
+            boolean splitCrag  // true if a protruding mid-cliff boulder splits Tier 2 into twin streams
     ) {}
 
     public record ColumnSample(
             int surfaceRelY,
             int naturalRelY,
             BiomeZone biome,
+            BridgeStyle bridgeStyle,
             double snowiness,
             double ruggedness,
             boolean viaductZone,
@@ -54,16 +70,20 @@ public final class SeamlessTerrainField {
             int tunnelRockTopRelY,
             double portalCutWeight,
             boolean waterfallChannel,
-            int waterfallWaterTopRelY
+            int waterfallWaterTopRelY,
+            double waterfallFoam,
+            boolean waterfallSprayZone
     ) {}
 
     private final long seed;
     private final TrainEnvelope envelope;
+    private final int lakeChirality; // +1 or -1: which side opens into the vast Fjord Lake in D/A/B transitions
     private final List<WaterfallSource> waterfalls;
 
     public SeamlessTerrainField(long seed, TrainEnvelope envelope) {
         this.seed = seed;
         this.envelope = envelope;
+        this.lakeChirality = hashUnit(8) < 0.5 ? -1 : 1;
         this.waterfalls = planWaterfalls();
     }
 
@@ -85,8 +105,6 @@ public final class SeamlessTerrainField {
      */
     public ColumnSample sampleSegmentColumn(ScenerySegmentKind segment, int localBlockX, int relZ) {
         int segLen = segment.lengthBlocks();
-        // Recall: route coordinate increases toward -X (ahead of the train), so localX = 0 is segment exit
-        // and localX = segLen is segment entry: offsetFromEntry = segLen - localBlockX in [-16, segLen + 16].
         double progress = segLen - localBlockX;
 
         return switch (segment) {
@@ -107,150 +125,352 @@ public final class SeamlessTerrainField {
         double u = RADIUS * Math.cos(angle);
         double v = RADIUS * Math.sin(angle);
 
-        // Biome & climate fields around the cylinder
-        double tempNoise = fbm3(u * 0.011, v * 0.011, relZ * 0.008, 3, 101);
-        double coldWave = Math.cos(angle - 0.55) * 0.65 + tempNoise * 0.45;
-        double gorgeWave = Math.max(0.0, Math.cos(angle - 2.35)); // peaks in Segment B (~s=230..250)
-        double industrialWave = Math.max(0.0, Math.cos(angle - 3.95)); // peaks in Segment C (~s=390..420)
+        // 1. FastNoiseLite-style 3D periodic domain warping so landforms meander organically
+        double warpU = fbm3(u * 0.016, v * 0.016, relZ * 0.014, 2, 41) * 14.0;
+        double warpV = fbm3(u * 0.016 + 19.3, v * 0.016 - 11.7, relZ * 0.014, 2, 59) * 14.0;
+        double warpZ = fbm3(u * 0.018 - 7.1, v * 0.018 + 23.5, relZ * 0.015, 2, 73) * 11.0;
+        double wu = u + warpU;
+        double wv = v + warpV;
+        double wz = relZ + warpZ;
 
-        // River & waterfall canyon carving across the railway in Segment B and secondary creek in D
-        double secondaryGorge = Math.max(0.0, Math.cos(angle - 5.45)) * 0.55;
-        double canyonMask = Math.pow(gorgeWave, 2.2) + Math.pow(secondaryGorge, 3.0);
-        double canyonJitter = fbm3(u * 0.035, v * 0.035, relZ * 0.025, 2, 202) * 0.18;
-        double canyonDepthFactor = Mth.clamp(canyonMask + canyonJitter - 0.18, 0.0, 1.0);
-
-        // Distance outside the protected railway corridor + station shoulder
+        int bankSide = relZ < 0 ? -1 : 1;
         int corridorEdge = relZ < 0 ? envelope.minCorridorRelZ() : envelope.maxCorridorRelZ();
         double distFromCorridor = Math.max(0.0, Math.abs(relZ) - Math.abs(corridorEdge));
-        double shoulderMask = quintic((distFromCorridor - 5.0) / 18.0);
-        double midSlopeMask = quintic((distFromCorridor - 16.0) / 28.0);
-        double highPeakMask = quintic((distFromCorridor - 34.0) / 38.0);
 
-        // Vanilla-like continentalness + erosion + ridged multifractal alpine peaks
-        double continental = fbm3(u * 0.014, v * 0.014, relZ * 0.014, 4, 303);
-        double erosion = 0.5 + 0.5 * fbm3(u * 0.022, v * 0.022, relZ * 0.022, 3, 404);
-        double ridged = ridged3(u * 0.020, v * 0.020, relZ * 0.018, 4, 505);
-        double cragDetail = fbm3(u * 0.065, v * 0.065, relZ * 0.065, 3, 606);
+        // 2. Macro Scenic Chapters around the 640m cylinder:
+        //    - Seg A (s ~ 0..160, angle ~ 0..1.57): Old-Growth Taiga & Wide Glacial U-Valley (distant snow peaks on ONE side, open vista on other!)
+        //    - Seg B (s ~ 160..320, angle ~ 1.57..3.14): Grand Waterfall Canyon Viaduct & Fjord Mouth
+        //    - Seg C (s ~ 320..480, angle ~ 3.14..4.71): Wide-Open Vanilla Flower Meadow Plains (open sky on BOTH sides!)
+        //    - Seg D (s ~ 480..640, angle ~ 4.71..6.28): Cherry Blossom Terraced Valley & Vast Island-Dotted Fjord Lake Causeway
+        double climateJitter = fbm3(wu * 0.010, wv * 0.010, wz * 0.007, 3, 101) * 0.24;
 
-        double foothills = (6.0 + 16.0 * (0.5 + 0.5 * continental)) * shoulderMask;
-        double cliffs = (18.0 + 34.0 * ridged * (0.55 + 0.45 * (1.0 - erosion))) * midSlopeMask;
-        double alpinePeaks = (32.0 + 66.0 * Math.pow(ridged, 1.35)) * highPeakMask;
-        double microRelief = cragDetail * (3.0 + 9.0 * midSlopeMask);
+        double alpineChapter = smoothSector(angle, 0.72, 0.95) + climateJitter * 0.35;
+        double gorgeChapter = smoothSector(angle, 2.32, 0.82);
+        double meadowChapter = smoothSector(angle, 3.88, 1.05);
+        double cherryFjordChapter = smoothSector(angle, 5.35, 1.02);
 
-        // Carve river canyon floor below railY so viaduct spans dramatically across open gorge & river
-        double canyonCut = canyonDepthFactor * (29.0 + 11.0 * (0.5 + 0.5 * cragDetail))
-                * (1.0 - 0.55 * highPeakMask);
+        // 3. Asymmetric Bank Openness! Prevents "two walls surrounding the train":
+        //    - In Meadow Plains (Seg C), BOTH sides stay open low rolling hills!
+        //    - In Cherry/Fjord (Seg D) & Fjord-Mouth (early Seg B), one side opens into a vast horizon lake
+        //      while the opposite bank rises into scenic cherry terraces or limestone bluffs.
+        //    - Even in Alpine (Seg A), near/mid valley (< 38m) stays a wide open U-valley floor, and one bank
+        //      is 60% lower foothill pastures while soaring Jagged Peaks tower in the far background!
+        double bankBiasNoise = fbm3(wu * 0.012, wv * 0.012, bankSide * 9.5, 2, 137);
+        boolean isOpenLakeSide = (bankSide == lakeChirality);
 
-        double rawNatural = -2.0 + foothills + cliffs + alpinePeaks + microRelief - canyonCut;
+        // Vast Fjord Lake mask: opens one entire bank into open water + crosses under the tracks as a lake bay!
+        double fjordAlongLoop = Math.max(
+                smoothSector(angle, 5.55, 0.88),
+                smoothSector(angle, 1.72, 0.52) * 0.85
+        );
+        double lateralLakeReach = isOpenLakeSide
+                ? quintic((relZ * lakeChirality + 18.0 + 14.0 * bankBiasNoise) / 30.0)
+                : quintic((10.0 + 10.0 * bankBiasNoise - Math.abs(relZ)) / 24.0) * 0.65;
+        double fjordLakeWeight = Mth.clamp(fjordAlongLoop * lateralLakeReach, 0.0, 1.0);
 
-        // Waterfall upper basin, cliff notch, and plunge pool shaping
+        // Diagonal Canyon River cutting beneath the viaduct in Segment B
+        double diagonalGorgeAngle = angle + (relZ * 0.0038 * -lakeChirality);
+        double canyonCore = Math.pow(smoothSector(diagonalGorgeAngle, 2.36, 0.68), 1.45);
+        double canyonJitter = fbm3(wu * 0.032, wv * 0.032, wz * 0.024, 2, 202) * 0.14;
+        double canyonDepthFactor = Mth.clamp(canyonCore + canyonJitter - 0.10, 0.0, 1.0);
+
+        // 4. Vanilla 1.18+ Multi-Noise Splines: Continentalness, Erosion, and Peaks & Valleys (PV)
+        double continental = fbm3(wu * 0.013, wv * 0.013, wz * 0.013, 4, 303); // [-1, 1]
+        double erosion = 0.5 + 0.5 * fbm3(wu * 0.020, wv * 0.020, wz * 0.020, 3, 404); // [0, 1], high = flat
+        double weirdness = fbm3(wu * 0.024, wv * 0.024, wz * 0.022, 3, 457);
+        // Vanilla PV formula: 1 - |3*|w| - 2| mapped to [0, 1] ridges & valleys
+        double peaksValleys = Mth.clamp(0.5 + 0.5 * (1.0 - Math.abs(3.0 * Math.abs(weirdness) - 1.35)), 0.0, 1.0);
+        double ridged = ridged3(wu * 0.019, wv * 0.019, wz * 0.017, 4, 505);
+        double microDetail = fbm3(wu * 0.062, wv * 0.062, wz * 0.062, 3, 606);
+
+        // Distance masks: keep foreground WIDE & LOW so train never feels trapped in a trench!
+        double nearHillMask = quintic((distFromCorridor - 7.0) / 22.0);
+        double midTerraceMask = quintic((distFromCorridor - 24.0) / 28.0);
+        double farVistaPeakMask = quintic((distFromCorridor - 40.0) / 34.0);
+
+        // Asymmetric mountain suppression: open meadows flatten mountains on both sides;
+        // on the open-vista bank, suppress tall cliffs so the passenger gets sweeping horizon views!
+        double openMeadowFlatten = Mth.clamp(meadowChapter * 1.15, 0.0, 0.94);
+        double asymmetricBankScale = isOpenLakeSide
+                ? (0.28 + 0.25 * (1.0 - cherryFjordChapter))
+                : (0.85 + 0.30 * Math.max(0.0, bankBiasNoise));
+        // In Segment B South (+Z) & North (-Z), ensure dramatic backdrop peaks far behind the waterfalls
+        double gorgePeakBoost = gorgeChapter * (bankSide > 0 ? 1.18 : 0.72);
+        double reliefScale = Mth.clamp(
+                (1.0 - openMeadowFlatten) * Math.max(asymmetricBankScale, gorgePeakBoost) * (1.0 - 0.92 * fjordLakeWeight),
+                0.06,
+                1.30
+        );
+
+        // Base Vanilla rolling lowland / meadow spline (-4 .. +9m) + gentle meandering meadow creeks
+        double rollingBase = -1.5
+                + (3.5 + 6.5 * (0.5 + 0.5 * continental)) * nearHillMask * (0.45 + 0.55 * (1.0 - erosion))
+                + microDetail * (1.4 + 2.5 * nearHillMask);
+        double meadowStream = Math.abs(weirdness + 0.12 * continental);
+        if (meadowChapter > 0.35 && distFromCorridor > 10.0 && meadowStream < 0.09) {
+            double streamCut = (1.0 - meadowStream / 0.09) * meadowChapter * 5.5;
+            rollingBase -= streamCut;
+        }
+
+        // Vanilla Cherry / Highland stepped terraces (natural plateau benches via soft staircase spline!)
+        double rawTerraceHeight = (10.0 + 22.0 * peaksValleys * (1.0 - 0.45 * erosion)) * midTerraceMask;
+        double terracedMid = softTerrace(rawTerraceHeight, 6.0, 0.42) * reliefScale;
+
+        // Distant soaring Jagged Peaks & Alpine Massifs (strictly in the far background dist > 40m!)
+        double peakPower = Math.pow(ridged, 1.28) * (0.65 + 0.35 * peaksValleys);
+        double distantPeaks = (28.0 + 68.0 * peakPower) * farVistaPeakMask * reliefScale;
+        if (alpineChapter > 0.35 && !isOpenLakeSide) {
+            distantPeaks += 16.0 * alpineChapter * Math.pow(ridged, 1.15) * farVistaPeakMask;
+        }
+
+        double rawNatural = rollingBase + terracedMid + distantPeaks;
+
+        // 5. Carve Vast Fjord Lake Basin + Scenic Rocky Pine Islands out in the open water!
+        if (fjordLakeWeight > 0.02) {
+            double lakeBed = WATER_REL_Y - 5.0 - 8.0 * fjordLakeWeight + 2.5 * microDetail;
+            // Emergent rocky islands in the middle/far lake (|relZ| > 28)
+            double islandField = ridged3(u * 0.048 + 5.1, v * 0.048 - 3.7, relZ * 0.048, 3, 677);
+            if (distFromCorridor > 22.0 && fjordLakeWeight > 0.48 && islandField > 0.74) {
+                double islandCrown = quintic((islandField - 0.74) / 0.22);
+                lakeBed = Mth.lerp(islandCrown, lakeBed, WATER_REL_Y + 4.5 + 5.0 * islandCrown);
+            }
+            rawNatural = Mth.lerp(quintic(fjordLakeWeight), rawNatural, lakeBed);
+        }
+
+        // 6. Carve Diagonal Canyon River Gorge beneath Viaduct (with river gravel bars & terraced banks)
+        if (canyonDepthFactor > 0.01) {
+            double riverChannel = Math.cos(Math.min(Math.PI, Math.abs(relZ - 6.0 * warpU * 0.1) / 36.0 * Math.PI));
+            double riverFocus = 0.72 + 0.28 * Math.max(0.0, riverChannel);
+            double canyonCut = canyonDepthFactor * riverFocus * (23.0 + 8.0 * (0.5 + 0.5 * microDetail))
+                    * (1.0 - 0.62 * farVistaPeakMask);
+            rawNatural -= canyonCut;
+        }
+
+        // 7. Architect-Grade 3-Tier Natural Split-Stream Waterfalls, Upper Cirque Tarns & Plunge Pools!
         boolean inWaterfall = false;
+        boolean sprayZone = false;
         int waterfallTopY = Integer.MIN_VALUE;
+        double waterfallFoam = 0.0;
+
         for (WaterfallSource wf : waterfalls) {
             double ds = circularDelta(wrappedS, wf.loopS, LOOP_LEN);
             double absDs = Math.abs(ds);
-            if (absDs > wf.poolRadius + 16 || Integer.signum(relZ) != wf.side) {
+            if (absDs > wf.poolRadius + 22 || bankSide != wf.side) {
                 continue;
             }
             int absZ = Math.abs(relZ);
             int lipAbsZ = Math.abs(wf.lipRelZ);
+            int minSafeAbsZ = Math.abs(corridorEdge) + 6;
 
-            // Plunge pool & river outflow channel leading from waterfall base toward the canyon river
-            double poolDist = Math.hypot(ds, Math.max(0, absZ - (lipAbsZ - 4)));
-            if (absZ <= lipAbsZ + 1 && absZ >= Math.abs(corridorEdge) + 6 && absDs <= wf.poolRadius + 5) {
-                double outflow = quintic(1.0 - absDs / (wf.poolRadius + 5.0))
-                        * quintic(1.0 - Math.max(0.0, absZ - lipAbsZ) / 5.0);
-                double targetPoolY = WATER_REL_Y - 4.0 - 3.0 * outflow;
-                rawNatural = Mth.lerp(outflow * 0.92, rawNatural, Math.min(rawNatural, targetPoolY));
+            // Meandering stream centerline shift along X as Z moves back into the upper mountain tarn
+            double meanderShift = Math.sin((absZ - lipAbsZ) * 0.19 + wf.loopS * 0.07) * 2.2;
+            double streamDs = ds - meanderShift;
+            double absStreamDs = Math.abs(streamDs);
+
+            // A) Horseshoe Cirque Mountain Backdrop & Upper Alpine Tarn feeding the waterfall
+            if (absZ >= lipAbsZ - 2) {
+                double cirqueEnv = quintic(1.0 - Math.min(1.0, absDs / (wf.poolRadius + 20.0)));
+                double tarnChannel = quintic(1.0 - Math.min(1.0, absStreamDs / (wf.halfWidth + 4.5)));
+                if (cirqueEnv > 0.01) {
+                    double amphitheaterRim = wf.lipRelY + 12.0 + 24.0 * ridged
+                            + 12.0 * quintic((absZ - lipAbsZ) / 20.0);
+                    double tarnBed = wf.lipRelY - 3.2 + 2.0 * quintic(Math.max(0.0, absZ - (lipAbsZ + 14.0)) / 14.0);
+                    double sculptedUpper = Mth.lerp(tarnChannel, Math.max(rawNatural, amphitheaterRim), tarnBed);
+                    rawNatural = Mth.lerp(cirqueEnv, rawNatural, Math.max(rawNatural * 0.55, sculptedUpper));
+                }
             }
 
-            // Stepped cascade cliff face and upper mountain headwater basin behind the lip
-            if (absZ >= lipAbsZ - 3) {
-                double notch = quintic(1.0 - Math.min(1.0, absDs / (wf.halfWidth + 5.0)));
-                if (absZ >= lipAbsZ + 2) {
-                    // Ensure majestic tall cliff & alpine basin feeding the waterfall!
-                    double basinFloor = wf.lipRelY - 2.0 + 18.0 * quintic((absZ - lipAbsZ - 8.0) / 22.0);
-                    double rimWalls = wf.lipRelY + 12.0 + 20.0 * ridged;
-                    double targetUpper = Mth.lerp(notch, Math.max(rawNatural, rimWalls), Math.max(rawNatural * 0.6, basinFloor));
-                    rawNatural = Math.max(rawNatural, targetUpper);
+            // B) 3-Tier Stepped Cascade Profile from (lipAbsZ + 1) outward to Plunge Pool at (lipAbsZ - 10):
+            //    Tier 1 (Upper drop):   absZ in [lipAbsZ - 2 .. lipAbsZ + 1]  -> drops from lipRelY to midUpperY
+            //    Mid-Upper Pool/Crag:   absZ in [lipAbsZ - 5 .. lipAbsZ - 2]  -> shelf at midUpperY with central splitter crag!
+            //    Tier 2 (Twin streams): absZ in [lipAbsZ - 7 .. lipAbsZ - 5]  -> drops from midUpperY to midLowerY
+            //    Tier 3 (Lower fan):    absZ in [lipAbsZ - 10 .. lipAbsZ - 7] -> drops from midLowerY into WATER_REL_Y plunge pool
+            int dropSpan = wf.lipRelY - WATER_REL_Y;
+            int midUpperY = WATER_REL_Y + (int) Math.round(dropSpan * 0.60);
+            int midLowerY = WATER_REL_Y + (int) Math.round(dropSpan * 0.27);
+
+            // Wet mossy cliff spray halo surrounding the cascade
+            if (absZ >= lipAbsZ - 13 && absZ <= lipAbsZ + 10 && absStreamDs <= wf.halfWidth + 6.5) {
+                sprayZone = true;
+            }
+
+            // Upper mountain tarn water pool behind the brink
+            if (absZ >= lipAbsZ + 1 && absZ <= lipAbsZ + 13 && absStreamDs <= wf.halfWidth + 1.5) {
+                inWaterfall = true;
+                rawNatural = Math.min(rawNatural, wf.lipRelY - 2.5);
+                waterfallTopY = Math.max(waterfallTopY, wf.lipRelY);
+            }
+
+            // Tier 1: Overhanging upper veil leaping into mid-upper basin
+            if (absZ >= lipAbsZ - 2 && absZ <= lipAbsZ && absStreamDs <= wf.halfWidth + 0.4) {
+                inWaterfall = true;
+                double t1 = Mth.clamp((absZ - (lipAbsZ - 2.0)) / 2.5, 0.0, 1.0);
+                // Recessed wet rock undercut behind the upper curtain so water is not glued flat to a wall!
+                double undercutRock = midUpperY - 2.0 + t1 * (wf.lipRelY - midUpperY - 2.0);
+                rawNatural = Math.min(rawNatural, undercutRock);
+                int topW = (int) Math.round(Mth.lerp(Math.pow(t1, 0.65), midUpperY + 2, wf.lipRelY));
+                waterfallTopY = Math.max(waterfallTopY, topW);
+                if (absZ == lipAbsZ - 2) {
+                    waterfallFoam = Math.max(waterfallFoam, 0.78);
                 }
-                if (absDs <= wf.halfWidth && absZ >= lipAbsZ - 3 && absZ <= lipAbsZ + 7) {
+            }
+
+            // Mid-Upper Ledge Pool + Protruding Mossy Splitter Boulder (分水奇石 -> 双股叠瀑!)
+            if (absZ >= lipAbsZ - 5 && absZ < lipAbsZ - 2 && absZ >= minSafeAbsZ) {
+                double wideHalf = wf.halfWidth + 2.2;
+                boolean hitSplitterCrag = wf.splitCrag && absStreamDs <= 1.35 && absZ <= lipAbsZ - 3;
+                if (hitSplitterCrag) {
+                    // Central mossy boulder island protruding above the mid-cliff cascade!
+                    rawNatural = Math.max(rawNatural, midUpperY + 3.0 + 1.5 * ridged);
+                    waterfallFoam = Math.max(waterfallFoam, 0.55);
+                } else if (absStreamDs <= wideHalf) {
                     inWaterfall = true;
-                    if (absZ >= lipAbsZ + 1) {
-                        waterfallTopY = Math.max(waterfallTopY, wf.lipRelY);
-                        rawNatural = Math.min(rawNatural, wf.lipRelY - 2.0);
-                    } else {
-                        // Stepped vertical waterfall face from lipRelY down into WATER_REL_Y
-                        double stepFrac = Mth.clamp((absZ - (lipAbsZ - 3.0)) / 4.0, 0.0, 1.0);
-                        double ledgeY = WATER_REL_Y + stepFrac * (wf.lipRelY - WATER_REL_Y);
-                        rawNatural = Math.min(rawNatural, ledgeY - 1.0);
-                        waterfallTopY = Math.max(waterfallTopY,
-                                (int) Math.round(WATER_REL_Y + 2 + stepFrac * (wf.lipRelY - WATER_REL_Y - 1)));
+                    rawNatural = Math.min(rawNatural, midUpperY - 2.0);
+                    waterfallTopY = Math.max(waterfallTopY, midUpperY);
+                    if (absStreamDs <= 2.3 && wf.splitCrag) {
+                        waterfallFoam = Math.max(waterfallFoam, 0.65);
                     }
                 }
             }
-            if (poolDist <= wf.poolRadius && absZ < lipAbsZ - 1 && absZ >= Math.abs(corridorEdge) + 6) {
-                rawNatural = Math.min(rawNatural, WATER_REL_Y - 4.0);
+
+            // Tier 2: Twin braided cascades pouring around the splitter crag down to midLowerY
+            if (absZ >= lipAbsZ - 7 && absZ < lipAbsZ - 5 && absZ >= minSafeAbsZ) {
+                double wideHalf = wf.halfWidth + 2.5;
+                boolean dryCenterRib = wf.splitCrag && absStreamDs < 0.95;
+                if (dryCenterRib) {
+                    rawNatural = Math.max(Math.min(rawNatural, midUpperY + 1.0), midLowerY + 2.0);
+                } else if (absStreamDs <= wideHalf) {
+                    inWaterfall = true;
+                    double t2 = Mth.clamp((absZ - (lipAbsZ - 7.0)) / 2.0, 0.0, 1.0);
+                    rawNatural = Math.min(rawNatural, midLowerY - 2.0 + t2 * (midUpperY - midLowerY - 1.0));
+                    waterfallTopY = Math.max(waterfallTopY, (int) Math.round(Mth.lerp(t2, midLowerY + 1, midUpperY)));
+                    if (absZ == lipAbsZ - 7) {
+                        waterfallFoam = Math.max(waterfallFoam, 0.85);
+                    }
+                }
+            }
+
+            // Tier 3: Wide fanning lower cascade apron crashing into the Turquoise Plunge Pool
+            if (absZ >= lipAbsZ - 10 && absZ < lipAbsZ - 7 && absZ >= minSafeAbsZ) {
+                double fanHalf = wf.halfWidth + 3.2;
+                if (absStreamDs <= fanHalf) {
+                    inWaterfall = true;
+                    double t3 = Mth.clamp((absZ - (lipAbsZ - 10.0)) / 3.0, 0.0, 1.0);
+                    rawNatural = Math.min(rawNatural, WATER_REL_Y - 3.0 + t3 * (midLowerY - WATER_REL_Y));
+                    waterfallTopY = Math.max(waterfallTopY, (int) Math.round(Mth.lerp(t3, WATER_REL_Y + 2, midLowerY)));
+                    if (absZ <= lipAbsZ - 9) {
+                        waterfallFoam = Math.max(waterfallFoam, 1.0);
+                    }
+                }
+            }
+
+            // Wide Lower Plunge Pool & Outflow Channel connecting seamlessly to the canyon river / fjord lake
+            int poolCenterAbsZ = Math.max(minSafeAbsZ + 3, lipAbsZ - 12);
+            double poolDist = Math.hypot(ds * 0.88, absZ - poolCenterAbsZ);
+            if (poolDist <= wf.poolRadius && absZ >= minSafeAbsZ) {
+                double poolShape = quintic(1.0 - poolDist / wf.poolRadius);
+                double targetPoolBed = WATER_REL_Y - 2.0 - 5.5 * poolShape;
+                rawNatural = Mth.lerp(poolShape * 0.94, rawNatural, Math.min(rawNatural, targetPoolBed));
+                if (poolDist <= wf.halfWidth + 4.2 && Math.abs(absZ - (lipAbsZ - 10)) <= 2) {
+                    waterfallFoam = Math.max(waterfallFoam, 0.92 * (1.0 - Math.abs(absZ - (lipAbsZ - 10)) / 2.6));
+                }
+            }
+            // Outflow creek from plunge pool toward corridor river/lake
+            if (absZ < poolCenterAbsZ && absZ >= minSafeAbsZ - 2 && absDs <= wf.halfWidth + 4.5) {
+                double creek = quintic(1.0 - absDs / (wf.halfWidth + 4.5));
+                rawNatural = Mth.lerp(creek * 0.85, rawNatural, Math.min(rawNatural, WATER_REL_Y - 3.5));
             }
         }
 
         int naturalY = (int) Math.round(rawNatural);
 
-        // Enforce railway corridor cut & station shoulder clearance
+        // 8. Enforce railway corridor cut, bridge clearance & gentle open station shoulder
         int surfaceY = naturalY;
-        int shoulderLimit = 6;
+        int shoulderLimit = 8;
         if (relZ >= envelope.minCorridorRelZ() - shoulderLimit && relZ <= envelope.maxCorridorRelZ() + shoulderLimit) {
             if (relZ >= envelope.minCorridorRelZ() && relZ <= envelope.maxCorridorRelZ()) {
-                // Inside trackbed: preserve deep gorges (< -4) for arch viaducts, otherwise grade flat to -1
                 surfaceY = naturalY < -4 ? naturalY : -1;
             } else {
-                // Station/shoulder buffer: prevent terrain from rising above rail level (-1) right next to doors
                 double t = (Math.abs(relZ) - Math.abs(corridorEdge)) / (double) shoulderLimit;
                 int maxAllowed = (int) Math.round(Mth.lerp(quintic(t), -1.0, Math.max(-1.0, naturalY)));
                 surfaceY = Math.min(naturalY, maxAllowed);
             }
         }
 
-        boolean viaduct = (relZ >= envelope.minCorridorRelZ() && relZ <= envelope.maxCorridorRelZ() && naturalY < -4)
-                || canyonDepthFactor > 0.24;
+        boolean overSpan = (relZ >= envelope.minCorridorRelZ() - 2 && relZ <= envelope.maxCorridorRelZ() + 2 && naturalY < -4)
+                || canyonDepthFactor > 0.22
+                || fjordLakeWeight > 0.35;
 
-        BiomeZone zone;
-        if (canyonDepthFactor > 0.30) {
-            zone = BiomeZone.WATERFALL_GORGE;
-        } else if (coldWave > 0.22) {
-            zone = BiomeZone.ALPINE_SNOW;
-        } else if (industrialWave > 0.25) {
-            zone = BiomeZone.CREATE_HIGHLANDS;
+        BridgeStyle bridgeStyle;
+        if (!overSpan && surfaceY >= -3) {
+            bridgeStyle = BridgeStyle.EMBANKMENT;
+        } else if (fjordLakeWeight > 0.28 || (meadowChapter > 0.40 && canyonDepthFactor < 0.25)) {
+            bridgeStyle = BridgeStyle.STEEL_TRUSS;
         } else {
-            zone = BiomeZone.PINE_CRAGS;
+            bridgeStyle = BridgeStyle.STONE_ARCH_VIADUCT;
         }
 
-        double altitudeSnow = Mth.clamp((surfaceY - (36.0 - 28.0 * Math.max(0.0, coldWave))) / 18.0, 0.0, 1.0);
-        double snowiness = Mth.clamp(Math.max(coldWave > 0.32 ? 0.85 : 0.0, altitudeSnow), 0.0, 1.0);
+        // 9. Classify Vanilla + Create BiomeZone for rich surface blocks & vegetation
+        BiomeZone zone;
+        if (canyonDepthFactor > 0.28 || inWaterfall || sprayZone) {
+            zone = BiomeZone.WATERFALL_GORGE;
+        } else if (fjordLakeWeight > 0.32) {
+            zone = BiomeZone.FJORD_LAKE;
+        } else if (meadowChapter > 0.44) {
+            zone = BiomeZone.MEADOW_PLAINS;
+        } else if (cherryFjordChapter > 0.42 && !isOpenLakeSide) {
+            zone = BiomeZone.CHERRY_GROVE;
+        } else if (alpineChapter > 0.42 && (surfaceY > 24 || (!isOpenLakeSide && distFromCorridor > 30))) {
+            zone = BiomeZone.ALPINE_SNOW;
+        } else {
+            zone = BiomeZone.OLD_GROWTH_TAIGA;
+        }
+
+        double snowLine = 42.0 - 24.0 * Math.max(0.0, alpineChapter);
+        double altitudeSnow = Mth.clamp((surfaceY - snowLine) / 16.0, 0.0, 1.0);
+        double valleyFrost = (zone == BiomeZone.ALPINE_SNOW && alpineChapter > 0.58) ? 0.62 : 0.0;
+        double snowiness = (zone == BiomeZone.MEADOW_PLAINS || zone == BiomeZone.CHERRY_GROVE)
+                ? Mth.clamp((surfaceY - 54.0) / 16.0, 0.0, 1.0)
+                : Mth.clamp(Math.max(valleyFrost, altitudeSnow), 0.0, 1.0);
 
         return new ColumnSample(
                 surfaceY,
                 naturalY,
                 zone,
+                bridgeStyle,
                 snowiness,
                 ridged,
-                viaduct,
+                overSpan,
                 false,
                 surfaceY,
                 0.0,
                 inWaterfall,
-                waterfallTopY
+                waterfallTopY,
+                waterfallFoam,
+                sprayZone
         );
     }
 
-    /**
-     * Seamless transition {@code B -> T_IN (0..96m)}:
-     * <ul>
-     *   <li>{@code progress <= 0} (East halo touching B): exact open loop at {@code BC_SEAM_S + progress}.</li>
-     *   <li>{@code 0 < progress < 72}: mountain spurs converge smoothly inward toward the track cutting.</li>
-     *   <li>{@code 72 <= progress <= 96}: enclosed mountain ridge above the Create tunnel portal & bore.</li>
-     * </ul>
-     */
+    /** Smooth raised-cosine sector bump centered at {@code centerAngle} with half-width {@code halfWidthRad}. */
+    private static double smoothSector(double angle, double centerAngle, double halfWidthRad) {
+        double d = angle - centerAngle;
+        while (d > Math.PI) d -= 2.0 * Math.PI;
+        while (d < -Math.PI) d += 2.0 * Math.PI;
+        double norm = Math.abs(d) / halfWidthRad;
+        if (norm >= 1.0) return 0.0;
+        return 0.5 * (1.0 + Math.cos(Math.PI * norm));
+    }
+
+    /** Soft plateau/terrace transfer function creating natural Vanilla hillside benches instead of uniform cones. */
+    private static double softTerrace(double height, double stepHeight, double flatness) {
+        if (height <= 0.0) return 0.0;
+        double cell = height / stepHeight;
+        double idx = Math.floor(cell);
+        double frac = cell - idx;
+        double shaped = Mth.lerp(flatness, frac, quintic((frac - 0.18) / 0.64));
+        return (idx + shaped) * stepHeight;
+    }
+
     private ColumnSample sampleTunnelEnter(double progress, int relZ) {
         if (progress <= 0.0) {
             return sampleOpenLoop(BC_SEAM_S + progress, relZ);
@@ -262,20 +482,11 @@ public final class SeamlessTerrainField {
         return blendIntoTunnelMountain(base, progress, approachAlpha, roofed, relZ, 717);
     }
 
-    /** Enclosed tunnel mountain segment {@code T_MID (0..160m)}, periodic along its mountain roof so T_MID tiles cleanly. */
     private ColumnSample sampleTunnelBody(double progress, int relZ) {
         ColumnSample base = sampleOpenLoop(BC_SEAM_S, relZ);
         return blendIntoTunnelMountain(base, 96.0 + progress, 1.0, true, relZ, 717);
     }
 
-    /**
-     * Seamless transition {@code T_OUT (0..96m) -> C}:
-     * <ul>
-     *   <li>{@code 0 <= progress <= 24}: enclosed tunnel bore exiting through the East/West portal headwall.</li>
-     *   <li>{@code 24 < progress < 96}: mountain cutting opens smoothly back out to {@code BC_SEAM_S}.</li>
-     *   <li>{@code progress >= 96} (West halo touching C): exact open loop at {@code BC_SEAM_S + (progress - 96)}.</li>
-     * </ul>
-     */
     private ColumnSample sampleTunnelExit(double progress, int relZ) {
         int len = ScenerySegmentKind.TUNNEL_EXIT.lengthBlocks(); // 96
         if (progress >= len) {
@@ -302,8 +513,8 @@ public final class SeamlessTerrainField {
 
         double ridgeNoise = ridged3(tunnelCoord * 0.025, relZ * 0.022, 1.7, 3, salt);
         double detailNoise = fbm3(tunnelCoord * 0.06, relZ * 0.06, 3.1, 2, salt + 19);
-        int targetMountainTop = envelope.clearanceHeight() + 26
-                + (int) Math.round(28.0 * ridgeNoise + 6.0 * detailNoise + 0.35 * Math.abs(relZ));
+        int targetMountainTop = envelope.clearanceHeight() + 24
+                + (int) Math.round(26.0 * ridgeNoise + 6.0 * detailNoise + 0.30 * Math.abs(relZ));
 
         if (roofed) {
             int rockTop = Math.max(base.surfaceRelY(), targetMountainTop);
@@ -311,25 +522,26 @@ public final class SeamlessTerrainField {
                     inCorridor ? -1 : rockTop,
                     rockTop,
                     base.biome(),
-                    Mth.clamp((rockTop - 34.0) / 18.0, base.snowiness(), 1.0),
+                    BridgeStyle.EMBANKMENT,
+                    Mth.clamp((rockTop - 38.0) / 18.0, base.snowiness(), 1.0),
                     Math.max(base.ruggedness(), ridgeNoise),
                     false,
                     true,
                     rockTop,
                     1.0,
                     false,
-                    Integer.MIN_VALUE
+                    Integer.MIN_VALUE,
+                    0.0,
+                    false
             );
         }
 
-        // Open portal approach cutting: outside the corridor, pull mountain ridges up & inward;
-        // inside the corridor, transition smoothly from base surface/viaduct onto solid level roadbed (-1).
         int blendedSurface;
         if (inCorridor) {
             blendedSurface = (int) Math.round(Mth.lerp(alpha, base.surfaceRelY(), -1.0));
         } else {
             double distOut = relZ < minCorr ? (minCorr - 2 - relZ) : (relZ - (maxCorr + 2));
-            double wallRise = quintic(Math.min(1.0, (distOut + 8.0 * alpha) / 18.0));
+            double wallRise = quintic(Math.min(1.0, (distOut + 7.0 * alpha) / 20.0));
             double spurTarget = -1.0 + wallRise * (targetMountainTop + 1.0);
             blendedSurface = (int) Math.round(Mth.lerp(alpha, base.surfaceRelY(), Math.max(base.surfaceRelY(), spurTarget)));
         }
@@ -338,24 +550,27 @@ public final class SeamlessTerrainField {
                 blendedSurface,
                 blendedSurface,
                 base.biome(),
-                Mth.clamp(Math.max(base.snowiness(), (blendedSurface - 38.0) / 18.0), 0.0, 1.0),
+                alpha < 0.45 ? base.bridgeStyle() : BridgeStyle.EMBANKMENT,
+                Mth.clamp(Math.max(base.snowiness(), (blendedSurface - 40.0) / 18.0), 0.0, 1.0),
                 Mth.lerp(alpha, base.ruggedness(), Math.max(base.ruggedness(), ridgeNoise)),
                 base.viaductZone() && alpha < 0.45,
                 false,
                 blendedSurface,
                 alpha,
                 alpha < 0.15 && base.waterfallChannel(),
-                base.waterfallWaterTopRelY()
+                base.waterfallWaterTopRelY(),
+                alpha < 0.15 ? base.waterfallFoam() : 0.0,
+                alpha < 0.25 && base.waterfallSprayZone()
         );
     }
 
-    /** 3D overhang density evaluation so tall cliffs gain natural vanilla-like rock overhangs and ledges. */
+    /** 3D overhang density evaluation so rugged distant crags and coastal bluffs gain natural rock ledges. */
     public boolean hasCliffOverhang(ScenerySegmentKind segment, int localX, int relY, int relZ, ColumnSample col) {
-        if (col.tunnelRoofed() || col.waterfallChannel() || relY <= 8 || relY > col.surfaceRelY() + 7) {
+        if (col.tunnelRoofed() || col.waterfallChannel() || relY <= 10 || relY > col.surfaceRelY() + 6) {
             return false;
         }
-        int corridorBuffer = (relZ < 0 ? Math.abs(envelope.minCorridorRelZ()) : envelope.maxCorridorRelZ()) + 14;
-        if (Math.abs(relZ) < corridorBuffer || col.ruggedness() < 0.52) {
+        int corridorBuffer = (relZ < 0 ? Math.abs(envelope.minCorridorRelZ()) : envelope.maxCorridorRelZ()) + 20;
+        if (Math.abs(relZ) < corridorBuffer || col.ruggedness() < 0.56) {
             return false;
         }
         double s = switch (segment) {
@@ -369,8 +584,8 @@ public final class SeamlessTerrainField {
         double u = RADIUS * Math.cos(angle);
         double v = RADIUS * Math.sin(angle);
         double density3d = fbm3(u * 0.055 + relY * 0.031, v * 0.055 - relY * 0.027, relZ * 0.055, 2, 808);
-        double heightFade = 1.0 - (relY - col.surfaceRelY()) / 8.0;
-        return density3d * col.ruggedness() * heightFade > 0.36;
+        double heightFade = 1.0 - (relY - col.surfaceRelY()) / 7.0;
+        return density3d * col.ruggedness() * heightFade > 0.38;
     }
 
     private List<WaterfallSource> planWaterfalls() {
@@ -378,24 +593,25 @@ public final class SeamlessTerrainField {
         int corrSouth = envelope.maxCorridorRelZ();
         int corrNorth = Math.abs(envelope.minCorridorRelZ());
 
-        // Primary grand waterfall in Segment B's gorge (South cliff face, plus opposing North cascade!)
-        double mainSouthS = 224.0 + 32.0 * (hashUnit(11) - 0.5);
-        int southLipZ = Math.min(64, Math.max(corrSouth + 24, 38 + (int) (hashUnit(12) * 10)));
-        int southLipY = 44 + (int) (hashUnit(13) * 22); // 44..66 blocks above rail level!
-        list.add(new WaterfallSource(mainSouthS, 1, southLipZ, southLipY, 4 + (int) (hashUnit(14) * 3), 13));
+        // 1. Signature Grand 3-Tier Split-Stream Waterfall in Segment B's canyon (South amphitheater)
+        double mainSouthS = 226.0 + 24.0 * (hashUnit(11) - 0.5);
+        int southLipZ = Math.min(62, Math.max(corrSouth + 26, 42 + (int) (hashUnit(12) * 10)));
+        int southLipY = 42 + (int) (hashUnit(13) * 16); // 42..58m above rail, cascading in 3 tiers!
+        list.add(new WaterfallSource(mainSouthS, 1, southLipZ, southLipY, 4 + (int) (hashUnit(14) * 2), 15, true));
 
-        double mainNorthS = 252.0 + 28.0 * (hashUnit(21) - 0.5);
-        int northLipZ = -Math.min(64, Math.max(corrNorth + 24, 36 + (int) (hashUnit(22) * 12)));
-        int northLipY = 38 + (int) (hashUnit(23) * 20);
-        list.add(new WaterfallSource(mainNorthS, -1, northLipZ, northLipY, 3 + (int) (hashUnit(24) * 3), 11));
+        // 2. Staggered Secondary Gorge Cascade further down Segment B on the opposite North cliff
+        double northGorgeS = 272.0 + 18.0 * (hashUnit(21) - 0.5);
+        int northLipZ = -Math.min(62, Math.max(corrNorth + 26, 42 + (int) (hashUnit(22) * 10)));
+        int northLipY = 34 + (int) (hashUnit(23) * 14);
+        list.add(new WaterfallSource(northGorgeS, -1, northLipZ, northLipY, 3 + (int) (hashUnit(24) * 2), 12, true));
 
-        // Secondary alpine meltwater cascade in Segment D / A transition
-        double alpineS = 548.0 + 36.0 * (hashUnit(31) - 0.5);
-        int alpineSide = hashUnit(32) < 0.5 ? 1 : -1;
-        int baseEdge = alpineSide > 0 ? corrSouth : corrNorth;
-        int alpineLipZ = alpineSide * Math.min(66, Math.max(baseEdge + 26, 42 + (int) (hashUnit(33) * 12)));
-        int alpineLipY = 40 + (int) (hashUnit(34) * 18);
-        list.add(new WaterfallSource(alpineS, alpineSide, alpineLipZ, alpineLipY, 3, 10));
+        // 3. Coastal Bluff Cascade pouring opposite the Fjord Lake in Segment D / A transition
+        double coastalS = 562.0 + 28.0 * (hashUnit(31) - 0.5);
+        int bluffSide = -lakeChirality;
+        int baseEdge = bluffSide > 0 ? corrSouth : corrNorth;
+        int bluffLipZ = bluffSide * Math.min(64, Math.max(baseEdge + 28, 44 + (int) (hashUnit(33) * 10)));
+        int bluffLipY = 32 + (int) (hashUnit(34) * 14);
+        list.add(new WaterfallSource(coastalS, bluffSide, bluffLipZ, bluffLipY, 3, 12, false));
 
         return List.copyOf(list);
     }

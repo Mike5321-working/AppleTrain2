@@ -20,6 +20,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
@@ -210,13 +211,14 @@ public final class ProceduralSceneryGameTests {
                     "Tunnel bore must be covered by solid mountain rock overhead");
         }
 
-        // Scan Segment B for majestic mountains (> +55 above rail), waterfalls above rail, and deep gorge viaduct piers
+        // Scan Segment B for majestic distant mountains (> +55 above rail), 3-tier foaming waterfalls, and viaduct piers
+        boolean sawWaterfallFoam = false;
         for (int dx = 0; dx < 160; dx += 2) {
             int wx = bActiveStartX + dx;
             if (!level.getBlockState(pos.set(wx, railY - 12, centerZ + wideDualEnv.minCorridorRelZ())).isAir()) {
                 sawViaductPierInGorge = true;
             }
-            for (int relZ : new int[]{-68, -44, 44, 68}) {
+            for (int relZ : new int[]{-72, -56, 56, 72}) {
                 if (!level.getBlockState(pos.set(wx, railY + 55, centerZ + relZ)).isAir()) {
                     sawHighMountain = true;
                 }
@@ -225,12 +227,56 @@ public final class ProceduralSceneryGameTests {
                 if (level.getBlockState(pos.set(wx, railY + 18, centerZ + relZ)).is(Blocks.WATER)) {
                     sawWaterfallAboveRail = true;
                 }
+                for (int y = railY - 16; y <= railY + 26; y += 2) {
+                    Block b = level.getBlockState(pos.set(wx, y, centerZ + relZ)).getBlock();
+                    if (b == Blocks.WHITE_STAINED_GLASS || b == Blocks.LIGHT_BLUE_STAINED_GLASS || b == Blocks.COBWEB) {
+                        sawWaterfallFoam = true;
+                    }
+                }
             }
         }
 
-        assertTrue(helper, sawHighMountain, "Segment B must generate soaring mountains >55 blocks above rail level");
-        assertTrue(helper, sawWaterfallAboveRail, "Segment B must generate high-drop cascading waterfalls above rail level");
+        assertTrue(helper, sawHighMountain, "Segment B must generate soaring distant peaks >55 blocks above rail level");
+        assertTrue(helper, sawWaterfallAboveRail, "Segment B must generate multi-tier cascading waterfalls above rail level");
+        assertTrue(helper, sawWaterfallFoam, "Segment B waterfalls must generate 3D whitewater splash foam & mist");
         assertTrue(helper, sawViaductPierInGorge, "Segment B must construct deep arch viaduct piers below rail level");
+
+        // Verify multi-biome diversity, both STEEL_TRUSS and STONE_ARCH_VIADUCT styles, and open non-walled vistas!
+        java.util.Set<SeamlessTerrainField.BiomeZone> seenBiomes = java.util.EnumSet.noneOf(SeamlessTerrainField.BiomeZone.class);
+        java.util.Set<SeamlessTerrainField.BridgeStyle> seenBridges = java.util.EnumSet.noneOf(SeamlessTerrainField.BridgeStyle.class);
+        int openHorizonSlices = 0;
+        for (int s = 0; s < 640; s += 8) {
+            var leftMid = field.sampleOpenLoop(s, -32);
+            var rightMid = field.sampleOpenLoop(s, 36);
+            var centerTrack = field.sampleOpenLoop(s, 0);
+            seenBiomes.add(leftMid.biome());
+            seenBiomes.add(rightMid.biome());
+            seenBridges.add(centerTrack.bridgeStyle());
+            if (leftMid.surfaceRelY() <= 10 || rightMid.surfaceRelY() <= 10) {
+                openHorizonSlices++;
+            }
+        }
+        assertTrue(helper, seenBiomes.size() >= 5,
+                "Expected at least 5 diverse Vanilla+Create biome zones around the 640m loop, got " + seenBiomes);
+        assertTrue(helper, seenBridges.contains(SeamlessTerrainField.BridgeStyle.STEEL_TRUSS)
+                        && seenBridges.contains(SeamlessTerrainField.BridgeStyle.STONE_ARCH_VIADUCT),
+                "Expected both Create STEEL_TRUSS and STONE_ARCH_VIADUCT bridges around loop, got " + seenBridges);
+        assertTrue(helper, openHorizonSlices >= 50,
+                "Landscape must provide sweeping open plains/lake/asymmetric vistas rather than two walls (open slices=" + openHorizonSlices + "/80)");
+
+        // Verify consecutive 2nd regeneration into the EXACT SAME chunks cleanly resets blocks, lighting & clearance!
+        SeamlessTerrainField secondField = new SeamlessTerrainField(99887766L, wideDualEnv);
+        SceneryTerrainBuilder secondBuilder = new SceneryTerrainBuilder(secondField);
+        secondBuilder.buildSegmentTerrain(level, ScenerySegmentKind.B, baseChunkB, gridB);
+        for (int dx = 0; dx < 160; dx += 16) {
+            int wxB = bActiveStartX + dx;
+            for (int relZ = wideDualEnv.minCorridorRelZ(); relZ <= wideDualEnv.maxCorridorRelZ(); relZ++) {
+                for (int relY = 1; relY <= wideDualEnv.clearanceHeight(); relY++) {
+                    assertTrue(helper, level.getBlockState(pos.set(wxB, railY + relY, centerZ + relZ)).isAir(),
+                            "2nd consecutive regeneration left obstruction at relY=" + relY + ", relZ=" + relZ);
+                }
+            }
+        }
 
         helper.succeed();
     }
@@ -239,10 +285,10 @@ public final class ProceduralSceneryGameTests {
     public static void universalNbtStructureAutoSupportAndFoundations(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
 
-        // 1. Verify all 5 built-in Create .nbt templates auto-discover and analyze cleanly
+        // 1. Verify all 8 built-in Create + Vanilla .nbt templates auto-discover and analyze cleanly
         SceneryBuildingPlacer placer = new SceneryBuildingPlacer(level);
-        assertTrue(helper, placer.blueprints().size() >= 5,
-                "Expected at least 5 auto-discovered Create .nbt scenery blueprints, found " + placer.blueprints().size());
+        assertTrue(helper, placer.blueprints().size() >= 8,
+                "Expected at least 8 auto-discovered Create .nbt scenery blueprints, found " + placer.blueprints().size());
         for (var bp : placer.blueprints().values()) {
             assertTrue(helper, bp.supportPoints().size() >= 4,
                     "Blueprint " + bp.id() + " must auto-detect at least 4 structural support points");

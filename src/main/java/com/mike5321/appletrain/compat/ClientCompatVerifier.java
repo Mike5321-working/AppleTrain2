@@ -64,6 +64,8 @@ public final class ClientCompatVerifier {
             // Always force vanilla scenery/darkness Mixin target classes
             Class.forName("net.minecraft.client.renderer.LevelRenderer");
             Class.forName("net.minecraft.client.multiplayer.ClientChunkCache");
+            Class.forName("net.minecraft.client.multiplayer.ClientPacketListener");
+            Class.forName("net.minecraft.client.Options");
             Class.forName("net.minecraft.client.renderer.LightTexture");
 
             if (sodiumLoaded) {

@@ -101,6 +101,8 @@ public final class StructureSupportAnalyzer {
         TRACKSIDE_SIGNAL,
         HIGHLAND_WINDMILL,
         ALPINE_LODGE,
+        LAKESIDE_BEACON,
+        CHERRY_PAVILION,
         GENERAL_BUILDING
     }
 
@@ -407,7 +409,13 @@ public final class StructureSupportAnalyzer {
         if (waterWheelVotes > 0 || name.contains("waterwheel") || name.contains("mill") || name.contains("hydro")) {
             return SiteRole.WATER_MILL;
         }
-        if (name.contains("signal") || (sx <= 10 && sz <= 10 && name.contains("tower"))) {
+        if (name.contains("lighthouse") || name.contains("beacon") || name.contains("harbor") || name.contains("pier")) {
+            return SiteRole.LAKESIDE_BEACON;
+        }
+        if (name.contains("cherry") || name.contains("pavilion") || name.contains("pagoda")) {
+            return SiteRole.CHERRY_PAVILION;
+        }
+        if (name.contains("signal") || name.contains("water_tower") || (sx <= 10 && sz <= 10 && name.contains("tower"))) {
             return SiteRole.TRACKSIDE_SIGNAL;
         }
         if (windmillVotes > 0 || name.contains("windmill")) {

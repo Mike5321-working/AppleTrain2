@@ -26,7 +26,7 @@ import java.util.List;
  * </ul>
  */
 public final class SupportFoundationBuilder {
-    private static final int FLAGS = Block.UPDATE_CLIENTS;
+    private static final int FLAGS = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
 
     public record BuiltFoundation(
             BlockPos minWorldPos,

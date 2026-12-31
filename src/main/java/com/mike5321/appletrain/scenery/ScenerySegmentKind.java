@@ -17,10 +17,10 @@ public enum ScenerySegmentKind {
     A("A", 10, true, 0),
     B("B", 10, true, 12),
     C("C", 10, true, 24),
-    D("D", 10, true, 36),
-    TUNNEL_ENTER("T_IN", 6, false, 0),
-    TUNNEL_BODY("T_MID", 10, false, 8),
-    TUNNEL_EXIT("T_OUT", 6, false, 20);
+    D("D", 10, false, 0),
+    TUNNEL_ENTER("T_IN", 6, false, 12),
+    TUNNEL_BODY("T_MID", 10, false, 20),
+    TUNNEL_EXIT("T_OUT", 6, false, 32);
 
     /** Number of Z chunks per segment strip (-5 .. +5 around chunk Z=0 -> 11 chunks = 176 blocks wide). */
     public static final int HALF_CHUNKS_Z = 5;
@@ -73,11 +73,11 @@ public enum ScenerySegmentKind {
 
     /**
      * Relative X chunk start of the West halo chunk relative to {@code anchorChunkX}.
-     * North band holds A(12), B(12), C(12), D(12) = 48 chunks spanning {@code [-24, +23]}.
-     * South band holds T_IN(8), T_MID(12), T_OUT(8) = 28 chunks spanning {@code [-14, +13]}.
+     * North band holds A(12), B(12), C(12) = 36 chunks spanning {@code [-18, +17]}.
+     * South band holds D(12), T_IN(8), T_MID(12), T_OUT(8) = 40 chunks spanning {@code [-20, +19]}.
      */
     public int stageHaloStartRelChunkX() {
-        int bandStart = northStagingBand ? -24 : -14;
+        int bandStart = northStagingBand ? -18 : -20;
         return bandStart + stageSlotOffsetX;
     }
 
@@ -87,6 +87,6 @@ public enum ScenerySegmentKind {
 
     /** Center Z chunk offset of this segment's staging band relative to {@code anchorChunkZ}. */
     public int stageBandCenterRelChunkZ() {
-        return northStagingBand ? -13 : 13;
+        return northStagingBand ? -11 : 11;
     }
 }

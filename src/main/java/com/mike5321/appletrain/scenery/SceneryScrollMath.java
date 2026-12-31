@@ -93,14 +93,14 @@ public final class SceneryScrollMath {
     public static boolean isStagingBandChunk(int chunkX, int chunkZ, int anchorChunkX, int anchorChunkZ) {
         int relX = chunkX - anchorChunkX;
         int relZ = chunkZ - anchorChunkZ;
-        // North band: dz in [-18, -8], dx in [-24, +23]
+        // North band: dz in [-16, -6], dx in [-18, +17]
         int northCenterZ = ScenerySegmentKind.A.stageBandCenterRelChunkZ();
-        if (Math.abs(relZ - northCenterZ) <= ScenerySegmentKind.HALF_CHUNKS_Z && relX >= -24 && relX < 24) {
+        if (Math.abs(relZ - northCenterZ) <= ScenerySegmentKind.HALF_CHUNKS_Z && relX >= -18 && relX < 18) {
             return true;
         }
-        // South band: dz in [+8, +18], dx in [-14, +14]
-        int southCenterZ = ScenerySegmentKind.TUNNEL_ENTER.stageBandCenterRelChunkZ();
-        return Math.abs(relZ - southCenterZ) <= ScenerySegmentKind.HALF_CHUNKS_Z && relX >= -14 && relX < 14;
+        // South band: dz in [+6, +16], dx in [-20, +19]
+        int southCenterZ = ScenerySegmentKind.D.stageBandCenterRelChunkZ();
+        return Math.abs(relZ - southCenterZ) <= ScenerySegmentKind.HALF_CHUNKS_Z && relX >= -20 && relX < 20;
     }
 
     /**

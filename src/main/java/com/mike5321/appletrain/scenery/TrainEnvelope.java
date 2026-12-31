@@ -68,19 +68,21 @@ public record TrainEnvelope(
     /** Computes envelope from a modular {@link TrainPlan} before dispatch so terrain can be pre-generated. */
     public static TrainEnvelope fromPlan(TrainData data, TrainPlan plan, boolean enableDualTrack) {
         BlockPos origin = plan.origin();
-        int minWorldY = origin.getY();
-        int maxWorldY = origin.getY() + 5;
-        int minWorldZ = origin.getZ() - 4;
-        int maxWorldZ = origin.getZ() + 4;
+        int minWorldY = Integer.MAX_VALUE;
+        int maxWorldY = Integer.MIN_VALUE;
+        int minWorldZ = Integer.MAX_VALUE;
+        int maxWorldZ = Integer.MIN_VALUE;
         int totalMaxLength = 0;
         int northSidePorts = 0;
         int southSidePorts = 0;
+        boolean foundAny = false;
 
         for (TrainPlan.Slot slot : plan.slots()) {
             int slotLen = 0;
             for (String candidate : slot.candidates()) {
                 TrainTemplate car = data.findTemplate(candidate, true);
                 if (car == null) continue;
+                foundAny = true;
                 TrainBox box = car.box();
                 int baseline = car.anchor() != null ? car.anchor().getY() : 0;
                 TrainBox placed = box.at(origin.east(totalMaxLength), baseline, box.width() / 2);
@@ -97,6 +99,10 @@ public record TrainEnvelope(
                 }
             }
             totalMaxLength += slotLen;
+        }
+
+        if (!foundAny) {
+            return defaultAt(origin, enableDualTrack);
         }
 
         int preferredParallelSide = southSidePorts > northSidePorts ? 1 : -1;
