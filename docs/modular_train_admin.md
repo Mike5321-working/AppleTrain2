@@ -1,13 +1,25 @@
 # 模块化列车管理员手册
 
-适用 Minecraft 1.21.1、NeoForge 21.1 和 Java 21。服务端和客户端应使用同一构建，网络协议为 4，旧客户端需要同步升级。客车、工地和窗景均由 AppleTrain 提供。Sodium 与 Iris 是客户端可选项。先在备份或新存档中熟悉操作。
+适用 Minecraft 1.21.1、NeoForge 21.1 和 Java 21。服务端和客户端应使用同一构建，基线 `65ee089` 的网络协议为 5，旧客户端需要同步升级。客车、工地和窗景均由 AppleTrain 提供。Sodium 与 Iris 是客户端可选项。先在备份或新存档中熟悉操作。
 
 - [阶段 7–13 的测试场景、实测数据和限制](modular_train_validation.md)
 - [阶段 14–19 的专用服记录与实机截图](modular_train_journey_validation.md)
 - [从零制作第一列车](#用-k-建图) · [羊毛边框](#用真实羊毛标出建造范围) · [接驳与能源](#双线接驳与能源) · [交战与维修](#交战与维修) · [外部设备与空邮](#外部设备与空邮) · [K 玩家造车](#私人造车与试跑)
 - [阶段计划和设计依据](modular_train_work_plan.md)
 
-## K 管理中心
+## 当前入口与旧版界面对照
+
+基线 `65ee089` 使用创造栏里的分类工具。右键对应工具打开页面，工地通行证可潜行右键往返。下文所有 K 面板操作和截图描述过去的界面，按功能查下表。命令试车可直接从[在空白世界跑第一趟车](#在空白世界跑第一趟车)开始。另见[当前新手指南](harpy/01-start.md)及[未来玩法改造计划](harpy/README.md)。
+
+| 旧页面功能 | 现在使用的工具 |
+| --- | --- |
+| 进入工地、模板管理、组件标记 | 建造工地通行证、列车选区与模板器、车厢组件标记器 |
+| 编组、线路 | 列车编组蓝图、自动线路手册 |
+| 行车与试车、供电 | 行车与观景遥控器、列车能源调度器 |
+| 事件、开局 | 副车与事件导演杖、场地与对局旗帜 |
+| 玩家造车 | 私人造车通行证 |
+
+## K 管理中心（历史界面）
 
 按 **K** 打开管理中心。地图组成员需要 **OP 2**。第一次打开默认使用「新手创作模式」，只显示当前步骤。点顶部「专业编辑模式」可直接打开任意编辑页。两种模式共用草稿，偏好按玩家保存在本存档。**两种模式右上方均可直接点「进入建造世界」**，无需先建方案或输入命令。建造世界是虚空，请提前开启创造飞行。回来时点「返回主世界」，从其他维度进入则返回出发世界。
 
@@ -164,7 +176,7 @@
 
 升级前请备份存档并同步更新服务器和客户端。旧景物模板从活动模板库移出，元数据保留在 `RetiredScenery` 中，工地方块保持原样。纯景物线路改为无限行驶。包含站台或事件分区的旧线路会把景物段换算成行驶距离，保留站台与分区。旧随机路线按各段首个可识别站台或景物长度转换，升级后请复核停站位置。旧指令 `train scenery` 和手工片段编辑已移除。
 
-普通线路上的山体、植被和轨道属于客户端窗景，不会改写主世界。实际可探索的地形见[山谷试乘](procedural_scenery.md#长线地貌试乘)。可用 `/atview review` 单独预览[自动窗景](moving_window.md)。
+普通线路上的山体、植被和轨道属于客户端窗景，不会改写主世界。OP 2 可在没有运行列车的测试主世界用 `/appletrain:scenery preview` 独立预览，用 `/appletrain:scenery stop` 结束。前往实体地形维度使用 `/appletrain:scenery visit`，返回使用 `/appletrain:scenery leave`。参数见 [SceneryWorldService](../src/main/java/com/mike5321/appletrain/scenery/SceneryWorldService.java)。
 
 ### 停靠条件和下车
 
@@ -190,10 +202,10 @@
 让参加者以冒险模式站在准备区，例如 `2.5 -60 2.5`，再执行
 
 ```mcfunction
-/appletrain:start appletrain:discovery appletrain:harpy_express_day 5
+/appletrain:start appletrain:murder appletrain:harpy_express_day 10
 ```
 
-- `discovery` 至少 1 人，`loose_ends` 至少 2 人，`murder` 与 `secret_murder` 至少 6 人。保留原有暗杀模式抽取规则。夜间用 `appletrain:harpy_express_night`。最后一个参数为分钟。
+- 基线只内置 `murder`，至少 6 人，默认 10 分钟。单人请使用 `preview` 或 `run`。夜间用 `appletrain:harpy_express_night`。最后一个参数为分钟。
 - 右键大厅汽笛或使用 `/appletrain:gameSettings set autoStart 10` 也走同一发车流程。用 `/appletrain:gameSettings set autoStart 0` 关闭自动倒计时。独立运行占用场地期间不能开局。
 - 完成拼车后再次检查准备人数和安全出生点。标记点不足时再用本节相邻空位。仍不足会撤回。没有标记不能开局。上车后分配角色和真实客房，按房间轮流共住。无房间时跳过对应钥匙和信件。默认发车速度为 130 km/h。淡入期间等待乘客上车，正式开局后再用 `speed` 调整。重设视觉效果不会重新发钥匙或改变编组。哈比列车预设下，可用 `/appletrain:setVisual time day`、`sundown`、`night` 切换参赛者视野中的昼夜，主世界时钟保持独立。
 - 正常结束用 `/appletrain:stop`，强停用 `/appletrain:stop force`。等参赛者与旁观者离场、回收完成后可换方案。退出对局时已离线的玩家在下次连接时处理。工地管理员和活动区外的无关玩家不参与结算。
@@ -329,7 +341,7 @@
 
 ## 外部设备与空邮
 
-先执行 `compat status`。客户端和专用服使用[已验证的同一组版本](modular_train_journey_validation.md#版本和范围)。另行安装 Create 6.0.10 可用传动。空邮还需 Create Aeronautics bundled 1.3.3 和 Sable NeoForge 2.0.7。版本或接口不匹配时保留基础线路。以下均在 `run express 42` 中操作。
+先执行 `compat status`。客户端和专用服使用[已验证的同一组版本](modular_train_journey_validation.md#版本和范围)。当前版本必需 Create，开发基线使用 6.0.10。空邮还需 Create Aeronautics bundled 1.3.3 和 Sable NeoForge 2.0.7。版本或接口不匹配时保留基础线路。以下均在 `run express 42` 中操作。
 
 1. 先 `speed 130`、`power enable`。车尾吊机南侧留出 3 格、下方有地板、与其他传动网络分隔。在示例的 (77…79, 101, 66) 可安装 `compat motor fit`。若车尾无人且区块已卸载，命令会等方块和实体就绪，自动复查位置再安装。可用 `compat motor remove` 取消等待。等满 600 tick、发起玩家离线或失去 OP 权限时取消。重启服务端后不会继续未完成的安装。选卸货优先，`compat motor status` 读取电机、轴和齿轮状态。行驶档停转。断轴后先排除占用，`compat motor remove` 再安装。
 2. 空邮仅在无站循环线开放。主车仍模拟行驶。餐车南缘 ROOF 接点需要 3 格净空，车顶和接入区必须可供实体移动。景物只供观看。执行 `compat air launch` 后用 `compat air status` 查看接点差和锁定进度。后续动作均接在 `compat air` 之后。
