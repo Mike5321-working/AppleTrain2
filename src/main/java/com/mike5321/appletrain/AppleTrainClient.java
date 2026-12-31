@@ -3,6 +3,7 @@ package com.mike5321.appletrain;
 import com.mike5321.appletrain.api.RoleAnnouncementTexts;
 import com.mike5321.appletrain.client.event.ClientEventHandler;
 import com.mike5321.appletrain.client.gui.RoundTextRenderer;
+import com.mike5321.appletrain.client.gui.WindowFrost;
 import com.mike5321.appletrain.client.model.ModModelLayers;
 import com.mike5321.appletrain.client.model.item.WeaponPerspectiveModelLoader;
 import com.mike5321.appletrain.client.particle.BlackSmokeParticle;
@@ -84,6 +85,7 @@ public class AppleTrainClient {
         modEventBus.addListener(WeaponPerspectiveModelLoader::onModifyBakingResult);
         modEventBus.addListener(ClientEventHandler::onRegisterGuiLayers);
         modEventBus.addListener(TitleTrainScene::registerShader);
+        modEventBus.addListener(WindowFrost::registerShader);
 
         ClientEventHandler.registerGameEvents();
         ClientCompatVerifier.registerIfEnabled();
@@ -112,6 +114,7 @@ public class AppleTrainClient {
         event.registerSpriteSet(ModParticles.POISON.get(), PoisonParticle.Provider::new);
         event.registerSpriteSet(ModParticles.BLACK_SMOKE.get(), BlackSmokeParticle.Provider::new);
         event.registerSpriteSet(ModParticles.DUST_PUFF.get(), com.mike5321.appletrain.client.particle.DownedSoftParticle.DustPuffProvider::new);
+        event.registerSpriteSet(ModParticles.COLD_BREATH.get(), com.mike5321.appletrain.client.particle.DownedSoftParticle.DustPuffProvider::new);
         event.registerSpriteSet(ModParticles.DUST_MOTE.get(), com.mike5321.appletrain.client.particle.DownedSoftParticle.DustMoteProvider::new);
         event.registerSpriteSet(ModParticles.HEAL_SPARK.get(), com.mike5321.appletrain.client.particle.DownedSoftParticle.HealSparkProvider::new);
     }

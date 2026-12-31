@@ -85,6 +85,7 @@ public final class GameConstants {
         ResourceLocation BAT = AppleTrainMod.id("bat_hit");
         ResourceLocation GRENADE = AppleTrainMod.id("grenade");
         ResourceLocation POISON = AppleTrainMod.id("poison");
+        ResourceLocation HYPOTHERMIA = AppleTrainMod.id("hypothermia");
         ResourceLocation FELL_OUT_OF_TRAIN = AppleTrainMod.id("fell_out_of_train");
     }
 }

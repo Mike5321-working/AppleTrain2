@@ -2,6 +2,7 @@ package com.mike5321.appletrain.client.downed;
 
 import com.mike5321.appletrain.AppleTrainMod;
 import com.mike5321.appletrain.client.state.ClientStateCache;
+import com.mike5321.appletrain.game.ColdExposure;
 import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.registry.ModItems;
 import com.mike5321.appletrain.state.ModAttachments;
@@ -114,7 +115,7 @@ public final class DownedOverlayRenderer {
             drawFullscreenTintedTexture(guiGraphics, VIGNETTE_TEX, w, h, 1.0f, 1.0f, 1.0f, Mth.clamp(vignette * 0.82f, 0f, 0.94f));
 
             // 3. Pulsing Capillary Red Veins around edges
-            if (bloodEdge > 0.02f) {
+            if (!st.isHypothermia() && bloodEdge > 0.02f) {
                 float veinAlpha = Mth.clamp(bloodEdge * pulseSurge * 0.78f, 0f, 0.92f);
                 float rTint = Mth.clamp(0.88f + heartPulse * 0.22f, 0.8f, 1.0f);
                 drawFullscreenTintedTexture(guiGraphics, VEINS_TEX, w, h, rTint, 0.92f, 0.92f, veinAlpha);
@@ -140,7 +141,7 @@ public final class DownedOverlayRenderer {
             // 7. Initial hit / floor-slam crimson flash
             if (impactFlash > 0.01f) {
                 int flashCol = FastColor.ARGB32.colorFromFloat(Mth.clamp(impactFlash * 0.50f, 0f, 0.58f), 0.58f, 0.05f, 0.07f);
-                guiGraphics.fill(0, 0, w, h, flashCol);
+                guiGraphics.fill(0, 0, w, h, st.isHypothermia() ? (flashCol & 0xff000000) | 0x9bdcff : flashCol);
             }
 
             // 8. Final bleedout blackout
@@ -210,15 +211,18 @@ public final class DownedOverlayRenderer {
                 int pct = Math.round(st.getRescueProgress(partialTick) * 100f);
                 statusTxt = Component.translatable("hud.appletrain.downed.being_rescued", pct);
             } else if (st.isBeingDragged()) {
-                statusTxt = Component.translatable("hud.appletrain.downed.being_dragged");
+                statusTxt = Component.translatable(st.isHypothermia() && player.getData(ModAttachments.PLAYER_VARS).isWarming()
+                        ? "hud.appletrain.downed.drag_warm" : "hud.appletrain.downed.being_dragged");
             } else {
-                statusTxt = Component.translatable("hud.appletrain.downed.bleeding");
+                statusTxt = Component.translatable(st.isHypothermia()
+                        ? "hud.appletrain.downed.hypothermia" : "hud.appletrain.downed.bleeding");
             }
             String timeStr = String.format(Locale.ROOT, "%.1fs", st.getBleedSecondsRemaining());
 
             guiGraphics.fill(bx - 6, by - 14, bx + barW + 6, by + 11, 0xAA0A0809);
             guiGraphics.drawString(font, statusTxt, bx, by - 11, 0xFFEFE2DB, true);
-            guiGraphics.drawString(font, timeStr, bx + barW - font.width(timeStr), by - 11, 0xFFF09EA2, true);
+            guiGraphics.drawString(font, timeStr, bx + barW - font.width(timeStr), by - 11,
+                    st.isHypothermia() ? 0xFFA5E6FF : 0xFFF09EA2, true);
 
             // Track + crimson/emerald fill bar
             guiGraphics.fill(bx, by + 2, bx + barW, by + 6, 0x38FFFFFF);
@@ -228,14 +232,21 @@ public final class DownedOverlayRenderer {
             } else {
                 float frac = Mth.clamp(st.getBleedTicksRemaining() / (float) GameConstants.DOWNED_BLEEDOUT_TICKS, 0f, 1f);
                 int fill = Math.round(barW * frac);
-                guiGraphics.fillGradient(bx, by + 2, bx + fill, by + 6, 0xFF6D161C, 0xFFBF3940);
+                guiGraphics.fillGradient(bx, by + 2, bx + fill, by + 6,
+                        st.isHypothermia() ? 0xFF4288AB : 0xFF6D161C, st.isHypothermia() ? 0xFFB7E9FF : 0xFFBF3940);
             }
             return;
         }
 
         // 2. Victim Post-Revive Weakness Pill
         if (st.isWeak()) {
-            drawPillBanner(guiGraphics, font, Component.translatable("hud.appletrain.downed.weakness"), w / 2, h - 56, 0xFF1D4736, 0xFFE6FAF1);
+            var vars = player.getData(ModAttachments.PLAYER_VARS);
+            boolean needsHeat = st.isHypothermia() && !vars.isWarming() && vars.getCold() >= ColdExposure.SEVERE;
+            String key = needsHeat ? "hud.appletrain.downed.seek_heat"
+                    : st.isHypothermia() && vars.isWarming() && vars.getCold() > 0
+                    ? "hud.appletrain.downed.rewarming" : "hud.appletrain.downed.weakness";
+            drawPillBanner(guiGraphics, font, Component.translatable(key), w / 2, h - 56,
+                    needsHeat ? 0xFF243A51 : 0xFF1D4736, 0xFFE6FAF1);
             return;
         }
 
@@ -288,6 +299,7 @@ public final class DownedOverlayRenderer {
                 String cause = GameConstants.DeathReasons.KNIFE.equals(reason) ? "刀伤"
                         : GameConstants.DeathReasons.GUN.equals(reason) ? "枪伤"
                         : GameConstants.DeathReasons.POISON.equals(reason) ? "中毒"
+                        : hs.isHypothermia() ? "严重失温"
                         : GameConstants.DeathReasons.BAT.equals(reason) ? "钝伤"
                         : GameConstants.DeathReasons.GRENADE.equals(reason) ? "爆炸伤" : "伤因不明";
                 String care = hs.isBeingRescued() ? "已有旅客施救" : "需要急救";

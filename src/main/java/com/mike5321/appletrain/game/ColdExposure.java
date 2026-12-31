@@ -8,6 +8,9 @@ public final class ColdExposure {
     public static final int SHIVER = 60;
     public static final int SEVERE = 80;
     public static final int MAX = 100;
+    public static final int DAMAGE_INTERVAL_TICKS = 60;
+    public static final float DAMAGE = 2f;
+    public static final float RESCUE_HEALTH = 6f;
 
     private ColdExposure() {
     }

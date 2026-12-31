@@ -23,6 +23,7 @@ public class PlayerVarsState implements INBTSerializable<CompoundTag> {
     public int innocentKills = 0;
     private float cold;
     private boolean warming;
+    private int freezingTicks;
 
     public PlayerVarsState(Player player) {
         this.player = player;
@@ -35,6 +36,7 @@ public class PlayerVarsState implements INBTSerializable<CompoundTag> {
     public void reset() {
         this.cold = 0;
         this.warming = false;
+        this.freezingTicks = 0;
         updateSpeed();
         this.setInnocentKills(0);
     }
@@ -49,6 +51,7 @@ public class PlayerVarsState implements INBTSerializable<CompoundTag> {
 
     public void setCold(float value, boolean warming) {
         float next = Math.clamp(value, 0f, (float) ColdExposure.MAX);
+        if (next < ColdExposure.MAX || warming) freezingTicks = 0;
         boolean changed = cold != next || this.warming != warming;
         cold = next;
         this.warming = warming;
@@ -59,6 +62,18 @@ public class PlayerVarsState implements INBTSerializable<CompoundTag> {
         if (changed) {
             sync();
         }
+    }
+
+    /** Count complete intervals at maximum cold, independently of the world clock. */
+    public boolean advanceFreezing(boolean exposedForWholeSample) {
+        if (!exposedForWholeSample || warming || cold < ColdExposure.MAX) {
+            freezingTicks = 0;
+            return false;
+        }
+        freezingTicks += ColdExposure.SAMPLE_TICKS;
+        if (freezingTicks < ColdExposure.DAMAGE_INTERVAL_TICKS) return false;
+        freezingTicks = 0;
+        return true;
     }
 
     private void updateSpeed() {
@@ -101,6 +116,7 @@ public class PlayerVarsState implements INBTSerializable<CompoundTag> {
         tag.putInt("InnocentKills", this.innocentKills);
         tag.putFloat("Cold", cold);
         tag.putBoolean("Warming", warming);
+        tag.putInt("FreezingTicks", freezingTicks);
         return tag;
     }
 
@@ -109,5 +125,7 @@ public class PlayerVarsState implements INBTSerializable<CompoundTag> {
         this.innocentKills = tag.contains("InnocentKills") ? tag.getInt("InnocentKills") : 0;
         cold = Math.clamp(tag.getFloat("Cold"), 0f, (float) ColdExposure.MAX);
         warming = tag.getBoolean("Warming");
+        freezingTicks = cold == ColdExposure.MAX && !warming
+                ? Math.clamp(tag.getInt("FreezingTicks"), 0, ColdExposure.DAMAGE_INTERVAL_TICKS - 1) : 0;
     }
 }

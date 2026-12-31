@@ -12,6 +12,7 @@ public final class ClientConfig {
     public static final ModConfigSpec.BooleanValue VOICE_OCCLUSION;
     public static final ModConfigSpec.BooleanValue ULTRA_PERF_MODE;
     public static final ModConfigSpec.BooleanValue DISABLE_SCREEN_SHAKE;
+    public static final ModConfigSpec.BooleanValue SHOW_COLD_METER;
     public static final ModConfigSpec.BooleanValue ENABLE_CLIENT_OPTION_LOCKS;
 
     static {
@@ -36,6 +37,10 @@ public final class ClientConfig {
                 .comment("Disables train movement and wind exposure camera shake.")
                 .translation("appletrain.configuration.disableScreenShake")
                 .define("disableScreenShake", false);
+        SHOW_COLD_METER = builder
+                .comment("Keep the numerical cold meter visible in addition to physical cues.")
+                .translation("appletrain.configuration.showColdMeter")
+                .define("showColdMeter", false);
         builder.pop();
 
         builder.comment("Client option enforcement & debugging").push("debug");
@@ -61,6 +66,10 @@ public final class ClientConfig {
 
     public static boolean isScreenShakeDisabled() {
         return SPEC.isLoaded() && DISABLE_SCREEN_SHAKE.get();
+    }
+
+    public static boolean showColdMeter() {
+        return SPEC.isLoaded() && SHOW_COLD_METER.get();
     }
 
     public static boolean isClientOptionLocksEnabled() {

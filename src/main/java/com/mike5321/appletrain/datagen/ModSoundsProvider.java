@@ -69,6 +69,8 @@ final class ModSoundsProvider extends SoundDefinitionsProvider {
         variants(DOWNED_DRAG_DROP, "downed.drag_drop", "downed/drag_drop_", 3);
         variants(DOWNED_RESCUE_WRAP, "downed.rescue_wrap", "downed/rescue_wrap_", 3);
         variants(DOWNED_RESCUE_UP, "downed.rescue_up", "downed/rescue_up_", 2);
+        single(COLD_CHILL, "cold/chill");
+        single(COLD_RELIEF, "cold/relief");
 
         variants(STAMINA_PANT, "stamina.pant", "stamina/pant_", 4);
         variants(STAMINA_COUGH, "stamina.cough", "stamina/cough_", 4);

@@ -125,6 +125,18 @@
     ],
     "subtitle": "subtitles.block.generic.footsteps"
   },
+  "cold.chill": {
+    "sounds": [
+      "appletrain:cold/chill"
+    ],
+    "subtitle": "subtitles.cold.chill"
+  },
+  "cold.relief": {
+    "sounds": [
+      "appletrain:cold/relief"
+    ],
+    "subtitle": "subtitles.cold.relief"
+  },
   "downed.body_fall_1p": {
     "sounds": [
       "appletrain:downed/body_fall_1",

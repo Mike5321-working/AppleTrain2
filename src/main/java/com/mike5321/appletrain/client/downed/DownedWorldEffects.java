@@ -108,7 +108,7 @@ public final class DownedWorldEffects {
                     && mc.options.getCameraType().isFirstPerson();
 
             // 1. Spawn expanding blood pool beneath landed torso at impact moment (tick 14)
-            if (ticks >= 14 && !ACTIVE_POOLS.containsKey(uuid)) {
+            if (!state.isHypothermia() && ticks >= 14 && !ACTIVE_POOLS.containsKey(uuid)) {
                 DownedPoseMath.WorldAnchors anchors = DownedPoseMath.computeVictimAnchors(player, 0.0f);
                 Vec3 torso = anchors.torsoMid();
                 BloodDecal pool = new BloodDecal(torso.x, player.getY(), torso.z,
@@ -159,7 +159,9 @@ public final class DownedWorldEffects {
                         double my = Math.max(curr.y, last.y);
                         double mz = (curr.z + last.z) * 0.5;
                         float width = movingDrag ? 1.06f : 0.78f;
-                        addDecal(new BloodDecal(mx, my, mz, trailYaw, width, (float) Math.min(1.42, dist * 1.38), true, gameTime));
+                        if (!state.isHypothermia()) {
+                            addDecal(new BloodDecal(mx, my, mz, trailYaw, width, (float) Math.min(1.42, dist * 1.38), true, gameTime));
+                        }
                         LAST_TRAIL_POS.put(uuid, curr);
                     }
                 }

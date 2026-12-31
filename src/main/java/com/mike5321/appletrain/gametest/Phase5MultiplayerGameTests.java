@@ -14,6 +14,7 @@ import com.mike5321.appletrain.entity.SeatEntity;
 import com.mike5321.appletrain.game.Boarding;
 import com.mike5321.appletrain.game.Luggage;
 import com.mike5321.appletrain.game.ColdSystem;
+import com.mike5321.appletrain.game.ColdExposure;
 import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.game.HeatField;
@@ -27,6 +28,7 @@ import com.mike5321.appletrain.registry.ModBlocks;
 import com.mike5321.appletrain.registry.ModEntities;
 import com.mike5321.appletrain.registry.ModItems;
 import com.mike5321.appletrain.state.ModAttachments;
+import com.mike5321.appletrain.state.player.PlayerDownedState;
 import com.mike5321.appletrain.state.sync.PlayerStateKind;
 import com.mike5321.appletrain.state.sync.StateSyncManager;
 import com.mike5321.appletrain.state.sync.SyncPlayerStatePayload;
@@ -397,6 +399,86 @@ public final class Phase5MultiplayerGameTests {
         } finally {
             disconnectTestClients(level, clients);
             resetWorldState(level);
+        }
+    }
+
+    @GameTest(template = "empty", batch = "cold_rescue")
+    public static void sustainedColdRescueAndTimeout(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        List<TestClient> clients = new ArrayList<>();
+        var game = level.getData(ModAttachments.GAME_STATE);
+        var map = level.getData(ModAttachments.MAP_VARIABLES);
+        AABB original = map.getPlayArea();
+        BlockPos heater = helper.absolutePos(new BlockPos(2, 1, 2));
+        Vec3 corridor = heater.offset(6, 0, 6).getCenter();
+        int samples = ColdExposure.DAMAGE_INTERVAL_TICKS / ColdExposure.SAMPLE_TICKS;
+        try {
+            resetWorldState(level);
+            map.setPlayArea(new AABB(heater).inflate(8));
+            level.setBlock(heater, ModBlocks.HEAT_SOURCE.get().defaultBlockState(), Block.UPDATE_ALL);
+            clients.add(connectTestClient(level, "ColdVictim", corridor, GameType.ADVENTURE));
+            clients.add(connectTestClient(level, "ColdRescuer", corridor.add(1, 0, 0), GameType.ADVENTURE));
+            var victim = clients.getFirst().player();
+            var rescuer = clients.getLast().player();
+            var state = victim.getData(ModAttachments.PLAYER_DOWNED);
+            var helperState = rescuer.getData(ModAttachments.PLAYER_DOWNED);
+            var vars = victim.getData(ModAttachments.PLAYER_VARS);
+            game.addRole(victim, ModRoles.CIVILIAN);
+            game.addRole(rescuer, ModRoles.CIVILIAN);
+            game.setGameStatus(GameState.GameStatus.ACTIVE);
+            for (int i = 0; i < 65; i++) victim.tick(); // Expire vanilla spawn protection.
+            victim.setHealth(4);
+            vars.setCold(99.9f, false);
+            for (int i = 0; i < samples; i++) ColdSystem.sample(level);
+            victim.heal(1);
+            helper.assertTrue(victim.getHealth() == 4, "Full cold must give warning and prevent regeneration");
+            victim.teleportTo(heater.getX() + 1.5, heater.getY() + 0.5, heater.getZ() + 0.5);
+            ColdSystem.sample(level);
+            helper.assertTrue(vars.isWarming(), "Heater should interrupt freezing");
+            victim.teleportTo(corridor.x, corridor.y, corridor.z);
+            vars.setCold(100, false);
+            for (int i = 1; i < samples; i++) ColdSystem.sample(level);
+            helper.assertTrue(victim.getHealth() == 4, "Re-entering the cold reused old exposure");
+            ColdSystem.sample(level);
+            helper.assertTrue(victim.getHealth() == 2, "First full exposure must cost one heart");
+            victim.invulnerableTime = 0; // Manual sampling skips the intervening vanilla player ticks.
+            victim.getAttribute(Attributes.MAX_ABSORPTION).setBaseValue(2);
+            victim.setAbsorptionAmount(2);
+            for (int i = 0; i < samples; i++) ColdSystem.sample(level);
+            helper.assertTrue(!state.isDowned() && victim.getAbsorptionAmount() == 0 && victim.getHealth() == 2,
+                    "Absorption must be used before lethal cold triggers a fall");
+            victim.invulnerableTime = 0;
+            for (int i = 0; i < samples * 3; i++) ColdSystem.sample(level);
+            helper.assertTrue(state.isDowned() && state.isHypothermia() && !victim.isSpectator()
+                    && state.getLastAttacker() == null, "Cold must down once and never execute a victim");
+            helper.assertTrue(PlayerDownedState.startDrag(rescuer, victim), "Hypothermia must permit dragging");
+            PlayerDownedState.stopDrag(rescuer);
+            helper.assertTrue(PlayerDownedState.startRescue(rescuer, victim), "Hypothermia must permit rescue");
+            for (int i = 0; i < GameConstants.RESCUE_NORMAL_TICKS; i++) {
+                state.serverTick();
+                helperState.serverTick();
+                if (i % ColdExposure.SAMPLE_TICKS == 0) ColdSystem.sample(level);
+            }
+            helper.assertTrue(state.isRising() && victim.getHealth() == ColdExposure.RESCUE_HEALTH,
+                    "Rescue did not restore the victim");
+            for (int i = 0; i < GameConstants.RESCUE_RISE_TICKS + GameConstants.RESCUE_WEAKNESS_TICKS; i++) {
+                if (i % ColdExposure.SAMPLE_TICKS == 0) ColdSystem.sample(level);
+                state.serverTick();
+            }
+            helper.assertTrue(victim.getHealth() == ColdExposure.RESCUE_HEALTH && vars.getCold() == 100,
+                    "Rescue must protect the recovery animation without warming a cold room");
+            victim.setHealth(2);
+            victim.invulnerableTime = 0;
+            for (int i = 0; i < samples; i++) ColdSystem.sample(level);
+            helper.assertTrue(state.isDowned(), "Continued exposure should become dangerous again");
+            for (int i = 0; i < GameConstants.DOWNED_BLEEDOUT_TICKS; i++) state.serverTick();
+            helper.assertTrue(victim.isSpectator() && !state.isDowned(), "No rescue must lead to final elimination");
+            helper.succeed();
+        } finally {
+            level.removeBlock(heater, false);
+            disconnectTestClients(level, clients);
+            resetWorldState(level);
+            map.setPlayArea(original);
         }
     }
 

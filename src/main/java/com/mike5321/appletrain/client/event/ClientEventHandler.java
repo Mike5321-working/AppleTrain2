@@ -23,7 +23,6 @@ import com.mike5321.appletrain.client.util.ClientOptionLocker;
 import com.mike5321.appletrain.client.util.EasingUtil;
 import com.mike5321.appletrain.client.util.ModItemTooltips;
 import com.mike5321.appletrain.config.ClientConfig;
-import com.mike5321.appletrain.game.ColdExposure;
 import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.item.AttackUseItem;
 import com.mike5321.appletrain.network.AttackUsePayload;
@@ -84,6 +83,7 @@ public final class ClientEventHandler {
 
     private static final ResourceLocation LAYER_SLEEP_OVERLAY = AppleTrainMod.id("sleep_overlay");
     private static final ResourceLocation LAYER_STAMINA_POSTFX = AppleTrainMod.id("stamina_postfx");
+    private static final ResourceLocation LAYER_COLD = AppleTrainMod.id("cold");
     private static final ResourceLocation LAYER_DOWNED_POSTFX = AppleTrainMod.id("downed_postfx");
     private static final ResourceLocation LAYER_CROSSHAIR = AppleTrainMod.id("crosshair");
     private static final ResourceLocation LAYER_MAIN_HUD = AppleTrainMod.id("main_hud");
@@ -134,6 +134,7 @@ public final class ClientEventHandler {
         event.registerBelow(VanillaGuiLayers.CROSSHAIR, LAYER_SLEEP_OVERLAY, ClientEventHandler::renderSleepOverlay);
         // Low-stamina vertigo / dizziness screen vignette & arterial pulse below crosshair & HUD
         event.registerBelow(VanillaGuiLayers.CROSSHAIR, LAYER_STAMINA_POSTFX, StaminaClientController::renderPostFx);
+        event.registerBelow(VanillaGuiLayers.CROSSHAIR, LAYER_COLD, ColdRenderer::render);
         // Victim 1P near-death screen effects below crosshair & HUD
         event.registerBelow(VanillaGuiLayers.CROSSHAIR, LAYER_DOWNED_POSTFX, DownedOverlayRenderer::renderPostFx);
         // Custom dynamic crosshair replacing vanilla crosshair for survival/adventure players
@@ -191,7 +192,6 @@ public final class ClientEventHandler {
         }
         Font font = client.font;
         float partialTick = deltaTracker.getGameTimeDeltaPartialTick(true);
-        ColdRenderer.renderHud(player, font, guiGraphics);
         RoleNameRenderer.renderHud(font, player, guiGraphics, deltaTracker);
         RoundTextRenderer.renderHud(font, player, guiGraphics);
         TimeRenderer.renderHud(font, player, guiGraphics, partialTick);
@@ -246,6 +246,7 @@ public final class ClientEventHandler {
             DownedClientController.tick(minecraft);
             DownedWorldEffects.tick(minecraft.level);
             StaminaClientController.tick(minecraft);
+            ColdRenderer.tick(minecraft.player);
             if (minecraft.player != null) {
                 TimeRenderer.tick();
             }
@@ -263,6 +264,7 @@ public final class ClientEventHandler {
         DownedClientController.clear();
         DownedWorldEffects.clear();
         StaminaClientController.clear();
+        ColdRenderer.clear();
         RoleNameRenderer.reset();
         RoundTextRenderer.reset();
         TimeRenderer.reset();
@@ -372,18 +374,9 @@ public final class ClientEventHandler {
             }
         }
 
-        // 2. Cold shivers and train wind can be disabled independently of the above effects.
+        // 2. Train wind can be disabled independently of the above effects.
         if (ClientConfig.isScreenShakeDisabled()) {
             return;
-        }
-        float cold = player.getData(ModAttachments.PLAYER_VARS).getCold();
-        if (cold >= ColdExposure.SHIVER && ClientStateCache.isPlayerAliveAndInSurvival()
-                && level.getData(ModAttachments.GAME_STATE).getGameStatus() == GameState.GameStatus.ACTIVE) {
-            float amplitude = cold >= ColdExposure.SEVERE ? 0.35f : 0.15f;
-            float time = (player.tickCount + partialTick) % 80f;
-            if (time < 12f) {
-                event.setRoll(event.getRoll() + amplitude * Mth.sin(time * 2.6f) * Mth.sin(time * Mth.PI / 12f));
-            }
         }
         if (ClientStateCache.isTrainMoving() && AppleTrainMod.isSkyVisibleAdjacent(player) && AppleTrainMod.isExposedToWind(player)) {
             float yawOffset = 1.5f * sampleWindNoise(level, partialTick, 10);

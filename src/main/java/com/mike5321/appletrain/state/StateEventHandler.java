@@ -26,6 +26,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.event.config.ModConfigEvent;
 import net.neoforged.neoforge.common.NeoForge;
@@ -55,6 +56,8 @@ public final class StateEventHandler {
 
         NeoForge.EVENT_BUS.addListener(StateEventHandler::onServerStarted);
         NeoForge.EVENT_BUS.addListener(StateEventHandler::onLevelTickPost);
+        NeoForge.EVENT_BUS.addListener(ColdSystem::onHeal);
+        NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, ColdSystem::onExposureDamage);
         NeoForge.EVENT_BUS.addListener(StateEventHandler::onPlayerTickPost);
         NeoForge.EVENT_BUS.addListener(StateEventHandler::onPlayerLoggedIn);
         NeoForge.EVENT_BUS.addListener(StateEventHandler::onPlayerLoggedOut);

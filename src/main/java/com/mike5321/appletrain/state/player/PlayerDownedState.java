@@ -1,6 +1,7 @@
 package com.mike5321.appletrain.state.player;
 
 import com.mike5321.appletrain.AppleTrainMod;
+import com.mike5321.appletrain.game.ColdExposure;
 import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.registry.ModItems;
@@ -461,6 +462,10 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
         return this.downReason;
     }
 
+    public boolean isHypothermia() {
+        return GameConstants.DeathReasons.HYPOTHERMIA.equals(this.downReason);
+    }
+
     public @Nullable UUID getLastAttacker() {
         return this.lastAttacker;
     }
@@ -612,7 +617,7 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
             return new FallResolution(FallStyle.POISON_CLUTCH, baseYaw, side, 0.65f);
         }
 
-        if (hitFromBehind || lateralSwing) {
+        if (hitFromBehind || lateralSwing || GameConstants.DeathReasons.HYPOTHERMIA.equals(reason)) {
             float collapseYaw = lateralSwing ? (baseYaw + side * 28.0f) : baseYaw;
             return new FallResolution(FallStyle.KNEE_COLLAPSE_SIDE, collapseYaw, side, 0.65f);
         }
@@ -1231,6 +1236,9 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
             victimState.rescueUsingMedkit = false;
             victimState.draggerUuid = null;
             victimState.phase = Phase.RISING;
+            if (victimState.isHypothermia() && victim.getHealth() < ColdExposure.RESCUE_HEALTH) {
+                victim.setHealth(ColdExposure.RESCUE_HEALTH);
+            }
             victimState.riseTicks = 0;
             victimState.bleedTicksRemaining = GameConstants.DOWNED_BLEEDOUT_TICKS;
             var game = rescuer.level().getData(ModAttachments.GAME_STATE);

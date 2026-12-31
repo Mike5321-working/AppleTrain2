@@ -9,7 +9,7 @@ import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
 /**
- * All 6 custom SimpleParticleTypes for AppleTrain.
+ * Custom SimpleParticleTypes for AppleTrain.
  */
 public final class ModParticles {
     public static final DeferredRegister<ParticleType<?>> PARTICLES =
@@ -22,6 +22,7 @@ public final class ModParticles {
     public static final DeferredHolder<ParticleType<?>, SimpleParticleType> POISON = registerSimple("poison");
     public static final DeferredHolder<ParticleType<?>, SimpleParticleType> BLACK_SMOKE = registerSimple("black_smoke");
     public static final DeferredHolder<ParticleType<?>, SimpleParticleType> DUST_PUFF = registerSimple("dust_puff");
+    public static final DeferredHolder<ParticleType<?>, SimpleParticleType> COLD_BREATH = registerSimple("cold_breath");
     public static final DeferredHolder<ParticleType<?>, SimpleParticleType> DUST_MOTE = registerSimple("dust_mote");
     public static final DeferredHolder<ParticleType<?>, SimpleParticleType> HEAL_SPARK = registerSimple("heal_spark");
 

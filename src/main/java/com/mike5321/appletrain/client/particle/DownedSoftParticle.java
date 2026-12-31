@@ -1,5 +1,6 @@
 package com.mike5321.appletrain.client.particle;
 
+import com.mike5321.appletrain.registry.ModParticles;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.particle.Particle;
 import net.minecraft.client.particle.ParticleProvider;
@@ -19,6 +20,7 @@ import org.jetbrains.annotations.NotNull;
 public class DownedSoftParticle extends TextureSheetParticle {
     public enum Kind {
         DUST_PUFF,
+        COLD_BREATH,
         DUST_MOTE,
         HEAL_SPARK
     }
@@ -38,6 +40,17 @@ public class DownedSoftParticle extends TextureSheetParticle {
         this.hasPhysics = false;
 
         switch (kind) {
+            case COLD_BREATH -> {
+                this.lifetime = 15 + this.random.nextInt(7);
+                this.baseSize = 0.092f + this.random.nextFloat() * 0.045f;
+                this.maxAlpha = 0.32f;
+                this.spinSpeed = 0.03f;
+                this.rCol = 0.84f;
+                this.gCol = 0.94f;
+                this.bCol = 1f;
+                this.gravity = -0.008f;
+                this.friction = 0.96f;
+            }
             case DUST_PUFF -> {
                 this.lifetime = 24 + this.random.nextInt(12);
                 this.baseSize = 0.10f + this.random.nextFloat() * 0.07f;
@@ -94,7 +107,7 @@ public class DownedSoftParticle extends TextureSheetParticle {
         float life = (float) this.age / (float) Math.max(1, this.lifetime);
         float env = Mth.sin(life * Mth.PI);
         this.alpha = Mth.clamp(env * this.maxAlpha, 0.01f, 0.95f);
-        if (this.kind == Kind.DUST_PUFF) {
+        if (this.kind == Kind.DUST_PUFF || this.kind == Kind.COLD_BREATH) {
             this.quadSize = this.baseSize * (0.62f + life * 0.85f);
         } else if (this.kind == Kind.HEAL_SPARK) {
             this.quadSize = this.baseSize * (0.85f + env * 0.40f);
@@ -126,7 +139,8 @@ public class DownedSoftParticle extends TextureSheetParticle {
         @Override
         public Particle createParticle(@NotNull SimpleParticleType type, @NotNull ClientLevel level,
                                        double x, double y, double z, double vx, double vy, double vz) {
-            return new DownedSoftParticle(level, x, y, z, vx, vy, vz, this.sprites, Kind.DUST_PUFF);
+            return new DownedSoftParticle(level, x, y, z, vx, vy, vz, this.sprites,
+                    type == ModParticles.COLD_BREATH.get() ? Kind.COLD_BREATH : Kind.DUST_PUFF);
         }
     }
 

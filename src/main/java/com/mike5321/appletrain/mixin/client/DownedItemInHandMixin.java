@@ -3,6 +3,8 @@ package com.mike5321.appletrain.mixin.client;
 import com.mike5321.appletrain.client.downed.DownedClientController;
 import com.mike5321.appletrain.client.downed.DownedPoseMath;
 import com.mike5321.appletrain.client.downed.DownedWorldEffects;
+import com.mike5321.appletrain.config.ClientConfig;
+import com.mike5321.appletrain.game.ColdExposure;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.player.PlayerDownedState;
 import com.mike5321.appletrain.state.player.PlayerDownedState.FallStyle;
@@ -361,6 +363,36 @@ public abstract class DownedItemInHandMixin {
 
             buffer.endBatch();
             ci.cancel();
+            return;
+        }
+
+        // Keep shivers out of the camera. Idle hands meet, rub and drop back below the frame.
+        var vars = player.getData(ModAttachments.PLAYER_VARS);
+        if (vars.getCold() >= ColdExposure.FROST && !vars.isWarming() && !downed.isWeak()
+                && !player.swinging && !player.isUsingItem() && !player.isSprinting() && !player.isInvisible()
+                && !player.isSpectator() && !player.isCreative() && !ClientConfig.isScreenShakeDisabled()) {
+            boolean severe = vars.getCold() >= ColdExposure.SEVERE;
+            boolean shivering = vars.getCold() >= ColdExposure.SHIVER;
+            float cycle = t % (shivering ? 4.5f : 8f);
+            float shake = shivering ? Mth.sin(40f * t) * (severe ? 0.004f : 0.009f)
+                    * Math.max(0, 1 - Math.abs(cycle - 1) * 1.6f) : 0;
+            if (cycle < 2.3f && player.getMainHandItem().isEmpty() && player.getOffhandItem().isEmpty()
+                    && player.getDeltaMovement().horizontalDistanceSqr() < 0.001 && mc.screen == null) {
+                float lift = DownedPoseMath.smoothstep(0, 0.48f, cycle)
+                        * (1 - DownedPoseMath.smoothstep(1.77f, 2.3f, cycle));
+                float rub = Mth.sin(cycle * (severe ? 7f : 14f)) * 0.042f * lift;
+                float x = Mth.lerp(lift, 0.38f, 0.081f);
+                float y = Mth.lerp(lift, -0.52f, severe ? -0.22f : -0.16f) + shake;
+                for (int side = -1; side <= 1; side += 2) {
+                    appletrain$renderFixedVanillaArm(poseStack, buffer, packedLight, player, side < 0,
+                            new Vector3f(side * 0.40f, -0.39f, -0.04f),
+                            new Vector3f(side * x + shake, y + side * rub, -0.54f + side * rub * 0.6f), 0.155f);
+                }
+                buffer.endBatch();
+                ci.cancel();
+            } else if (shake != 0) {
+                poseStack.translate(shake, shake * 0.55f, 0);
+            }
         }
     }
 
