@@ -1,6 +1,7 @@
 package com.mike5321.appletrain.mixin.client.restrictions;
 
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
+import com.mike5321.appletrain.client.event.PlayerInteractionInput;
 import com.mike5321.appletrain.client.state.ClientStateCache;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -8,6 +9,8 @@ import net.minecraft.client.Options;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * Suppresses restricted vanilla keybindings (jump, chat, command, swap-hand, drop, F5, advancements)
@@ -59,6 +62,14 @@ public abstract class KeyMappingRestrictionMixin {
                 || self == options.keyTogglePerspective
                 || self == options.keyDrop
                 || self == options.keyAdvancements;
+    }
+
+    // Leave the vanilla swap queued for a tap. Opening a screen clears queued clicks.
+    @Inject(method = "consumeClick", at = @At("HEAD"), cancellable = true)
+    private void appletrain$deferOffhandSwap(CallbackInfoReturnable<Boolean> cir) {
+        if (PlayerInteractionInput.shouldDeferSwap((KeyMapping) (Object) this)) {
+            cir.setReturnValue(false);
+        }
     }
 
     @ModifyReturnValue(method = "consumeClick", at = @At("RETURN"))

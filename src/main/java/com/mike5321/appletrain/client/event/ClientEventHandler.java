@@ -104,6 +104,8 @@ public final class ClientEventHandler {
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onClientLoggingOut);
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onEntityJoinLevel);
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onInteractionKeyTriggered);
+        NeoForge.EVENT_BUS.addListener(PlayerInteractionInput::onKey);
+        NeoForge.EVENT_BUS.addListener(PlayerInteractionInput::onMouseButton);
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onTooltipColor);
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onItemTooltip);
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onComputeFovModifier);
@@ -235,6 +237,7 @@ public final class ClientEventHandler {
                 TimeRenderer.tick();
             }
         }
+        PlayerInteractionInput.tick(minecraft);
         ClientStateCache.HAND_PARTICLE_MANAGER.tick();
         RoundTextRenderer.tick();
         ClientOptionLocker.tick(minecraft);
@@ -242,6 +245,7 @@ public final class ClientEventHandler {
     }
 
     private static void onClientLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
+        PlayerInteractionInput.reset();
         ClientStateCache.clear();
         DownedClientController.clear();
         DownedWorldEffects.clear();

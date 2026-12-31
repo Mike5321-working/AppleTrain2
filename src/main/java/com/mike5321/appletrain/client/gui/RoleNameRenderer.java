@@ -41,10 +41,14 @@ public final class RoleNameRenderer {
         nametag = Component.empty();
     }
 
-    public static void renderHud(@NotNull Font font, @NotNull LocalPlayer player, @NotNull GuiGraphics guiGraphics, @NotNull DeltaTracker deltaTracker) {
+    public static boolean hasEnoughLight(Player player) {
         BlockPos eyePos = BlockPos.containing(player.getEyePosition());
-        if (player.level().getBrightness(LightLayer.BLOCK, eyePos) < 3
-                && player.level().getBrightness(LightLayer.SKY, eyePos) < 10) {
+        return player.level().getBrightness(LightLayer.BLOCK, eyePos) >= 3
+                || player.level().getBrightness(LightLayer.SKY, eyePos) >= 10;
+    }
+
+    public static void renderHud(@NotNull Font font, @NotNull LocalPlayer player, @NotNull GuiGraphics guiGraphics, @NotNull DeltaTracker deltaTracker) {
+        if (!hasEnoughLight(player)) {
             return;
         }
         GameState game = player.level().getData(ModAttachments.GAME_STATE);
