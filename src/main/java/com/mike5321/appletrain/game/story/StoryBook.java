@@ -19,8 +19,11 @@ public record StoryBook(Map<String,String> actions, List<Chapter> chapters) {
             if (count < 6 || count > 40) throw new IllegalArgumentException("Expected 6–40 players");
             if (count == 35 || count >= 38) {
                 List<Card> result = new ArrayList<>(count == 35 ? deal(36, rng) : cards);
-                for (int s = 1; result.size() > count && s <= 3; s++) {
-                    int scene = s;
+                // Trim only four-seat cases. In A, #3 has no spare witness and #1
+                // needs every actor, so allow #11 to provide the second spare seat.
+                for (int scene : new int[]{1, 2, 3, 11}) {
+                    if (result.size() == count) break;
+                    if (scene == 1 && code.equals("A")) continue;
                     result.stream().filter(c -> c.scene == scene && cards.stream().noneMatch(a -> a.target == c.id))
                             .findFirst().ifPresent(result::remove);
                 }

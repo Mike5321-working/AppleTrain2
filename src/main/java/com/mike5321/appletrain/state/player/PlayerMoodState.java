@@ -121,6 +121,8 @@ public class PlayerMoodState implements INBTSerializable<CompoundTag> {
             return;
         }
 
+        if (gameState.getGameMode() == com.mike5321.appletrain.api.ModGameModes.JOURNEY
+                && this.player.level().getData(ModAttachments.JOURNEY).rehearsal()) return;
         boolean shouldSync = false;
         if (!this.tasks.isEmpty()) {
             this.drainMoodLocally(this.tasks.size() * GameConstants.MOOD_DRAIN);

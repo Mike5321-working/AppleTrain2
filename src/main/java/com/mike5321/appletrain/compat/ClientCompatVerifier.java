@@ -1,6 +1,10 @@
 package com.mike5321.appletrain.compat;
 
 import com.mike5321.appletrain.AppleTrainMod;
+import com.mike5321.appletrain.client.gui.StoryScreen;
+import com.mike5321.appletrain.client.state.ClientStateCache;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.nbt.CompoundTag;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import net.caffeinemc.mods.sodium.client.gl.shader.GlShader;
 import net.caffeinemc.mods.sodium.client.gl.shader.ShaderConstants;
@@ -53,6 +57,7 @@ public final class ClientCompatVerifier {
             // Always force LevelRenderer Mixin application (vanilla SceneryLevelRendererMixin or effects-only)
             Class.forName("net.minecraft.client.renderer.LevelRenderer");
 
+            verifyStoryControls();
             if (sodiumLoaded) {
                 SodiumVerifier.verify();
             }
@@ -74,6 +79,48 @@ public final class ClientCompatVerifier {
             AppleTrainMod.LOGGER.error("[CompatVerify] FAILED client compatibility verification!", t);
             Runtime.getRuntime().halt(1);
         }
+    }
+
+    // Exercise the actual menu widgets on the client, including the non-sequential
+    // tab IDs in a four-player rehearsal and the transition to a read-only ending.
+    private static void verifyStoryControls() {
+        CompoundTag previous = ClientStateCache.story;
+        try {
+            for (boolean rehearsal : new boolean[]{false, true}) {
+                var card = new CompoundTag();
+                var scene = new CompoundTag();
+                scene.putInt("count", 4);
+                for (int i = 0; i < 4; i++) scene.putString("label" + i, "action" + i);
+                card.put("case", scene);
+                card.putBoolean("rehearsal", rehearsal);
+                ClientStateCache.story = card;
+                var screen = new StoryScreen();
+                screen.init(Minecraft.getInstance(), 320, 240);
+                var tab = storyButton(screen, "寻亲行动");
+                if (!tab.active) throw new AssertionError("Occupation tab unavailable");
+                tab.onPress();
+                if (!storyButton(screen, rehearsal ? "试演结局" : "故交与行动").active)
+                    throw new AssertionError("Cannot navigate from occupation tab");
+                for (int i = 0; i < 4; i++) {
+                    Button action = storyButton(screen, "action" + i);
+                    if (!action.active || action.getY() + action.getHeight() > 240 || action.getX() + action.getWidth() > 320)
+                        throw new AssertionError("Action not accessible");
+                }
+                ClientStateCache.story = card.copy();
+                ClientStateCache.story.putBoolean("finished", true);
+                screen.tick();
+                storyButton(screen, "寻亲行动").onPress();
+                if (screen.children().size() != (rehearsal ? 3 : 4)) throw new AssertionError("Post-game action visible");
+            }
+            AppleTrainMod.LOGGER.info("[CompatVerify] Story controls passed (journey + rehearsal)");
+        } finally {
+            ClientStateCache.story = previous;
+        }
+    }
+
+    private static Button storyButton(StoryScreen screen, String label) {
+        return screen.children().stream().filter(Button.class::isInstance).map(Button.class::cast)
+                .filter(b -> label.equals(b.getMessage().getString())).findFirst().orElseThrow();
     }
 
     private static void compileGlVertexShader(String label, String glslSource) {

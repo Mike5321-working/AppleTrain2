@@ -76,6 +76,17 @@ public final class GameFunctions {
     }
 
     public static void startGame(@NotNull ServerLevel level, @NotNull GameMode gameMode, @NotNull MapEffect mapEffect, int timeTicks) {
+        startGame(level, gameMode, mapEffect, timeTicks, false);
+    }
+
+    public static boolean startRehearsal(ServerLevel level) {
+        if (level.getData(ModAttachments.GAME_STATE).getGameStatus() != GameState.GameStatus.INACTIVE ||
+                getReadyPlayerCount(level) != 4) return false;
+        startGame(level, ModGameModes.JOURNEY, ModMapEffects.HARPY_EXPRESS_NIGHT, GameConstants.getInTicks(10, 0), true);
+        return true;
+    }
+
+    private static void startGame(ServerLevel level, GameMode gameMode, MapEffect mapEffect, int timeTicks, boolean rehearsal) {
         GameState game = level.getData(ModAttachments.GAME_STATE);
 
         int playerCount = getReadyPlayerCount(level);
@@ -90,7 +101,8 @@ public final class GameFunctions {
         game.setMapEffect(mapEffect);
         level.getData(ModAttachments.GAME_TIME).setResetTime(timeTicks);
 
-        if (playerCount >= gameMode.minPlayerCount) {
+        level.getData(ModAttachments.JOURNEY).requestRehearsal(rehearsal);
+        if (rehearsal ? playerCount == 4 : playerCount >= gameMode.minPlayerCount) {
             game.setGameStatus(GameState.GameStatus.STARTING);
         } else {
             for (ServerPlayer player : level.players()) {
@@ -107,7 +119,13 @@ public final class GameFunctions {
         GameState gameState = serverLevel.getData(ModAttachments.GAME_STATE);
         List<ServerPlayer> readyPlayers = getReadyPlayerList(serverLevel);
 
-        if (gameState.getGameMode() == ModGameModes.JOURNEY && (readyPlayers.size() < 6 || readyPlayers.size() > 40)) {
+        var journey = serverLevel.getData(ModAttachments.JOURNEY);
+        if (gameState.getGameMode() == ModGameModes.JOURNEY && (journey.rehearsalRequested()
+                ? readyPlayers.size() != 4 : readyPlayers.size() < 6 || readyPlayers.size() > 40)) {
+            if (journey.rehearsalRequested()) {
+                journey.requestRehearsal(false);
+                for (var p : serverLevel.players()) p.sendSystemMessage(Component.literal("准备人数变化，四人试演已取消。"));
+            }
             gameState.setGameStatus(GameState.GameStatus.INACTIVE);
             return;
         }
