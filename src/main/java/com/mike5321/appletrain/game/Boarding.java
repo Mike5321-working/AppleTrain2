@@ -2,8 +2,14 @@ package com.mike5321.appletrain.game;
 
 import com.mike5321.appletrain.network.LuggagePayload;
 import com.mike5321.appletrain.state.world.RoundEndState;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 import java.util.HashMap;
@@ -20,8 +26,63 @@ public final class Boarding {
 
     private final Map<UUID, Integer> bags = new HashMap<>();
     private final Map<UUID, LuggagePayload> results = new HashMap<>();
+    // An opaque receipt survives slot swaps but does not expose a passenger's UUID.
+    private static final String RECEIPT = "appletrain:packed";
+    private final Map<UUID, UUID> receipts = new HashMap<>();
     private UUID session;
     private int ticks;
+    private int localPacked;
+    private UUID localReceipt;
+
+    public int packed(UUID id) {
+        return receipts.containsKey(id) ? bags.getOrDefault(id, 0) : 0;
+    }
+
+    private static boolean matchesReceipt(UUID token, ItemStack stack) {
+        if (token == null || !stack.has(DataComponents.CUSTOM_DATA)) return false;
+        var data = stack.get(DataComponents.CUSTOM_DATA).copyTag();
+        return data.hasUUID(RECEIPT) && token.equals(data.getUUID(RECEIPT));
+    }
+
+    // Only confirmed deliveries are durable. Never persist a pending selection.
+    public void saveDeliveries(CompoundTag tag) {
+        ListTag entries = new ListTag();
+        receipts.forEach((id, token) -> {
+            CompoundTag row = new CompoundTag();
+            row.putUUID("Player", id);
+            row.putUUID("Receipt", token);
+            row.putInt("Packed", packed(id));
+            entries.add(row);
+        });
+        if (!entries.isEmpty()) tag.put("Deliveries", entries);
+    }
+
+    public void loadDeliveries(CompoundTag tag) {
+        receipts.clear();
+        bags.clear();
+        for (Tag entry : tag.getList("Deliveries", Tag.TAG_COMPOUND)) {
+            CompoundTag row = (CompoundTag) entry;
+            if (!row.hasUUID("Player") || !row.hasUUID("Receipt") || !Luggage.valid(row.getInt("Packed"))) continue;
+            UUID id = row.getUUID("Player");
+            receipts.put(id, row.getUUID("Receipt"));
+            bags.put(id, row.getInt("Packed"));
+        }
+    }
+
+    public void writePrivate(CompoundTag tag, UUID id) {
+        if (receipts.containsKey(id)) {
+            tag.putUUID("BagReceipt", receipts.get(id));
+            tag.putInt("Packed", packed(id));
+        }
+    }
+
+    public void readPrivate(CompoundTag tag) {
+        localReceipt = tag.hasUUID("BagReceipt") ? tag.getUUID("BagReceipt") : null;
+        localPacked = localReceipt == null ? 0 : tag.getInt("Packed");
+    }
+
+    public int localPacked() { return localPacked; }
+    public boolean localOrigin(ItemStack stack) { return matchesReceipt(localReceipt, stack); }
 
     public void begin(List<ServerPlayer> ready) {
         clear();
@@ -75,11 +136,23 @@ public final class Boarding {
             int mask = pending.getOrDefault(player.getUUID(), 0);
             var inventory = player.getInventory();
             int packed = 0;
+            UUID receipt = UUID.randomUUID();
+            receipts.put(player.getUUID(), receipt);
+            // Room keys and letters were issued before the optional energy-budget items.
+            if (PassengerInventory.active(player)) {
+                for (int i = 0; i < PassengerInventory.SIZE; i++) {
+                    ItemStack issued = inventory.getItem(i);
+                    if (!issued.isEmpty()) CustomData.update(DataComponents.CUSTOM_DATA, issued,
+                            data -> data.putUUID(RECEIPT, receipt));
+                }
+            }
             for (Luggage option : Luggage.OPTIONS) {
                 if (!option.in(mask)) continue;
                 int slot = inventory.getFreeSlot();
-                if (slot < 0 || slot >= 9) break;
-                inventory.setItem(slot, option.stack());
+                if (slot < 0 || slot >= (PassengerInventory.active(player) ? PassengerInventory.SIZE : 9)) break;
+                ItemStack stack = option.stack();
+                CustomData.update(DataComponents.CUSTOM_DATA, stack, data -> data.putUUID(RECEIPT, receipt));
+                inventory.setItem(slot, stack);
                 packed |= option.bit();
             }
             bags.put(player.getUUID(), packed);
@@ -111,5 +184,8 @@ public final class Boarding {
         session = null;
         bags.clear();
         results.clear();
+        receipts.clear();
+        localReceipt = null;
+        localPacked = 0;
     }
 }

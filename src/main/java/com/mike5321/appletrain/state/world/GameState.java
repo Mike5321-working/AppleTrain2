@@ -480,6 +480,7 @@ public class GameState implements INBTSerializable<CompoundTag> {
         if (role == ModRoles.TRAVELER) {
             PersonalCard card = journey.card(id);
             if (card != null) tag.put("PersonalCard", card.save());
+            boarding.writePrivate(tag, id);
         }
         if (role == null) {
             return;
@@ -498,6 +499,7 @@ public class GameState implements INBTSerializable<CompoundTag> {
     public @NotNull CompoundTag serializeNBT(HolderLookup.@NotNull Provider provider) {
         CompoundTag tag = writeSharedFields(getGameMode());
         tag.putLong("CohortSeed", this.cohortSeed);
+        if (isRunning()) boarding.saveDeliveries(tag);
         if (!journey.people().isEmpty()) tag.put("DoctorRound", journey.save());
         for (Role role : ModRoles.ROLES) {
             tag.put(role.identifier().toString(), nbtFromUuidList(this.getAllWithRole(role)));
@@ -509,6 +511,8 @@ public class GameState implements INBTSerializable<CompoundTag> {
     @Override
     public void deserializeNBT(HolderLookup.@NotNull Provider provider, @NotNull CompoundTag tag) {
         journey.load(tag.getCompound("DoctorRound"));
+        if (level.isClientSide) boarding.readPrivate(tag);
+        else boarding.loadDeliveries(tag);
         privateCard = tag.contains("PersonalCard", Tag.TAG_COMPOUND)
                 ? PersonalCard.load(tag.getCompound("PersonalCard")) : null;
         if (tag.contains("RoundSeed", Tag.TAG_LONG)) {

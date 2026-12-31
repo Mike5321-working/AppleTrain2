@@ -13,6 +13,7 @@ import com.mike5321.appletrain.entity.PlayerBodyEntity;
 import com.mike5321.appletrain.entity.SeatEntity;
 import com.mike5321.appletrain.game.Boarding;
 import com.mike5321.appletrain.game.Luggage;
+import com.mike5321.appletrain.game.PassengerInventory;
 import com.mike5321.appletrain.game.ColdSystem;
 import com.mike5321.appletrain.game.ColdExposure;
 import com.mike5321.appletrain.game.GameConstants;
@@ -57,6 +58,7 @@ import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
@@ -192,6 +194,88 @@ public final class Phase5MultiplayerGameTests {
         GameState mirror = new GameState(level);
         mirror.deserializeNBT(level.registryAccess(), packets.getFirst().data());
         return mirror;
+    }
+
+    @GameTest(template = "empty", batch = "passenger_bag")
+    public static void passengerBagCapacityAndPrivacy(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        GameState game = level.getData(ModAttachments.GAME_STATE);
+        List<TestClient> clients = new ArrayList<>();
+        try {
+            Vec3 base = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(4, 2, 4)));
+            for (int i = 0; i < 2; i++) clients.add(connectTestClient(level, "Bag" + i, base, GameType.ADVENTURE));
+            var players = clients.stream().map(TestClient::player).toList();
+            var p = players.getFirst();
+            var inv = p.getInventory();
+            game.setGameMode(ModGameModes.JOURNEY);
+            game.boarding().begin(players);
+            game.boarding().open(p);
+            var prompt = clients.getFirst().drainPayloads().stream().filter(LuggagePayload.class::isInstance)
+                    .map(LuggagePayload.class::cast).findFirst().orElseThrow();
+            for (int i = 0; i < Boarding.INTRO; i++) game.boarding().tick();
+            int mask = Luggage.NOTE.bit() | Luggage.MOJITO.bit() | Luggage.CHAMPAGNE.bit();
+            helper.assertTrue(game.boarding().choose(p.getUUID(), prompt.session(), mask), "packing rejected");
+            game.setGameStatus(GameState.GameStatus.ACTIVE);
+            ModGameModes.JOURNEY.initializeGame(level, game, players);
+            inv.clearContent();
+            p.addItem(ModItems.KEY.toStack());
+            p.addItem(ModItems.LETTER.toStack());
+            game.boarding().deliver(players);
+            helper.assertTrue(inv.getFreeSlot() == -1 && inv.getItem(4).is(ModItems.CHAMPAGNE.get()), "five places");
+            var extra = ModItems.MEDKIT.toStack();
+            helper.assertTrue(!inv.add(extra) && !extra.isEmpty() && inv.getItem(5).isEmpty(), "lost sixth item");
+            inv.selected = PassengerInventory.EMPTY_HAND;
+            PassengerInventory.reconcile(p);
+            helper.assertTrue(p.getMainHandItem().isEmpty() && !inv.add(extra), "full bag must allow empty hand only");
+            inv.swapPaint(-1);
+            helper.assertTrue(inv.selected == 0, "wheel from empty hand");
+            inv.swapPaint(1);
+            helper.assertTrue(inv.selected == 4, "wheel wrap");
+            var menu = p.inventoryMenu;
+            menu.clicked(36, 5, ClickType.SWAP, p);
+            menu.clicked(36, 40, ClickType.SWAP, p);
+            helper.assertTrue(inv.getItem(0).is(ModItems.KEY.get()), "hidden swap");
+            menu.clicked(36, 2, ClickType.SWAP, p);
+            helper.assertTrue(inv.getItem(0).is(ModItems.NOTE.get()), "valid swap");
+            inv.removeItem(0, 1);
+            ItemStack notes = new ItemStack(ModItems.NOTE.get(), 2);
+            helper.assertTrue(inv.add(notes) && notes.getCount() == 1 && inv.getItem(0).getCount() == 1,
+                    "stacked pickup must leave remainder");
+            var local = new Boarding();
+            local.readPrivate(game.writeSyncTag(p));
+            helper.assertTrue(local.localPacked() == mask && !local.localOrigin(inv.getItem(0))
+                    && local.localOrigin(inv.getItem(2)), "wrong origin");
+            local.readPrivate(game.writeSyncTag(null));
+            helper.assertTrue(local.localPacked() == 0 && !local.localOrigin(inv.getItem(2)), "stale receipt");
+            var other = players.getLast();
+            var old = other.getInventory();
+            old.clearContent();
+            old.setItem(7, new ItemStack(ModItems.NOTE.get(), 4));
+            old.setItem(8, ModItems.KEY.toStack());
+            old.setItem(40, ModItems.MEDKIT.toStack());
+            PassengerInventory.reconcile(other);
+            helper.assertTrue(old.getFreeSlot() == -1 && old.getItem(0).getCount() == 1
+                    && old.getItem(4).is(ModItems.KEY.get()) && old.getItem(7).isEmpty()
+                    && old.getItem(8).isEmpty() && old.getItem(40).isEmpty(), "migrate old inventory");
+            var overflow = level.getEntitiesOfClass(ItemEntity.class, other.getBoundingBox().inflate(2),
+                    item -> item.getItem().is(ModItems.MEDKIT.get()));
+            helper.assertTrue(overflow.size() == 1, "preserve overflow without duplication");
+            overflow.getFirst().discard();
+            var owner = game.writeSyncTag(p);
+            helper.assertTrue(owner.getInt("Packed") == mask && owner.contains("PersonalCard")
+                    && game.writeSyncTag(players.getLast()).getInt("Packed") == 0
+                    && !game.writeSyncTag(null).contains("BagReceipt") && !owner.contains("Deliveries"), "private data");
+            GameState restored = new GameState(level);
+            restored.deserializeNBT(level.registryAccess(), game.serializeNBT(level.registryAccess()));
+            helper.assertTrue(restored.boarding().packed(p.getUUID()) == mask, "delivery missing after save");
+            game.setGameStatus(GameState.GameStatus.INACTIVE);
+            helper.assertTrue(inv.add(extra) && inv.getItem(5).is(ModItems.MEDKIT.get()), "lobby inventory restricted");
+            helper.succeed();
+        } finally {
+            game.boarding().clear();
+            disconnectTestClients(level, clients);
+            resetWorldState(level);
+        }
     }
 
     @GameTest(template = "empty", batch = "phase5_privacy")

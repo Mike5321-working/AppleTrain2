@@ -9,6 +9,7 @@ import com.mike5321.appletrain.game.ColdSystem;
 import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.game.GameplayHooks;
+import com.mike5321.appletrain.game.PassengerInventory;
 import com.mike5321.appletrain.state.player.PlayerNoteState;
 import com.mike5321.appletrain.state.sync.StateSyncManager;
 import com.mike5321.appletrain.state.world.GameState;
@@ -126,6 +127,7 @@ public final class StateEventHandler {
     private static void onPlayerTickPost(final PlayerTickEvent.Post event) {
         Player player = event.getEntity();
         if (player instanceof ServerPlayer p) Yard.enforce(p);
+        PassengerInventory.reconcile(player);
         if (Yard.isolated(player.level())) return;
         if (Workshop.is(player.level())) {
             if (player instanceof ServerPlayer serverPlayer) Workshop.enforce(serverPlayer);

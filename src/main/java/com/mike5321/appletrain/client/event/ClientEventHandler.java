@@ -15,6 +15,7 @@ import com.mike5321.appletrain.client.screen.AppleTrainTitleScreen;
 import com.mike5321.appletrain.client.screen.JourneyPanel;
 import com.mike5321.appletrain.client.screen.LimitedInventoryScreen;
 import com.mike5321.appletrain.client.screen.NoteScreen;
+import com.mike5321.appletrain.client.screen.PassengerScreen;
 import com.mike5321.appletrain.client.screen.TrainJoin;
 import com.mike5321.appletrain.client.stamina.StaminaClientController;
 import com.mike5321.appletrain.client.state.ClientStateCache;
@@ -25,6 +26,7 @@ import com.mike5321.appletrain.client.util.EasingUtil;
 import com.mike5321.appletrain.client.util.ModItemTooltips;
 import com.mike5321.appletrain.config.ClientConfig;
 import com.mike5321.appletrain.game.GameConstants;
+import com.mike5321.appletrain.game.PassengerInventory;
 import com.mike5321.appletrain.item.AttackUseItem;
 import com.mike5321.appletrain.network.AttackUsePayload;
 import com.mike5321.appletrain.registry.ModBlocks;
@@ -118,6 +120,7 @@ public final class ClientEventHandler {
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onRenderNameTag);
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onMovementInputUpdate);
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onScreenOpening);
+        NeoForge.EVENT_BUS.addListener(PassengerScreen::zoom);
         NeoForge.EVENT_BUS.addListener(TrainJoin::onOpening);
         NeoForge.EVENT_BUS.addListener(TrainJoin::onRender);
         NeoForge.EVENT_BUS.addListener(JourneyPanel::onVanillaInventory);
@@ -163,7 +166,7 @@ public final class ClientEventHandler {
 
     private static void renderCustomCrosshair(GuiGraphics guiGraphics, DeltaTracker deltaTracker) {
         Minecraft client = Minecraft.getInstance();
-        if (client.options.hideGui || !ClientStateCache.isPlayerAliveAndInSurvival()) {
+        if (client.screen instanceof PassengerScreen || client.options.hideGui || !ClientStateCache.isPlayerAliveAndInSurvival()) {
             return;
         }
         LocalPlayer player = client.player;
@@ -225,6 +228,11 @@ public final class ClientEventHandler {
                 || VanillaGuiLayers.HOTBAR.equals(layer)
                 || SURVIVAL_HIDDEN_LAYERS.contains(layer))) {
             event.setCanceled(true);
+            return;
+        }
+        if (VanillaGuiLayers.HOTBAR.equals(layer) && PassengerInventory.active(ClientStateCache.getLocalPlayer())) {
+            event.setCanceled(true);
+            PassengerScreen.hotbar(event.getGuiGraphics());
             return;
         }
         if (ClientStateCache.shouldEnforceRestrictionsForLocalPlayer()
@@ -438,6 +446,7 @@ public final class ClientEventHandler {
         if (player != null && ClientStateCache.isLocalPlayerDowned()) {
             if (event.getNewScreen() instanceof InventoryScreen
                     || event.getNewScreen() instanceof CreativeModeInventoryScreen
+                    || event.getNewScreen() instanceof PassengerScreen
                     || event.getNewScreen() instanceof LimitedInventoryScreen
                     || event.getNewScreen() instanceof AbstractContainerScreen<?>
                     || event.getNewScreen() instanceof NoteScreen) {
@@ -454,7 +463,9 @@ public final class ClientEventHandler {
             event.setCanceled(true);
             return;
         }
-        if (player != null && ClientStateCache.shouldEnforceRestrictionsForLocalPlayer()) {
+        if (PassengerInventory.active(player)) {
+            event.setNewScreen(new PassengerScreen(player));
+        } else if (player != null && ClientStateCache.shouldEnforceRestrictionsForLocalPlayer()) {
             event.setNewScreen(new LimitedInventoryScreen(player));
         }
     }

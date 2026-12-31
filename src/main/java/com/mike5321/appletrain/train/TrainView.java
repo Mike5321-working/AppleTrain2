@@ -12,7 +12,7 @@ import java.util.stream.Collectors;
 
 /** Public train data only. No plan draft, source locations, assignments, inventories or random seed. */
 public record TrainView(UUID run, UUID vehicle, Journey.Mode mode, Journey.Phase phase,
-                        BlockPos origin, List<CarInstance> cars, long tick, long units, int speed, long limit,
+                        BlockPos origin, List<CarInstance> cars, long tick, long units, int speed, long limit, long terminus,
                         String route, int segment, long lap, String station, long stationEnd,
                         @Nullable TrainBox platform, Set<BlockPos> openDoors, long sequence) {
     public TrainView {
@@ -42,6 +42,7 @@ public record TrainView(UUID run, UUID vehicle, Journey.Mode mode, Journey.Phase
         tag.putLong("Units", units);
         tag.putInt("Speed", speed);
         tag.putLong("Limit", limit);
+        tag.putLong("Terminus", terminus);
         tag.putString("Route", route);
         tag.putInt("Segment", segment);
         tag.putLong("Lap", lap);
@@ -57,7 +58,7 @@ public record TrainView(UUID run, UUID vehicle, Journey.Mode mode, Journey.Phase
         return new TrainView(tag.getUUID("Run"), tag.getUUID("Vehicle"),
                 Journey.Mode.valueOf(tag.getString("Mode")), Journey.Phase.valueOf(tag.getString("Phase")),
                 BlockPos.of(tag.getLong("Origin")), TrainTags.read(tag, "Cars", CarInstance::load),
-                tag.getLong("Tick"), tag.getLong("Units"), tag.getInt("Speed"), tag.getLong("Limit"),
+                tag.getLong("Tick"), tag.getLong("Units"), tag.getInt("Speed"), tag.getLong("Limit"), tag.getLong("Terminus"),
                 tag.getString("Route"), tag.getInt("Segment"), tag.getLong("Lap"), tag.getString("Station"),
                 tag.getLong("StationEnd"), tag.contains("Platform") ? TrainBox.load(tag.getCompound("Platform")) : null,
                 java.util.Arrays.stream(tag.getLongArray("Doors")).mapToObj(BlockPos::of).collect(Collectors.toSet()),

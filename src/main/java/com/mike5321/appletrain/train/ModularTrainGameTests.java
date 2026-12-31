@@ -280,7 +280,11 @@ public final class ModularTrainGameTests {
         test.assertTrue(loaded.service.restoring && loaded.active.id.equals(run.id) && loaded.active.seed == run.seed
                 && loaded.active.cars.equals(run.cars) && loaded.active.journey.units() == 72 && loaded.active.keys.equals(run.keys),
                 "Recovery must keep the original car and assignment");
+        run.route = new Itinerary("express", RoutePlan.Mode.FIXED,
+                List.of(new Itinerary.Segment(List.of("platform"), 0, 200, 100),
+                        new Itinerary.Segment(List.of("hills"), 200, 1000, -1)));
         TrainView view = TrainView.load(run.view(test.getLevel()).save());
+        test.assertTrue(view.limit() == 100 && view.terminus() == 1000, "Intermediate stop is not the terminus");
         test.assertTrue(view.cars().getFirst().rooms().isEmpty() && view.cars().getFirst().spawns().isEmpty()
                 && view.cars().getFirst().markers().isEmpty() && !view.save().toString().contains("private_room")
                 && !view.save().contains("Seed"), "Private data in passenger summary");
@@ -291,7 +295,7 @@ public final class ModularTrainGameTests {
     private static TrainView sampleView(UUID run, long tick, long units, int speed) {
         return new TrainView(run, run, Journey.Mode.STANDALONE,
                 speed == 0 ? Journey.Phase.STOPPED : Journey.Phase.RUNNING,
-                ORIGIN, List.of(), tick, units, speed, Long.MAX_VALUE, "line", 1, 0, "", 0, null, Set.of(), 0);
+                ORIGIN, List.of(), tick, units, speed, Long.MAX_VALUE, Long.MAX_VALUE, "line", 1, 0, "", 0, null, Set.of(), 0);
     }
 
     @GameTest(template = "empty", batch = "phase7_to_13")

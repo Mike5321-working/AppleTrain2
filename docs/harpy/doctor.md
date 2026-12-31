@@ -13,13 +13,21 @@
 
 也可用 K 面板选择「个人旅程」。倒计时结束后保留原有行李选择，登车成功才派卡。每局随机选一位医生，其余人作为旅客参与。医生等概率抽到寻亲或负债，另一条不会出现在本局。只需两人即可试完任一分支。
 
-打开背包看左侧卡片。每行显示已得分和上限。再开一局会重新生成身份和关系。客户端只收到自己的任务，玩家可以自行决定告诉谁。
+## 对局背包
 
-下图使用测试身份和空背包，在独立的 Minecraft 客户端里渲染任务卡。寻亲图显示已相认但尚未行医的状态，负债图显示还未接诊的状态。
+按原版背包键（默认 E）打开，再按一次收起。左上显示自己的身份、目标得分和总进度，进度条上的刻度是 60 分。任务和开局行李清单仅同步给本人。新一局会重新生成身份和关系。
 
-| 寻亲 | 负债 |
+左下有五个行李位，每件占一格。房间钥匙和信件各占一格。开局能量记录登车时实际带上的自选物品，用掉道具后仍保留该记录。满包时，地上的物品和箱内物品会留在原处。
+
+- 单击或按 1–5 选择物品，拖动到另一格可以换位。
+- 需要空手致意或接诊时，选择空位。五格全满时，再点一次已选中的物品即可空手，物品仍在包内。
+- 右侧默认显示整条线路的进度、车速和剩余里程。把鼠标移到物品上，行程会上移，下方显示来源与用法。移开后恢复。
+
+下图使用测试数据在 Minecraft 客户端中渲染。旧版医生卡片可参考[寻亲](../images/doctor-family.png)和[负债](../images/doctor-debt.png)。
+
+| 默认行程 | 查看医疗包 |
 | --- | --- |
-| ![兄妹已相认，仍需行医](../images/doctor-family.png) | ![初诊与两种抵债选项](../images/doctor-debt.png) |
+| ![目标、随身行李与行程](../images/journey/passenger-route.png) | ![行程上移后显示医疗包详情](../images/journey/passenger-details.png) |
 
 ## 医生做什么
 
@@ -70,7 +78,8 @@
 | 抽取和配对 | [DoctorRound.deal](../../src/main/java/com/mike5321/appletrain/journey/DoctorRound.java) | 更换随机种子，确认一局一位医生、一个分支且目标不是本人 |
 | 止血带、相认、债务与分值 | 同文件的 `action`、`interact`、`preventKnife`、`rescue` 和 `card` | 先改规则，再改对应卡片文字，确认所有身份合计仍为 100。修改等待时长时同步提示 |
 | 结果与门槛 | [PersonalCard](../../src/main/java/com/mike5321/appletrain/journey/PersonalCard.java) 和 [JourneyGameMode](../../src/main/java/com/mike5321/appletrain/game/gamemode/JourneyGameMode.java) | 检查刚好达线、迟到、死人、倒地、重复结算与多人同赢 |
-| 背包排版 | [JourneyPanel](../../src/main/java/com/mike5321/appletrain/client/screen/JourneyPanel.java) | 分别打开限制背包及普通背包。普通背包若打开配方书，收起后可见任务卡 |
+| 背包排版和动画 | [PassengerView](../../src/main/java/com/mike5321/appletrain/client/screen/PassengerView.java) 和 [BagMotion](../../src/main/java/com/mike5321/appletrain/client/screen/BagMotion.java) | 核对医生多行目标、物品切换和中途站进度 |
+| 行李容量 | [PassengerInventory](../../src/main/java/com/mike5321/appletrain/game/PassengerInventory.java) | 检查满包拾取、空手致意、换位及退回大厅。旧存档优先填充空位，超额物品掉在本人脚下 |
 | 保存和重连 | [GameState](../../src/main/java/com/mike5321/appletrain/state/world/GameState.java) | 完整名单仅存盘。不要把完整存档放入广播包。重连保留已完成动作，未确认请求失效 |
 
 运行 `./gradlew build runGameTestServer`。规则与多人交互用例在 [DoctorGameTests](../../src/main/java/com/mike5321/appletrain/gametest/DoctorGameTests.java)，真实列车发车、过终点和超时用例在 [TrainIntegrationGameTests](../../src/main/java/com/mike5321/appletrain/train/TrainIntegrationGameTests.java)。正式升级前建议结束旧局并备份。旧存档中仍在进行的阵营局可按原规则收尾，回到大厅后切换为个人旅程。

@@ -3,6 +3,7 @@ package com.mike5321.appletrain.mixin.client.restrictions;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.mike5321.appletrain.client.event.PlayerInteractionInput;
 import com.mike5321.appletrain.client.state.ClientStateCache;
+import com.mike5321.appletrain.game.PassengerInventory;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
@@ -56,6 +57,12 @@ public abstract class KeyMappingRestrictionMixin {
             }
         }
 
+        if (PassengerInventory.active(mc.player)) {
+            if (self == options.keySwapOffhand) return true;
+            for (int i = PassengerInventory.SIZE; i < options.keyHotbarSlots.length; i++) {
+                if (self == options.keyHotbarSlots[i]) return true;
+            }
+        }
         if (!ClientStateCache.shouldEnforceRestrictionsForLocalPlayer()) {
             return false;
         }

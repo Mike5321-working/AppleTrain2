@@ -3,6 +3,8 @@ package com.mike5321.appletrain.event;
 import com.mike5321.appletrain.api.event.AllowPlayerPunchingEvent;
 import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.game.GameFunctions;
+import com.mike5321.appletrain.game.PassengerInventory;
+import com.mike5321.appletrain.game.gamemode.JourneyGameMode;
 import com.mike5321.appletrain.registry.ModDataComponents;
 import com.mike5321.appletrain.registry.ModItemTags;
 import com.mike5321.appletrain.registry.ModItems;
@@ -10,7 +12,6 @@ import com.mike5321.appletrain.registry.ModSounds;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.player.PlayerDownedState;
 import com.mike5321.appletrain.state.world.GameState;
-import com.mike5321.appletrain.game.gamemode.JourneyGameMode;
 import com.mike5321.appletrain.util.AdventureUsable;
 import com.mike5321.appletrain.util.PoisonUtils;
 import com.mike5321.appletrain.util.Scheduler;
@@ -31,6 +32,7 @@ import net.neoforged.neoforge.event.ServerChatEvent;
 import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 import net.neoforged.neoforge.event.entity.item.ItemTossEvent;
 import net.neoforged.neoforge.event.entity.living.LivingEntityUseItemEvent;
+import net.neoforged.neoforge.event.entity.living.LivingSwapItemsEvent;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.event.entity.player.CanContinueSleepingEvent;
 import net.neoforged.neoforge.event.entity.player.CanPlayerSleepEvent;
@@ -67,6 +69,9 @@ public final class GameplayEventHandler {
         NeoForge.EVENT_BUS.addListener(GameplayEventHandler::onAttackEntity);
         NeoForge.EVENT_BUS.addListener(GameplayEventHandler::onItemUseFinish);
         NeoForge.EVENT_BUS.addListener(GameplayEventHandler::onItemEntityPickupPre);
+        NeoForge.EVENT_BUS.addListener((LivingSwapItemsEvent.Hands e) -> {
+            if (e.getEntity() instanceof Player p && PassengerInventory.active(p)) e.setCanceled(true);
+        });
         NeoForge.EVENT_BUS.addListener(GameplayEventHandler::onPlayerSetSpawn);
         NeoForge.EVENT_BUS.addListener(GameplayEventHandler::onCanPlayerSleep);
         NeoForge.EVENT_BUS.addListener(GameplayEventHandler::onCanContinueSleeping);
@@ -153,6 +158,10 @@ public final class GameplayEventHandler {
     private static void onItemEntityPickupPre(final ItemEntityPickupEvent.Pre event) {
         Player player = event.getPlayer();
         if (GameFunctions.isPlayerDowned(player)) {
+            event.setCanPickup(TriState.FALSE);
+            return;
+        }
+        if (PassengerInventory.active(player) && PassengerInventory.free(player.getInventory()) < 0) {
             event.setCanPickup(TriState.FALSE);
             return;
         }

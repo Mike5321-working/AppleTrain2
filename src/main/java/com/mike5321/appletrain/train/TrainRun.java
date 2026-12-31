@@ -146,7 +146,7 @@ public final class TrainRun {
             gates.add(side.guest.position());
         }
         return new TrainView(id, vehicle.id(), mode, journey.phase(), plan.origin(), cars, level.getGameTime(),
-                journey.units(), journey.speed(), limit(), route.name(), segment, lap, stationId, stationEnd,
+                journey.units(), journey.speed(), limit(), route.terminus(), route.name(), segment, lap, stationId, stationEnd,
                 real ? stationBox : null, gates, vehicle.sequence());
     }
 
