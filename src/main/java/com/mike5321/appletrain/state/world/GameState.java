@@ -48,8 +48,7 @@ public class GameState implements INBTSerializable<CompoundTag> {
 
     private final Level level;
 
-    private boolean enableWeights = false;
-    private GameMode gameMode = ModGameModes.MURDER;
+    private GameMode gameMode = ModGameModes.JOURNEY;
     private MapEffect mapEffect = ModMapEffects.HARPY_EXPRESS_NIGHT;
     private boolean bound = true;
     private GameStatus gameStatus = GameStatus.INACTIVE;
@@ -60,12 +59,8 @@ public class GameState implements INBTSerializable<CompoundTag> {
     private int ticksUntilNextResetAttempt = -1;
     private int consecutiveResetRetries = 0;
     private int psychosActive = 0;
-    private @Nullable UUID looseEndWinner;
 
     private float backfireChancePerInnocentKill = ServerConfig.getDefaultBackfireChance();
-    private float secretMurderRoundChance = ServerConfig.getDefaultSecretMurderChance();
-    private int killerDividend = ServerConfig.getDefaultKillerDividend();
-    private int vigilanteDividend = ServerConfig.getDefaultVigilanteDividend();
 
     public GameState(Level level) {
         this.level = level;
@@ -73,15 +68,6 @@ public class GameState implements INBTSerializable<CompoundTag> {
 
     public void sync() {
         StateSyncManager.syncWorldState(this.level, WorldStateKind.GAME);
-    }
-
-    public boolean areWeightsEnabled() {
-        return this.enableWeights;
-    }
-
-    public void setWeightsEnabled(boolean enabled) {
-        this.enableWeights = enabled;
-        this.sync();
     }
 
     public boolean isBound() {
@@ -224,13 +210,13 @@ public class GameState implements INBTSerializable<CompoundTag> {
 
     public GameMode getGameMode() {
         if (this.gameMode == null) {
-            this.gameMode = ModGameModes.MURDER;
+            this.gameMode = ModGameModes.JOURNEY;
         }
         return this.gameMode;
     }
 
     public void setGameMode(GameMode gameMode) {
-        this.gameMode = gameMode != null ? gameMode : ModGameModes.MURDER;
+        this.gameMode = gameMode != null ? gameMode : ModGameModes.JOURNEY;
         this.sync();
     }
 
@@ -246,48 +232,12 @@ public class GameState implements INBTSerializable<CompoundTag> {
         this.sync();
     }
 
-    public @Nullable UUID getLooseEndWinner() {
-        return this.looseEndWinner;
-    }
-
-    public void setLooseEndWinner(@Nullable UUID looseEndWinner) {
-        this.looseEndWinner = looseEndWinner;
-        this.sync();
-    }
-
     public float getBackfireChancePerInnocentKill() {
         return this.backfireChancePerInnocentKill;
     }
 
     public void setBackfireChancePerInnocentKill(float backfireChancePerInnocentKill) {
         this.backfireChancePerInnocentKill = backfireChancePerInnocentKill;
-        this.sync();
-    }
-
-    public float getSecretMurderRoundChance() {
-        return this.secretMurderRoundChance;
-    }
-
-    public void setSecretMurderRoundChance(float secretMurderRoundChance) {
-        this.secretMurderRoundChance = secretMurderRoundChance;
-        this.sync();
-    }
-
-    public int getKillerDividend() {
-        return this.killerDividend;
-    }
-
-    public void setKillerDividend(int killerDividend) {
-        this.killerDividend = Math.max(1, killerDividend);
-        this.sync();
-    }
-
-    public int getVigilanteDividend() {
-        return this.vigilanteDividend;
-    }
-
-    public void setVigilanteDividend(int vigilanteDividend) {
-        this.vigilanteDividend = Math.max(1, vigilanteDividend);
         this.sync();
     }
 
@@ -372,7 +322,7 @@ public class GameState implements INBTSerializable<CompoundTag> {
 
     private void tickCommon() {
         if (this.gameMode == null) {
-            this.gameMode = ModGameModes.MURDER;
+            this.gameMode = ModGameModes.JOURNEY;
         }
         if (this.mapEffect == null) {
             this.mapEffect = ModMapEffects.HARPY_EXPRESS_NIGHT;
@@ -402,9 +352,6 @@ public class GameState implements INBTSerializable<CompoundTag> {
      * Imports map-level game settings from a legacy Wathe CCA compound without clobbering active round state.
      */
     public void importLegacySettings(@NotNull CompoundTag tag) {
-        if (tag.contains("EnableWeights")) {
-            this.enableWeights = tag.getBoolean("EnableWeights");
-        }
         if (tag.contains("GameMode", Tag.TAG_STRING)) {
             ResourceLocation id = ResourceLocation.tryParse(tag.getString("GameMode"));
             GameMode parsed = ModGameModes.fromId(id);
@@ -425,24 +372,14 @@ public class GameState implements INBTSerializable<CompoundTag> {
         if (tag.contains("BackfireChancePerInnocentKill")) {
             this.backfireChancePerInnocentKill = tag.getFloat("BackfireChancePerInnocentKill");
         }
-        if (tag.contains("SecretMurderRoundChance")) {
-            this.secretMurderRoundChance = tag.getFloat("SecretMurderRoundChance");
-        }
-        if (tag.contains("KillerDividend")) {
-            this.killerDividend = Math.max(1, tag.getInt("KillerDividend"));
-        }
-        if (tag.contains("VigilanteDividend")) {
-            this.vigilanteDividend = Math.max(1, tag.getInt("VigilanteDividend"));
-        }
     }
 
     @Override
     public @NotNull CompoundTag serializeNBT(HolderLookup.@NotNull Provider provider) {
         CompoundTag tag = new CompoundTag();
-        tag.putBoolean("EnableWeights", this.enableWeights);
         tag.putBoolean("Bound", this.bound);
 
-        tag.putString("GameMode", this.gameMode != null ? this.gameMode.identifier.toString() : ModGameModes.MURDER_ID.toString());
+        tag.putString("GameMode", this.gameMode != null ? this.gameMode.identifier.toString() : ModGameModes.JOURNEY_ID.toString());
         tag.putString("MapEffect", this.mapEffect != null ? this.mapEffect.identifier.toString() : ModMapEffects.HARPY_EXPRESS_NIGHT_ID.toString());
         tag.putString("GameStatus", this.gameStatus.name());
 
@@ -450,26 +387,17 @@ public class GameState implements INBTSerializable<CompoundTag> {
         tag.putInt("PsychosActive", this.psychosActive);
 
         tag.putFloat("BackfireChancePerInnocentKill", this.backfireChancePerInnocentKill);
-        tag.putFloat("SecretMurderRoundChance", this.secretMurderRoundChance);
 
-        tag.putInt("KillerDividend", this.killerDividend);
-        tag.putInt("VigilanteDividend", this.vigilanteDividend);
 
         for (Role role : ModRoles.ROLES) {
             tag.put(role.identifier().toString(), nbtFromUuidList(this.getAllWithRole(role)));
         }
 
-        if (this.looseEndWinner != null) {
-            tag.putUUID("LooseEndWinner", this.looseEndWinner);
-        }
         return tag;
     }
 
     @Override
     public void deserializeNBT(HolderLookup.@NotNull Provider provider, @NotNull CompoundTag tag) {
-        if (tag.contains("EnableWeights")) {
-            this.enableWeights = tag.getBoolean("EnableWeights");
-        }
         if (tag.contains("Bound")) {
             this.bound = tag.getBoolean("Bound");
         }
@@ -477,7 +405,7 @@ public class GameState implements INBTSerializable<CompoundTag> {
         if (tag.contains("GameMode", Tag.TAG_STRING)) {
             ResourceLocation id = ResourceLocation.tryParse(tag.getString("GameMode"));
             GameMode parsed = ModGameModes.fromId(id);
-            this.gameMode = parsed != null ? parsed : ModGameModes.MURDER;
+            this.gameMode = parsed != null ? parsed : ModGameModes.JOURNEY;
         }
         if (tag.contains("MapEffect", Tag.TAG_STRING)) {
             ResourceLocation id = ResourceLocation.tryParse(tag.getString("MapEffect"));
@@ -498,15 +426,6 @@ public class GameState implements INBTSerializable<CompoundTag> {
         if (tag.contains("BackfireChancePerInnocentKill")) {
             this.backfireChancePerInnocentKill = tag.getFloat("BackfireChancePerInnocentKill");
         }
-        if (tag.contains("SecretMurderRoundChance")) {
-            this.secretMurderRoundChance = tag.getFloat("SecretMurderRoundChance");
-        }
-        if (tag.contains("KillerDividend")) {
-            this.killerDividend = Math.max(1, tag.getInt("KillerDividend"));
-        }
-        if (tag.contains("VigilanteDividend")) {
-            this.vigilanteDividend = Math.max(1, tag.getInt("VigilanteDividend"));
-        }
 
         this.roles.clear();
         for (Role role : ModRoles.ROLES) {
@@ -521,10 +440,10 @@ public class GameState implements INBTSerializable<CompoundTag> {
             }
         }
 
-        if (tag.hasUUID("LooseEndWinner")) {
-            this.looseEndWinner = tag.getUUID("LooseEndWinner");
-        } else {
-            this.looseEndWinner = null;
+        // Old saves may contain a live faction round without any story assignments.
+        if (this.gameMode == ModGameModes.JOURNEY && isRunning()
+                && this.roles.isEmpty()) {
+            this.gameStatus = GameStatus.STOPPING;
         }
     }
 

@@ -1,6 +1,7 @@
 package com.mike5321.appletrain.state;
 
 import com.mike5321.appletrain.AppleTrainMod;
+import com.mike5321.appletrain.game.story.JourneyState;
 import com.mike5321.appletrain.state.player.PlayerMoodState;
 import com.mike5321.appletrain.state.player.PlayerNoteState;
 import com.mike5321.appletrain.state.player.PlayerPoisonState;
@@ -32,7 +33,10 @@ public final class ModAttachments {
     public static final DeferredRegister<AttachmentType<?>> ATTACHMENT_TYPES =
             DeferredRegister.create(NeoForgeRegistries.ATTACHMENT_TYPES, AppleTrainMod.MOD_ID);
 
-    // ---- 7 World-level Attachments (Level) ----
+    // Persisted on the level, intentionally absent from the broadcast WorldStateKind list.
+    public static final DeferredHolder<AttachmentType<?>, AttachmentType<JourneyState>> JOURNEY =
+            ATTACHMENT_TYPES.register("journey", () -> AttachmentType.serializable(JourneyState::new).build());
+
     public static final DeferredHolder<AttachmentType<?>, AttachmentType<GameState>> GAME_STATE =
             ATTACHMENT_TYPES.register("game", () -> AttachmentType.serializable(holder -> new GameState(requireLevel(holder))).build());
 

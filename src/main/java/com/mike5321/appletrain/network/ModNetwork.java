@@ -10,11 +10,11 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 /**
- * Registers all 11 original gameplay payloads plus the 5 state/config/skin synchronization payloads
+ * Registers the gameplay payloads plus the 5 state/config/skin synchronization payloads
  * via NeoForge {@link RegisterPayloadHandlersEvent}.
  */
 public final class ModNetwork {
-    public static final String PROTOCOL_VERSION = "1";
+    public static final String PROTOCOL_VERSION = "2";
 
     private ModNetwork() {
     }
@@ -53,7 +53,7 @@ public final class ModNetwork {
                 SetWeaponSkinPayload::handleServer
         );
 
-        // ---- 6 Original Gameplay S2C Payloads ----
+        // ---- Gameplay S2C Payloads ----
         registrar.playToClient(
                 ShootMuzzleS2CPayload.TYPE,
                 ShootMuzzleS2CPayload.STREAM_CODEC,
@@ -74,17 +74,6 @@ public final class ModNetwork {
                 TaskCompletePayload.STREAM_CODEC,
                 TaskCompletePayload::handleClient
         );
-        registrar.playToClient(
-                AnnounceWelcomePayload.TYPE,
-                AnnounceWelcomePayload.STREAM_CODEC,
-                AnnounceWelcomePayload::handleClient
-        );
-        registrar.playToClient(
-                AnnounceEndingPayload.TYPE,
-                AnnounceEndingPayload.STREAM_CODEC,
-                AnnounceEndingPayload::handleClient
-        );
-
         // ---- 5 Original Gameplay C2S Payloads ----
         registrar.playToServer(
                 KnifeStabPayload.TYPE,

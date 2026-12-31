@@ -18,7 +18,6 @@ import net.minecraft.world.item.component.ItemLore;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.function.UnaryOperator;
 
 public abstract class HarpyExpressTrainMapEffect extends MapEffect {
     public HarpyExpressTrainMapEffect(ResourceLocation identifier) {
@@ -34,48 +33,17 @@ public abstract class HarpyExpressTrainMapEffect extends MapEffect {
         trainState.setSpeed(130);
         trainState.setTime(0);
 
-        // Select rooms (copy list so caller's list is never mutated unexpectedly)
+        if (serverLevel.getData(ModAttachments.GAME_STATE).getGameMode() == com.mike5321.appletrain.api.ModGameModes.JOURNEY) return;
         List<ServerPlayer> shuffled = new ArrayList<>(players);
         Collections.shuffle(shuffled);
-        int roomNumber = 0;
-        for (ServerPlayer player : shuffled) {
-            ItemStack keyStack = new ItemStack(ModItems.KEY.get());
-            roomNumber = roomNumber % 7 + 1;
-            int finalRoomNumber = roomNumber;
-            keyStack.update(DataComponents.LORE, ItemLore.EMPTY,
-                    lore -> new ItemLore(List.of(Component.literal("Room " + finalRoomNumber)
-                            .withStyle(Style.EMPTY.withItalic(false).withColor(0xFF8C00)))));
-            player.addItem(keyStack);
+        for (int i = 0; i < shuffled.size(); i++) giveKey(shuffled.get(i), i % 7 + 1);
+    }
 
-            ItemStack letter = new ItemStack(ModItems.LETTER.get());
-            letter.set(DataComponents.ITEM_NAME, Component.translatable(letter.getDescriptionId()));
-            int letterColor = 0xC5AE8B;
-            String tipString = "tip.letter.";
-            letter.update(DataComponents.LORE, ItemLore.EMPTY, lore -> {
-                List<Component> lines = new ArrayList<>();
-                UnaryOperator<Style> stylizer = style -> style.withItalic(false).withColor(letterColor);
-
-                Component displayName = player.getDisplayName();
-                String nameStr = displayName != null ? displayName.getString() : player.getName().getString();
-                if (!nameStr.isEmpty() && nameStr.charAt(nameStr.length() - 1) == '\uE780') {
-                    nameStr = nameStr.substring(0, nameStr.length() - 1);
-                }
-
-                lines.add(Component.translatable(tipString + "name", nameStr)
-                        .withStyle(style -> style.withItalic(false).withColor(0xFFFFFF)));
-                lines.add(Component.translatable(tipString + "room").withStyle(stylizer));
-                lines.add(Component.translatable(tipString + "tooltip1",
-                        Component.translatable(tipString + "room." + switch (finalRoomNumber) {
-                            case 1 -> "grand_suite";
-                            case 2, 3 -> "cabin_suite";
-                            default -> "twin_cabin";
-                        }).getString()).withStyle(stylizer));
-                lines.add(Component.translatable(tipString + "tooltip2").withStyle(stylizer));
-
-                return new ItemLore(lines);
-            });
-            player.addItem(letter);
-        }
+    public static void giveKey(ServerPlayer player, int room) {
+        ItemStack key = new ItemStack(ModItems.KEY.get());
+        key.set(DataComponents.LORE, new ItemLore(List.of(Component.literal("Room " + room)
+                .withStyle(Style.EMPTY.withItalic(false).withColor(0xFF8C00)))));
+        player.addItem(key);
     }
 
     @Override

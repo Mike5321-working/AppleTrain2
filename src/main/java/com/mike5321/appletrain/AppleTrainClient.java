@@ -1,9 +1,7 @@
 package com.mike5321.appletrain;
 
-import com.mike5321.appletrain.api.RoleAnnouncementTexts;
 import com.mike5321.appletrain.client.event.ClientEventHandler;
 import com.mike5321.appletrain.client.gui.MoodRenderer;
-import com.mike5321.appletrain.client.gui.RoundTextRenderer;
 import com.mike5321.appletrain.client.model.ModModelLayers;
 import com.mike5321.appletrain.client.model.item.WeaponSkinModelLoader;
 import com.mike5321.appletrain.client.particle.BlackSmokeParticle;
@@ -63,12 +61,6 @@ public class AppleTrainClient {
         ClientStateCache.installClientHandlers();
         ClientStateCache.setUiCallbacks(
                 () -> MoodRenderer.arrowProgress = 1f,
-                (roleIndex, killers, targets) -> {
-                    if (roleIndex >= 0 && roleIndex < RoleAnnouncementTexts.ROLE_ANNOUNCEMENT_TEXTS.size()) {
-                        RoundTextRenderer.startWelcome(RoleAnnouncementTexts.ROLE_ANNOUNCEMENT_TEXTS.get(roleIndex), killers, targets);
-                    }
-                },
-                RoundTextRenderer::startEnd,
                 () -> Minecraft.getInstance().setScreen(new NoteScreen())
         );
 
@@ -98,6 +90,7 @@ public class AppleTrainClient {
 
     private void onRegisterKeyMappings(final RegisterKeyMappingsEvent event) {
         event.register(ClientStateCache.INSTINCT_KEY);
+        event.register(ClientStateCache.STORY_KEY);
     }
 
     private void onRegisterParticleProviders(final RegisterParticleProvidersEvent event) {

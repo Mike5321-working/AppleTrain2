@@ -22,7 +22,7 @@ public class DiscoveryGameMode extends GameMode {
     @Override
     public void initializeGame(ServerLevel serverLevel, GameState gameState, List<ServerPlayer> players) {
         for (ServerPlayer player : players) {
-            gameState.addRole(player, ModRoles.DISCOVERY_CIVILIAN);
+            gameState.addRole(player, ModRoles.EXPLORER);
         }
     }
 

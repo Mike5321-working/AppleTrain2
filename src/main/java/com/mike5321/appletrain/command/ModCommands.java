@@ -5,10 +5,6 @@ import net.minecraft.commands.CommandSourceStack;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 
-/**
- * Registers all 10 /appletrain:* commands on NeoForge {@link RegisterCommandsEvent}.
- * All commands require standard OP permission level 2 (no supporter checks or hardcoded UUIDs).
- */
 public final class ModCommands {
     private ModCommands() {
     }
@@ -25,9 +21,8 @@ public final class ModCommands {
         StartCommand.register(dispatcher);
         StopCommand.register(dispatcher);
         SetVisualCommand.register(dispatcher);
-        ForceRoleCommand.register(dispatcher);
+        StoryCommand.register(dispatcher);
         SetTimerCommand.register(dispatcher);
-        SetMoneyCommand.register(dispatcher);
         UpdateDoorsCommand.register(dispatcher);
     }
 }

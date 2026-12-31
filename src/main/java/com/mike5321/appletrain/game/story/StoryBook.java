@@ -1,0 +1,71 @@
+package com.mike5321.appletrain.game.story;
+
+import com.google.gson.Gson;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+
+/** Immutable narrative data. Player assignments are kept separately on the server. */
+public record StoryBook(Map<String,String> actions, List<Chapter> chapters) {
+    public record Card(int id, int room, int scene, String name, String job, String goal, String action,
+                       int target, String task, String opening, int friend, String memory, int event, boolean delay) {}
+    public record Incident(String title, String question, String slow, String go, String slowEnd, String goEnd, int speed) {}
+    public record Chapter(String code, String title, String date, String trip, String route, String intro,
+                          List<String> scenes, List<Card> cards, List<Incident> events) {
+        public Card card(int id) { return cards.get(id - 1); }
+
+        // Keep each case intact. 35/38/39 seats require dropping optional witnesses (no inbound first contact).
+        public List<Card> deal(int count, Random rng) {
+            if (count < 6 || count > 40) throw new IllegalArgumentException("Expected 6–40 players");
+            if (count == 35 || count >= 38) {
+                List<Card> result = new ArrayList<>(count == 35 ? deal(36, rng) : cards);
+                for (int s = 1; result.size() > count && s <= 3; s++) {
+                    int scene = s;
+                    result.stream().filter(c -> c.scene == scene && cards.stream().noneMatch(a -> a.target == c.id))
+                            .findFirst().ifPresent(result::remove);
+                }
+                if (result.size() != count) throw new IllegalStateException("Missing optional witnesses");
+                return result;
+            }
+            // The three four-person private cases and the four-person middle train case each add one seat.
+            final int fourSeatCases = 0b0100_0000_0111;
+            int best = Integer.MAX_VALUE;
+            List<Integer> masks = new ArrayList<>();
+            for (int m = 1; m < (1 << 12); m++) {
+                int groups = Integer.bitCount(m);
+                if (3 * groups + Integer.bitCount(m & fourSeatCases) != count) continue;
+                int penalty = Math.abs(4 * Integer.bitCount(m >> 9) - groups);
+                if (penalty < best) {
+                    best = penalty;
+                    masks.clear();
+                }
+                if (penalty == best) masks.add(m);
+            }
+            int mask = masks.get(rng.nextInt(masks.size()));
+            return cards.stream().filter(c -> (mask & (1 << (c.scene - 1))) != 0).toList();
+        }
+    }
+    public static final StoryBook BOOK = load();
+
+    private static StoryBook load() {
+        try (var stream = StoryBook.class.getResourceAsStream("/data/appletrain/story/baiyu.json");
+             var reader = new InputStreamReader(Objects.requireNonNull(stream), StandardCharsets.UTF_8)) {
+            var book = new Gson().fromJson(reader, StoryBook.class);
+            if (book.chapters.size() != 3) throw new IllegalStateException("Missing chapters");
+            for (Chapter ch : book.chapters) {
+                if (ch.cards.size()!=40 || ch.events.size()!=3 || ch.scenes.size()!=12)
+                    throw new IllegalStateException(ch.code);
+                for (int i = 1; i <= 40; i++) {
+                    Card c = ch.card(i);
+                    if (c.id != i || c.target == i || ch.card(c.target).scene != c.scene
+                            || ch.card(c.friend).friend != i || ch.card(c.friend).scene == c.scene
+                            || !book.actions.containsKey(c.action) || c.event < 1 || c.event > 3)
+                        throw new IllegalStateException("Invalid card: " + ch.code + i);
+                }
+            }
+            return book;
+        } catch (Exception e) {
+            throw new IllegalStateException("Cannot load Baiyu stories", e);
+        }
+    }
+}

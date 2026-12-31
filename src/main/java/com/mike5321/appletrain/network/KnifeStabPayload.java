@@ -52,8 +52,7 @@ public record KnifeStabPayload(int target) implements CustomPacketPayload {
             target.level().playSound(null, target.getX(), target.getEyeY(), target.getZ(),
                     ModSounds.ITEM_KNIFE_STAB.get(), SoundSource.PLAYERS, 1.0f, 1.0f);
             player.swing(InteractionHand.MAIN_HAND, true);
-            if (!player.isCreative()
-                    && player.level().getData(ModAttachments.GAME_STATE).getGameMode() != ModGameModes.LOOSE_ENDS) {
+            if (!player.isCreative()) {
                 player.getCooldowns().addCooldown(
                         ModItems.KNIFE.get(),
                         GameConstants.ITEM_COOLDOWNS.getOrDefault(ModItems.KNIFE.get(), 0)

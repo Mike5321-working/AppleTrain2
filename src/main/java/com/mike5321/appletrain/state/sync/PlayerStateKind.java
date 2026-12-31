@@ -8,7 +8,7 @@ import net.minecraft.util.ByIdMap;
 import java.util.function.IntFunction;
 
 /**
- * Enumerates the 6 gameplay player-level Data Attachments and their synchronization visibility.
+ * Enumerates the gameplay player-level Data Attachments and their synchronization visibility.
  */
 public enum PlayerStateKind {
     MOOD(0, false),        // Mood float is public (tracking+self); active tasks are private (self only)
@@ -16,7 +16,8 @@ public enum PlayerStateKind {
     POISON(2, false),      // Poison ticks/poisoner synced to tracking+self
     PSYCHO(3, false),      // Psycho mode ticks/armour synced to tracking+self
     NOTE(4, true),         // Note draft lines are private to owning player
-    PLAYER_VARS(5, true);  // Innocent kill count is private to owning player
+    PLAYER_VARS(5, true),
+    STORY(6, true);
 
     public static final IntFunction<PlayerStateKind> BY_ID =
             ByIdMap.continuous(PlayerStateKind::id, values(), ByIdMap.OutOfBoundsStrategy.ZERO);

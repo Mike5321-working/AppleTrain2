@@ -8,7 +8,7 @@ import net.minecraft.server.level.ServerPlayer;
 import java.util.List;
 
 /**
- * Base abstraction for playable game modes (Murder, Discovery, Loose Ends, Secret Murder).
+ * Base abstraction for playable game modes (Journey and Discovery).
  */
 public abstract class GameMode {
     public final ResourceLocation identifier;

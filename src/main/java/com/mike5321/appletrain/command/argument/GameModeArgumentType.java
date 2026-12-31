@@ -19,14 +19,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.stream.Stream;
 
 public class GameModeArgumentType implements ArgumentType<ResourceLocation> {
-    private static final Collection<String> EXAMPLES = Stream.of(
-                    ModGameModes.MURDER,
-                    ModGameModes.DISCOVERY,
-                    ModGameModes.LOOSE_ENDS,
-                    ModGameModes.SECRET_MURDER
-            )
-            .map(mode -> mode.identifier.toString())
-            .toList();
+    private static final Collection<String> EXAMPLES = ModGameModes.GAME_MODES.keySet().stream().map(Object::toString).toList();
 
     private static final DynamicCommandExceptionType INVALID_GAME_MODE_EXCEPTION = new DynamicCommandExceptionType(
             id -> Component.translatableEscape("appletrain.argument.game_mode.invalid", id)

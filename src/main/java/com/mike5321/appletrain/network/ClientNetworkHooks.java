@@ -54,14 +54,6 @@ public final class ClientNetworkHooks {
         handler.onTaskComplete();
     }
 
-    public static void onAnnounceWelcome(int roleIndex, int killers, int targets) {
-        handler.onAnnounceWelcome(roleIndex, killers, targets);
-    }
-
-    public static void onAnnounceEnding() {
-        handler.onAnnounceEnding();
-    }
-
     public interface Handler {
         Handler NO_OP = new Handler() {};
 
@@ -87,12 +79,6 @@ public final class ClientNetworkHooks {
         }
 
         default void onTaskComplete() {
-        }
-
-        default void onAnnounceWelcome(int roleIndex, int killers, int targets) {
-        }
-
-        default void onAnnounceEnding() {
         }
     }
 }

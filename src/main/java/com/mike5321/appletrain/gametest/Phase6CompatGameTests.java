@@ -243,9 +243,7 @@ public final class Phase6CompatGameTests {
                 com.mike5321.appletrain.network.ShootMuzzleS2CPayload.TYPE.id(),
                 com.mike5321.appletrain.network.PoisonOverlayPayload.TYPE.id(),
                 com.mike5321.appletrain.network.GunDropPayload.TYPE.id(),
-                com.mike5321.appletrain.network.TaskCompletePayload.TYPE.id(),
-                com.mike5321.appletrain.network.AnnounceWelcomePayload.TYPE.id(),
-                com.mike5321.appletrain.network.AnnounceEndingPayload.TYPE.id()
+                com.mike5321.appletrain.network.TaskCompletePayload.TYPE.id()
         ));
         level.getServer().getPlayerList().placeNewPlayer(connection, player, cookie);
         player.setGameMode(GameType.ADVENTURE);

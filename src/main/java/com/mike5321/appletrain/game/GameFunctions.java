@@ -5,6 +5,7 @@ import com.mike5321.appletrain.AppleTrainMod;
 import com.mike5321.appletrain.api.GameMode;
 import com.mike5321.appletrain.api.MapEffect;
 import com.mike5321.appletrain.api.ModGameModes;
+import com.mike5321.appletrain.api.ModMapEffects;
 import com.mike5321.appletrain.api.event.AllowPlayerDeathEvent;
 import com.mike5321.appletrain.api.event.GameLifecycleEvent;
 import com.mike5321.appletrain.api.event.ShouldDropOnDeathEvent;
@@ -13,7 +14,6 @@ import com.mike5321.appletrain.entity.FirecrackerEntity;
 import com.mike5321.appletrain.entity.GrenadeEntity;
 import com.mike5321.appletrain.entity.NoteEntity;
 import com.mike5321.appletrain.entity.PlayerBodyEntity;
-import com.mike5321.appletrain.network.AnnounceEndingPayload;
 import com.mike5321.appletrain.registry.ModDataComponents;
 import com.mike5321.appletrain.registry.ModEntities;
 import com.mike5321.appletrain.registry.ModItems;
@@ -52,7 +52,6 @@ import net.minecraft.world.level.block.state.pattern.BlockInWorld;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
-import net.neoforged.neoforge.network.PacketDistributor;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -79,11 +78,14 @@ public final class GameFunctions {
     public static void startGame(@NotNull ServerLevel level, @NotNull GameMode gameMode, @NotNull MapEffect mapEffect, int timeTicks) {
         GameState game = level.getData(ModAttachments.GAME_STATE);
 
-        if (gameMode == ModGameModes.MURDER && level.random.nextFloat() <= game.getSecretMurderRoundChance()) {
-            gameMode = ModGameModes.SECRET_MURDER;
-        }
-
         int playerCount = getReadyPlayerCount(level);
+        if (game.getGameStatus() != GameState.GameStatus.INACTIVE) return;
+        if (gameMode == ModGameModes.JOURNEY && playerCount > 40) {
+            for (var player : level.players()) player.displayClientMessage(Component.literal("本趟最多 40 人，请多出的乘客离开准备区。"), true);
+            return;
+        }
+        if (gameMode == ModGameModes.JOURNEY && mapEffect == ModMapEffects.HARPY_EXPRESS_LOBBY)
+            mapEffect = ModMapEffects.HARPY_EXPRESS_NIGHT;
         game.setGameMode(gameMode);
         game.setMapEffect(mapEffect);
         level.getData(ModAttachments.GAME_TIME).setResetTime(timeTicks);
@@ -105,6 +107,10 @@ public final class GameFunctions {
         GameState gameState = serverLevel.getData(ModAttachments.GAME_STATE);
         List<ServerPlayer> readyPlayers = getReadyPlayerList(serverLevel);
 
+        if (gameState.getGameMode() == ModGameModes.JOURNEY && (readyPlayers.size() < 6 || readyPlayers.size() > 40)) {
+            gameState.setGameStatus(GameState.GameStatus.INACTIVE);
+            return;
+        }
         GameLifecycleEvent.fireStart(gameState.getGameMode());
         baseInitialize(serverLevel, gameState, readyPlayers);
         gameState.getGameMode().initializeGame(serverLevel, gameState, readyPlayers);
@@ -171,13 +177,12 @@ public final class GameFunctions {
         }
 
         gameState.clearRoleMap();
-        gameState.setLooseEndWinner(null);
         serverLevel.getData(ModAttachments.GAME_TIME).reset();
 
         // Queue hot train reset
         gameState.queueMapReset();
 
-        // Initialize map effects (speed, snow, fog, room keys & welcome letters)
+        // Initialize map effects (speed, snow, fog, room keys)
         gameState.getMapEffect().initializeMapEffects(serverLevel, players);
 
         gameState.setGameStatus(GameState.GameStatus.ACTIVE);
@@ -243,7 +248,6 @@ public final class GameFunctions {
     }
 
     public static void resetPlayer(@NotNull ServerPlayer player) {
-        PacketDistributor.sendToPlayer(player, AnnounceEndingPayload.INSTANCE);
         player.stopRiding();
         player.getInventory().clearContent();
         player.getData(ModAttachments.PLAYER_MOOD).reset();

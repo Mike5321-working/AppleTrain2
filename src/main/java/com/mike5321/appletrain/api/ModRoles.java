@@ -17,19 +17,11 @@ public final class ModRoles {
     public static final List<Role> ROLES = new ArrayList<>();
     public static final Map<ResourceLocation, Role> ROLES_BY_ID = new LinkedHashMap<>();
 
-    public static final Role DISCOVERY_CIVILIAN = registerRole(new Role(
-            AppleTrainMod.id("discovery_civilian"), 0x36E51B, true, false, Role.MoodType.NONE, -1, true));
-    public static final Role CIVILIAN = registerRole(new Role(
-            AppleTrainMod.id("civilian"), 0x36E51B, true, false, Role.MoodType.REAL, GameConstants.getInTicks(0, 10), false));
-    public static final Role VIGILANTE = registerRole(new Role(
-            AppleTrainMod.id("vigilante"), 0x1B8AE5, true, false, Role.MoodType.REAL, GameConstants.getInTicks(0, 10), false));
-    public static final Role KILLER = registerRole(new Role(
-            AppleTrainMod.id("killer"), 0xC13838, false, true, Role.MoodType.FAKE, -1, true));
-    public static final Role SECRET_KILLER = registerRole(new Role(
-            AppleTrainMod.id("secret_killer"), 0xC13838, false, true, Role.MoodType.FAKE, -1, true));
-    public static final Role LOOSE_END = registerRole(new Role(
-            AppleTrainMod.id("loose_end"), 0x9F0000, false, false, Role.MoodType.NONE, -1, false));
-
+    // Membership marker only. This confers no faction, weapons, or team victory.
+    public static final Role TRAVELER = registerRole(new Role(
+            AppleTrainMod.id("traveler"), 0xDABA76, false, false, Role.MoodType.REAL, GameConstants.getInTicks(0, 10), true));
+    public static final Role EXPLORER = registerRole(new Role(
+            AppleTrainMod.id("discovery_civilian"), 0x36E51B, false, false, Role.MoodType.NONE, -1, true));
     private ModRoles() {
     }
 

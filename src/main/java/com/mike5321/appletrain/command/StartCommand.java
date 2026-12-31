@@ -21,9 +21,11 @@ public final class StartCommand {
         dispatcher.register(
                 Commands.literal("appletrain:start")
                         .requires(source -> source.hasPermission(2))
+                        .executes(c -> execute(c.getSource(), com.mike5321.appletrain.api.ModGameModes.JOURNEY,
+                                com.mike5321.appletrain.api.ModMapEffects.HARPY_EXPRESS_NIGHT, -1))
                         .then(Commands.argument("gameMode", GameModeArgumentType.gameMode())
                                 .then(Commands.argument("mapEffect", MapEffectArgumentType.mapEffect())
-                                        .then(Commands.argument("startTimeInMinutes", IntegerArgumentType.integer(1))
+                                        .then(Commands.argument("startTimeInMinutes", IntegerArgumentType.integer(1, 240))
                                                 .executes(context -> execute(
                                                         context.getSource(),
                                                         GameModeArgumentType.getGameMode(context, "gameMode"),
@@ -49,6 +51,7 @@ public final class StartCommand {
         }
         int startMinutes = minutes >= 0 ? minutes : gameMode.defaultStartTime;
         GameplayHooks.startGame(source.getLevel(), gameMode, mapEffect, GameConstants.getInTicks(startMinutes, 0));
-        return 1;
+        return source.getLevel().getData(ModAttachments.GAME_STATE).getGameStatus()
+                == com.mike5321.appletrain.state.world.GameState.GameStatus.STARTING ? 1 : 0;
     }
 }

@@ -96,19 +96,6 @@ public final class LegacyCcaImporter {
             importedAny = true;
         }
 
-        if (level.dimension() == ServerLevel.OVERWORLD) {
-            CompoundTag scoreboardFile = readLegacyFile(level, List.of("cardinal_scoreboard_components", "cardinal-components/scoreboard"));
-            if (scoreboardFile != null) {
-                CompoundTag sbData = scoreboardFile.contains("data", Tag.TAG_COMPOUND) ? scoreboardFile.getCompound("data") : scoreboardFile;
-                CompoundTag legacyWeights = findComponentTag(sbData, "rolecounter");
-                if (legacyWeights != null) {
-                    RoleWeightSavedData.get(level).importLegacyWeights(legacyWeights);
-                    importedAny = true;
-                    AppleTrainMod.LOGGER.info("Imported legacy Wathe role weights into RoleWeightSavedData.");
-                }
-            }
-        }
-
         if (importedAny) {
             mapVars.setLegacyCcaImported(true);
             mapVars.sync();

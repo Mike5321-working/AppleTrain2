@@ -15,10 +15,7 @@ public final class ServerConfig {
     public static final ModConfigSpec.BooleanValue ALLOW_FREE_WEAPON_SKINS;
     public static final ModConfigSpec.BooleanValue ENABLE_LEGACY_WATHE_MAP_COMPAT;
 
-    public static final ModConfigSpec.IntValue DEFAULT_KILLER_DIVIDEND;
-    public static final ModConfigSpec.IntValue DEFAULT_VIGILANTE_DIVIDEND;
     public static final ModConfigSpec.DoubleValue DEFAULT_BACKFIRE_CHANCE;
-    public static final ModConfigSpec.DoubleValue DEFAULT_SECRET_MURDER_CHANCE;
 
     static {
         ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -46,22 +43,10 @@ public final class ServerConfig {
         builder.pop();
 
         builder.comment("Default game balance values for new worlds").push("gameplay");
-        DEFAULT_KILLER_DIVIDEND = builder
-                .comment("Default divisor for determining killer count from total players.")
-                .translation("appletrain.configuration.defaultKillerDividend")
-                .defineInRange("defaultKillerDividend", 5, 1, 64);
-        DEFAULT_VIGILANTE_DIVIDEND = builder
-                .comment("Default divisor for determining vigilante count from total players.")
-                .translation("appletrain.configuration.defaultVigilanteDividend")
-                .defineInRange("defaultVigilanteDividend", 5, 1, 64);
         DEFAULT_BACKFIRE_CHANCE = builder
                 .comment("Default chance (0.0 - 1.0) for a revolver shot to backfire on innocent kills when backfire is enabled.")
                 .translation("appletrain.configuration.defaultBackfireChance")
                 .defineInRange("defaultBackfireChance", 0.2, 0.0, 1.0);
-        DEFAULT_SECRET_MURDER_CHANCE = builder
-                .comment("Default chance (0.0 - 1.0) to trigger Secret Murder mode.")
-                .translation("appletrain.configuration.defaultSecretMurderChance")
-                .defineInRange("defaultSecretMurderChance", 0.1, 0.0, 1.0);
         builder.pop();
 
         SPEC = builder.build();
@@ -106,19 +91,7 @@ public final class ServerConfig {
         return !SPEC.isLoaded() || ENABLE_LEGACY_WATHE_MAP_COMPAT.get();
     }
 
-    public static int getDefaultKillerDividend() {
-        return SPEC.isLoaded() ? DEFAULT_KILLER_DIVIDEND.get() : 5;
-    }
-
-    public static int getDefaultVigilanteDividend() {
-        return SPEC.isLoaded() ? DEFAULT_VIGILANTE_DIVIDEND.get() : 5;
-    }
-
     public static float getDefaultBackfireChance() {
         return SPEC.isLoaded() ? DEFAULT_BACKFIRE_CHANCE.get().floatValue() : 0.2f;
-    }
-
-    public static float getDefaultSecretMurderChance() {
-        return SPEC.isLoaded() ? DEFAULT_SECRET_MURDER_CHANCE.get().floatValue() : 0.1f;
     }
 }

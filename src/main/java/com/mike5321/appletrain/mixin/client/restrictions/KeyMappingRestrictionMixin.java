@@ -10,7 +10,7 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 
 /**
- * Suppresses restricted vanilla keybindings (jump, chat, command, swap-hand, drop, F5, advancements)
+ * Suppresses restricted vanilla keybindings (jump, swap-hand, drop, F5, advancements)
  * for alive survival/adventure players when server gameplay restrictions are enabled.
  */
 @Mixin(KeyMapping.class)
@@ -27,8 +27,6 @@ public abstract class KeyMappingRestrictionMixin {
         Options options = mc.options;
         Object self = this;
         return self == options.keySwapOffhand
-                || self == options.keyChat
-                || self == options.keyCommand
                 || self == options.keyJump
                 || self == options.keyTogglePerspective
                 || self == options.keyDrop

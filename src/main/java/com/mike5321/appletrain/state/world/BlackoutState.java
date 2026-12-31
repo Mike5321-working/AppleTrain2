@@ -87,12 +87,16 @@ public class BlackoutState implements INBTSerializable<CompoundTag> {
     }
 
     public boolean triggerBlackout() {
+        return triggerBlackout(GameConstants.BLACKOUT_MIN_DURATION, GameConstants.BLACKOUT_MAX_DURATION);
+    }
+
+    public boolean triggerBlackout(int minTicks, int maxTicks) {
         if (this.ticks > 0) {
             return false;
         }
         MapVariablesState areas = this.level.getData(ModAttachments.MAP_VARIABLES);
         AABB area = areas.getPlayArea();
-        int range = Math.max(1, GameConstants.BLACKOUT_MAX_DURATION - GameConstants.BLACKOUT_MIN_DURATION);
+        int range = Math.max(1, maxTicks - minTicks);
 
         for (int x = (int) area.minX; x <= (int) area.maxX; x++) {
             for (int y = (int) area.minY; y <= (int) area.maxY; y++) {
@@ -102,7 +106,7 @@ public class BlackoutState implements INBTSerializable<CompoundTag> {
                     if (!state.hasProperty(BlockStateProperties.LIT) || !state.hasProperty(ModProperties.ACTIVE)) {
                         continue;
                     }
-                    int duration = GameConstants.BLACKOUT_MIN_DURATION + this.level.random.nextInt(range);
+                    int duration = minTicks + this.level.random.nextInt(range);
                     if (duration > this.ticks) {
                         this.ticks = duration;
                     }

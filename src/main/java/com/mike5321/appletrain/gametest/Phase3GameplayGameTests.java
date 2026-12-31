@@ -4,7 +4,6 @@ import com.mike5321.appletrain.AppleTrainMod;
 import com.mike5321.appletrain.api.ModGameModes;
 import com.mike5321.appletrain.api.ModMapEffects;
 import com.mike5321.appletrain.api.ModRoles;
-import com.mike5321.appletrain.api.WinStatus;
 import com.mike5321.appletrain.api.event.AllowPlayerDeathEvent;
 import com.mike5321.appletrain.api.event.AllowPlayerOpenLockedDoorEvent;
 import com.mike5321.appletrain.api.event.AllowPlayerPunchingEvent;
@@ -23,8 +22,6 @@ import com.mike5321.appletrain.entity.PlayerBodyEntity;
 import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.game.GameplayHooks;
-import com.mike5321.appletrain.network.AnnounceEndingPayload;
-import com.mike5321.appletrain.network.AnnounceWelcomePayload;
 import com.mike5321.appletrain.network.GunDropPayload;
 import com.mike5321.appletrain.network.PoisonOverlayPayload;
 import com.mike5321.appletrain.network.ShootMuzzleS2CPayload;
@@ -45,8 +42,6 @@ import com.mike5321.appletrain.state.world.BlackoutState;
 import com.mike5321.appletrain.state.world.GameState;
 import com.mike5321.appletrain.state.world.GameTimeState;
 import com.mike5321.appletrain.state.world.MapVariablesState;
-import com.mike5321.appletrain.state.world.RoundEndState;
-import com.mike5321.appletrain.state.world.TrainState;
 import com.mike5321.appletrain.util.PoisonUtils;
 import com.mojang.authlib.GameProfile;
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -132,9 +127,7 @@ public final class Phase3GameplayGameTests {
                 ShootMuzzleS2CPayload.TYPE.id(),
                 PoisonOverlayPayload.TYPE.id(),
                 GunDropPayload.TYPE.id(),
-                TaskCompletePayload.TYPE.id(),
-                AnnounceWelcomePayload.TYPE.id(),
-                AnnounceEndingPayload.TYPE.id()
+                TaskCompletePayload.TYPE.id()
         ));
         level.getServer().getPlayerList().placeNewPlayer(connection, player, cookie);
         player.setGameMode(mode);
@@ -238,8 +231,8 @@ public final class Phase3GameplayGameTests {
 
             GameState game = level.getData(ModAttachments.GAME_STATE);
             game.setGameStatus(GameState.GameStatus.ACTIVE);
-            game.addRole(killer, ModRoles.KILLER);
-            game.addRole(victim, ModRoles.CIVILIAN);
+            game.addRole(killer, EquipmentProfiles.SHOP);
+            game.addRole(victim, EquipmentProfiles.RESTRICTED);
             GameTimeState timeState = level.getData(ModAttachments.GAME_TIME);
             timeState.setTime(GameConstants.getInTicks(2, 0));
 
@@ -357,8 +350,8 @@ public final class Phase3GameplayGameTests {
 
             GameState game = level.getData(ModAttachments.GAME_STATE);
             game.setGameStatus(GameState.GameStatus.ACTIVE);
-            game.addRole(killer, ModRoles.KILLER);
-            game.addRole(victim, ModRoles.CIVILIAN);
+            game.addRole(killer, EquipmentProfiles.SHOP);
+            game.addRole(victim, EquipmentProfiles.RESTRICTED);
 
             // 1. Sleep events: daytime sleep allowed, continue sleeping allowed, non-forced spawn blocked
             BlockPos bedFoot = helper.absolutePos(new BlockPos(2, 2, 2));
@@ -438,9 +431,9 @@ public final class Phase3GameplayGameTests {
 
             GameState game = level.getData(ModAttachments.GAME_STATE);
             game.setGameStatus(GameState.GameStatus.ACTIVE);
-            game.addRole(killer, ModRoles.KILLER);
-            game.addRole(innocent1, ModRoles.CIVILIAN);
-            game.addRole(innocent2, ModRoles.CIVILIAN);
+            game.addRole(killer, EquipmentProfiles.SHOP);
+            game.addRole(innocent1, EquipmentProfiles.RESTRICTED);
+            game.addRole(innocent2, EquipmentProfiles.RESTRICTED);
 
             // 1. ItemEntityPickupEvent.Pre gun pickup rules
             ItemEntity droppedGun = new ItemEntity(level, base.x, base.y, base.z, new ItemStack(ModItems.REVOLVER.get()));
@@ -544,7 +537,7 @@ public final class Phase3GameplayGameTests {
     }
 
     @GameTest(template = "empty", batch = "phase3_modes")
-    public static void allFourGameModesAndHotTrainReset(GameTestHelper helper) {
+    public static void journeysAndDiscoveryWithHotTrainReset(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         List<ServerPlayer> players = new ArrayList<>();
         List<Object> listeners = new ArrayList<>();
@@ -610,67 +603,42 @@ public final class Phase3GameplayGameTests {
             NeoForge.EVENT_BUS.addListener(onFinishFinal);
             listeners.addAll(List.of(onStart, onFinishInit, onStop, onFinishFinal));
 
-            // Spawn 6 ready players for testing all 4 modes
+            // Spawn 6 ready players for the three chapters and Discovery
             for (int i = 0; i < 6; i++) {
                 players.add(spawnRealTestPlayer(level, "P" + i, readyCenter, GameType.ADVENTURE));
             }
 
             GameState game = level.getData(ModAttachments.GAME_STATE);
             GameTimeState timeState = level.getData(ModAttachments.GAME_TIME);
-            RoundEndState roundEnd = level.getData(ModAttachments.ROUND_END);
-            TrainState train = level.getData(ModAttachments.TRAIN_STATE);
-
-            // --- Mode 1: MURDER ---
-            game.setSecretMurderRoundChance(0f);
-            GameFunctions.startGame(level, ModGameModes.MURDER, ModMapEffects.HARPY_EXPRESS_NIGHT, GameConstants.getInTicks(5, 0));
-            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.STARTING, "Murder should enter STARTING");
-            GameFunctions.initializeGame(level);
-            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.ACTIVE, "Murder should be ACTIVE");
-            helper.assertTrue(train.getSpeed() == 130, "Harpy Express map effect should set speed=130");
-            helper.assertTrue(game.getAllKillerTeamPlayers().size() == 1, "6 players with dividend 5 should yield 1 killer");
-            helper.assertTrue(game.getAllWithRole(ModRoles.VIGILANTE).size() == 1, "6 players with dividend 5 should yield 1 vigilante");
-            // Eliminate killer -> Passengers Win
-            UUID killerId = game.getAllKillerTeamPlayers().getFirst();
-            ServerPlayer killerPlayer = level.getServer().getPlayerList().getPlayer(killerId);
-            helper.assertTrue(killerPlayer != null, "Killer player should exist");
-            GameFunctions.killPlayer(killerPlayer, true, null, GameConstants.DeathReasons.GUN);
-            ModGameModes.MURDER.tickServerGameLoop(level, game);
-            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.STOPPING, "Killing all killers should trigger STOPPING");
-            helper.assertTrue(roundEnd.getWinStatus() == WinStatus.PASSENGERS, "Win status should be PASSENGERS");
-            GameFunctions.finalizeGame(level);
-            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.INACTIVE, "Finalize should return to INACTIVE");
-
-            // --- Mode 2: SECRET_MURDER ---
-            GameFunctions.startGame(level, ModGameModes.SECRET_MURDER, ModMapEffects.HARPY_EXPRESS_DAY, GameConstants.getInTicks(5, 0));
-            GameFunctions.initializeGame(level);
-            helper.assertTrue(game.getAllWithRole(ModRoles.SECRET_KILLER).size() == 6, "Secret Murder should assign all 6 players as SECRET_KILLER");
-            for (int i = 0; i < 5; i++) {
-                GameFunctions.killPlayer(players.get(i), false, players.get(5), GameConstants.DeathReasons.KNIFE);
+            var journey = level.getData(ModAttachments.JOURNEY);
+            journey.setNext(0);
+            for (int chapter = 0; chapter < 3; chapter++) {
+                for (var p : players) p.teleportTo(readyCenter.x, readyCenter.y, readyCenter.z);
+                GameFunctions.startGame(level, ModGameModes.JOURNEY, ModMapEffects.HARPY_EXPRESS_NIGHT, GameConstants.getInTicks(5, 0));
+                helper.assertTrue(game.getGameStatus() == GameState.GameStatus.STARTING, "Journey should enter STARTING");
+                GameFunctions.initializeGame(level);
+                helper.assertTrue(game.getGameStatus() == GameState.GameStatus.ACTIVE, "Journey should be ACTIVE");
+                helper.assertTrue(journey.chapter() == chapter && journey.size() == 6, "Rotate intact stories in order");
+                helper.assertTrue(level.getData(ModAttachments.TRAIN_STATE).getSpeed() == 130, "Train should move");
+                helper.assertTrue(game.getAllKillerTeamPlayers().isEmpty(), "No killer team");
+                for (var p : players) {
+                    helper.assertTrue(game.isRole(p, ModRoles.TRAVELER), "Neutral traveler marker");
+                    helper.assertTrue(p.getInventory().countItem(ModItems.KEY.get()) == 1, "Each passenger receives one room key");
+                    helper.assertFalse(p.getInventory().contains(s -> s.is(ModItems.LETTER.get()) || s.is(ModItems.REVOLVER.get())), "No letter or role gun");
+                }
+                ModGameModes.JOURNEY.tickServerGameLoop(level, game);
+                helper.assertTrue(game.getGameStatus() == GameState.GameStatus.ACTIVE, "No automatic faction victory");
+                timeState.setTime(0);
+                ModGameModes.JOURNEY.tickServerGameLoop(level, game);
+                helper.assertTrue(game.getGameStatus() == GameState.GameStatus.STOPPING, "Time ends trip");
+                helper.assertTrue(journey.view(players.getFirst().getUUID()).getBoolean("finished"), "Personal epilogue");
+                GameFunctions.finalizeGame(level);
             }
-            ModGameModes.SECRET_MURDER.tickServerGameLoop(level, game);
-            helper.assertTrue(roundEnd.getWinStatus() == WinStatus.LOOSE_END, "Last survivor in Secret Murder should win LOOSE_END");
-            helper.assertTrue(players.get(5).getUUID().equals(game.getLooseEndWinner()), "Winner UUID should be last standing player");
-            GameFunctions.finalizeGame(level);
-
-            // --- Mode 3: LOOSE_ENDS ---
-            GameFunctions.startGame(level, ModGameModes.LOOSE_ENDS, ModMapEffects.HARPY_EXPRESS_SUNDOWN, GameConstants.getInTicks(5, 0));
-            GameFunctions.initializeGame(level);
-            helper.assertTrue(game.getAllWithRole(ModRoles.LOOSE_END).size() == 6, "Loose Ends should assign all 6 players as LOOSE_END");
-            helper.assertTrue(players.getFirst().getInventory().contains(s -> s.is(ModItems.DERRINGER.get())), "Loose Ends should give Derringer");
-            helper.assertTrue(players.getFirst().getInventory().contains(s -> s.is(ModItems.KNIFE.get())), "Loose Ends should give Knife");
-            helper.assertTrue(players.getFirst().getInventory().contains(s -> s.is(ModItems.CROWBAR.get())), "Loose Ends should give Crowbar");
-            helper.assertTrue(players.getFirst().getCooldowns().isOnCooldown(ModItems.DERRINGER.get()), "Loose Ends should put initial cooldown on Derringer");
-            for (int i = 1; i < 6; i++) {
-                GameFunctions.killPlayer(players.get(i), false, players.getFirst(), GameConstants.DeathReasons.GUN);
-            }
-            ModGameModes.LOOSE_ENDS.tickServerGameLoop(level, game);
-            helper.assertTrue(roundEnd.getWinStatus() == WinStatus.LOOSE_END, "Last survivor in Loose Ends should win");
-            GameFunctions.finalizeGame(level);
 
             // --- Mode 4: DISCOVERY ---
             GameFunctions.startGame(level, ModGameModes.DISCOVERY, ModMapEffects.GENERIC, GameConstants.getInTicks(5, 0));
             GameFunctions.initializeGame(level);
-            helper.assertTrue(game.getAllWithRole(ModRoles.DISCOVERY_CIVILIAN).size() == 6, "Discovery should assign DISCOVERY_CIVILIAN");
+            helper.assertTrue(game.getAllWithRole(ModRoles.EXPLORER).size() == 6, "Discovery should assign EXPLORER");
             timeState.setTime(0);
             ModGameModes.DISCOVERY.tickServerGameLoop(level, game);
             helper.assertTrue(game.getGameStatus() == GameState.GameStatus.STOPPING, "Discovery should stop when timer runs out");
@@ -711,10 +679,10 @@ public final class Phase3GameplayGameTests {
 
             GameState game = level.getData(ModAttachments.GAME_STATE);
             game.setGameStatus(GameState.GameStatus.ACTIVE);
-            game.addRole(killer, ModRoles.KILLER);
-            game.addRole(civ1, ModRoles.CIVILIAN);
-            game.addRole(civ2, ModRoles.CIVILIAN);
-            game.addRole(vigi, ModRoles.VIGILANTE);
+            game.addRole(killer, EquipmentProfiles.SHOP);
+            game.addRole(civ1, EquipmentProfiles.RESTRICTED);
+            game.addRole(civ2, EquipmentProfiles.RESTRICTED);
+            game.addRole(vigi, EquipmentProfiles.RESTRICTED);
 
             // 1. Bat uncharged swing does not kill; full-charge swing eliminates target via AttackEntityEvent
             killer.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ModItems.BAT.get()));

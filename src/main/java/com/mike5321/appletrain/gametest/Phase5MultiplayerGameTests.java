@@ -3,8 +3,6 @@ package com.mike5321.appletrain.gametest;
 import com.mike5321.appletrain.AppleTrainMod;
 import com.mike5321.appletrain.api.ModGameModes;
 import com.mike5321.appletrain.api.ModMapEffects;
-import com.mike5321.appletrain.api.ModRoles;
-import com.mike5321.appletrain.api.WinStatus;
 import com.mike5321.appletrain.config.ServerConfig;
 import com.mike5321.appletrain.entity.FirecrackerEntity;
 import com.mike5321.appletrain.entity.GrenadeEntity;
@@ -13,9 +11,6 @@ import com.mike5321.appletrain.entity.PlayerBodyEntity;
 import com.mike5321.appletrain.entity.SeatEntity;
 import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.game.GameFunctions;
-import com.mike5321.appletrain.game.gamemode.SecretMurderGameMode;
-import com.mike5321.appletrain.network.AnnounceEndingPayload;
-import com.mike5321.appletrain.network.AnnounceWelcomePayload;
 import com.mike5321.appletrain.network.GunDropPayload;
 import com.mike5321.appletrain.network.PoisonOverlayPayload;
 import com.mike5321.appletrain.network.ShootMuzzleS2CPayload;
@@ -24,8 +19,6 @@ import com.mike5321.appletrain.registry.ModBlocks;
 import com.mike5321.appletrain.registry.ModEntities;
 import com.mike5321.appletrain.registry.ModItems;
 import com.mike5321.appletrain.state.ModAttachments;
-import com.mike5321.appletrain.state.player.PlayerMoodState;
-import com.mike5321.appletrain.state.player.PlayerPoisonState;
 import com.mike5321.appletrain.state.player.PlayerPsychoState;
 import com.mike5321.appletrain.state.sync.PlayerStateKind;
 import com.mike5321.appletrain.state.sync.SyncPlayerSkinsPayload;
@@ -36,7 +29,6 @@ import com.mike5321.appletrain.state.sync.WorldStateKind;
 import com.mike5321.appletrain.state.world.BlackoutState;
 import com.mike5321.appletrain.state.world.GameState;
 import com.mike5321.appletrain.state.world.MapVariablesState;
-import com.mike5321.appletrain.state.world.RoundEndState;
 import com.mike5321.appletrain.state.world.TrainState;
 import com.mojang.authlib.GameProfile;
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -50,13 +42,18 @@ import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket;
+import net.minecraft.network.protocol.game.ClientboundSetSubtitleTextPacket;
+import net.minecraft.network.protocol.game.ClientboundSetTitleTextPacket;
+import net.minecraft.network.protocol.game.ClientboundSoundEntityPacket;
+import net.minecraft.network.protocol.game.ClientboundSoundPacket;
+import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
 import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
-import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
@@ -73,16 +70,15 @@ import net.neoforged.neoforge.network.registration.ChannelAttributes;
 
 import java.util.ArrayList;
 import java.util.EnumSet;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.HashSet;
 import java.util.UUID;
 
 /**
  * Phase 5 end-to-end multiplayer stability & edge-case GameTest suite:
  * - Mid-game disconnect/reconnect state sync & late-joiner sanitization
  * - Psycho mode Bat slot snapping, drop/offhand-swap protection, armour, & spectator non-collision
- * - Secret Murder fake cohort selection math & LOOSE_END win check
  * - Hot train reset automatic retry when chunks are unloaded
  * - Dynamic gameplay restriction toggling & 3 consecutive multi-mode rounds without entity/state leaks
  */
@@ -131,9 +127,7 @@ public final class Phase5MultiplayerGameTests {
                 ShootMuzzleS2CPayload.TYPE.id(),
                 PoisonOverlayPayload.TYPE.id(),
                 GunDropPayload.TYPE.id(),
-                TaskCompletePayload.TYPE.id(),
-                AnnounceWelcomePayload.TYPE.id(),
-                AnnounceEndingPayload.TYPE.id()
+                TaskCompletePayload.TYPE.id()
         ));
         level.getServer().getPlayerList().placeNewPlayer(connection, player, cookie);
         player.setGameMode(mode);
@@ -159,9 +153,6 @@ public final class Phase5MultiplayerGameTests {
         game.cancelPendingMapReset();
         level.getData(ModAttachments.BLACKOUT_STATE).reset();
         game.clearRoleMap();
-        game.setLooseEndWinner(null);
-        game.setKillerDividend(ServerConfig.getDefaultKillerDividend());
-        game.setVigilanteDividend(ServerConfig.getDefaultVigilanteDividend());
         game.setGameStatus(GameState.GameStatus.INACTIVE);
         level.getData(ModAttachments.TRAIN_STATE).setSpeed(0);
         level.getData(ModAttachments.TRAIN_STATE).setTime(0);
@@ -190,8 +181,8 @@ public final class Phase5MultiplayerGameTests {
 
             GameState game = level.getData(ModAttachments.GAME_STATE);
             game.setGameStatus(GameState.GameStatus.ACTIVE);
-            game.addRole(killerClient.player(), ModRoles.KILLER);
-            game.addRole(civClient.player(), ModRoles.CIVILIAN);
+            game.addRole(killerClient.player(), EquipmentProfiles.SHOP);
+            game.addRole(civClient.player(), EquipmentProfiles.RESTRICTED);
 
             // Populate killer's shop balance, weapon skin, and active psycho state
             killerClient.player().getData(ModAttachments.PLAYER_SHOP).setBalance(350);
@@ -309,8 +300,8 @@ public final class Phase5MultiplayerGameTests {
 
             GameState game = level.getData(ModAttachments.GAME_STATE);
             game.setGameStatus(GameState.GameStatus.ACTIVE);
-            game.addRole(psychoClient.player(), ModRoles.KILLER);
-            game.addRole(killerClient.player(), ModRoles.VIGILANTE);
+            game.addRole(psychoClient.player(), EquipmentProfiles.SHOP);
+            game.addRole(killerClient.player(), EquipmentProfiles.RESTRICTED);
 
             // Spectator collision fix: living players collide with each other, NOT with spectators
             helper.assertTrue(psychoClient.player().canCollideWith(killerClient.player()),
@@ -365,81 +356,6 @@ public final class Phase5MultiplayerGameTests {
             helper.assertTrue(psycho.getPsychoTicks() == 0, "Psycho ticks must clear on death");
             helper.assertTrue(game.getPsychosActive() == 0, "psychosActive must decrement to 0 on psycho death");
             helper.assertFalse(p.getInventory().contains(s -> s.is(ModItems.BAT.get())), "Bat must be removed when psycho stops");
-
-            helper.succeed();
-        } finally {
-            disconnectTestClients(level, clients);
-            resetWorldState(level);
-        }
-    }
-
-    @GameTest(template = "empty", batch = "phase5_secret_murder")
-    public static void secretMurderFakeCohortsAndLooseEndWin(GameTestHelper helper) {
-        ServerLevel level = helper.getLevel();
-        List<TestClient> clients = new ArrayList<>();
-        try {
-            // 1. Verify exact fake cohort math across player counts and dividends
-            List<UUID> tenPlayers = new ArrayList<>();
-            for (int i = 0; i < 10; i++) {
-                tenPlayers.add(UUID.randomUUID());
-            }
-            UUID local = tenPlayers.getFirst();
-            RandomSource rng = RandomSource.create(12345L);
-
-            // 10 players / dividend 5 => 2 total killers => 1 fake teammate (previously buggy: returned 0!)
-            helper.assertTrue(SecretMurderGameMode.getFakeKillerCount(10, 5) == 2, "10 players / div 5 => 2 fake killers");
-            List<UUID> cohorts10 = SecretMurderGameMode.computeFakeCohorts(tenPlayers, local, 5, rng);
-            helper.assertTrue(cohorts10.size() == 1, "10 players / div 5 must pick exactly 1 fake cohort (got " + cohorts10.size() + ")");
-            helper.assertFalse(cohorts10.contains(local), "Fake cohorts must never contain local player");
-
-            // 6 players / dividend 2 => 3 total killers => 2 distinct fake teammates
-            List<UUID> sixPlayers = tenPlayers.subList(0, 6);
-            List<UUID> cohorts6Div2 = SecretMurderGameMode.computeFakeCohorts(sixPlayers, local, 2, rng);
-            helper.assertTrue(cohorts6Div2.size() == 2, "6 players / div 2 must pick 2 fake cohorts");
-            helper.assertTrue(new HashSet<>(cohorts6Div2).size() == 2, "Fake cohorts must be distinct");
-            helper.assertFalse(cohorts6Div2.contains(local), "Fake cohorts must never contain local player");
-
-            // 3 players / dividend 5 => min 1 total killer => 0 fake teammates (never announces 0 killers)
-            helper.assertTrue(SecretMurderGameMode.getFakeKillerCount(3, 5) == 1, "3 players / div 5 must clamp to 1 killer");
-            List<UUID> cohorts3 = SecretMurderGameMode.computeFakeCohorts(tenPlayers.subList(0, 3), local, 5, rng);
-            helper.assertTrue(cohorts3.isEmpty(), "Solo fake killer should have 0 fake cohorts");
-
-            // 2. Live Secret Murder round & RoundEndState.didWin check for LOOSE_END
-            Vec3 base = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(4, 2, 4)));
-            for (int i = 0; i < 6; i++) {
-                clients.add(connectTestClient(level, "SM" + i, base.add(i * 0.5, 0, 0), GameType.ADVENTURE));
-            }
-            GameState game = level.getData(ModAttachments.GAME_STATE);
-            game.setKillerDividend(3); // 6 / 3 = 2 killers announced => 1 fake cohort per player
-            game.setGameMode(ModGameModes.SECRET_MURDER);
-            game.setGameStatus(GameState.GameStatus.ACTIVE);
-            level.getData(ModAttachments.GAME_TIME).setTime(GameConstants.getInTicks(5, 0));
-
-            List<ServerPlayer> serverPlayers = clients.stream().map(TestClient::player).toList();
-            clients.forEach(TestClient::clearOutbound);
-            ModGameModes.SECRET_MURDER.initializeGame(level, game, serverPlayers);
-
-            // Verify AnnounceWelcomePayload reports killers=2, targets=4
-            List<CustomPacketPayload> welcomePayloads = clients.getFirst().drainPayloads();
-            AnnounceWelcomePayload welcome = welcomePayloads.stream()
-                    .filter(p -> p instanceof AnnounceWelcomePayload)
-                    .map(p -> (AnnounceWelcomePayload) p)
-                    .findFirst()
-                    .orElse(null);
-            helper.assertTrue(welcome != null && welcome.killers() == 2 && welcome.targets() == 4,
-                    "Secret Murder with 6 players / div 3 should announce killers=2, targets=4");
-
-            // Eliminate 5 players so SM5 wins
-            ServerPlayer winner = serverPlayers.get(5);
-            for (int i = 0; i < 5; i++) {
-                GameFunctions.killPlayer(serverPlayers.get(i), false, winner, GameConstants.DeathReasons.KNIFE);
-            }
-            ModGameModes.SECRET_MURDER.tickServerGameLoop(level, game);
-
-            RoundEndState roundEnd = level.getData(ModAttachments.ROUND_END);
-            helper.assertTrue(roundEnd.getWinStatus() == WinStatus.LOOSE_END, "Secret Murder winner should trigger LOOSE_END");
-            helper.assertTrue(roundEnd.didWin(winner.getUUID()), "RoundEndState.didWin must return true for LOOSE_END winner");
-            helper.assertFalse(roundEnd.didWin(serverPlayers.getFirst().getUUID()), "RoundEndState.didWin must return false for eliminated player");
 
             helper.succeed();
         } finally {
@@ -570,13 +486,12 @@ public final class Phase5MultiplayerGameTests {
                 helper.assertTrue(syncedTrue, "All clients must receive SyncServerConfigPayload(true)");
             }
 
-            // 2. Run 3 consecutive full rounds (MURDER -> SECRET_MURDER -> LOOSE_ENDS) with entities/blackout/psycho
+            // 2. Run 3 consecutive full rounds (three chapters) with entities/blackout/psycho
             GameState game = level.getData(ModAttachments.GAME_STATE);
             TrainState train = level.getData(ModAttachments.TRAIN_STATE);
             BlackoutState blackout = level.getData(ModAttachments.BLACKOUT_STATE);
-            game.setSecretMurderRoundChance(0f);
 
-            var modes = List.of(ModGameModes.MURDER, ModGameModes.SECRET_MURDER, ModGameModes.LOOSE_ENDS);
+            var modes = List.of(ModGameModes.JOURNEY, ModGameModes.JOURNEY, ModGameModes.JOURNEY);
             var effects = List.of(ModMapEffects.HARPY_EXPRESS_NIGHT, ModMapEffects.HARPY_EXPRESS_DAY, ModMapEffects.HARPY_EXPRESS_SUNDOWN);
 
             for (int round = 0; round < 3; round++) {
@@ -587,7 +502,6 @@ public final class Phase5MultiplayerGameTests {
                 GameFunctions.startGame(level, modes.get(round), effects.get(round), GameConstants.getInTicks(5, 0));
                 GameFunctions.initializeGame(level);
                 helper.assertTrue(game.getGameStatus() == GameState.GameStatus.ACTIVE, "Round " + (round + 1) + " should be ACTIVE");
-                helper.assertTrue(game.getLooseEndWinner() == null, "New round must clear previous looseEndWinner");
 
                 // Execute queued hot train reset
                 for (int t = 0; t < 10; t++) {
@@ -664,6 +578,144 @@ public final class Phase5MultiplayerGameTests {
             mapVars.setPlayArea(origPlay);
             mapVars.setResetTemplateArea(origTemplate);
             mapVars.setResetPasteOffset(origPasteOffset);
+        }
+    }
+
+    @GameTest(template = "empty", batch = "baiyu_decks")
+    public static void completeDecksAndLegacyCommands(GameTestHelper helper) {
+        var book = com.mike5321.appletrain.game.story.StoryBook.BOOK;
+        Set<String> names = new HashSet<>();
+        for (var chapter : book.chapters()) {
+            for (var card : chapter.cards()) helper.assertTrue(names.add(card.name()), "Repeated character");
+            for (int iteration = 0; iteration < 12; iteration++) {
+              for (int n = 6; n <= 40; n++) {
+                var cards = chapter.deal(n, new java.util.Random(31L + n * 100L + iteration));
+                helper.assertTrue(cards.size() == n && new HashSet<>(cards).size() == n, "Seat count " + n);
+                for (var c : cards) {
+                    helper.assertTrue(cards.contains(chapter.card(c.target())), "Orphan first contact " + c.name());
+                }
+              }
+            }
+            helper.assertTrue(chapter.cards().stream().filter(c -> c.scene() >= 10).count() == 10, "Ten train participants");
+            for (String action : book.actions().keySet()) {
+                helper.assertTrue(chapter.cards().stream().filter(c -> action.equals(c.action())).count() == 5, "Action balance");
+            }
+        }
+        helper.assertTrue(names.size() == 120, "Three full decks");
+        for (String id : List.of("murder","secret_murder","loose_ends")) {
+            helper.assertTrue(ModGameModes.fromId(AppleTrainMod.id(id)) == ModGameModes.JOURNEY, "Legacy launch path");
+            helper.assertFalse(ModGameModes.GAME_MODES.containsKey(AppleTrainMod.id(id)), "Retired mode listed");
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", batch = "baiyu_forty", timeoutTicks = 400)
+    public static void fortyTravelersThreeTrips(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        List<TestClient> clients = new ArrayList<>();
+        var game = level.getData(ModAttachments.GAME_STATE);
+        var trip = level.getData(ModAttachments.JOURNEY);
+        var time = level.getData(ModAttachments.GAME_TIME);
+        var train = level.getData(ModAttachments.TRAIN_STATE);
+        int next = trip.nextChapter();
+        try {
+            Vec3 at = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(2, 3, 2)));
+            for (int i = 0; i < 40; i++) clients.add(connectTestClient(level, "Trip" + i, at, GameType.ADVENTURE));
+            trip.setNext(0);
+            for (int chapter = 0; chapter < 3; chapter++) {
+                game.setGameMode(ModGameModes.JOURNEY);
+                game.setMapEffect(ModMapEffects.HARPY_EXPRESS_DAY);
+                game.setGameStatus(GameState.GameStatus.ACTIVE);
+                clients.forEach(TestClient::clearOutbound);
+                var players = clients.stream().map(TestClient::player).toList();
+                time.setTime(12000);
+                train.setSpeed(130);
+                ModGameModes.JOURNEY.initializeGame(level,game,players);
+                helper.assertTrue(trip.size()==40 && trip.chapter()==chapter,"40 assignments in chapter "+chapter);
+                var byId = new java.util.HashMap<Integer,ServerPlayer>();
+                for (var client : clients) {
+                    var p = client.player();
+                    var c = trip.card(p.getUUID());
+                    helper.assertTrue(byId.put(c.id(),p)==null,"Duplicate assignment");
+                    var key=p.getInventory().getItem(0);
+                    helper.assertTrue(key.is(ModItems.KEY.get()) && key.get(net.minecraft.core.component.DataComponents.LORE)
+                            .lines().getFirst().getString().equals("Room "+c.room()),"Key matches card");
+                    helper.assertTrue(p.getInventory().countItem(ModItems.LETTER.get())==0 && !game.canUseKillerFeatures(p),"No letter or shop");
+                    helper.assertFalse(client.channel().outboundMessages().stream().anyMatch(packet ->
+                            packet instanceof ClientboundSetTitleTextPacket || packet instanceof ClientboundSetSubtitleTextPacket
+                            || packet instanceof ClientboundSetActionBarTextPacket || packet instanceof ClientboundSystemChatPacket
+                            || packet instanceof ClientboundSoundPacket || packet instanceof ClientboundSoundEntityPacket),
+                            "Dealing a card must not trigger titles, hints, chat or sounds");
+                    var packets=client.drainPayloads().stream().filter(x -> x instanceof SyncPlayerStatePayload data
+                            && data.kind()==PlayerStateKind.STORY).map(x -> (SyncPlayerStatePayload)x).toList();
+                    helper.assertTrue(packets.size()==1 && packets.getFirst().entityId()==p.getId()
+                            && packets.getFirst().data().getString("task").equals(c.task()),"Only own private card is delivered");
+                }
+                var me=byId.get(1);
+                UUID id=me.getUUID();
+                var card=trip.card(id);
+                var peer=byId.get(card.target());
+                var friend=byId.get(card.friend());
+                trip.meet(me,peer,false);
+                helper.assertTrue(trip.view(id).getInt("score")==0,"One-sided claim blocked");
+                trip.meet(peer,me,false);
+                trip.meet(me,friend,false);
+                trip.meet(friend,me,false);
+                helper.assertTrue(trip.view(id).getInt("score")==2,"Two independent witnesses");
+                if (chapter==0) {
+                    int index=players.indexOf(me);
+                    level.getServer().getPlayerList().remove(me);
+                    var again=connectTestClient(level,id,me.getGameProfile().getName(),at,GameType.ADVENTURE);
+                    clients.set(index,again);
+                    helper.assertTrue(again.drainPayloads().stream().anyMatch(p -> p instanceof SyncPlayerStatePayload data
+                            && data.kind()==PlayerStateKind.STORY && data.data().getInt("score")==2
+                            && data.data().getString("task").equals(card.task())), "Rejoin restores personal progress");
+                }
+                if (chapter == 0) {
+                    var p = clients.getFirst().player();
+                    var q = clients.get(1).player();
+                    p.teleportTo(at.x + 12, at.y, at.z);
+                    helper.assertTrue(trip.meet(p,q,false).contains("五格"),"Remote witness must fail");
+                    p.teleportTo(at.x,at.y,at.z);
+                    helper.assertTrue(trip.vote(p,true).contains("没有"),"Out-of-window vote");
+                }
+                for (int i=1;i<=3;i++) {
+                    time.setTime(12000-i*2400);
+                    trip.tick(level);
+                    helper.assertTrue(trip.view(id).contains("question"),"Poll opens");
+                    for (var client : clients) {
+                        var uuid=client.player().getUUID();
+                        helper.assertTrue(trip.view(uuid).getInt("weight") == (trip.card(uuid).scene()==9+i ? 2 : 1),"Correct incident weight");
+                        trip.vote(client.player(),false);
+                        trip.vote(client.player(),true);
+                    }
+                    time.setTime(12000-i*2400-600);
+                    trip.tick(level);
+                    helper.assertTrue(trip.delays()==i && train.getSpeed()<130,"Slow or stop train");
+                }
+                for (int i=0;i<300;i++) trip.tick(level);
+                helper.assertTrue(train.getSpeed()==130,"Temporary event restores speed");
+                var engineer=clients.stream().map(TestClient::player).filter(p -> trip.card(p.getUUID()).action().equals("抢修")).findFirst().orElseThrow();
+                var guarantor=clients.stream().map(TestClient::player).filter(p -> trip.card(p.getUUID()).action().equals("担保")
+                        && trip.card(p.getUUID()).scene()!=trip.card(engineer.getUUID()).scene()).findFirst().orElseThrow();
+                trip.meet(engineer,guarantor,true);
+                trip.meet(guarantor,engineer,true);
+                helper.assertTrue(trip.delays()==2,"Repair recovers one delay");
+                var reloaded=new com.mike5321.appletrain.game.story.JourneyState();
+                reloaded.deserializeNBT(level.registryAccess(),trip.serializeNBT(level.registryAccess()));
+                helper.assertTrue(reloaded.view(id).equals(trip.view(id)), "Journey survives save and reload");
+                time.setTime(0);
+                trip.tick(level);
+                helper.assertTrue(trip.view(id).getString("end").contains("此行如愿")
+                        && trip.view(id).getString("end").contains("错过接驳"),"Personal success despite delay");
+                for (var client:clients) client.player().getInventory().clearContent();
+                game.clearRoleMap();
+            }
+            helper.succeed();
+        } finally {
+            trip.setNext(next);
+            disconnectTestClients(level,clients);
+            resetWorldState(level);
         }
     }
 }

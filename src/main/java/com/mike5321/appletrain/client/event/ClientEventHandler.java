@@ -1,12 +1,11 @@
 package com.mike5321.appletrain.client.event;
 
 import com.mike5321.appletrain.AppleTrainMod;
-import com.mike5321.appletrain.api.ModRoles;
 import com.mike5321.appletrain.client.gui.CrosshairRenderer;
 import com.mike5321.appletrain.client.gui.LobbyPlayersRenderer;
 import com.mike5321.appletrain.client.gui.MoodRenderer;
 import com.mike5321.appletrain.client.gui.RoleNameRenderer;
-import com.mike5321.appletrain.client.gui.RoundTextRenderer;
+import com.mike5321.appletrain.client.gui.StoryScreen;
 import com.mike5321.appletrain.client.gui.StoreRenderer;
 import com.mike5321.appletrain.client.gui.TimeRenderer;
 import com.mike5321.appletrain.client.screen.LimitedInventoryScreen;
@@ -161,7 +160,7 @@ public final class ClientEventHandler {
         float partialTick = deltaTracker.getGameTimeDeltaPartialTick(true);
         MoodRenderer.renderHud(player, font, guiGraphics, deltaTracker);
         RoleNameRenderer.renderHud(font, player, guiGraphics, deltaTracker);
-        RoundTextRenderer.renderHud(font, player, guiGraphics);
+        StoryScreen.hud(guiGraphics);
         if (client.screen == null) {
             StoreRenderer.renderHud(font, player, guiGraphics, partialTick);
         }
@@ -196,8 +195,7 @@ public final class ClientEventHandler {
             return;
         }
         if (ClientStateCache.shouldEnforceRestrictionsForLocalPlayer()
-                && (VanillaGuiLayers.CHAT.equals(layer)
-                || VanillaGuiLayers.DEBUG_OVERLAY.equals(layer)
+                && (VanillaGuiLayers.DEBUG_OVERLAY.equals(layer)
                 || VanillaGuiLayers.TAB_LIST.equals(layer))) {
             event.setCanceled(true);
         }
@@ -213,7 +211,11 @@ public final class ClientEventHandler {
             }
         }
         ClientStateCache.HAND_PARTICLE_MANAGER.tick();
-        RoundTextRenderer.tick();
+        while (ClientStateCache.STORY_KEY.consumeClick()) {
+            if (minecraft.screen == null && minecraft.player != null && !ClientStateCache.story.isEmpty()) {
+                minecraft.setScreen(new StoryScreen());
+            }
+        }
         ClientOptionLocker.tick(minecraft);
         BackgroundAmbienceManager.tick(minecraft);
     }
@@ -222,7 +224,6 @@ public final class ClientEventHandler {
         ClientStateCache.clear();
         MoodRenderer.reset();
         RoleNameRenderer.reset();
-        RoundTextRenderer.reset();
         StoreRenderer.reset();
         TimeRenderer.reset();
     }
@@ -323,10 +324,6 @@ public final class ClientEventHandler {
         if (ClientStateCache.shouldEnforceRestrictionsForLocalPlayer()) {
             event.setCanRender(TriState.FALSE);
             return;
-        }
-        GameState game = ClientStateCache.getGameState();
-        if (game != null && game.isRole(targetPlayer.getUUID(), ModRoles.KILLER)) {
-            event.setContent(event.getContent().copy().withColor(0xFFFF0000));
         }
     }
 

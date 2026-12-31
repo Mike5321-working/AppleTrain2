@@ -64,7 +64,7 @@ public final class MoodRenderer {
             return;
         }
         if (!ClientStateCache.isPlayerAliveAndInSurvival()
-                || (game.getGameMode() != ModGameModes.MURDER && game.getGameMode() != ModGameModes.SECRET_MURDER)) {
+                || game.getGameMode() != ModGameModes.JOURNEY) {
             return;
         }
         float delta = deltaTracker.getGameTimeDeltaPartialTick(true);
