@@ -10,6 +10,7 @@ import com.mike5321.appletrain.client.gui.LobbyPlayersRenderer;
 import com.mike5321.appletrain.client.gui.RoleNameRenderer;
 import com.mike5321.appletrain.client.gui.RoundTextRenderer;
 import com.mike5321.appletrain.client.gui.TimeRenderer;
+import com.mike5321.appletrain.client.screen.AppleTrainTitleScreen;
 import com.mike5321.appletrain.client.screen.LimitedInventoryScreen;
 import com.mike5321.appletrain.client.screen.NoteScreen;
 import com.mike5321.appletrain.client.state.ClientStateCache;
@@ -32,6 +33,7 @@ import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
@@ -406,6 +408,11 @@ public final class ClientEventHandler {
     }
 
     private static void onScreenOpening(ScreenEvent.Opening event) {
+        // Leave demo controls and other mods' custom title screens intact.
+        if (event.getNewScreen().getClass() == TitleScreen.class && !Minecraft.getInstance().isDemo()) {
+            event.setNewScreen(new AppleTrainTitleScreen());
+            return;
+        }
         LocalPlayer player = ClientStateCache.getLocalPlayer();
         if (player != null && ClientStateCache.isLocalPlayerDowned()) {
             if (event.getNewScreen() instanceof InventoryScreen
