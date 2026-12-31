@@ -20,6 +20,7 @@ import java.io.IOException;
 /** Side-on tracking shot. All coordinates and distances are in the 960 x 540 artwork space. */
 public final class TitleTrainScene {
     private static final ResourceLocation NIGHT = AppleTrainMod.id("textures/gui/title/night.png");
+    private static final double LOG_CLOSE_ZOOM = Math.log(2.46);
     private static final double DRIVER_RADIUS = 12;
     private static final double SPEED = Math.TAU * DRIVER_RADIUS / 3; // one driving wheel revolution every 3s
     private static final double LEG = 24; // seconds between the centers of two tunnels
@@ -58,10 +59,13 @@ public final class TitleTrainScene {
             // Frame the driver wheels and cab on the right. The title and the server list
             // stay in screen space and never inherit the lens transform.
             float arrival = .22f * camera;
-            float push = 1.46f * close;
+            // Interpolate magnification in log space. Lead the zoom with a shallow arc
+            // toward the cab, meeting the original framing exactly at both ends.
+            float push = (float) Math.expm1(LOG_CLOSE_ZOOM * close);
+            float arc = close * (1 - close);
             float zoom = 1 + arrival + push;
-            g.pose().translate(left - width * (.60f * arrival + .535f * push),
-                    top - height * (.68f * arrival + .835f * push), 0);
+            g.pose().translate(left - width * (.60f * arrival + .535f * push - .075f * arc),
+                    top - height * (.68f * arrival + .835f * push + .045f * arc), 0);
             g.pose().scale(width * zoom / 960f, height * zoom / 540f, 1);
             RenderSystem.enableBlend();
             RenderSystem.defaultBlendFunc();

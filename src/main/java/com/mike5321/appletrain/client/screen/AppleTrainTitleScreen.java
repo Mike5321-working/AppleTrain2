@@ -48,8 +48,8 @@ public final class AppleTrainTitleScreen extends Screen {
     private int arrowSize;
 
     // Keep the route running while the camera moves. Swap controls during the fade through zero.
-    private static final float MENU_SWAP = .36f;
-    private static final float ZOOM_MILLIS = 820f;
+    private static final float MENU_SWAP = .47f;
+    private final TitleCamera camera = new TitleCamera();
     private boolean multiplayer;
     private boolean showingServers;
     private float travel;
@@ -287,9 +287,9 @@ public final class AppleTrainTitleScreen extends Screen {
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         long now = Util.getMillis();
-        float step = motionEnabled() ? Math.clamp(now - lastFrame, 0, 150) / ZOOM_MILLIS : 1;
+        double seconds = Math.clamp(now - lastFrame, 0, 150) / 1000.0;
         lastFrame = now;
-        travel = Mth.clamp(travel + (multiplayer ? step : -step), 0, 1);
+        travel = camera.advance(multiplayer, seconds, motionEnabled());
         if (showingServers != (travel >= MENU_SWAP)) {
             showingServers = travel >= MENU_SWAP;
             if (!showingServers) {
@@ -299,10 +299,9 @@ public final class AppleTrainTitleScreen extends Screen {
             }
             rebuildWidgets();
         }
-        float close = ease(travel, 0, 1);
-        drawNight(g, 0, close);
-        drawWordmark(g, 1 - ease(travel, 0, .52f));
-        float alpha = showingServers ? ease(travel, MENU_SWAP, .84f) : 1 - ease(travel, 0, MENU_SWAP);
+        drawNight(g, 0, travel);
+        drawWordmark(g, 1 - ease(travel, 0, .68f));
+        float alpha = showingServers ? ease(travel, MENU_SWAP, .96f) : 1 - ease(travel, 0, MENU_SWAP);
         drawControls(g, mouseX, mouseY, partialTick, alpha);
     }
 
@@ -407,7 +406,7 @@ public final class AppleTrainTitleScreen extends Screen {
     }
 
     private boolean switchingMenus() {
-        return showingServers != multiplayer || (travel > .23f && travel < .56f);
+        return showingServers != multiplayer || (travel > .30f && travel < .68f);
     }
 
     @Override
