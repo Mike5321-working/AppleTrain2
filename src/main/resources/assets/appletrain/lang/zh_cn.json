@@ -372,7 +372,7 @@
   "game.win.time": "杀手未能在时限内完成击杀：乘客胜利！",
   "item.appletrain.bat": "球棒",
   "item.appletrain.blackout": "停电器",
-  "item.appletrain.blackout.tooltip": "关闭全车所有灯光 15 至 20 秒\n购买后立即生效，冷却 5 分钟",
+  "item.appletrain.blackout.tooltip": "关闭全车所有灯光 15 至 20 秒",
   "item.appletrain.body_bag": "裹尸袋",
   "item.appletrain.body_bag.tooltip": "用于尸体或倒地玩家，可将其直接处决并打包移除\n一次性物品，冷却 5 分钟",
   "item.appletrain.champagne": "香槟",

@@ -264,7 +264,7 @@
   "game.win.time": "キラーは時間を使い切った。乗客の勝利！",
   "item.appletrain.bat": "バット",
   "item.appletrain.blackout": "停電",
-  "item.appletrain.blackout.tooltip": "15秒から20秒ほど全ての明かりを消す。\n購入すると即時発動され、一度使うと5分間使用できない",
+  "item.appletrain.blackout.tooltip": "15秒から20秒ほど全ての明かりを消す。",
   "item.appletrain.body_bag": "死体袋",
   "item.appletrain.body_bag.tooltip": "死体に使用すると、その死体を取り除く\n使い切りで、一度使うと5分間使用できない",
   "item.appletrain.champagne": "シャンパン",

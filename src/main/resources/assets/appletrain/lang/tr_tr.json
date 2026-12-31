@@ -264,7 +264,7 @@
   "game.win.time": "Katiller zaman dolmadan öldürme yapamadı: Yolcular kazandı!",
   "item.appletrain.bat": "Beyzbol Sopası",
   "item.appletrain.blackout": "Karartma",
-  "item.appletrain.blackout.tooltip": "Trenin tüm ışıklarını 15-20 saniyeliğine kapatır\nSatın alındığında hemen etkili olur, 5 dakika bekleme süresi",
+  "item.appletrain.blackout.tooltip": "Trenin tüm ışıklarını 15-20 saniyeliğine kapatır",
   "item.appletrain.body_bag": "Ceset Torbası",
   "item.appletrain.body_bag.tooltip": "Cesetleri paketleyip kaldırmak için kullanılır\nTek kullanımlık, 5 dakika bekleme süresi",
   "item.appletrain.champagne": "Şampanya",

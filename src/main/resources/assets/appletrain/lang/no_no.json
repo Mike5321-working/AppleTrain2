@@ -263,7 +263,7 @@
   "game.win.time": "Tiden er ute: Passasjerene vant!",
   "item.appletrain.bat": "Kølle",
   "item.appletrain.blackout": "Mørklegging",
-  "item.appletrain.blackout.tooltip": "Slukker all belysning i 15-20 sekunder\nAktiveres umiddelbart ved kjøp, ventetid 5 minutter",
+  "item.appletrain.blackout.tooltip": "Slukker all belysning i 15-20 sekunder",
   "item.appletrain.body_bag": "Likpose",
   "item.appletrain.body_bag.tooltip": "Bruk på lik for å fjerne det\nEngangsbruk, ventetid 5 sekunder",
   "item.appletrain.champagne": "Champagne",

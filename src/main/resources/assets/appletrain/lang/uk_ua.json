@@ -264,7 +264,7 @@
   "game.win.time": "У вбивць закінчився час: пасажири перемогли!",
   "item.appletrain.bat": "Битка",
   "item.appletrain.blackout": "Затемнення",
-  "item.appletrain.blackout.tooltip": "Вимикає все світло на борту на 15-20 секунд\nАктивується миттєво після покупки, перезарядка 5 хвилин",
+  "item.appletrain.blackout.tooltip": "Вимикає все світло на борту на 15-20 секунд",
   "item.appletrain.body_bag": "Мішок для тіла",
   "item.appletrain.body_bag.tooltip": "Використовуйте на тілі, щоб запакувати та прибрати його\nОдноразове, перезарядка 5 хвилин",
   "item.appletrain.champagne": "Шампанське",

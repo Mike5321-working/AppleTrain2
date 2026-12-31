@@ -264,7 +264,7 @@
   "game.win.time": "A gyilkosok kifutottak az időből: az utasok nyertek!",
   "item.appletrain.bat": "Ütő",
   "item.appletrain.blackout": "Áram kimaradás",
-  "item.appletrain.blackout.tooltip": "Kapcsold ki az összes lámpát 15-20 másodpercig.\nInstant aktiválodik megvételkor, 5 perc újratöltés",
+  "item.appletrain.blackout.tooltip": "Kapcsold ki az összes lámpát 15-20 másodpercig.",
   "item.appletrain.body_bag": "Testzsák",
   "item.appletrain.body_bag.tooltip": "Használt egy hallot testen hogy a testet eltávolítsad\nEgyszer használatos, 5 perc újratöltés",
   "item.appletrain.champagne": "Pezsgő",

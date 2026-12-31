@@ -264,7 +264,7 @@
   "game.win.time": "Morderne løb tør for tid: passagererne vinder!",
   "item.appletrain.bat": "Kølle",
   "item.appletrain.blackout": "Mærklægning",
-  "item.appletrain.blackout.tooltip": "Slukker for alt lys ombord i 15 til 20 sekunder\nAktiveres ved køb, 5 minutters køletid",
+  "item.appletrain.blackout.tooltip": "Slukker for alt lys ombord i 15 til 20 sekunder",
   "item.appletrain.body_bag": "Lig Pose",
   "item.appletrain.body_bag.tooltip": "Brug på et lig for at fjerne det\nEngangs brug, 5 minutters køletid",
   "item.appletrain.champagne": "Champagne",

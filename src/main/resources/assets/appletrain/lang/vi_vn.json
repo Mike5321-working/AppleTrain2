@@ -264,7 +264,7 @@
   "game.win.time": "Sát nhân đã hết thời gian: hành khách thắng!",
   "item.appletrain.bat": "Gậy Bóng Chày",
   "item.appletrain.blackout": "Cúp Điện",
-  "item.appletrain.blackout.tooltip": "Tắt tất cả đèn trên tàu trong 15 đến 20 giây\nKích hoạt ngay lập tức khi mua, thời gian hồi chiêu 5 phút",
+  "item.appletrain.blackout.tooltip": "Tắt tất cả đèn trên tàu trong 15 đến 20 giây",
   "item.appletrain.body_bag": "Túi Đựng Xác",
   "item.appletrain.body_bag.tooltip": "Sử dụng lên xác chết để đóng gói và phi tang\nDùng một lần, thời gian hồi chiêu 5 phút",
   "item.appletrain.champagne": "Rượu Sâm Banh",

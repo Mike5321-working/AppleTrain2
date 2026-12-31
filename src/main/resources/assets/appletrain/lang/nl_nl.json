@@ -264,7 +264,7 @@
   "game.win.time": "De moordenaars raakten door hun tijd heen: de passagiers winnen!",
   "item.appletrain.bat": "Knuppel",
   "item.appletrain.blackout": "Stroomuitval",
-  "item.appletrain.blackout.tooltip": "Zet alle lichten aan boord 15 tot 20 seconden uit\nDirect geactiveerd bij aankoop, 5 minuten cooldown",
+  "item.appletrain.blackout.tooltip": "Zet alle lichten aan boord 15 tot 20 seconden uit",
   "item.appletrain.body_bag": "Lijkzak",
   "item.appletrain.body_bag.tooltip": "Gebruik op een dood lichaam om het in te pakken en te verwijderen\nEenmalig gebruik, 5 minuten cooldown",
   "item.appletrain.champagne": "Champagne",

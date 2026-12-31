@@ -264,7 +264,7 @@
   "game.win.time": "Mördarna fick slut på tid: passagerarna vann!",
   "item.appletrain.bat": "Slagträ",
   "item.appletrain.blackout": "Strömavbrott",
-  "item.appletrain.blackout.tooltip": "Stänger av alla lampor på tåget i 15 till 20 sekunder.\nAktiveras direkt vid köp. 3 minuters fördröjning innan du kan köpa den igen.",
+  "item.appletrain.blackout.tooltip": "Stänger av alla lampor på tåget i 15 till 20 sekunder.",
   "item.appletrain.body_bag": "Liksäck",
   "item.appletrain.body_bag.tooltip": "Använd på ett lik för att ta bort det.\nKan bara användas en gång. 5 minuters fördröjning innan du använda den igen",
   "item.appletrain.champagne": "Champagne",

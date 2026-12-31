@@ -264,7 +264,7 @@
   "game.win.time": "Le temps est écoulé pour les meurtriers : Victoire des passagers !",
   "item.appletrain.bat": "Batte",
   "item.appletrain.blackout": "Coupure de courant",
-  "item.appletrain.blackout.tooltip": "Éteint toutes les lumières du train pendant 15 à 20 secondes\nActivé instantanément à l'achat, 5 minutes de recharge",
+  "item.appletrain.blackout.tooltip": "Éteint toutes les lumières du train pendant 15 à 20 secondes",
   "item.appletrain.body_bag": "Sac mortuaire",
   "item.appletrain.body_bag.tooltip": "Utilisez-le sur un corps pour le faire rentrer dedans et le faire disparaître\nUsage unique, 5 minutes de recharge",
   "item.appletrain.champagne": "Champagne",

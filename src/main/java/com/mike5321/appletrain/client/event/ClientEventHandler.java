@@ -62,7 +62,6 @@ import net.neoforged.neoforge.client.event.MovementInputUpdateEvent;
 import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
 import net.neoforged.neoforge.client.event.RenderGuiLayerEvent;
 import net.neoforged.neoforge.client.event.RenderNameTagEvent;
-import net.neoforged.neoforge.client.event.RenderTooltipEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.client.event.ViewportEvent;
 import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
@@ -78,10 +77,6 @@ import java.util.Set;
  * (HUD overlays, tooltips, fog, FOV pulse, wind camera shake, nametags, movement input, screen interception).
  */
 public final class ClientEventHandler {
-    private static final int TOOLTIP_BACKGROUND = 0xFF160902;
-    private static final int TOOLTIP_BORDER_START = 0xFFC5A244;
-    private static final int TOOLTIP_BORDER_END = 0xFF815A15;
-
     private static final ResourceLocation LAYER_SLEEP_OVERLAY = AppleTrainMod.id("sleep_overlay");
     private static final ResourceLocation LAYER_STAMINA_POSTFX = AppleTrainMod.id("stamina_postfx");
     private static final ResourceLocation LAYER_COLD = AppleTrainMod.id("cold");
@@ -114,7 +109,6 @@ public final class ClientEventHandler {
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onInteractionKeyTriggered);
         NeoForge.EVENT_BUS.addListener(PlayerInteractionInput::onKey);
         NeoForge.EVENT_BUS.addListener(PlayerInteractionInput::onMouseButton);
-        NeoForge.EVENT_BUS.addListener(ClientEventHandler::onTooltipColor);
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onItemTooltip);
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onComputeFovModifier);
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onComputeFogColor);
@@ -301,14 +295,6 @@ public final class ClientEventHandler {
             minecraft.options.keyAttack.setDown(false);
             event.setSwingHand(false);
             event.setCanceled(true);
-        }
-    }
-
-    private static void onTooltipColor(RenderTooltipEvent.Color event) {
-        if (ClientStateCache.isPlayerAliveAndInSurvival()) {
-            event.setBackground(TOOLTIP_BACKGROUND);
-            event.setBorderStart(TOOLTIP_BORDER_START);
-            event.setBorderEnd(TOOLTIP_BORDER_END);
         }
     }
 

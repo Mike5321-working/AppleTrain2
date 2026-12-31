@@ -264,7 +264,7 @@
   "game.win.time": "Los asesinos se quedaron sin tiempo: ¡Los pasajeros ganan!",
   "item.appletrain.bat": "Bate",
   "item.appletrain.blackout": "Apagón",
-  "item.appletrain.blackout.tooltip": "Apaga todas la luces a bordo de 15 a 20 segundos\nActivado en el instante de compra, cooldown de 5 minutos",
+  "item.appletrain.blackout.tooltip": "Apaga todas la luces a bordo de 15 a 20 segundos",
   "item.appletrain.body_bag": "Bolsa para cuerpos",
   "item.appletrain.body_bag.tooltip": "Usala en un cuerpo para quitarlo\nUso único, cooldown de 5 minutos",
   "item.appletrain.champagne": "Champán",

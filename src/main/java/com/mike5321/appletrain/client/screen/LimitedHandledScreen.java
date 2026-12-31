@@ -89,6 +89,7 @@ public abstract class LimitedHandledScreen<T extends AbstractContainerMenu> exte
             if (!isHotbarSlot(slot)) {
                 continue;
             }
+            guiGraphics.fill(slot.x, slot.y, slot.x + 16, slot.y + 16, 0x80000000);
             this.renderHotbarSlot(guiGraphics, slot);
             if (this.isMouseOverSlot(slot, mouseX, mouseY)) {
                 this.hoveredSlot = slot;

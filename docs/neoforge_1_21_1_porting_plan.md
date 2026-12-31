@@ -37,18 +37,18 @@ src/main/
 │   │   ├── MapEffect.java / ModMapEffects.java
 │   │   └── event/                        # NeoForge Event 子类 (AllowPlayerDeathEvent 等 6 个扩展事件)
 │   ├── registry/                         # 全量 DeferredRegister (Blocks/Items/BE/Entities/Sounds/Particles/DataComponents/Tabs/Args)
-│   ├── state/                            # 替代原 15 个 CCA 组件
+│   ├── state/                            # 世界与玩家状态
 │   │   ├── ModAttachments.java           # AttachmentType 注册表 (World / Player / WeaponSkin)
 │   │   ├── world/                        # GameState / TrainState / MapVariables / BlackoutState / GameTime / AutoStart / RoundEnd
-│   │   ├── player/                       # MoodState / ShopState / PoisonState / PsychoState / NoteState / PlayerVars / SkinState
+│   │   ├── player/                       # PlayerPoisonState / PlayerNoteState / PlayerVarsState / PlayerDownedState
 │   │   ├── saved/                        # RoleWeightSavedData (跨局角色权重) + LegacyCcaImporter (可选旧地图迁移)
 │   │   └── sync/                         # StateSyncManager + S2C 状态同步 Payloads
-│   ├── network/                          # 11 个原游戏 CustomPacketPayload + 同步包注册器 (RegisterPayloadHandlersEvent)
+│   ├── network/                          # 玩法 CustomPacketPayload + 同步包注册器 (RegisterPayloadHandlersEvent)
 │   ├── game/                             # GameConstants / GameFunctions / Scheduler / 4 GameModes / 5 MapEffects
 │   ├── block/ & blockentity/             # 交互方块与方块实体 (移除 self-mixin，用 ClientHooks 分边)
 │   ├── item/                             # 武器、工具、饮品、纸条 (重写 IItemExtension.shouldCauseReequipAnimation)
 │   ├── entity/                           # Seat / PlayerBody / Firecracker / Grenade / Note
-│   ├── command/                          # 10 条 /appletrain:* 指令 + 3 个 ArgumentType
+│   ├── command/                          # 9 条 /appletrain:* 指令 + 3 个 ArgumentType
 │   ├── event/                            # 服务端/通用 NeoForge 事件监听器 (替代原通用 Mixin)
 │   ├── client/
 │   │   ├── event/                        # 客户端 NeoForge 事件监听器 (HUD/Tooltip/Fog/FOV/Input/Screen/NameTag/Snow)
@@ -73,7 +73,7 @@ src/main/
 
 ## 三、核心子系统 NeoForge 原生化设计
 
-### 3.1 状态管理与网络同步架构（替代 15 个 CCA 组件）
+### 3.1 状态管理与网络同步架构
 
 原版依赖 Cardinal Components API 的 `AutoSyncedComponent`、`ServerTickingComponent`、`ClientTickingComponent`。在 NeoForge 1.21.1 中采用**分层挂载 + 显式同步管线**：
 
@@ -81,7 +81,7 @@ src/main/
 flowchart LR
     subgraph Server["服务端权威状态"]
         WorldAtt["Level Attachment / SavedData (7 世界状态 + 跨局权重)"]
-        PlayerAtt["Player Attachment (6 玩家状态 + 皮肤)"]
+        PlayerAtt["Player Attachment (4 个玩家状态)"]
     end
 
     subgraph Triggers["同步触发时机"]
@@ -93,8 +93,8 @@ flowchart LR
 
     subgraph Net["NeoForge PacketDistributor"]
         P1["sendToPlayersInDimension (世界级状态)"]
-        P2["sendToPlayer (私有状态: Shop/Note/Mood任务/Vars)"]
-        P3["sendToPlayersTrackingEntityAndSelf (公开状态: Psycho/Poison/Mood值/Skin)"]
+        P2["sendToPlayer (私有状态 Note/Vars)"]
+        P3["sendToPlayersTrackingEntityAndSelf (公开状态 Poison/Downed)"]
     end
 
     subgraph Client["客户端本地镜像"]
@@ -109,8 +109,7 @@ flowchart LR
   - `GameState`（原 `GameWorldComponent`）：`LevelTickEvent.Post` 驱动服务端主循环、`ClientTickEvent.Post` 驱动客户端 Fade/模式循环。
   - `TrainState`（原 `TrainWorldComponent`）：驱动车速、滚动时钟 `time` 与世界时间锁定。
   - `MapVariablesState`、`BlackoutState`、`GameTimeState`、`AutoStartState`、`RoundEndState`。
-- **6 个玩家级状态 + 1 个皮肤状态**（挂载于 `Player` 的 `AttachmentType`，全部不设 `copyOnDeath()` 等价原 `NEVER_COPY`，唯独 `PlayerSkinState` 开启 `copyOnDeath()` 保留玩家所选皮肤）：
-  - `PlayerMoodState`、`PlayerShopState`、`PlayerPoisonState`、`PlayerPsychoState`、`PlayerNoteState`、`PlayerVarsState`、`PlayerSkinState`。
+- **4 个玩家级状态**挂载于 `Player`，包括 `PlayerPoisonState`、`PlayerNoteState`、`PlayerVarsState` 和 `PlayerDownedState`。
   - Tick 统一在 `PlayerTickEvent.Post` 按 `level.isClientSide` 分发，不再需要 CCA 的 Tick 反射注册。
 - **1 个跨局权重存储**（原 `ScoreboardRoleSelectorComponent`）：
   - 迁移为绑定 Overworld 的 **`RoleWeightSavedData extends SavedData`**（无需同步给普通客户端，仅管理员执行 `/appletrain:gameSettings weights check` 时查询输出）。
@@ -133,7 +132,7 @@ flowchart LR
 
 这是遵循“**尽量改用 NeoForge 原生事件**”的核心重构蓝图：
 
-#### A. 直接移除（8 个）
+#### A. 直接移除（9 个）
 | 原 Fabric Mixin | 移除原因与替代方式 |
 |---|---|
 | `AbstractBlockSettingsMixin` | 直接使用 `BlockBehaviour.Properties.ofFullCopy(Blocks.BARRIER).noCollission()`，同时彻底删除 `BlockSettingsAdditions` 与接口注入 |
@@ -143,8 +142,9 @@ flowchart LR
 | `client/self/BeveragePlateBlockEntityMixin` | 自有类分边技巧，改由 `BeveragePlateBlockEntity.clientTick` 调用 `ClientParticleHooks` |
 | `client/self/NoteItemMixin` | 自有类分边技巧，改由 `NoteItem.use` 在 `level.isClientSide` 调用 `ClientScreenHooks.openNoteScreen()` |
 | `client/self/TrimmedBedBlockEntityMixin` | 自有类分边技巧，改由 `TrimmedBedBlockEntity.clientTick` 调用 `ClientParticleHooks` |
+| `client/ui/TooltipBackgroundRendererMixin` | 物品提示使用原版配色和边框 |
 
-#### B. 替换为 NeoForge 1.21.1 原生事件 / 扩展接口（19 个）
+#### B. 替换为 NeoForge 1.21.1 原生事件 / 扩展接口（18 个）
 | 原 Fabric Mixin | NeoForge 原生替代方案 |
 |---|---|
 | `ItemEntityMixin`（枪械拾取规则） | `ItemEntityPickupEvent.Pre`（不满足无辜/非丢枪者/未持枪条件时 `setCanPickup(TriState.FALSE)`） |
@@ -160,8 +160,7 @@ flowchart LR
 | `client/scenery/WorldRendererMixin`（暴风雪雾效部分） | `ViewportEvent.RenderFog` 设球形雾 `0~130` / `0~200` |
 | `client/scenery/CameraMixin`（迎风旋转抖动部分） | `ViewportEvent.ComputeCameraAngles`（位置微小偏移保留 5 行 `CameraMixin` 或合并处理） |
 | `client/scenery/ClientWorldMixin`（雪花生成部分） | `ClientTickEvent.Post` 刷雪花粒子（`BLOCK_MARKER_ITEMS` 仅需极简注册/反射） |
-| `client/ui/InGameHudMixin`（HUD 渲染与屏蔽） | `RegisterGuiLayersEvent` 注册 6 个自定义 HUD 层 + 睡眠/黑屏 Fade 层；`RenderGuiLayerEvent.Pre` 取消原版状态栏/经验条/Tab 列表/准星/原版睡眠遮罩（仅自定义快捷栏贴图覆写或整体替换 `HOTBAR` 层） |
-| `client/ui/TooltipBackgroundRendererMixin`（金边黑底 Tooltip） | `RenderTooltipEvent.Color` 直接设置 `background` / `borderStart` / `borderEnd` |
+| `client/ui/InGameHudMixin`（HUD 渲染与屏蔽） | `RegisterGuiLayersEvent` 注册自定义 HUD 和遮罩图层。`RenderGuiLayerEvent.Pre` 取消原版状态栏/经验条/Tab 列表/准星/原版睡眠遮罩。快捷栏与选中格使用原版贴图 |
 | `client/items/ClientPlayerEntityMixin`（吃喝/蓄力不减速） | `MovementInputUpdateEvent` 恢复 `isUsingItem()` 带来的 `0.2f` 移速衰减 |
 | `client/items/HeldItemRendererMixin`（忽略枪械 NBT 重举动画部分） | `PistolItem` 直接覆写 NeoForge `IItemExtension.shouldCauseReequipAnimation` 返回 `false` |
 | `WatheClient` 原 `ClientPreAttackCallback` | `InputEvent.InteractionKeyMappingTriggered`（监听 `isAttack()`） |
@@ -216,7 +215,7 @@ flowchart LR
 - **任务清单**：
   1. 用 `DeferredRegister` 完整迁移全部静态内容：
      - `ModDataComponents`（`OWNER`、`POISONER`、`USED`）
-     - `ModSounds`（34 音效 + `VENT_SHAFT` SoundType）
+     - `ModSounds`（音效事件 + `VENT_SHAFT` SoundType）
      - `ModParticles`（6 种 `SimpleParticleType`）
      - `ModBlocks`（205 方块 + 全部方块子类与属性枚举，包含 `BlockSetType` 与可燃属性 `BlockBehaviour`/NeoForge 火焰钩子）
      - `ModItems`（22 物品 + 3 个 `CreativeModeTab`）
@@ -229,23 +228,23 @@ flowchart LR
 
 ### Phase 2：状态管理层、网络通信与命令系统（预计 1.5~2 天）
 - **任务清单**：
-  1. 实现 `ModAttachments` 与全部 7 世界状态 + 6 玩家状态 + 1 玩家武器皮肤状态 + `RoleWeightSavedData`。
-  2. 实现 `StateSyncManager` 与 S2C 同步包，通过 `RegisterPayloadHandlersEvent` 注册全部 **11 个玩法 Payload + 状态同步 Payloads**，挂载进服/切维/追踪同步钩子。
+  1. 实现 `ModAttachments` 与世界状态、4 个玩家状态和 `RoleWeightSavedData`。
+  2. 实现 `StateSyncManager` 与 S2C 同步包，通过 `RegisterPayloadHandlersEvent` 注册全部 **玩法 Payload + 状态同步 Payloads**，挂载进服/切维/追踪同步钩子。
   3. 编写可选的 `LegacyCcaImporter`（若 `enableLegacyWatheMapCompat = true` 且世界存在 `data/cardinal_world_components.dat`，首次加载自动导入 `MapVariables` 坐标与预设区域）。
-  4. 迁移 `Scheduler`（挂 `ServerTickEvent.Post`）与全部 10 条 `/appletrain:*` 指令，**移除所有 `executeSupporterCommand` 与硬编码 UUID 校验**，统一改用 `source.hasPermission(2)`。
-- **验收标准**：单人及联机测试 `/appletrain:mapVariables`、`/appletrain:gameSettings`、`/appletrain:setVisual`、`/appletrain:setMoney`、`/appletrain:setTimer`，验证服务端修改能实时同步到所有客户端并在重启世界后持久化不丢失。
+  4. 迁移 `Scheduler`（挂 `ServerTickEvent.Post`）与全部 9 条 `/appletrain:*` 指令，**移除所有 `executeSupporterCommand` 与硬编码 UUID 校验**，统一改用 `source.hasPermission(2)`。
+- **验收标准**：单人及联机测试 `/appletrain:mapVariables`、`/appletrain:gameSettings`、`/appletrain:setVisual`、`/appletrain:setTimer`，验证服务端修改能实时同步到所有客户端并在重启世界后持久化不丢失。
 
 ### Phase 3：核心玩法引擎与 NeoForge 原生事件迁移（预计 2 天）
 - **任务清单**：
   1. 迁移 `api/*`（`Role`、`GameMode`、`MapEffect` 及 6 个改写为 NeoForge `Event` 子类的扩展事件）和 `game/*`（`GameConstants`、`GameFunctions`、4 种游戏模式、5 种地图氛围）。
-  2. 编写服务端/通用事件处理器（`GameplayEventHandler`），落实前述 19 项中的通用/服务端事件替代（攻击/球棒秒杀、进食与下毒、枪械拾取限制、睡眠与蝎子毒发、冲刺体力、属性修饰符等），并补齐 6 个精简通用 Mixin。
+  2. 编写服务端/通用事件处理器（`GameplayEventHandler`），落实前述 18 项中的通用/服务端事件替代（攻击/球棒秒杀、进食与下毒、枪械拾取限制、睡眠与蝎子毒发、冲刺体力、属性修饰符等），并补齐 6 个精简通用 Mixin。
   3. 完成全套玩法道具闭环：左轮（15 格射线、误杀掉枪、递增走火反杀）、德林杰（击杀自动装弹）、小刀（蓄力刺杀 + 击退）、手雷、鞭炮、毒药瓶、蝎子、撬锁器（开锁/卡门）、撬棍（破门）、裹尸袋、纸条、疯癫模式、全车停电、列车热克隆重置。
-- **验收标准**：使用测试地图或 `The Harpy Express.zip` 完整跑通 `murder`、`secret_murder`、`loose_ends`、`discovery` 四种模式从开局→任务→商店购买→击杀/投毒/停电/疯癫→胜负结算→地图自动重置的完整逻辑链路。
+- **验收标准**：在模块化列车上验证 `harpy_journey` 从登车、任务到结算和地图重置的完整流程。保留旧版 `murder` 的存档兼容测试，确认杀手开局不会额外获得武器。
 
 ### Phase 4：客户端渲染、UI 系统与原版列车景物滚动（预计 2~2.5 天）
 - **任务清单**：
-  1. **原生客户端事件层**：实现 Tooltip 配色（`RenderTooltipEvent.Color`）、中毒 FOV 脉动（`ComputeFovModifierEvent`）、暴风雪雾效与午夜雾色（`ViewportEvent.RenderFog` / `ComputeFogColor`）、相机风噪抖动（`ViewportEvent.ComputeCameraAngles`）、露天雪花（`ClientTickEvent.Post`）、名牌隐藏/变色（`RenderNameTagEvent`）、自定义库存界面拦截（`ScreenEvent.Opening`）、HUD 图层注册与原版 HUD 屏蔽（`RegisterGuiLayersEvent` / `RenderGuiLayerEvent.Pre`）、左键开枪输入拦截（`InputEvent.InteractionKeyMappingTriggered`）。
-  2. **自定义界面与 HUD**：迁移 `LimitedInventoryScreen`（含 12 格杀手商店）、`NoteScreen`、以及 6 个 HUD 渲染器（心情与任务列表、角色名、开局/结算动画、金币栏、倒计时、大厅人数、动态准星）。
+  1. **原生客户端事件层**：实现中毒 FOV 脉动（`ComputeFovModifierEvent`）、暴风雪雾效与午夜雾色（`ViewportEvent.RenderFog` / `ComputeFogColor`）、相机风噪抖动（`ViewportEvent.ComputeCameraAngles`）、露天雪花（`ClientTickEvent.Post`）、名牌隐藏/变色（`RenderNameTagEvent`）、自定义库存界面拦截（`ScreenEvent.Opening`）、HUD 图层注册与原版 HUD 屏蔽（`RegisterGuiLayersEvent` / `RenderGuiLayerEvent.Pre`）、左键开枪输入拦截（`InputEvent.InteractionKeyMappingTriggered`）。
+  2. **自定义界面与 HUD**：保留列车主菜单动画。原版菜单全景由 Minecraft 或当前资源包提供。精简背包 `LimitedInventoryScreen` 仅绘制九格物品栏和个人旅程面板，保留物品提示、`NoteScreen` 和游戏 HUD。
   3. **模型与渲染器**：
      - 迁移刀（4 皮肤）与左轮（6 皮肤）动态模型，改用 NeoForge `ModelEvent.RegisterAdditional` + `ModelEvent.ModifyBakingResult` + `BakedModelWrapper`（支持 `DEFAULT` / `IN_HAND` 形态切换）。
      - 迁移 4 个 BER（门动画、旋转车轮、餐盘物品、汽笛链条）与 4 个 ER（腐烂露骸骨尸体、纸条、鞭炮、手雷）及第一人称 `HandParticleManager` + 第三人称枪口粒子。
@@ -277,7 +276,7 @@ flowchart LR
 1. **Yarn → MojMap 与 `LevelRenderer` 签名差异**：
    - 原版 `SceneryWorldRendererMixin` 注入的是 `WorldRenderer.renderLayer` 与匿名/合成方法 `method_52816`（视锥体设置）。在 NeoForge 1.21.1 MojMap 中，对应方法是 `LevelRenderer.renderSectionLayer` 和 `LevelRenderer.prepareCullFrustum`，且 NeoForge 自身对 `LevelRenderer` 有补丁，编写 Mixin 时必须对照反编译后的 NeoForge 1.21.1 源码精确核对字节码注入点。
 2. **原生 `RegisterGuiLayersEvent` 与原版睡眠/淡入淡出遮罩层级**：
-   - 原版 `InGameHudMixin` 把睡眠紫黑遮罩移到 HUD 之下、把游戏开局/结束黑屏遮罩放在最顶层；迁移到 NeoForge `RegisterGuiLayersEvent` 时需注意 `registerBelow` / `registerAbove` 的相对层级顺序，避免黑屏 Fade 盖不住商店或角色文字。
+   - 原版 `InGameHudMixin` 把睡眠紫黑遮罩移到 HUD 之下、把游戏开局/结束黑屏遮罩放在最顶层；迁移到 NeoForge `RegisterGuiLayersEvent` 时需注意 `registerBelow` / `registerAbove` 的相对层级顺序，避免黑屏 Fade 盖不住角色文字。
 3. **客户端缓存空指针保护**：
    - 原代码 `WatheClient.gameComponent` / `trainComponent` / `moodComponent` 依赖 `START_WORLD_TICK` 缓存，在玩家刚进服前几帧（或切换世界瞬间）容易出现 `null`。移植时统一封装带空检查的 `ClientStateCache` 访问方法，彻底杜绝进服瞬间 NPE。
 4. **物理分边（Dedicated Server Safety）**：

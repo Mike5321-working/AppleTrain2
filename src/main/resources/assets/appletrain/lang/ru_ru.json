@@ -264,7 +264,7 @@
   "game.win.time": "Время вышло: пассажиры победили!",
   "item.appletrain.bat": "Бита",
   "item.appletrain.blackout": "Отключение света",
-  "item.appletrain.blackout.tooltip": "Выключает весь свет в поезде на 15-20 секунд\nСрабатывает сразу после покупки, перезарядка 5 минут",
+  "item.appletrain.blackout.tooltip": "Выключает весь свет в поезде на 15-20 секунд",
   "item.appletrain.body_bag": "Мешок для тела",
   "item.appletrain.body_bag.tooltip": "Используйте на труп, чтобы убрать его\nОдноразовый, перезарядка 5 минут",
   "item.appletrain.champagne": "Шампанское",

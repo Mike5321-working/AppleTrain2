@@ -71,7 +71,6 @@ public final class GameConstants {
         ITEM_COOLDOWNS.put(ModItems.LOCKPICK.get(), getInTicks(3, 0));
         ITEM_COOLDOWNS.put(ModItems.CROWBAR.get(), getInTicks(0, 10));
         ITEM_COOLDOWNS.put(ModItems.BODY_BAG.get(), getInTicks(5, 0));
-        ITEM_COOLDOWNS.put(ModItems.BLACKOUT.get(), getInTicks(3, 0));
     }
 
     public static int getInTicks(int minutes, int seconds) {

@@ -263,7 +263,7 @@
   "game.win.time": "O tempo dos assassinos acabou: os passageiros vencem!",
   "item.appletrain.bat": "Taco",
   "item.appletrain.blackout": "Apagão",
-  "item.appletrain.blackout.tooltip": "Desliga todas as luzes a bordo por 15 a 20 segundos\nAtivada instantaneamente na compra, recarga de 5 minutos",
+  "item.appletrain.blackout.tooltip": "Desliga todas as luzes a bordo por 15 a 20 segundos",
   "item.appletrain.body_bag": "Saco Mortuário",
   "item.appletrain.body_bag.tooltip": "Use em um cadáver para ensacá-lo e removê-lo\nUso único, recarga de 5 minutos",
   "item.appletrain.champagne": "Champanhe",

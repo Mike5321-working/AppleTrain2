@@ -33,7 +33,6 @@ public final class ModItemTooltips {
         addCooldownText(ModItems.LOCKPICK.get(), tooltipList, itemStack);
         addCooldownText(ModItems.CROWBAR.get(), tooltipList, itemStack);
         addCooldownText(ModItems.BODY_BAG.get(), tooltipList, itemStack);
-        addCooldownText(ModItems.BLACKOUT.get(), tooltipList, itemStack);
 
         addTooltipForItem(ModItems.KNIFE.get(), itemStack, tooltipList);
         addTooltipForItem(ModItems.REVOLVER.get(), itemStack, tooltipList);

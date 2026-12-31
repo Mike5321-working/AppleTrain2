@@ -264,7 +264,7 @@
   "game.win.time": "Den Mördern ist die Zeit ausgegangen: Die Passagiere gewinnen!",
   "item.appletrain.bat": "Schläger",
   "item.appletrain.blackout": "Stromausfall",
-  "item.appletrain.blackout.tooltip": "Schaltet alle Lichter an Bord für 15 bis 20 Sekunden aus\nWird beim Kauf sofort aktiviert, 5 Minuten Abklingzeit",
+  "item.appletrain.blackout.tooltip": "Schaltet alle Lichter an Bord für 15 bis 20 Sekunden aus",
   "item.appletrain.body_bag": "Leichensack",
   "item.appletrain.body_bag.tooltip": "Benutze ihn an einer Leiche, um sie einzupacken und zu entfernen\nEinmalige Nutzung, 5 Minuten Abklingzeit",
   "item.appletrain.champagne": "Champagner",

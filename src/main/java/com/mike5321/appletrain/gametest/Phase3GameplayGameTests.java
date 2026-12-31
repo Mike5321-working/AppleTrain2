@@ -33,6 +33,7 @@ import com.mike5321.appletrain.registry.ModBlocks;
 import com.mike5321.appletrain.registry.ModDataComponents;
 import com.mike5321.appletrain.registry.ModEntities;
 import com.mike5321.appletrain.registry.ModItems;
+import com.mike5321.appletrain.registry.ModItemTags;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.player.PlayerPoisonState;
 import com.mike5321.appletrain.state.sync.SyncPlayerStatePayload;
@@ -642,6 +643,9 @@ public final class Phase3GameplayGameTests {
             UUID killerId = game.getAllKillerTeamPlayers().getFirst();
             ServerPlayer killerPlayer = level.getServer().getPlayerList().getPlayer(killerId);
             helper.assertTrue(killerPlayer != null, "Killer player should exist");
+            helper.assertFalse(killerPlayer.getInventory().contains(stack ->
+                            stack.is(ModItems.KNIFE.get()) || stack.is(ModItemTags.GUNS) || stack.is(ModItems.BAT.get())),
+                    "Murder must not give the killer a starting weapon");
             GameFunctions.killPlayer(killerPlayer, true, null, GameConstants.DeathReasons.GUN);
             ModGameModes.MURDER.tickServerGameLoop(level, game);
             helper.assertTrue(game.getGameStatus() == GameState.GameStatus.STOPPING, "Killing all killers should trigger STOPPING");
