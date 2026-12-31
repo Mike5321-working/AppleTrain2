@@ -3,7 +3,6 @@ package com.mike5321.appletrain.mixin.client;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mike5321.appletrain.client.scenery.SceneryClientManager;
-import com.mike5321.appletrain.client.state.ClientStateCache;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LightTexture;
@@ -18,12 +17,13 @@ import org.spongepowered.asm.mixin.injection.At;
  * <ul>
  *   <li>Smoothly attenuates sky-light inside the carriage when the train enters a tunnel while
  *       preserving warm interior carriage lamps and tunnel block-lights.</li>
- *   <li>Replaces vanilla's final +0.04 ambient lightmap floor with true darkness (-0.04) and
- *       interpolates up to +0.5 when Instinct night-vision is held.</li>
+ *   <li>Replaces vanilla's final +0.04 ambient lightmap floor with true darkness (-0.04).</li>
  * </ul>
  */
 @Mixin(LightTexture.class)
 public abstract class TrueDarknessLightTextureMixin {
+    private static final float TRUE_DARKNESS_FLOOR = -0.04f;
+
     @WrapOperation(
             method = "updateLightTexture",
             at = @At(
@@ -52,7 +52,7 @@ public abstract class TrueDarknessLightTextureMixin {
                     ordinal = 6
             )
     )
-    private Vector3f appletrain$trueDarknessAndInstinctVision(
+    private Vector3f appletrain$trueDarknessAmbientFloor(
             Vector3f instance,
             Vector3fc other,
             float t,
@@ -60,9 +60,7 @@ public abstract class TrueDarknessLightTextureMixin {
     ) {
         Minecraft client = Minecraft.getInstance();
         if (client.player != null && client.level != null) {
-            float partialTick = client.getTimer().getGameTimeDeltaPartialTick(false);
-            float instinct = Mth.lerp(partialTick, ClientStateCache.prevInstinctLightLevel, ClientStateCache.instinctLightLevel);
-            return original.call(instance, new Vector3f(0.75f, 0.75f, 0.75f), instinct);
+            return original.call(instance, new Vector3f(0.75f, 0.75f, 0.75f), TRUE_DARKNESS_FLOOR);
         }
         return original.call(instance, other, t);
     }

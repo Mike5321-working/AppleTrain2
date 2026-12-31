@@ -294,6 +294,32 @@
     ],
     "subtitle": "subtitles.item.revolver.shoot"
   },
+  "stamina.cough": {
+    "sounds": [
+      "appletrain:stamina/cough_1",
+      "appletrain:stamina/cough_2",
+      "appletrain:stamina/cough_3",
+      "appletrain:stamina/cough_4"
+    ],
+    "subtitle": "subtitles.stamina.cough"
+  },
+  "stamina.dizzy_pulse": {
+    "sounds": [
+      "appletrain:stamina/dizzy_pulse_1",
+      "appletrain:stamina/dizzy_pulse_2",
+      "appletrain:stamina/dizzy_pulse_3"
+    ],
+    "subtitle": "subtitles.stamina.dizzy_pulse"
+  },
+  "stamina.pant": {
+    "sounds": [
+      "appletrain:stamina/pant_1",
+      "appletrain:stamina/pant_2",
+      "appletrain:stamina/pant_3",
+      "appletrain:stamina/pant_4"
+    ],
+    "subtitle": "subtitles.stamina.pant"
+  },
   "ui.piano": {
     "sounds": [
       "appletrain:ui/piano"

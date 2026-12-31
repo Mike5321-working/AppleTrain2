@@ -315,7 +315,7 @@
   "game.win.time": "The killers ran out of time: the passengers win!",
   "item.appletrain.bat": "Bat",
   "item.appletrain.blackout": "Blackout",
-  "item.appletrain.blackout.tooltip": "Turn off all lights aboard for 15 to 20 seconds\nUse your instinct [left-alt] to see your targets in the dark\nActivated instantly on purchase, 5 minute cooldown",
+  "item.appletrain.blackout.tooltip": "Turn off all lights aboard for 15 to 20 seconds\nActivated instantly on purchase, 5 minute cooldown",
   "item.appletrain.body_bag": "Body Bag",
   "item.appletrain.body_bag.tooltip": "Use on a dead body or downed player to execute, bag up, and remove it\nSingle use, 5 minute cooldown",
   "item.appletrain.champagne": "Champagne",
@@ -469,7 +469,6 @@
   "gui.appletrain.console.option.end_window": "End window",
   "gui.appletrain.console.option.room": "Room",
   "gui.appletrain.console.option.fragile": "Fragile",
-  "key.appletrain.instinct": "Instinct",
   "appletrain.gui.interaction.title": "Talking to %s",
   "appletrain.gui.interaction.gift": "Gift",
   "appletrain.gui.interaction.trade": "Trade",
@@ -578,5 +577,8 @@
   "subtitles.downed.dragger_step": "Heavy footsteps",
   "subtitles.downed.drag_drop": "Body lowered",
   "subtitles.downed.rescue_wrap": "Bandage wrapping",
-  "subtitles.downed.rescue_up": "Lifted to feet"
+  "subtitles.downed.rescue_up": "Lifted to feet",
+  "subtitles.stamina.pant": "Heavy panting",
+  "subtitles.stamina.cough": "Exhausted coughing",
+  "subtitles.stamina.dizzy_pulse": "Pulse pounding"
 }

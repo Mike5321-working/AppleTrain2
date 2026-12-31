@@ -264,6 +264,7 @@ public final class GameFunctions {
             player.getData(ModAttachments.PLAYER_VARS).reset();
             player.getData(ModAttachments.PLAYER_NOTE).reset();
             player.getData(ModAttachments.PLAYER_DOWNED).reset();
+            resetPlayerStamina(player);
             VoiceChatCompat.resetPlayer(player.getUUID());
 
             HashSet<Item> cooldownItems = new HashSet<>(player.getCooldowns().cooldowns.keySet());
@@ -352,6 +353,7 @@ public final class GameFunctions {
         player.getData(ModAttachments.PLAYER_VARS).reset();
         player.getData(ModAttachments.PLAYER_NOTE).reset();
         player.getData(ModAttachments.PLAYER_DOWNED).reset();
+        resetPlayerStamina(player);
 
         HashSet<Item> cooldownItems = new HashSet<>(player.getCooldowns().cooldowns.keySet());
         for (Item item : cooldownItems) {
@@ -365,6 +367,24 @@ public final class GameFunctions {
         MapVariablesState.PosWithOrientation spawnPos = player.level().getData(ModAttachments.MAP_VARIABLES).getSpawnPos();
         player.teleportTo(player.serverLevel(), spawnPos.pos.x, spawnPos.pos.y, spawnPos.pos.z, spawnPos.yaw, spawnPos.pitch);
         player.connection.resetPosition();
+    }
+
+    public static void resetPlayerStamina(@Nullable Player player) {
+        if (player instanceof PlayerStaminaAccess access) {
+            access.appletrain$resetStamina();
+        }
+    }
+
+    public static float getPlayerStaminaRatio(@Nullable Player player) {
+        return player instanceof PlayerStaminaAccess access ? access.appletrain$getStaminaRatio() : 1.0f;
+    }
+
+    public static boolean isPlayerSprintExhausted(@Nullable Player player) {
+        return player instanceof PlayerStaminaAccess access && access.appletrain$isSprintExhausted();
+    }
+
+    public static boolean isPlayerInExhaustionPenaltyZone(@Nullable Player player) {
+        return player instanceof PlayerStaminaAccess access && access.appletrain$isInExhaustionPenaltyZone();
     }
 
     public static boolean shouldRestrictGameplay(boolean enabled, @Nullable Player player, @Nullable GameType mode) {

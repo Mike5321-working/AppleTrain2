@@ -18,13 +18,13 @@ public final class ModRoles {
     public static final Map<ResourceLocation, Role> ROLES_BY_ID = new LinkedHashMap<>();
 
     public static final Role TRAVELER = registerRole(new Role(
-            AppleTrainMod.id("traveler"), 0xDEC999, false, false, GameConstants.getInTicks(0, 10), true));
+            AppleTrainMod.id("traveler"), 0xDEC999, false, false, GameConstants.MAX_SPRINT_TICKS, true));
     public static final Role CIVILIAN = registerRole(new Role(
-            AppleTrainMod.id("civilian"), 0x36E51B, true, false, GameConstants.getInTicks(0, 10), false));
+            AppleTrainMod.id("civilian"), 0x36E51B, true, false, GameConstants.MAX_SPRINT_TICKS, false));
     public static final Role VIGILANTE = registerRole(new Role(
-            AppleTrainMod.id("vigilante"), 0x1B8AE5, true, false, GameConstants.getInTicks(0, 10), false));
+            AppleTrainMod.id("vigilante"), 0x1B8AE5, true, false, GameConstants.MAX_SPRINT_TICKS, false));
     public static final Role KILLER = registerRole(new Role(
-            AppleTrainMod.id("killer"), 0xC13838, false, true, -1, true));
+            AppleTrainMod.id("killer"), 0xC13838, false, true, GameConstants.MAX_SPRINT_TICKS, true));
 
     private ModRoles() {
     }

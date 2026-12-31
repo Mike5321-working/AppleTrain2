@@ -100,7 +100,6 @@ public class AppleTrainClient {
     }
 
     private void onRegisterKeyMappings(final RegisterKeyMappingsEvent event) {
-        event.register(ClientStateCache.INSTINCT_KEY);
         event.register(ClientStateCache.REVIVE_KEY);
         event.register(ClientStateCache.DRAG_KEY);
     }

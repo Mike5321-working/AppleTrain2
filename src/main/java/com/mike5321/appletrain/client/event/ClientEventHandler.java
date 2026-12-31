@@ -14,6 +14,7 @@ import com.mike5321.appletrain.client.screen.AppleTrainTitleScreen;
 import com.mike5321.appletrain.client.screen.JourneyPanel;
 import com.mike5321.appletrain.client.screen.LimitedInventoryScreen;
 import com.mike5321.appletrain.client.screen.NoteScreen;
+import com.mike5321.appletrain.client.stamina.StaminaClientController;
 import com.mike5321.appletrain.client.state.ClientStateCache;
 import com.mike5321.appletrain.client.util.BackgroundAmbienceManager;
 import com.mike5321.appletrain.client.util.ClientOptionLocker;
@@ -77,6 +78,7 @@ public final class ClientEventHandler {
     private static final int TOOLTIP_BORDER_END = 0xFF815A15;
 
     private static final ResourceLocation LAYER_SLEEP_OVERLAY = AppleTrainMod.id("sleep_overlay");
+    private static final ResourceLocation LAYER_STAMINA_POSTFX = AppleTrainMod.id("stamina_postfx");
     private static final ResourceLocation LAYER_DOWNED_POSTFX = AppleTrainMod.id("downed_postfx");
     private static final ResourceLocation LAYER_CROSSHAIR = AppleTrainMod.id("crosshair");
     private static final ResourceLocation LAYER_MAIN_HUD = AppleTrainMod.id("main_hud");
@@ -123,6 +125,8 @@ public final class ClientEventHandler {
     public static void onRegisterGuiLayers(RegisterGuiLayersEvent event) {
         // Sleep overlay below HUD elements (replaces InGameHudMixin.renderMiscOverlays)
         event.registerBelow(VanillaGuiLayers.CROSSHAIR, LAYER_SLEEP_OVERLAY, ClientEventHandler::renderSleepOverlay);
+        // Low-stamina vertigo / dizziness screen vignette & arterial pulse below crosshair & HUD
+        event.registerBelow(VanillaGuiLayers.CROSSHAIR, LAYER_STAMINA_POSTFX, StaminaClientController::renderPostFx);
         // Victim 1P near-death screen effects below crosshair & HUD
         event.registerBelow(VanillaGuiLayers.CROSSHAIR, LAYER_DOWNED_POSTFX, DownedOverlayRenderer::renderPostFx);
         // Custom dynamic crosshair replacing vanilla crosshair for survival/adventure players
@@ -233,6 +237,7 @@ public final class ClientEventHandler {
             ClientStateCache.tickWorldStates(minecraft.level);
             DownedClientController.tick(minecraft);
             DownedWorldEffects.tick(minecraft.level);
+            StaminaClientController.tick(minecraft);
             if (minecraft.player != null) {
                 TimeRenderer.tick();
             }
@@ -249,6 +254,7 @@ public final class ClientEventHandler {
         ClientStateCache.clear();
         DownedClientController.clear();
         DownedWorldEffects.clear();
+        StaminaClientController.clear();
         RoleNameRenderer.reset();
         RoundTextRenderer.reset();
         TimeRenderer.reset();
@@ -300,6 +306,7 @@ public final class ClientEventHandler {
         float mult = PoisonUtils.getFovMultiplier(1f, poisonState);
         if (player instanceof LocalPlayer local) {
             mult *= DownedClientController.computeFovMultiplier(local);
+            mult *= StaminaClientController.computeFovMultiplier();
         }
         if (mult != 1f) {
             event.setNewFovModifier(event.getNewFovModifier() * mult);
@@ -333,11 +340,14 @@ public final class ClientEventHandler {
         }
         float partialTick = (float) event.getPartialTick();
 
-        // 1. V8 Downed / Drag / Rescue / Rising / Weakness camera yaw, roll & pitch choreography
+        // 1. V8 Downed / Drag / Rescue / Rising / Weakness + Low-Stamina Vertigo & Cough choreography
         if (Minecraft.getInstance().options.getCameraType().isFirstPerson()) {
-            float yawOff = DownedClientController.computeCameraYawOffsetDegrees(player, partialTick);
-            float roll = DownedClientController.computeCameraRollDegrees(player, partialTick);
-            float pitchOff = DownedClientController.computeCameraPitchOffsetDegrees(player, partialTick);
+            float yawOff = DownedClientController.computeCameraYawOffsetDegrees(player, partialTick)
+                    + StaminaClientController.computeCameraYawOffsetDegrees(partialTick);
+            float roll = DownedClientController.computeCameraRollDegrees(player, partialTick)
+                    + StaminaClientController.computeCameraRollDegrees(partialTick);
+            float pitchOff = DownedClientController.computeCameraPitchOffsetDegrees(player, partialTick)
+                    + StaminaClientController.computeCameraPitchOffsetDegrees(partialTick);
             if (yawOff != 0f) {
                 event.setYaw(event.getYaw() + yawOff);
             }

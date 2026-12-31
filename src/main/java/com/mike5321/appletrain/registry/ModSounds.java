@@ -84,6 +84,11 @@ public final class ModSounds {
     public static final DeferredHolder<SoundEvent, SoundEvent> DOWNED_RESCUE_WRAP = register("downed.rescue_wrap");
     public static final DeferredHolder<SoundEvent, SoundEvent> DOWNED_RESCUE_UP = register("downed.rescue_up");
 
+    // Stamina / Exhaustion / Dizziness (CC0 FSD50K + sound-effects synthesis)
+    public static final DeferredHolder<SoundEvent, SoundEvent> STAMINA_PANT = register("stamina.pant");
+    public static final DeferredHolder<SoundEvent, SoundEvent> STAMINA_COUGH = register("stamina.cough");
+    public static final DeferredHolder<SoundEvent, SoundEvent> STAMINA_DIZZY_PULSE = register("stamina.dizzy_pulse");
+
     private ModSounds() {
     }
 

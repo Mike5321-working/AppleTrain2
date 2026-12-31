@@ -7,8 +7,6 @@ import com.mike5321.appletrain.client.render.HandParticleManager;
 import com.mike5321.appletrain.client.render.MatrixParticleManager;
 import com.mike5321.appletrain.client.render.ModRenderTypes;
 import com.mike5321.appletrain.client.screen.LuggageScreen;
-import com.mike5321.appletrain.entity.FirecrackerEntity;
-import com.mike5321.appletrain.entity.NoteEntity;
 import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.item.RevolverItem;
@@ -50,7 +48,6 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
@@ -76,13 +73,6 @@ public final class ClientStateCache {
     private static final int MAX_PENDING_PLAYER_STATES = 64;
     private static final Map<Integer, Map<PlayerStateKind, CompoundTag>> PENDING_PLAYER_STATES = new ConcurrentHashMap<>();
 
-    public static final KeyMapping INSTINCT_KEY = new KeyMapping(
-            "key." + AppleTrainMod.MOD_ID + ".instinct",
-            InputConstants.Type.KEYSYM,
-            GLFW.GLFW_KEY_LEFT_ALT,
-            "category." + AppleTrainMod.MOD_ID + ".keybinds"
-    );
-
     public static final KeyMapping REVIVE_KEY = new KeyMapping(
             "key." + AppleTrainMod.MOD_ID + ".revive",
             InputConstants.Type.KEYSYM,
@@ -96,9 +86,6 @@ public final class ClientStateCache {
             GLFW.GLFW_KEY_G,
             "category." + AppleTrainMod.MOD_ID + ".keybinds"
     );
-
-    public static float prevInstinctLightLevel = -0.04f;
-    public static float instinctLightLevel = -0.04f;
 
     private static float masterSoundLevel = 1.0f;
     private static boolean prevGameRunning = false;
@@ -136,8 +123,6 @@ public final class ClientStateCache {
         PENDING_PLAYER_STATES.clear();
         HAND_PARTICLE_MANAGER.clear();
         MatrixParticleManager.clear();
-        prevInstinctLightLevel = -0.04f;
-        instinctLightLevel = -0.04f;
         prevGameRunning = false;
         enforceGameplayRestrictions = true;
 
@@ -256,37 +241,8 @@ public final class ClientStateCache {
         return game != null && player != null && game.canUseKillerFeatures(player);
     }
 
-    public static boolean isInstinctEnabled() {
-        return INSTINCT_KEY.isDown() && ((isKiller() && isPlayerAliveAndInSurvival()) || isPlayerSpectatingOrCreative());
-    }
-
     public static boolean shouldDisableHudAndDebug() {
         return shouldEnforceRestrictionsForLocalPlayer();
-    }
-
-    public static int getInstinctHighlight(@Nullable Entity target) {
-        if (target == null || !isInstinctEnabled()) {
-            return -1;
-        }
-        if (target instanceof ItemEntity || target instanceof NoteEntity || target instanceof FirecrackerEntity) {
-            return 0xDB9D00;
-        }
-        if (target instanceof Player player) {
-            if (GameFunctions.isPlayerSpectatingOrCreative(player)) {
-                return -1;
-            }
-            GameState game = getGameState();
-            if (game == null) {
-                return -1;
-            }
-            // Unlisted players include both civilians and vigilantes. Never infer killer from absence.
-            if (game.getRole(player) == null || game.isInnocent(player)) {
-                return 0x4EDD35;
-            } else {
-                return 0xDD0000;
-            }
-        }
-        return -1;
     }
 
     public static void tickWorldStates(@NotNull ClientLevel level) {
@@ -298,15 +254,6 @@ public final class ClientStateCache {
         level.getData(ModAttachments.BLACKOUT_STATE).clientTick();
         level.getData(ModAttachments.GAME_TIME).tick();
         if (!trainState.modular()) level.getData(ModAttachments.AUTO_START).tick();
-
-        // Smooth instinct night-vision light level transition
-        prevInstinctLightLevel = instinctLightLevel;
-        if (isInstinctEnabled()) {
-            instinctLightLevel += 0.1f;
-        } else {
-            instinctLightLevel -= 0.1f;
-        }
-        instinctLightLevel = Mth.clamp(instinctLightLevel, -0.04f, 0.5f);
 
         Minecraft minecraft = Minecraft.getInstance();
         ClientPacketListener connection = minecraft.getConnection();

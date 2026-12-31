@@ -316,7 +316,7 @@
   "game.win.time": "杀手未能在时限内完成击杀：乘客胜利！",
   "item.appletrain.bat": "球棒",
   "item.appletrain.blackout": "停电器",
-  "item.appletrain.blackout.tooltip": "关闭全车所有灯光 15 至 20 秒\n使用直觉（左 Alt）可在黑暗中看见目标\n购买后立即生效，冷却 5 分钟",
+  "item.appletrain.blackout.tooltip": "关闭全车所有灯光 15 至 20 秒\n购买后立即生效，冷却 5 分钟",
   "item.appletrain.body_bag": "裹尸袋",
   "item.appletrain.body_bag.tooltip": "用于尸体或倒地玩家，可将其直接处决并打包移除\n一次性物品，冷却 5 分钟",
   "item.appletrain.champagne": "香槟",
@@ -470,7 +470,6 @@
   "gui.appletrain.console.option.end_window": "端窗",
   "gui.appletrain.console.option.room": "房门",
   "gui.appletrain.console.option.fragile": "易损部件",
-  "key.appletrain.instinct": "本能",
   "appletrain.gui.interaction.title": "交谈对象：%s",
   "appletrain.gui.interaction.gift": "赠送",
   "appletrain.gui.interaction.trade": "交易",
@@ -547,5 +546,8 @@
   "subtitles.downed.dragger_step": "沉重脚步",
   "subtitles.downed.drag_drop": "放落回毯",
   "subtitles.downed.rescue_wrap": "包扎绷带",
-  "subtitles.downed.rescue_up": "搀扶起身"
+  "subtitles.downed.rescue_up": "搀扶起身",
+  "subtitles.stamina.pant": "急促喘气",
+  "subtitles.stamina.cough": "力竭咳嗽",
+  "subtitles.stamina.dizzy_pulse": "耳鸣心跳"
 }

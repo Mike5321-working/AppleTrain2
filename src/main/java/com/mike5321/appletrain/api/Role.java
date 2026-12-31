@@ -17,7 +17,7 @@ public final class Role {
      * @param identifier    the mod id and name of the role
      * @param color         the role announcement color
      * @param innocent      whether the gun drops when shot and counts as a civilian for win conditions
-     * @param canUseKiller  whether the player can see and use killer features (instinct, etc.)
+     * @param canUseKiller  whether the player belongs to the killer team (cohort tags, poison markers, etc.)
      * @param maxSprintTime maximum sprint time in ticks (-1 for unlimited)
      * @param canSeeTime    whether this role can see the game timer
      */

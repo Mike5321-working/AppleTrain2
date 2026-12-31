@@ -43,6 +43,10 @@ public abstract class KeyMappingRestrictionMixin {
             }
         }
 
+        if (self == options.keySprint && com.mike5321.appletrain.game.GameFunctions.isPlayerSprintExhausted(mc.player)) {
+            return true;
+        }
+
         // Prevent vanilla offhand swap [F] from firing when hovering or actively rescuing a downed player
         if (self == options.keySwapOffhand) {
             var localDowned = ClientStateCache.getLocalDowned();
