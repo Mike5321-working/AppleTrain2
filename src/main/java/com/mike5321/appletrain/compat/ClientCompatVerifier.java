@@ -61,8 +61,10 @@ public final class ClientCompatVerifier {
         );
 
         try {
-            // Always force LevelRenderer Mixin application (vanilla SceneryLevelRendererMixin or effects-only)
+            // Always force vanilla scenery/darkness Mixin target classes
             Class.forName("net.minecraft.client.renderer.LevelRenderer");
+            Class.forName("net.minecraft.client.multiplayer.ClientChunkCache");
+            Class.forName("net.minecraft.client.renderer.LightTexture");
 
             if (sodiumLoaded) {
                 SodiumVerifier.verify();
@@ -103,12 +105,14 @@ public final class ClientCompatVerifier {
     }
 
     private static final class SodiumVerifier {
-        private static void verify() {
-            // Force-load all 3 Sodium mixin target classes so Mixin verifies every injection/local/field target
+        private static void verify() throws ClassNotFoundException {
+            // Force-load all 5 Sodium mixin target classes so Mixin verifies every injection/local/field target
             Class<?>[] targets = {
                     DefaultChunkRenderer.class,
                     DefaultShaderInterface.class,
-                    ShaderLoader.class
+                    ShaderLoader.class,
+                    Class.forName("net.caffeinemc.mods.sodium.client.render.chunk.occlusion.OcclusionCuller"),
+                    Class.forName("net.caffeinemc.mods.sodium.client.render.chunk.RenderSectionManager")
             };
             for (Class<?> target : targets) {
                 if (target == null) {
@@ -116,7 +120,7 @@ public final class ClientCompatVerifier {
                 }
                 boolean hasAppleTrainMember = false;
                 for (var method : target.getDeclaredMethods()) {
-                    if (method.getName().contains("appletrain$")) {
+                    if (method.getName().contains("appletrain$") || method.getName().contains("handler$")) {
                         hasAppleTrainMember = true;
                         break;
                     }

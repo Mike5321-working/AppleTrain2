@@ -121,6 +121,7 @@ public final class Phase3GameplayGameTests {
         ServerPlayer player = new ServerPlayer(level.getServer(), level, cookie.gameProfile(), cookie.clientInformation());
         Connection connection = new Connection(PacketFlow.SERVERBOUND);
         new EmbeddedChannel(connection);
+        net.neoforged.neoforge.network.registration.NetworkRegistry.configureMockConnection(connection);
         ChannelAttributes.setConnectionType(connection, ConnectionType.NEOFORGE);
         ChannelAttributes.getOrCreateAdHocChannels(connection).addAll(Set.of(
                 SyncWorldStatePayload.TYPE.id(),

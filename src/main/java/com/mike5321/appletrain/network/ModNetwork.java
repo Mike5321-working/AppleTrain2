@@ -22,6 +22,7 @@ public final class ModNetwork {
     private static void onRegisterPayloads(final RegisterPayloadHandlersEvent event) {
         final PayloadRegistrar registrar = event.registrar(PROTOCOL_VERSION);
         TrainNetwork.register(registrar);
+        com.mike5321.appletrain.scenery.SceneryNetwork.register(registrar);
 
         // ---- State & Server Config Sync Payloads ----
         registrar.playToClient(

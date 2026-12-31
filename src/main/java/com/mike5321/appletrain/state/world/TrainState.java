@@ -70,6 +70,11 @@ public class TrainState implements INBTSerializable<CompoundTag> {
         return view.run().getMostSignificantBits() ^ view.run().getLeastSignificantBits();
     }
 
+    public void setLandscapeSeed(long seed) {
+        this.landscapeSeed = seed;
+        this.sync();
+    }
+
     public double landscapeDistance(float partial) {
         return modular() ? displayDistance(partial) : (travelUnits + speed * (double) partial) / 72.0;
     }

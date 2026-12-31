@@ -1,9 +1,14 @@
 package com.mike5321.appletrain.compat;
 
+import com.mike5321.appletrain.scenery.SceneryScrollMath;
 import net.minecraft.core.SectionPos;
 
+import java.nio.ByteBuffer;
 
-/** Visibility mask and shader hooks for old Harpy maps. */
+/**
+ * Pure math &amp; GLSL vertex-shader UBO transformation helpers for Sodium 0.8.x and Iris 1.8.x
+ * real-chunk train scenery scrolling.
+ */
 public final class SodiumSceneryHelper {
     public static final String UBO_BLOCK_NAME = "ubo_SectionOffsets";
     public static final int UBO_BINDING_INDEX = 1;
@@ -15,11 +20,43 @@ public final class SodiumSceneryHelper {
     public static final String GLSL_IRIS_OFFSET_STMT = "_vert_position = _vert_position + u_AppleTrainOffsets[_draw_id].pos.xyz;";
 
     public static final int CHUNK_SIZE = 16;
-    private SodiumSceneryHelper() {}
 
-    /** Old Harpy maps store backdrop copies below the train and in two remote strips. */
+    private SodiumSceneryHelper() {
+    }
+
+    /** Old Harpy Express maps store legacy backdrop copies below Y=64 and in two remote Z strips. */
     public static boolean hidden(int blockY, int blockZ, int cameraSectionZ) {
         return blockY < 64 || Math.abs(SectionPos.blockToSectionCoord(blockZ) - cameraSectionZ) >= 8;
+    }
+
+    /**
+     * Writes the exact per-section {@code (dx, dy, dz)} translation offset into {@code ubo_SectionOffsets}
+     * for a Sodium {@code RenderSection} at block origin {@code (blockX, blockY, blockZ)}.
+     */
+    public static void writeStagedSectionOffset(
+            ByteBuffer buffer,
+            int sectionIndex,
+            SceneryScrollMath.FrameContext ctx,
+            int blockX,
+            int blockY,
+            int blockZ,
+            int cameraSectionZ
+    ) {
+        int byteOffset = sectionIndex * SECTION_STRIDE_BYTES;
+        SceneryScrollMath.SectionShift shift = SceneryScrollMath.computeSectionShift(
+                ctx, blockX, blockY, blockZ, cameraSectionZ
+        );
+        if (!shift.visible()) {
+            buffer.putFloat(byteOffset, 0.0f);
+            buffer.putFloat(byteOffset + 4, SceneryScrollMath.HIDDEN_OFFSET_Y);
+            buffer.putFloat(byteOffset + 8, 0.0f);
+            buffer.putFloat(byteOffset + 12, 0.0f);
+            return;
+        }
+        buffer.putFloat(byteOffset, (float) shift.deltaX());
+        buffer.putFloat(byteOffset + 4, (float) shift.deltaY());
+        buffer.putFloat(byteOffset + 8, (float) shift.deltaZ());
+        buffer.putFloat(byteOffset + 12, 0.0f);
     }
 
     /**

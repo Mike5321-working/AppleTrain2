@@ -117,11 +117,15 @@ public final class TrainService {
 
     void prepare(ServerLevel level, String plan, Journey.Mode mode, boolean check, long seed, Consumer<String> output) {
         idle(level);
-        assembly = new Assembly(level, workshop.apply(level), data, data.plan(plan), mode, seed);
+        TrainPlan selectedPlan = data.plan(plan);
+        assembly = new Assembly(level, workshop.apply(level), data, selectedPlan, mode, seed);
         pending = mode;
         checking = check;
         this.output = output;
-        if (!check) level.getData(ModAttachments.GAME_STATE).cancelPendingMapReset();
+        if (!check) {
+            level.getData(ModAttachments.GAME_STATE).cancelPendingMapReset();
+            com.mike5321.appletrain.scenery.SceneryWorldService.beginForModularPlan(level, data, selectedPlan, seed);
+        }
         output.accept((check ? "检查 " : "准备 ") + plan + "，正在加载区块");
     }
 
@@ -135,6 +139,7 @@ public final class TrainService {
         pending = Journey.Mode.PREVIEW;
         checking = false;
         this.output = output;
+        com.mike5321.appletrain.scenery.SceneryWorldService.beginForModularPlan(level, catalogue, plan, 42);
     }
 
     ServerLevel source(ServerLevel level) { return workshop.apply(level); }
@@ -147,6 +152,7 @@ public final class TrainService {
         checking = false;
         this.output = output;
         level.getData(ModAttachments.GAME_STATE).cancelPendingMapReset();
+        com.mike5321.appletrain.scenery.SceneryWorldService.beginForModularPlan(level, data, plan, seed);
         output.accept("正在准备草稿预览 " + plan.name());
     }
 
@@ -191,6 +197,9 @@ public final class TrainService {
             return;
         }
         if (assembly != null) {
+            if (!checking) {
+                com.mike5321.appletrain.scenery.SceneryWorldService.tickGeneration(level);
+            }
             if (!assembly.prepare(output)) return;
             if (checking) {
                 output.accept("检查通过");
@@ -200,10 +209,12 @@ public final class TrainService {
             if (data.active == null) {
                 data.active = assembly.begin();
                 data.active.vehicle.onChange(data::setDirty);
+                com.mike5321.appletrain.scenery.SceneryWorldService.beginForModularRun(level, data.active);
                 publish(level);
             }
             data.setDirty();
             if (!assembly.place(data.active)) return;
+            if (!com.mike5321.appletrain.scenery.SceneryWorldService.tickGeneration(level)) return;
             TrainRun run = data.active;
             if (run.mode == Journey.Mode.GAME) TrainGame.checkBoarding(level, run);
             run.journey.ready();

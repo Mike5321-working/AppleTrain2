@@ -64,6 +64,11 @@ public final class TrainData extends SavedData {
     public @Nullable TrainRun active() { return active; }
     public String selected() { return selected; }
 
+    public @Nullable TrainTemplate findTemplate(String id, boolean car) {
+        TrainTemplate t = templates.get(id);
+        return (t != null && t.isCar() == car) ? t : null;
+    }
+
     TrainTemplate template(String id, boolean car) {
         TrainTemplate t = templates.get(id);
         if (t == null || t.isCar() != car) throw new IllegalArgumentException((car ? "车厢" : "景物") + "不存在 " + id);

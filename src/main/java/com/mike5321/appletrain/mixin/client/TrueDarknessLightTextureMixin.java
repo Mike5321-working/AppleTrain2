@@ -2,8 +2,10 @@ package com.mike5321.appletrain.mixin.client;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.mike5321.appletrain.client.scenery.SceneryClientManager;
 import com.mike5321.appletrain.client.state.ClientStateCache;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.util.Mth;
 import org.joml.Vector3f;
@@ -12,11 +14,36 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
 /**
- * Replaces vanilla's final +0.04 ambient lightmap floor with true darkness (-0.04) and smoothly
- * interpolates up to +0.5 when Instinct night-vision is held.
+ * Controls lightmap atmosphere:
+ * <ul>
+ *   <li>Smoothly attenuates sky-light inside the carriage when the train enters a tunnel while
+ *       preserving warm interior carriage lamps and tunnel block-lights.</li>
+ *   <li>Replaces vanilla's final +0.04 ambient lightmap floor with true darkness (-0.04) and
+ *       interpolates up to +0.5 when Instinct night-vision is held.</li>
+ * </ul>
  */
 @Mixin(LightTexture.class)
 public abstract class TrueDarknessLightTextureMixin {
+    @WrapOperation(
+            method = "updateLightTexture",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraft/client/multiplayer/ClientLevel;getSkyDarken(F)F"
+            )
+    )
+    private float appletrain$darkenSkyLightInTunnel(
+            ClientLevel instance,
+            float partialTick,
+            Operation<Float> original
+    ) {
+        float baseSky = original.call(instance, partialTick);
+        float enclosure = SceneryClientManager.getTunnelEnclosure(partialTick);
+        if (enclosure <= 0.001f) {
+            return baseSky;
+        }
+        return baseSky * (1.0f - 0.92f * Mth.clamp(enclosure, 0.0f, 1.0f));
+    }
+
     @WrapOperation(
             method = "updateLightTexture",
             at = @At(

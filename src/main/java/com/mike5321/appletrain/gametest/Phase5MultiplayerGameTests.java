@@ -121,6 +121,7 @@ public final class Phase5MultiplayerGameTests {
         ServerPlayer player = new ServerPlayer(level.getServer(), level, cookie.gameProfile(), cookie.clientInformation());
         Connection connection = new Connection(PacketFlow.SERVERBOUND);
         EmbeddedChannel channel = new EmbeddedChannel(connection);
+        net.neoforged.neoforge.network.registration.NetworkRegistry.configureMockConnection(connection);
         ChannelAttributes.setConnectionType(connection, ConnectionType.NEOFORGE);
         ChannelAttributes.getOrCreateAdHocChannels(connection).addAll(Set.of(
                 com.mike5321.appletrain.train.TrainNetwork.Update.TYPE.id(),

@@ -115,6 +115,7 @@ public final class GameFunctions {
         game.setMapEffect(mapEffect);
         level.getData(ModAttachments.GAME_TIME).setResetTime(timeTicks);
         if (!modular) {
+            com.mike5321.appletrain.scenery.SceneryWorldService.beginForLegacyRound(level);
             beginBoarding(level);
         }
         return true;

@@ -63,7 +63,7 @@ public class AppleTrainMod {
         StateEventHandler.register(modEventBus);
         GameplayEventHandler.register();
         ModCommands.register();
-        com.mike5321.appletrain.scenery.ValleyRide.register(modEventBus);
+        com.mike5321.appletrain.scenery.SceneryWorldService.register();
         Scheduler.init();
 
         modEventBus.addListener(this::onCommonSetup);
@@ -75,6 +75,7 @@ public class AppleTrainMod {
         event.register(Phase3GameplayGameTests.class);
         event.register(com.mike5321.appletrain.gametest.Phase5MultiplayerGameTests.class);
         event.register(com.mike5321.appletrain.gametest.Phase6CompatGameTests.class);
+        event.register(com.mike5321.appletrain.gametest.ProceduralSceneryGameTests.class);
         event.register(com.mike5321.appletrain.train.ModularTrainGameTests.class);
         if (net.neoforged.neoforge.gametest.GameTestHooks.isGametestServer()) {
             event.register(com.mike5321.appletrain.train.TrainIntegrationGameTests.class);

@@ -85,8 +85,7 @@ public class AppleTrainClient {
 
         ClientEventHandler.registerGameEvents();
         ClientCompatVerifier.registerIfEnabled();
-        com.mike5321.appletrain.client.window.WindowClient.register();
-        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(com.mike5321.appletrain.client.render.ValleyCarriage::render);
+        com.mike5321.appletrain.client.scenery.SceneryClientManager.register();
     }
 
     private void onClientSetup(final FMLClientSetupEvent event) {

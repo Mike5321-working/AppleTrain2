@@ -1,9 +1,11 @@
 package com.mike5321.appletrain.mixin.compat.sodium;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.sugar.Local;
+import com.mike5321.appletrain.client.scenery.SceneryClientManager;
 import com.mike5321.appletrain.compat.SodiumSceneryHelper;
 import com.mike5321.appletrain.compat.SodiumShaderInterface;
-import com.mike5321.appletrain.client.window.WindowClient;
+import com.mike5321.appletrain.scenery.SceneryScrollMath;
 import net.caffeinemc.mods.sodium.client.gl.buffer.GlBufferUsage;
 import net.caffeinemc.mods.sodium.client.gl.buffer.GlMutableBuffer;
 import net.caffeinemc.mods.sodium.client.gl.device.CommandList;
@@ -18,6 +20,7 @@ import net.caffeinemc.mods.sodium.client.render.chunk.shader.ChunkShaderInterfac
 import net.caffeinemc.mods.sodium.client.render.chunk.terrain.TerrainRenderPass;
 import net.caffeinemc.mods.sodium.client.render.viewport.CameraTransform;
 import net.caffeinemc.mods.sodium.client.util.iterator.ByteIterator;
+import net.minecraft.core.SectionPos;
 import org.lwjgl.system.MemoryUtil;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
@@ -29,8 +32,8 @@ import java.nio.ByteBuffer;
 
 /**
  * Populates and binds the per-region {@code ubo_SectionOffsets} GPU uniform buffer during Sodium
- * 0.8.x's chunk rendering loop so outside scenery chunks scroll seamlessly while train sections
- * stay anchored.
+ * 0.8.x's chunk rendering loop so staged real-chunk scenery scrolls seamlessly outside the train
+ * windows across both Sodium and Iris shaders.
  */
 @Mixin(value = DefaultChunkRenderer.class, remap = false)
 public abstract class DefaultChunkRendererMixin {
@@ -49,6 +52,31 @@ public abstract class DefaultChunkRendererMixin {
             this.appletrain$offsetBuffer = MemoryUtil.memCalloc(APPLETRAIN_UBO_BYTES);
         }
         return this.appletrain$offsetBuffer;
+    }
+
+    @ModifyExpressionValue(
+            method = "render",
+            at = @At(
+                    value = "FIELD",
+                    target = "Lnet/caffeinemc/mods/sodium/client/gui/SodiumOptions$PerformanceSettings;useBlockFaceCulling:Z"
+            )
+    )
+    private boolean appletrain$disableUnshiftedFaceCullingWhileScrolling(boolean original) {
+        return !SceneryClientManager.isScrollingActive() && original;
+    }
+
+    @ModifyExpressionValue(
+            method = "render",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/caffeinemc/mods/sodium/client/render/chunk/region/RenderRegion;getCachedBatch(Lnet/caffeinemc/mods/sodium/client/render/chunk/terrain/TerrainRenderPass;)Lnet/caffeinemc/mods/sodium/client/gl/device/MultiDrawBatch;"
+            )
+    )
+    private MultiDrawBatch appletrain$invalidateCachedBatchWhileScrolling(MultiDrawBatch batch) {
+        if (SceneryClientManager.isScrollingActive()) {
+            batch.clear();
+        }
+        return batch;
     }
 
     @Inject(
@@ -73,22 +101,26 @@ public abstract class DefaultChunkRendererMixin {
         ByteBuffer buffer = appletrain$ensureOffsetBuffer();
         MemoryUtil.memSet(MemoryUtil.memAddress(buffer), 0, buffer.capacity());
 
-        if (WindowClient.hideLegacyBands()) {
+        SceneryScrollMath.FrameContext ctx = SceneryClientManager.currentFrame();
+        if (SceneryClientManager.isScrollingActive() && ctx != null) {
             ByteIterator iterator = renderList.sectionsWithGeometryIterator(renderPass.isTranslucent());
             if (iterator != null) {
+                int regionOriginX = region.getOriginX();
                 int regionOriginY = region.getOriginY();
                 int regionOriginZ = region.getOriginZ();
+                int cameraSectionZ = SectionPos.blockToSectionCoord(camera.intZ);
                 while (iterator.hasNext()) {
                     int sectionIndex = iterator.nextByteAsInt();
                     if (sectionIndex < 0 || sectionIndex >= RenderRegion.REGION_SIZE) {
                         continue;
                     }
+                    int blockX = regionOriginX + LocalSectionIndex.unpackX(sectionIndex) * SodiumSceneryHelper.CHUNK_SIZE;
                     int blockY = regionOriginY + LocalSectionIndex.unpackY(sectionIndex) * SodiumSceneryHelper.CHUNK_SIZE;
                     int blockZ = regionOriginZ + LocalSectionIndex.unpackZ(sectionIndex) * SodiumSceneryHelper.CHUNK_SIZE;
 
-                    if (SodiumSceneryHelper.hidden(blockY, blockZ, net.minecraft.core.SectionPos.blockToSectionCoord(camera.intZ))) {
-                        buffer.putFloat(sectionIndex * SodiumSceneryHelper.SECTION_STRIDE_BYTES + 4, -8192f);
-                    }
+                    SodiumSceneryHelper.writeStagedSectionOffset(
+                            buffer, sectionIndex, ctx, blockX, blockY, blockZ, cameraSectionZ
+                    );
                 }
             }
         }
@@ -126,6 +158,9 @@ public abstract class DefaultChunkRendererMixin {
         if (this.appletrain$glBuffer != null) {
             commandList.deleteBuffer(this.appletrain$glBuffer);
             this.appletrain$glBuffer = null;
+        }
+        if (SceneryClientManager.isScrollingActive()) {
+            batch.clear();
         }
     }
 
