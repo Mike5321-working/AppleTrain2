@@ -17,6 +17,9 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.util.INBTSerializable;
 import org.jetbrains.annotations.NotNull;
@@ -25,9 +28,9 @@ import org.jetbrains.annotations.Nullable;
 import java.util.UUID;
 
 /**
- * Synced player state machine for downed / near-death collapse, auto-gasping,
- * crawling, dragging (ankle/collar), F-hold rescuing (barehanded 5s / medkit 2s),
- * rising transition, and post-revive brief weakness.
+ * Synced player state machine for downed / near-death collapse (directional & wall-adaptive),
+ * auto-gasping, hand-over-hand pulse crawling, dragging (ankle/collar), multi-stage F-hold rescuing
+ * (barehanded 5s / floor-medkit 2s), two-person pull-up rising, and post-revive brief weakness.
  */
 public class PlayerDownedState implements INBTSerializable<CompoundTag> {
     public enum Phase {
@@ -56,14 +59,62 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
         }
     }
 
+    /**
+     * Vanilla 6-part biomechanical collapse & downed rest variants selected from hit direction,
+     * lethal reason, and nearby train wall/furniture geometry (without exposing attacker identity).
+     */
+    public enum FallStyle {
+        /** Hit from front / gunshot / blast -> staggers back onto hip & elbow, clutching chest/ribs semi-supine. */
+        BACK_SLUMP(0, true),
+        /** Hit from behind / knife / lateral bat -> knees buckle first, pauses on knees, rolls onto side curled in pain. */
+        KNEE_COLLAPSE_SIDE(1, false),
+        /** Hit near a train corridor wall / compartment bulkhead -> thuds against wall and slides down into seated slump. */
+        WALL_SLUMP(2, true),
+        /** Poisoned -> clutches throat in convulsion, drops to knees, slumps onto side gasping. */
+        POISON_CLUTCH(3, false);
+
+        private final int id;
+        private final boolean reclined;
+
+        FallStyle(int id, boolean reclined) {
+            this.id = id;
+            this.reclined = reclined;
+        }
+
+        public int id() {
+            return this.id;
+        }
+
+        /**
+         * True when torso reclines backward (-forward of fallYaw) with legs extended toward +forward(fallYaw).
+         * False when torso pitches forward/sideways (+forward of fallYaw) with legs trailing toward -forward(fallYaw).
+         */
+        public boolean isReclined() {
+            return this.reclined;
+        }
+
+        public static FallStyle byId(int id) {
+            return switch (id) {
+                case 1 -> KNEE_COLLAPSE_SIDE;
+                case 2 -> WALL_SLUMP;
+                case 3 -> POISON_CLUTCH;
+                default -> BACK_SLUMP;
+            };
+        }
+    }
+
     public static final double RESCUE_MAX_DIST = 3.0;
     public static final double DRAG_MAX_DIST = 3.6;
     public static final double RESCUE_MAX_MOVE_DIST = 0.55;
+    public static final int ACTOR_PULL_UP_MAX_TICKS = 18;
 
     private final Player player;
 
     // Victim state (synced publicly except lastAttacker)
     private volatile Phase phase = Phase.NONE;
+    private FallStyle fallStyle = FallStyle.BACK_SLUMP;
+    private int fallSide = 1; // +1 right-leaning curl/roll, -1 left-leaning curl/roll
+    private float wallBackDist = 0.65f;
     private int downedTicks = 0;
     private int bleedTicksRemaining = GameConstants.DOWNED_BLEEDOUT_TICKS;
     private int riseTicks = 0;
@@ -88,16 +139,19 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
     private int dragDropTicks = 0;
     private float dragDistance = 0f;
 
-    // Automatic breathing pulse counter (incremented server-side every ~4s once prone)
+    // Automatic breathing pulse counter (incremented server-side every ~4s once downed)
     private int gaspCounter = 0;
     private int gaspTicksSinceLast = 0;
 
-    // Actor state (when THIS player is rescuing or dragging another player)
+    // Actor state (when THIS player is rescuing, pulling up, or dragging another player)
     private @Nullable UUID rescuingTargetUuid;
     private boolean actorUsingMedkit = false;
+    private int actorRescueAlignTicks = 0;
     private double rescueAnchorX = 0.0;
     private double rescueAnchorY = 0.0;
     private double rescueAnchorZ = 0.0;
+    private @Nullable UUID actorPullUpTargetUuid;
+    private int actorPullUpTicks = 0;
 
     private @Nullable UUID draggingTargetUuid;
     private boolean actorDragCollar = false;
@@ -107,6 +161,7 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
     // Client-side interpolation / ephemeral feedback (not persisted)
     public float clientGaspBoost = 0f;
     public float clientDragSpeed = 0f;
+    public float clientCrawlSpeed = 0f;
     public int clientPrevGaspCounter = 0;
     public Phase clientPrevPhase = Phase.NONE;
     public boolean clientWasBeingDragged = false;
@@ -115,13 +170,30 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
     public double clientPrevZ = 0.0;
     public boolean clientPosInit = false;
 
-    // Victim smooth V8 transition envelopes (prev + curr for crisp partialTick interpolation)
+    // Client hand-over-hand pulse crawl envelopes
+    public float clientPrevCrawlWeight = 0f;
+    public float clientCrawlWeight = 0f;
+    public float clientPrevCrawlPhase = 0f;
+    public float clientCrawlPhase = 0f;
+
+    // Client 1P spring-damper heavy head turn state (replaces raw 0.08x mouse DPI multiplier)
+    public float clientTargetLookYaw = 0f;
+    public float clientTargetLookPitch = 0f;
+    public float clientSpringLookYaw = 0f;
+    public float clientSpringLookPitch = 0f;
+    public float clientSpringYawVel = 0f;
+    public float clientSpringPitchVel = 0f;
+    public boolean clientSpringLookInit = false;
+
+    // Victim smooth transition envelopes (prev + curr for crisp partialTick interpolation)
     public float clientPrevDragLift = 0f;
     public float clientDragLift = 0f;
     public float clientPrevDragPhase = 0f;
     public float clientDragPhase = 0f;
     public boolean clientLastDragCollar = false;
     public int clientRescueKneelTicks = 0;
+    public float clientPrevRescueTreatWeight = 0f;
+    public float clientRescueTreatWeight = 0f;
     public float clientPrevRescueYawOffset = 0f;
     public float clientRescueYawOffset = 0f;
     public float clientPrevRescuePitchOffset = 0f;
@@ -129,11 +201,11 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
     public float clientPrevRescueRollScale = 1.0f;
     public float clientRescueRollScale = 1.0f;
     public float clientRiseStartYawOffset = 0f;
-    public float clientRiseStartPitchOffset = -18.0f;
+    public float clientRiseStartPitchOffset = -12.0f;
     public float clientRiseStartRoll = 6.0f;
     public float clientWeakElapsedTicks = 0f;
 
-    // Actor (Dragger / Rescuer) smooth V8 transition envelopes (zero 1-frame snaps!)
+    // Actor (Dragger / Rescuer) smooth transition envelopes (zero 1-frame snaps!)
     public float clientPrevActorDragCrouch = 0f;
     public float clientActorDragCrouch = 0f;
     public float clientPrevActorDragLean = 0f;
@@ -169,6 +241,34 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
 
     public PlayerDownedState(Player player) {
         this.player = player;
+    }
+
+    public FallStyle getFallStyle() {
+        return this.fallStyle;
+    }
+
+    public void setFallStyle(FallStyle style) {
+        this.fallStyle = style;
+    }
+
+    public int getFallSide() {
+        return this.fallSide >= 0 ? 1 : -1;
+    }
+
+    public float getWallBackDist() {
+        return this.wallBackDist;
+    }
+
+    public float getClientCrawlWeight(float pt) {
+        return Mth.lerp(pt, this.clientPrevCrawlWeight, this.clientCrawlWeight);
+    }
+
+    public float getClientCrawlPhase(float pt) {
+        return Mth.lerp(pt, this.clientPrevCrawlPhase, this.clientCrawlPhase);
+    }
+
+    public float getClientRescueTreatWeight(float pt) {
+        return Mth.lerp(pt, this.clientPrevRescueTreatWeight, this.clientRescueTreatWeight);
     }
 
     public float getClientDragLift(float pt) {
@@ -224,11 +324,34 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
     }
 
     public boolean isActorInRescueVisual() {
-        return this.rescuingTargetUuid != null || this.clientActorRescueKneel > 0.005f || this.clientActorRescueContact > 0.005f;
+        return this.rescuingTargetUuid != null
+                || this.actorPullUpTicks > 0
+                || this.clientActorRescueKneel > 0.005f
+                || this.clientActorRescueContact > 0.005f;
     }
 
     public boolean isActorLiftingUp() {
-        return this.rescuingTargetUuid == null && this.clientActorRescueSuccess && this.clientActorRescueLiftTicks < this.clientActorRescueLiftMax;
+        return this.rescuingTargetUuid == null
+                && (this.actorPullUpTicks > 0
+                || (this.clientActorRescueSuccess && this.clientActorRescueLiftTicks < this.clientActorRescueLiftMax));
+    }
+
+    public float getActorLiftProgress(float pt) {
+        if (this.clientActorRescueLiftMax > 0 && this.clientActorRescueSuccess) {
+            return Mth.clamp((this.clientActorRescueLiftTicks + pt) / (float) this.clientActorRescueLiftMax, 0f, 1f);
+        }
+        if (this.actorPullUpTicks > 0) {
+            return Mth.clamp(1.0f - (this.actorPullUpTicks - pt) / (float) ACTOR_PULL_UP_MAX_TICKS, 0f, 1f);
+        }
+        return 0f;
+    }
+
+    public boolean isActorPullingSomeoneUp() {
+        return this.actorPullUpTicks > 0 && this.actorPullUpTargetUuid != null;
+    }
+
+    public int getActorPullUpTicks() {
+        return this.actorPullUpTicks;
     }
 
     public @Nullable UUID getActorVisualDragTargetUuid() {
@@ -240,7 +363,13 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
     }
 
     public @Nullable UUID getActorVisualRescueTargetUuid() {
-        return this.rescuingTargetUuid != null ? this.rescuingTargetUuid : this.clientActorLastRescueTargetUuid;
+        if (this.rescuingTargetUuid != null) {
+            return this.rescuingTargetUuid;
+        }
+        if (this.actorPullUpTargetUuid != null) {
+            return this.actorPullUpTargetUuid;
+        }
+        return this.clientActorLastRescueTargetUuid;
     }
 
     public boolean isActorVisualRescueMedkit() {
@@ -429,18 +558,128 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
         }
     }
 
+    public record FallResolution(FallStyle style, float fallYaw, int fallSide, float wallBackDist) {
+    }
+
+    /**
+     * Resolves biomechanical collapse style, body axis yaw, lateral curl side, and wall-lean distance
+     * from damage reason, relative hit angle, and nearby horizontal wall/bulkhead geometry.
+     */
+    public static FallResolution resolveFallStyle(
+            @NotNull Player victim, @Nullable Player attacker, @NotNull ResourceLocation reason) {
+        float baseYaw = victim.getYRot();
+        float yawRad = baseYaw * Mth.DEG_TO_RAD;
+        Vec3 vFwd = new Vec3(-Mth.sin(yawRad), 0.0, Mth.cos(yawRad));
+        Vec3 vRight = new Vec3(-Mth.cos(yawRad), 0.0, -Mth.sin(yawRad));
+
+        boolean hitFromBehind = false;
+        boolean lateralSwing = false;
+        int side = ((victim.getId() & 1) == 0) ? 1 : -1;
+        Vec3 knockDir = vFwd.scale(-1.0); // Default knockback: backward
+
+        if (attacker != null && !attacker.equals(victim)) {
+            Vec3 toAtt = new Vec3(attacker.getX() - victim.getX(), 0.0, attacker.getZ() - victim.getZ());
+            double len = toAtt.length();
+            if (len > 0.02) {
+                Vec3 toAttNorm = toAtt.scale(1.0 / len);
+                double frontDot = toAttNorm.dot(vFwd);
+                double rightDot = toAttNorm.dot(vRight);
+                hitFromBehind = frontDot < -0.15;
+                lateralSwing = Math.abs(frontDot) < 0.38 && GameConstants.DeathReasons.BAT.equals(reason);
+                side = rightDot >= 0.0 ? -1 : 1;
+                knockDir = toAttNorm.scale(-1.0);
+            }
+        }
+
+        // Probe horizontal train walls/bulkheads in knockback direction (and side walls in tight 1-block corridors)
+        FallResolution wallHit = probeHorizontalWall(victim, knockDir, 0.92);
+        if (wallHit == null && !hitFromBehind) {
+            wallHit = probeHorizontalWall(victim, vFwd.scale(-1.0), 0.88);
+        }
+        if (wallHit == null) {
+            // In narrow train corridors, check if forward fall would slam into a wall -> turn & slump against it
+            Vec3 checkDir = hitFromBehind ? vFwd : vRight.scale(side);
+            wallHit = probeHorizontalWall(victim, checkDir, 0.72);
+        }
+        if (wallHit != null && !GameConstants.DeathReasons.POISON.equals(reason)) {
+            return new FallResolution(FallStyle.WALL_SLUMP, wallHit.fallYaw(), side, wallHit.wallBackDist());
+        }
+
+        if (GameConstants.DeathReasons.POISON.equals(reason)) {
+            if (wallHit != null && wallHit.wallBackDist() <= 0.75f) {
+                return new FallResolution(FallStyle.WALL_SLUMP, wallHit.fallYaw(), side, wallHit.wallBackDist());
+            }
+            return new FallResolution(FallStyle.POISON_CLUTCH, baseYaw, side, 0.65f);
+        }
+
+        if (hitFromBehind || lateralSwing) {
+            float collapseYaw = lateralSwing ? (baseYaw + side * 28.0f) : baseYaw;
+            return new FallResolution(FallStyle.KNEE_COLLAPSE_SIDE, collapseYaw, side, 0.65f);
+        }
+
+        // Front gunshot, grenade blast, front melee, or generic hit -> backward hip/elbow semi-supine slump
+        float faceThreatYaw = baseYaw;
+        if (attacker != null && !attacker.equals(victim)) {
+            double dx = attacker.getX() - victim.getX();
+            double dz = attacker.getZ() - victim.getZ();
+            if (dx * dx + dz * dz > 0.04) {
+                float toAttYaw = (float) (Math.atan2(-dx, dz) * Mth.RAD_TO_DEG);
+                faceThreatYaw = Mth.rotLerp(0.65f, baseYaw, toAttYaw);
+            }
+        }
+        return new FallResolution(FallStyle.BACK_SLUMP, faceThreatYaw, side, 0.65f);
+    }
+
+    private static @Nullable FallResolution probeHorizontalWall(Player victim, Vec3 horizDir, double maxRange) {
+        double len = Math.hypot(horizDir.x, horizDir.z);
+        if (len < 1e-4 || victim.level() == null) {
+            return null;
+        }
+        Vec3 dir = new Vec3(horizDir.x / len, 0.0, horizDir.z / len);
+        double[] heights = {0.55, 1.15};
+        BlockHitResult bestHit = null;
+        double bestDist = Double.MAX_VALUE;
+
+        for (double h : heights) {
+            Vec3 start = new Vec3(victim.getX(), victim.getY() + h, victim.getZ());
+            Vec3 end = start.add(dir.scale(maxRange));
+            BlockHitResult hit = victim.level().clip(
+                    new ClipContext(start, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, victim));
+            if (hit.getType() == HitResult.Type.BLOCK && hit.getDirection().getAxis().isHorizontal()) {
+                double dist = Math.hypot(hit.getLocation().x - start.x, hit.getLocation().z - start.z);
+                if (dist < bestDist) {
+                    bestDist = dist;
+                    bestHit = hit;
+                }
+            }
+        }
+        if (bestHit == null) {
+            return null;
+        }
+        // Outward wall normal defines fallYaw so victim's back leans squarely against the wall
+        int nx = bestHit.getDirection().getStepX();
+        int nz = bestHit.getDirection().getStepZ();
+        float outwardYaw = (float) (Math.atan2(-nx, nz) * Mth.RAD_TO_DEG);
+        float safeWallDist = Mth.clamp((float) bestDist, 0.24f, 0.82f);
+        return new FallResolution(FallStyle.WALL_SLUMP, outwardYaw, 1, safeWallDist);
+    }
+
     /**
      * Enters the downed state after a fatal hit.
      */
     public void enterDowned(@Nullable Player attacker, @NotNull ResourceLocation reason) {
         releaseAllInteractions();
 
+        FallResolution resolved = resolveFallStyle(this.player, attacker, reason);
         this.phase = Phase.DOWNED;
+        this.fallStyle = resolved.style();
+        this.fallYaw = resolved.fallYaw();
+        this.fallSide = resolved.fallSide();
+        this.wallBackDist = resolved.wallBackDist();
         this.downedTicks = 0;
         this.bleedTicksRemaining = GameConstants.DOWNED_BLEEDOUT_TICKS;
         this.riseTicks = 0;
         this.weaknessTicks = 0;
-        this.fallYaw = this.player.getYRot();
         this.fallOriginX = this.player.getX();
         this.fallOriginY = this.player.getY();
         this.fallOriginZ = this.player.getZ();
@@ -472,10 +711,14 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
                 || this.rescuerUuid != null
                 || this.draggerUuid != null
                 || this.rescuingTargetUuid != null
+                || this.actorPullUpTicks > 0
                 || this.draggingTargetUuid != null;
         releaseAllInteractions();
 
         this.phase = Phase.NONE;
+        this.fallStyle = FallStyle.BACK_SLUMP;
+        this.fallSide = 1;
+        this.wallBackDist = 0.65f;
         this.downedTicks = 0;
         this.bleedTicksRemaining = GameConstants.DOWNED_BLEEDOUT_TICKS;
         this.riseTicks = 0;
@@ -499,6 +742,9 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
         this.gaspTicksSinceLast = 0;
         this.rescuingTargetUuid = null;
         this.actorUsingMedkit = false;
+        this.actorRescueAlignTicks = 0;
+        this.actorPullUpTargetUuid = null;
+        this.actorPullUpTicks = 0;
         this.draggingTargetUuid = null;
         this.actorDragCollar = false;
         this.actorDragTicks = 0;
@@ -524,6 +770,7 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
                 if (this.player.getUUID().equals(rs.rescuingTargetUuid)) {
                     rs.rescuingTargetUuid = null;
                     rs.actorUsingMedkit = false;
+                    rs.actorRescueAlignTicks = 0;
                     rs.sync();
                 }
             }
@@ -560,7 +807,10 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
             }
             this.rescuingTargetUuid = null;
             this.actorUsingMedkit = false;
+            this.actorRescueAlignTicks = 0;
         }
+        this.actorPullUpTargetUuid = null;
+        this.actorPullUpTicks = 0;
         if (this.draggingTargetUuid != null) {
             Player target = this.player.level().getPlayerByUUID(this.draggingTargetUuid);
             if (target != null) {
@@ -639,6 +889,9 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
 
         rescuerState.rescuingTargetUuid = victim.getUUID();
         rescuerState.actorUsingMedkit = usingMedkit;
+        rescuerState.actorRescueAlignTicks = 7;
+        rescuerState.actorPullUpTargetUuid = null;
+        rescuerState.actorPullUpTicks = 0;
         rescuerState.rescueAnchorX = rescuer.getX();
         rescuerState.rescueAnchorY = rescuer.getY();
         rescuerState.rescueAnchorZ = rescuer.getZ();
@@ -665,6 +918,7 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
         }
         rs.rescuingTargetUuid = null;
         rs.actorUsingMedkit = false;
+        rs.actorRescueAlignTicks = 0;
         rs.sync();
     }
 
@@ -705,14 +959,16 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
             stopRescue(dragger);
         }
 
-        // Auto-select grip based on which end of the prone victim the dragger approached:
-        // Victim's forward look direction (fallYaw) points toward head/shoulders; opposite points toward feet/boots.
+        // Auto-select grip based on which end of the downed victim the dragger approached:
+        // For forward/side-collapsed poses, +forward(fallYaw) points toward head/shoulders;
+        // for reclined poses (BACK_SLUMP / WALL_SLUMP), -forward(fallYaw) points toward head/shoulders.
         float yawRad = victimState.fallYaw * Mth.DEG_TO_RAD;
-        double fwdX = -Mth.sin(yawRad);
-        double fwdZ = Mth.cos(yawRad);
+        double headSign = victimState.fallStyle.isReclined() ? -1.0 : 1.0;
+        double headDirX = -Mth.sin(yawRad) * headSign;
+        double headDirZ = Mth.cos(yawRad) * headSign;
         double toDraggerX = dragger.getX() - victim.getX();
         double toDraggerZ = dragger.getZ() - victim.getZ();
-        boolean collarGrip = (toDraggerX * fwdX + toDraggerZ * fwdZ) >= 0.0;
+        boolean collarGrip = (toDraggerX * headDirX + toDraggerZ * headDirZ) >= 0.0;
 
         victimState.draggerUuid = dragger.getUUID();
         victimState.dragCollarGrip = collarGrip;
@@ -723,6 +979,8 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
         draggerState.actorDragCollar = collarGrip;
         draggerState.actorDragTicks = 0;
         draggerState.actorDragDistance = 0f;
+        draggerState.actorPullUpTargetUuid = null;
+        draggerState.actorPullUpTicks = 0;
         dragger.setSprinting(false);
 
         victimState.sync();
@@ -757,9 +1015,11 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
             return;
         }
 
-        // Validate actor-side rescue / drag links
+        // Validate actor-side rescue / pull-up / drag links
         if (this.rescuingTargetUuid != null) {
             tickAsRescuer(serverPlayer);
+        } else if (this.actorPullUpTicks > 0) {
+            tickActorPullUp(serverPlayer);
         }
         if (this.draggingTargetUuid != null) {
             tickAsDragger(serverPlayer);
@@ -796,6 +1056,24 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
         }
     }
 
+    private void tickActorPullUp(ServerPlayer rescuer) {
+        this.actorPullUpTicks--;
+        if (this.actorPullUpTargetUuid != null) {
+            Player victim = rescuer.level().getPlayerByUUID(this.actorPullUpTargetUuid);
+            if (victim == null || rescuer.distanceToSqr(victim) > 2.25 * 2.25) {
+                this.actorPullUpTicks = 0;
+                this.actorPullUpTargetUuid = null;
+                this.sync();
+                return;
+            }
+        }
+        if (this.actorPullUpTicks <= 0) {
+            this.actorPullUpTicks = 0;
+            this.actorPullUpTargetUuid = null;
+            this.sync();
+        }
+    }
+
     private void tickDownedServer(ServerPlayer victim) {
         if (!GameFunctions.isPlayerAliveAndSurvival(victim)) {
             reset();
@@ -808,9 +1086,12 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
         }
         victim.setSprinting(false);
 
-        // Keep horizontal facing synced gently when crawling
+        // Keep horizontal body axis synced smoothly when actively crawling
         if (canCrawl() && victim.getDeltaMovement().horizontalDistanceSqr() > 1.0e-5) {
-            this.fallYaw = Mth.rotLerp(0.15f, this.fallYaw, victim.getYRot());
+            if (this.fallStyle == FallStyle.WALL_SLUMP) {
+                this.fallStyle = FallStyle.BACK_SLUMP;
+            }
+            this.fallYaw = Mth.rotLerp(0.16f, this.fallYaw, victim.getYRot());
         }
 
         // Validate rescuer link if present
@@ -893,6 +1174,28 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
             return;
         }
 
+        // Gentle bedside soft-alignment during first 7 ticks when starting from afar (> 1.05m)
+        if (this.actorRescueAlignTicks > 0) {
+            this.actorRescueAlignTicks--;
+            double dx = victim.getX() - rescuer.getX();
+            double dz = victim.getZ() - rescuer.getZ();
+            double horizDist = Math.hypot(dx, dz);
+            if (horizDist > 1.05) {
+                double stepLen = Math.min(0.075, (horizDist - 0.94) * 0.35);
+                Vec3 step = new Vec3((dx / horizDist) * stepLen, 0.0, (dz / horizDist) * stepLen);
+                double prevX = rescuer.getX();
+                double prevZ = rescuer.getZ();
+                rescuer.move(MoverType.SELF, step);
+                double dAx = rescuer.getX() - prevX;
+                double dAz = rescuer.getZ() - prevZ;
+                if (Math.hypot(dAx, dAz) > 1e-4) {
+                    this.rescueAnchorX += dAx;
+                    this.rescueAnchorZ += dAz;
+                    rescuer.connection.teleport(rescuer.getX(), rescuer.getY(), rescuer.getZ(), rescuer.getYRot(), rescuer.getXRot());
+                }
+            }
+        }
+
         // If medkit was put away mid-rescue, switch target duration to normal 5s
         boolean hasMedkit = hasMedkitInHands(rescuer);
         if (this.actorUsingMedkit && !hasMedkit) {
@@ -908,9 +1211,20 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
             if (victimState.rescueUsingMedkit) {
                 consumeMedkit(rescuer);
             }
-            // Complete rescue -> smooth stand-up animation (RISING -> WEAK -> NONE)
+            // Complete rescue -> coordinated two-person pull-up heave & 4-beat RISING stand-up!
             this.rescuingTargetUuid = null;
             this.actorUsingMedkit = false;
+            this.actorRescueAlignTicks = 0;
+            this.actorPullUpTargetUuid = victim.getUUID();
+            this.actorPullUpTicks = ACTOR_PULL_UP_MAX_TICKS;
+
+            // Align victim's rising facing smoothly toward/beside rescuer so hand-clasp pull-up locks naturally
+            double toRescX = rescuer.getX() - victim.getX();
+            double toRescZ = rescuer.getZ() - victim.getZ();
+            if (toRescX * toRescX + toRescZ * toRescZ > 0.02) {
+                float faceRescuerYaw = (float) (Math.atan2(-toRescX, toRescZ) * Mth.RAD_TO_DEG);
+                victimState.fallYaw = Mth.rotLerp(0.75f, victimState.fallYaw, faceRescuerYaw);
+            }
 
             victimState.rescuerUuid = null;
             victimState.rescueProgressTicks = 0;
@@ -954,7 +1268,7 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
         this.actorDragTicks++;
         victimState.dragTicks = this.actorDragTicks;
 
-        // Wait ~0.4s (8 ticks = V8 reachEnd 0.38s) for reach/grab lock before pulling body smoothly along floor
+        // Wait ~0.4s (8 ticks) for reach/grab lock before pulling body smoothly along floor
         if (this.actorDragTicks >= 8) {
             Vec3 draggerPos = dragger.position();
             Vec3 victimPos = victim.position();
@@ -962,8 +1276,7 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
             Vec3 horiz = new Vec3(toVictim.x, 0.0, toVictim.z);
             double horizLen = horiz.length();
 
-            // Calibrated to V8 straight-arm reach: ankle boots sit at -0.82 along fallYaw; shoulders at +0.47
-            double desiredSpacing = victimState.dragCollarGrip ? 1.14 : 1.32;
+            double desiredSpacing = victimState.dragCollarGrip ? 1.12 : 1.28;
             Vec3 desiredDir;
             if (horizLen > 0.05) {
                 desiredDir = horiz.scale(1.0 / horizLen);
@@ -993,10 +1306,19 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
                     victimState.dragDistance += moved;
                     this.actorDragDistance = victimState.dragDistance;
 
-                    // Orient victim's prone body smoothly along drag axis
+                    // Transition dragged victim smoothly onto supine back-drag alignment (no wall-slump floating!)
+                    if (victimState.fallStyle != FallStyle.BACK_SLUMP) {
+                        if (!victimState.fallStyle.isReclined()) {
+                            victimState.fallYaw = Mth.wrapDegrees(victimState.fallYaw + 180.0f);
+                        }
+                        victimState.fallStyle = FallStyle.BACK_SLUMP;
+                    }
+                    // For supine BACK_SLUMP (+forward = legs/boots, -forward = head/shoulders):
+                    // Collar drag pulls shoulders toward dragger (-desiredDir) -> +forward points along +desiredDir (dragAxisYaw).
+                    // Ankle drag pulls boots toward dragger (-desiredDir) -> +forward points along -desiredDir (dragAxisYaw + 180).
                     float dragAxisYaw = (float) (Math.atan2(-desiredDir.x, desiredDir.z) * Mth.RAD_TO_DEG);
-                    float targetBodyYaw = victimState.dragCollarGrip ? (dragAxisYaw + 180f) : dragAxisYaw;
-                    victimState.fallYaw = Mth.rotLerp(0.22f, victimState.fallYaw, targetBodyYaw);
+                    float targetBodyYaw = victimState.dragCollarGrip ? dragAxisYaw : (dragAxisYaw + 180f);
+                    victimState.fallYaw = Mth.rotLerp(0.24f, victimState.fallYaw, targetBodyYaw);
                 }
             }
         }
@@ -1009,8 +1331,11 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
 
     public void clientTick() {
         // Snapshot previous-tick envelopes for silky partialTick interpolation
+        this.clientPrevCrawlWeight = this.clientCrawlWeight;
+        this.clientPrevCrawlPhase = this.clientCrawlPhase;
         this.clientPrevDragLift = this.clientDragLift;
         this.clientPrevDragPhase = this.clientDragPhase;
+        this.clientPrevRescueTreatWeight = this.clientRescueTreatWeight;
         this.clientPrevRescueYawOffset = this.clientRescueYawOffset;
         this.clientPrevRescuePitchOffset = this.clientRescuePitchOffset;
         this.clientPrevRescueRollScale = this.clientRescueRollScale;
@@ -1024,10 +1349,10 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
         this.clientPrevActorRescueKneel = this.clientActorRescueKneel;
         this.clientPrevActorRescueContact = this.clientActorRescueContact;
 
-        // Decay visual gasp boost smoothly (V8: 0.55/s -> 0.0275/tick)
+        // Decay visual gasp boost smoothly
         this.clientGaspBoost = Math.max(0f, this.clientGaspBoost - 0.032f);
 
-        // Estimate smooth horizontal velocity for drag cadence / dust / audio / 1P motion lines
+        // Estimate smooth horizontal velocity for drag & pulse crawl cadence
         if (!this.clientPosInit) {
             this.clientPrevX = this.player.getX();
             this.clientPrevZ = this.player.getZ();
@@ -1039,6 +1364,20 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
         this.clientPrevZ = this.player.getZ();
         float instSpeed = (float) Math.hypot(dx, dz) * 20.0f; // blocks/sec
         this.clientDragSpeed = Mth.lerp(0.28f, this.clientDragSpeed, isBeingDragged() ? instSpeed : 0f);
+
+        boolean crawlingNow = this.phase == Phase.DOWNED
+                && canCrawl()
+                && (instSpeed > 0.05f || this.player.getDeltaMovement().horizontalDistanceSqr() > 4.0e-5);
+        this.clientCrawlSpeed = Mth.lerp(0.30f, this.clientCrawlSpeed, crawlingNow ? instSpeed : 0f);
+        this.clientCrawlWeight = Mth.lerp(crawlingNow ? 0.28f : 0.18f, this.clientCrawlWeight, crawlingNow ? 1.0f : 0.0f);
+        if (crawlingNow || this.clientCrawlWeight > 0.08f) {
+            float crawlRate = crawlingNow ? Mth.clamp(0.75f + this.clientCrawlSpeed * 1.35f, 0.75f, 1.55f) : 0.25f;
+            this.clientCrawlPhase += 0.16f * crawlRate;
+        }
+
+        if (this.actorPullUpTicks > 0) {
+            this.actorPullUpTicks--;
+        }
 
         // Advance client-side local counters smoothly between server sync ticks
         if (this.phase == Phase.DOWNED) {
@@ -1053,8 +1392,7 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
                 this.dragTicks++;
                 this.clientLastDragCollar = this.dragCollarGrip;
                 float tDragSec = this.dragTicks / 20.0f;
-                // Exact V8 dragLift: smoothstep(0.42, 0.78, t)
-                float targetLift = smoothstep(0.42f, 0.78f, tDragSec);
+                float targetLift = smoothstep(0.34f, 0.74f, tDragSec);
                 this.clientDragLift = Mth.lerp(0.45f, this.clientDragLift, targetLift);
                 if (this.dragTicks >= 8 && this.clientDragSpeed > 0.10f) {
                     float rateNorm = Mth.clamp(this.clientDragSpeed / 1.45f, 0.50f, 1.35f);
@@ -1070,38 +1408,37 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
                 }
             }
 
-            // V8 Victim 1P smooth head turn toward rescuer during kneel_in (0..0.55s) and treating (0..100%)
+            // Victim smooth posture opening & head turn toward rescuer during treatment
             if (isBeingRescued()) {
-                this.clientRescueKneelTicks = Math.min(20, this.clientRescueKneelTicks + 1);
-                float kneelK = smoothstep(0f, 1f, this.clientRescueKneelTicks / 11.0f);
+                this.clientRescueKneelTicks = Math.min(24, this.clientRescueKneelTicks + 1);
+                float kneelK = smoothstep(0f, 1f, this.clientRescueKneelTicks / 10.0f);
                 float relief = smoothstep(0f, 1f, getRescueProgress(0f));
+                this.clientRescueTreatWeight = Mth.lerp(0.32f, this.clientRescueTreatWeight, kneelK);
 
-                float desiredYawOff = 48.0f;
+                float desiredYawOff = 34.0f;
                 if (this.rescuerUuid != null) {
                     Player rescuer = this.player.level().getPlayerByUUID(this.rescuerUuid);
                     if (rescuer != null) {
-                        // Compute direction from victim's prone head/camera position (~0.62m forward of entity origin)
-                        float fyRad = this.fallYaw * Mth.DEG_TO_RAD;
-                        double headX = this.player.getX() - Mth.sin(fyRad) * 0.62;
-                        double headZ = this.player.getZ() + Mth.cos(fyRad) * 0.62;
-                        double rx = rescuer.getX() - headX;
-                        double rz = rescuer.getZ() - headZ;
+                        double rx = rescuer.getX() - this.player.getX();
+                        double rz = rescuer.getZ() - this.player.getZ();
                         if (rx * rx + rz * rz > 0.01) {
                             float toRescuerYaw = (float) (Math.atan2(-rx, rz) * Mth.RAD_TO_DEG);
-                            float rel = Mth.wrapDegrees(toRescuerYaw - this.fallYaw);
-                            desiredYawOff = Mth.clamp(rel, -86.0f, 86.0f);
+                            float baseLookYaw = this.fallStyle.isReclined() ? this.fallYaw : (this.fallYaw + this.fallSide * 45.0f);
+                            float rel = Mth.wrapDegrees(toRescuerYaw - baseLookYaw);
+                            desiredYawOff = Mth.clamp(rel, -78.0f, 78.0f);
                         }
                     }
                 }
-                float targetYaw = Mth.lerp(relief, desiredYawOff * 0.65f * kneelK, desiredYawOff);
-                float targetPitch = Mth.lerp(relief, Mth.lerp(kneelK, 0f, -10.0f), -22.5f);
-                float targetRollScale = Mth.lerp(relief, Mth.lerp(kneelK, 1.0f, 0.70f), 0.32f);
+                float targetYaw = Mth.lerp(relief, desiredYawOff * 0.70f * kneelK, desiredYawOff);
+                float targetPitch = Mth.lerp(relief, Mth.lerp(kneelK, 0f, -12.0f), -24.0f);
+                float targetRollScale = Mth.lerp(relief, Mth.lerp(kneelK, 1.0f, 0.45f), 0.15f);
 
                 this.clientRescueYawOffset = Mth.lerp(0.28f, this.clientRescueYawOffset, targetYaw);
                 this.clientRescuePitchOffset = Mth.lerp(0.28f, this.clientRescuePitchOffset, targetPitch);
                 this.clientRescueRollScale = Mth.lerp(0.28f, this.clientRescueRollScale, targetRollScale);
             } else {
                 this.clientRescueKneelTicks = 0;
+                this.clientRescueTreatWeight = Mth.lerp(0.22f, this.clientRescueTreatWeight, 0f);
                 this.clientRescueYawOffset = Mth.lerp(0.22f, this.clientRescueYawOffset, 0f);
                 this.clientRescuePitchOffset = Mth.lerp(0.22f, this.clientRescuePitchOffset, 0f);
                 this.clientRescueRollScale = Mth.lerp(0.22f, this.clientRescueRollScale, 1.0f);
@@ -1109,30 +1446,39 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
 
             if (this.gaspCounter != this.clientPrevGaspCounter) {
                 this.clientPrevGaspCounter = this.gaspCounter;
-                this.clientGaspBoost = 0.65f;
+                this.clientGaspBoost = 0.72f;
             }
         } else if (this.phase == Phase.RISING) {
             this.riseTicks = Math.min(GameConstants.RESCUE_RISE_TICKS, this.riseTicks + 1);
             this.clientDragLift = 0f;
+            this.clientCrawlWeight = 0f;
+            this.clientRescueTreatWeight = 0f;
             this.clientRescueKneelTicks = 0;
+            this.clientSpringLookInit = false;
         } else if (this.phase == Phase.WEAK) {
             this.weaknessTicks = Math.max(0, this.weaknessTicks - 1);
             this.clientWeakElapsedTicks += 1.0f;
             this.clientDragLift = 0f;
+            this.clientCrawlWeight = 0f;
+            this.clientRescueTreatWeight = 0f;
             this.clientRescueKneelTicks = 0;
             this.clientRescueYawOffset = 0f;
             this.clientRescuePitchOffset = 0f;
             this.clientRescueRollScale = 1.0f;
+            this.clientSpringLookInit = false;
         } else {
             this.clientDragLift = 0f;
+            this.clientCrawlWeight = 0f;
+            this.clientRescueTreatWeight = 0f;
             this.clientRescueKneelTicks = 0;
             this.clientRescueYawOffset = 0f;
             this.clientRescuePitchOffset = 0f;
             this.clientRescueRollScale = 1.0f;
             this.clientWeakElapsedTicks = 0f;
+            this.clientSpringLookInit = false;
         }
 
-        // Actor-side smooth V8 DRAG transition envelopes (REACH -> HOIST -> DRAG -> DROP stand-out 0.65s)
+        // Actor-side smooth DRAG transition envelopes (REACH -> HOIST -> DRAG -> DROP stand-out 0.65s)
         if (this.draggingTargetUuid != null) {
             this.actorDragTicks++;
             this.clientActorLastDragTargetUuid = this.draggingTargetUuid;
@@ -1184,7 +1530,7 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
             }
         }
 
-        // Actor-side smooth V8 RESCUE transition envelopes (kneel_in 0.55s -> treating -> lift_up 1.35s / cancel 0.45s)
+        // Actor-side smooth RESCUE transition envelopes (one-knee kneel_in -> staged treating -> hand-clasp pull-up!)
         if (this.rescuingTargetUuid != null) {
             this.clientActorRescueTicks++;
             this.clientActorLastRescueTargetUuid = this.rescuingTargetUuid;
@@ -1194,26 +1540,31 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
             this.clientActorRescueLiftMax = 0;
             this.clientWasRescuingSomeone = true;
 
-            float k = smoothstep(0.0f, 1.0f, (this.clientActorRescueTicks / 20.0f) / 0.55f);
-            float contact = smoothstep(0.15f, 1.0f, k);
-            this.clientActorRescueKneel = Mth.lerp(0.50f, this.clientActorRescueKneel, k);
-            this.clientActorRescueContact = Mth.lerp(0.50f, this.clientActorRescueContact, contact);
-        } else if (this.clientWasRescuingSomeone || this.clientActorRescueKneel > 0.002f || this.clientActorRescueContact > 0.002f) {
+            float k = smoothstep(0.0f, 1.0f, (this.clientActorRescueTicks / 20.0f) / 0.48f);
+            float contact = smoothstep(0.12f, 1.0f, k);
+            this.clientActorRescueKneel = Mth.lerp(0.52f, this.clientActorRescueKneel, k);
+            this.clientActorRescueContact = Mth.lerp(0.52f, this.clientActorRescueContact, contact);
+        } else if (this.clientWasRescuingSomeone
+                || this.actorPullUpTicks > 0
+                || this.clientActorRescueKneel > 0.002f
+                || this.clientActorRescueContact > 0.002f) {
             if (this.clientWasRescuingSomeone) {
-                beginClientRescueRelease(this.clientActorLastRescueTargetUuid);
+                beginClientRescueRelease(this.actorPullUpTargetUuid != null
+                        ? this.actorPullUpTargetUuid
+                        : this.clientActorLastRescueTargetUuid);
             }
             this.clientActorRescueLiftTicks++;
             int maxT = Math.max(1, this.clientActorRescueLiftMax);
             float s = smoothstep(0.0f, 1.0f, this.clientActorRescueLiftTicks / (float) maxT);
             if (this.clientActorRescueSuccess) {
-                // V8 lift_up: kneel eases 1 -> 0 over 1.35s; hands hold rising victim shoulders until 65% then release!
-                this.clientActorRescueKneel = this.clientActorRescueStartKneel * (1.0f - s);
-                this.clientActorRescueContact = this.clientActorRescueStartContact * (1.0f - smoothstep(0.65f, 1.0f, s));
+                // Coordinated hand-clasp pull-up: rescuer drives up from one-knee kneel while holding clasped wrist until 72%
+                this.clientActorRescueKneel = this.clientActorRescueStartKneel * (1.0f - smoothstep(0.05f, 0.78f, s));
+                this.clientActorRescueContact = this.clientActorRescueStartContact * (1.0f - smoothstep(0.68f, 0.98f, s));
             } else {
                 this.clientActorRescueKneel = this.clientActorRescueStartKneel * (1.0f - s);
                 this.clientActorRescueContact = this.clientActorRescueStartContact * (1.0f - s);
             }
-            if (this.clientActorRescueLiftTicks >= maxT) {
+            if (this.clientActorRescueLiftTicks >= maxT && this.actorPullUpTicks <= 0) {
                 this.clientActorRescueKneel = 0f;
                 this.clientActorRescueContact = 0f;
                 this.clientActorRescueSuccess = false;
@@ -1228,11 +1579,11 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
         this.clientWasRescuingSomeone = false;
         this.clientActorRescueTicks = 0;
         this.clientActorRescueLiftTicks = 0;
-        this.clientActorRescueStartKneel = this.clientActorRescueKneel;
-        this.clientActorRescueStartContact = this.clientActorRescueContact;
+        this.clientActorRescueStartKneel = Math.max(0.65f, this.clientActorRescueKneel);
+        this.clientActorRescueStartContact = Math.max(0.65f, this.clientActorRescueContact);
 
-        boolean succeeded = false;
-        if (targetUuid != null && this.player.level() != null) {
+        boolean succeeded = this.actorPullUpTicks > 0;
+        if (!succeeded && targetUuid != null && this.player.level() != null) {
             Player t = this.player.level().getPlayerByUUID(targetUuid);
             if (t != null) {
                 PlayerDownedState ts = t.getData(ModAttachments.PLAYER_DOWNED);
@@ -1252,6 +1603,9 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
         CompoundTag tag = new CompoundTag();
         tag.putInt("phase", this.phase.id());
         if (this.phase != Phase.NONE) {
+            tag.putInt("fallStyle", this.fallStyle.id());
+            tag.putInt("fallSide", this.fallSide);
+            tag.putFloat("wallDist", this.wallBackDist);
             tag.putInt("downedTicks", this.downedTicks);
             tag.putInt("bleedTicks", this.bleedTicksRemaining);
             tag.putInt("riseTicks", this.riseTicks);
@@ -1280,6 +1634,10 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
             tag.putUUID("rescuingTarget", this.rescuingTargetUuid);
             tag.putBoolean("actorMedkit", this.actorUsingMedkit);
         }
+        if (this.actorPullUpTicks > 0 && this.actorPullUpTargetUuid != null) {
+            tag.putUUID("pullUpTarget", this.actorPullUpTargetUuid);
+            tag.putInt("pullUpTicks", this.actorPullUpTicks);
+        }
         if (this.draggingTargetUuid != null) {
             tag.putUUID("draggingTarget", this.draggingTargetUuid);
             tag.putBoolean("actorDragCollar", this.actorDragCollar);
@@ -1306,6 +1664,9 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
         boolean oldDragCollar = this.actorDragCollar;
 
         this.phase = Phase.byId(tag.getInt("phase"));
+        this.fallStyle = FallStyle.byId(tag.getInt("fallStyle"));
+        this.fallSide = tag.contains("fallSide") ? (tag.getInt("fallSide") >= 0 ? 1 : -1) : 1;
+        this.wallBackDist = tag.contains("wallDist") ? tag.getFloat("wallDist") : 0.65f;
         this.downedTicks = tag.getInt("downedTicks");
         this.bleedTicksRemaining = tag.contains("bleedTicks") ? tag.getInt("bleedTicks") : GameConstants.DOWNED_BLEEDOUT_TICKS;
         this.riseTicks = tag.getInt("riseTicks");
@@ -1333,6 +1694,8 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
 
         this.rescuingTargetUuid = tag.hasUUID("rescuingTarget") ? tag.getUUID("rescuingTarget") : null;
         this.actorUsingMedkit = tag.getBoolean("actorMedkit");
+        this.actorPullUpTargetUuid = tag.hasUUID("pullUpTarget") ? tag.getUUID("pullUpTarget") : null;
+        this.actorPullUpTicks = tag.getInt("pullUpTicks");
         this.draggingTargetUuid = tag.hasUUID("draggingTarget") ? tag.getUUID("draggingTarget") : null;
         this.actorDragCollar = tag.getBoolean("actorDragCollar");
         this.actorDragTicks = tag.getInt("actorDragTicks");
@@ -1340,9 +1703,10 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
 
         if (this.player.level() != null && this.player.level().isClientSide) {
             if (oldPhase == Phase.DOWNED && this.phase == Phase.RISING) {
-                this.clientRiseStartYawOffset = this.clientRescueYawOffset;
-                this.clientRiseStartPitchOffset = 3.0f + this.clientRescuePitchOffset;
-                this.clientRiseStartRoll = 17.0f * this.clientRescueRollScale;
+                this.clientRiseStartYawOffset = this.clientRescueYawOffset + this.clientSpringLookYaw * 0.5f;
+                this.clientRiseStartPitchOffset = 8.0f + this.clientRescuePitchOffset * 0.6f;
+                this.clientRiseStartRoll = 12.0f * this.clientRescueRollScale;
+                this.clientSpringLookInit = false;
             } else if (oldPhase != Phase.WEAK && this.phase == Phase.WEAK) {
                 this.clientWeakElapsedTicks = 0f;
             } else if (oldPhase != Phase.DOWNED && this.phase == Phase.DOWNED) {
@@ -1350,6 +1714,10 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
                 this.clientPrevDragLift = 0f;
                 this.clientDragPhase = 0f;
                 this.clientPrevDragPhase = 0f;
+                this.clientCrawlWeight = 0f;
+                this.clientPrevCrawlWeight = 0f;
+                this.clientRescueTreatWeight = 0f;
+                this.clientPrevRescueTreatWeight = 0f;
                 this.clientRescueKneelTicks = 0;
                 this.clientRescueYawOffset = 0f;
                 this.clientPrevRescueYawOffset = 0f;
@@ -1357,6 +1725,13 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
                 this.clientPrevRescuePitchOffset = 0f;
                 this.clientRescueRollScale = 1.0f;
                 this.clientPrevRescueRollScale = 1.0f;
+                this.clientTargetLookYaw = 0f;
+                this.clientTargetLookPitch = 0f;
+                this.clientSpringLookYaw = 0f;
+                this.clientSpringLookPitch = 0f;
+                this.clientSpringYawVel = 0f;
+                this.clientSpringPitchVel = 0f;
+                this.clientSpringLookInit = true;
             }
 
             if (oldDragging != null && this.draggingTargetUuid == null && this.clientWasDraggingSomeone) {
@@ -1370,8 +1745,9 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
                 this.clientActorDragStartLift = this.clientActorDragLift;
             }
             if (oldRescuing != null && this.rescuingTargetUuid == null && this.clientWasRescuingSomeone) {
-                this.clientActorLastRescueTargetUuid = oldRescuing;
-                beginClientRescueRelease(oldRescuing);
+                UUID pullTarget = this.actorPullUpTargetUuid != null ? this.actorPullUpTargetUuid : oldRescuing;
+                this.clientActorLastRescueTargetUuid = pullTarget;
+                beginClientRescueRelease(pullTarget);
             }
         }
 

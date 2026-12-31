@@ -32,9 +32,9 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Renders floor blood pools, smeared drag blood trails, and emits V8 soft carpet dust
- * and warm emerald healing sparkles for all downed players on the client.
- * Uses standard entity translucent quad passes for full Vanilla, Sodium, and Iris compatibility.
+ * Renders floor blood pools, smeared drag/crawl blood trails, hinged openable floor 3D Medkit,
+ * 3P held bandage compress, soft carpet dust, and warm emerald healing sparkles.
+ * Uses standard entity solid/translucent passes for 100% Vanilla, Sodium, and Iris compatibility.
  */
 public final class DownedWorldEffects {
     private static final ResourceLocation BLOOD_POOL_TEX = AppleTrainMod.id("textures/misc/blood_pool.png");
@@ -42,7 +42,7 @@ public final class DownedWorldEffects {
     private static final ResourceLocation MEDKIT_TEX = AppleTrainMod.id("textures/item/medkit.png");
 
     private static final int MAX_DECALS = 96;
-    private static final long DECAL_LIFETIME_TICKS = 20L * 95L; // ~95s or until round end
+    private static final long DECAL_LIFETIME_TICKS = 20L * 95L;
 
     private static final class BloodDecal {
         final double x, y, z;
@@ -82,7 +82,6 @@ public final class DownedWorldEffects {
         long gameTime = level.getGameTime();
         RandomSource rand = level.random;
 
-        // Expire old decals
         Iterator<BloodDecal> it = DECALS.iterator();
         while (it.hasNext()) {
             BloodDecal d = it.next();
@@ -108,31 +107,31 @@ public final class DownedWorldEffects {
             boolean isLocal1P = mc.player != null && player.getUUID().equals(mc.player.getUUID())
                     && mc.options.getCameraType().isFirstPerson();
 
-            // 1. Spawn expanding blood pool at impact moment (u >= 0.82 -> tick 14)
+            // 1. Spawn expanding blood pool beneath landed torso at impact moment (tick 14)
             if (ticks >= 14 && !ACTIVE_POOLS.containsKey(uuid)) {
-                Vec3 origin = state.getFallOrigin();
-                float yaw = state.getFallYaw();
-                float yawRad = yaw * Mth.DEG_TO_RAD;
-                double cx = origin.x - Mth.sin(yawRad) * 0.22;
-                double cz = origin.z + Mth.cos(yawRad) * 0.22;
-                BloodDecal pool = new BloodDecal(cx, origin.y, cz, yaw + 20f, 1.42f, 1.64f, false, gameTime);
+                DownedPoseMath.WorldAnchors anchors = DownedPoseMath.computeVictimAnchors(player, 0.0f);
+                Vec3 torso = anchors.torsoMid();
+                BloodDecal pool = new BloodDecal(torso.x, player.getY(), torso.z,
+                        state.getFallYaw() + 20f, 1.38f, 1.58f, false, gameTime);
                 addDecal(pool);
                 ACTIVE_POOLS.put(uuid, pool);
                 LAST_TRAIL_POS.put(uuid, new Vec3(player.getX(), player.getY(), player.getZ()));
             }
 
-            // 2. Fall slam carpet dust burst (V8: u >= 0.76 for ~1.8s)
-            if (ticks >= 13 && ticks <= 42) {
-                int count = (ticks <= 20) ? (isLocal1P ? 2 : 5) : (isLocal1P ? 0 : 1);
+            // 2. Two-beat knee-drop (tick 7) & body-impact (ticks 13..36) carpet dust puffs
+            boolean kneeBeat = (state.getFallStyle() == PlayerDownedState.FallStyle.KNEE_COLLAPSE_SIDE
+                    || state.getFallStyle() == PlayerDownedState.FallStyle.POISON_CLUTCH) && ticks >= 6 && ticks <= 9;
+            if (kneeBeat || (ticks >= 13 && ticks <= 38)) {
+                int count = kneeBeat ? (isLocal1P ? 1 : 3) : ((ticks <= 20) ? (isLocal1P ? 2 : 5) : (isLocal1P ? 0 : 1));
                 for (int i = 0; i < count; i++) {
                     double angle = rand.nextDouble() * Mth.TWO_PI;
-                    double rad = 0.25 + rand.nextDouble() * 0.55;
+                    double rad = 0.22 + rand.nextDouble() * 0.52;
                     double px = player.getX() + Math.cos(angle) * rad;
                     double py = player.getY() + 0.06 + rand.nextDouble() * 0.14;
                     double pz = player.getZ() + Math.sin(angle) * rad;
-                    double vx = Math.cos(angle) * (0.025 + rand.nextDouble() * 0.025);
-                    double vy = 0.014 + rand.nextDouble() * 0.020;
-                    double vz = Math.sin(angle) * (0.025 + rand.nextDouble() * 0.025);
+                    double vx = Math.cos(angle) * (0.022 + rand.nextDouble() * 0.024);
+                    double vy = 0.014 + rand.nextDouble() * 0.018;
+                    double vz = Math.sin(angle) * (0.022 + rand.nextDouble() * 0.024);
                     boolean isPuff = rand.nextInt(3) != 0;
                     level.addParticle(
                             isPuff ? ModParticles.DUST_PUFF.get() : ModParticles.DUST_MOTE.get(),
@@ -141,8 +140,10 @@ public final class DownedWorldEffects {
                 }
             }
 
-            // 3. Drag smeared blood trail & billowing wake dust
-            if (state.isBeingDragged() && state.getDragTicks() >= 8) {
+            // 3. Drag OR desperate crawl smeared blood trail & carpet dust
+            boolean movingDrag = state.isBeingDragged() && state.getDragTicks() >= 8;
+            boolean movingCrawl = state.clientCrawlWeight > 0.35f && state.clientCrawlSpeed > 0.12f;
+            if (movingDrag || movingCrawl) {
                 Vec3 curr = player.position();
                 Vec3 last = LAST_TRAIL_POS.get(uuid);
                 if (last == null) {
@@ -151,44 +152,46 @@ public final class DownedWorldEffects {
                     double dx = curr.x - last.x;
                     double dz = curr.z - last.z;
                     double dist = Math.hypot(dx, dz);
-                    if (dist >= 0.55) {
+                    double threshold = movingDrag ? 0.55 : 0.72;
+                    if (dist >= threshold) {
                         float trailYaw = (float) (Math.atan2(-dx, dz) * Mth.RAD_TO_DEG);
                         double mx = (curr.x + last.x) * 0.5;
                         double my = Math.max(curr.y, last.y);
                         double mz = (curr.z + last.z) * 0.5;
-                        addDecal(new BloodDecal(mx, my, mz, trailYaw, 1.08f, (float) Math.min(1.45, dist * 1.40), true, gameTime));
+                        float width = movingDrag ? 1.06f : 0.78f;
+                        addDecal(new BloodDecal(mx, my, mz, trailYaw, width, (float) Math.min(1.42, dist * 1.38), true, gameTime));
                         LAST_TRAIL_POS.put(uuid, curr);
                     }
                 }
 
-                if (state.clientDragSpeed > 0.18f && (gameTime % (isLocal1P ? 3 : 2) == 0)) {
-                    int puffs = isLocal1P ? 1 : 2;
+                if ((movingDrag && state.clientDragSpeed > 0.18f && (gameTime % (isLocal1P ? 3 : 2) == 0))
+                        || (movingCrawl && (gameTime % 6 == 0))) {
+                    int puffs = (movingDrag && !isLocal1P) ? 2 : 1;
                     for (int i = 0; i < puffs; i++) {
-                        double px = player.getX() + (rand.nextDouble() - 0.5) * 0.85;
-                        double py = player.getY() + 0.05 + rand.nextDouble() * 0.16;
-                        double pz = player.getZ() + (rand.nextDouble() - 0.5) * 0.85;
-                        boolean isPuff = rand.nextInt(3) != 0;
+                        double px = player.getX() + (rand.nextDouble() - 0.5) * 0.78;
+                        double py = player.getY() + 0.05 + rand.nextDouble() * 0.14;
+                        double pz = player.getZ() + (rand.nextDouble() - 0.5) * 0.78;
                         level.addParticle(
-                                isPuff ? ModParticles.DUST_PUFF.get() : ModParticles.DUST_MOTE.get(),
+                                rand.nextInt(3) != 0 ? ModParticles.DUST_PUFF.get() : ModParticles.DUST_MOTE.get(),
                                 px, py, pz,
-                                (rand.nextDouble() - 0.5) * 0.018,
-                                0.012 + rand.nextDouble() * 0.016,
-                                (rand.nextDouble() - 0.5) * 0.018
+                                (rand.nextDouble() - 0.5) * 0.016,
+                                0.011 + rand.nextDouble() * 0.014,
+                                (rand.nextDouble() - 0.5) * 0.016
                         );
                     }
                 }
             }
 
-            // 4. Warm emerald-gold healing sparkles rising during rescue
+            // 4. Warm emerald-gold healing sparkles rising around chest during active rescue
             if (state.isBeingRescued() && (gameTime % 2 == 0)) {
-                double px = player.getX() + (rand.nextDouble() - 0.5) * 0.80;
-                double py = player.getY() + 0.14 + rand.nextDouble() * 0.25;
-                double pz = player.getZ() + (rand.nextDouble() - 0.5) * 0.80;
+                double px = player.getX() + (rand.nextDouble() - 0.5) * 0.76;
+                double py = player.getY() + 0.16 + rand.nextDouble() * 0.28;
+                double pz = player.getZ() + (rand.nextDouble() - 0.5) * 0.76;
                 level.addParticle(
                         ModParticles.HEAL_SPARK.get(),
                         px, py, pz,
                         (rand.nextDouble() - 0.5) * 0.008,
-                        0.028 + rand.nextDouble() * 0.018,
+                        0.026 + rand.nextDouble() * 0.018,
                         (rand.nextDouble() - 0.5) * 0.008
                 );
             }
@@ -238,7 +241,6 @@ public final class DownedWorldEffects {
             float sx = d.isTrail ? d.maxScaleX : Mth.lerp(grow, 0.36f, d.maxScaleX);
             float sz = d.isTrail ? d.maxScaleZ : Mth.lerp(grow, 0.40f, d.maxScaleZ);
 
-            // Slight staggered y-offset prevents z-fighting with carpet/floor and overlapping trail quads
             double yOff = 0.011 + (idx % 16) * 0.00045;
             int light = LevelRenderer.getLightColor(level, BlockPos.containing(d.x, d.y + 0.15, d.z));
 
@@ -267,13 +269,9 @@ public final class DownedWorldEffects {
             idx++;
         }
 
-        // V8 3P Rescuer 3D Medkit pressed squarely onto victim's back (for other players or local player in 3P)
+        // Render grounded 3D Openable Floor Medkit beside victim (visible in BOTH 1P and 3P once placed!)
+        // + 3P Rescuer's held bandage compress pad during active wound treatment
         for (Player rescuer : level.players()) {
-            boolean isLocal1P = mc.player != null && rescuer.getUUID().equals(mc.player.getUUID())
-                    && mc.options.getCameraType().isFirstPerson();
-            if (isLocal1P) {
-                continue;
-            }
             PlayerDownedState rs = rescuer.getData(ModAttachments.PLAYER_DOWNED);
             if (!rs.isActorInRescueVisual() || !rs.isActorVisualRescueMedkit() || rs.isActorLiftingUp()) {
                 continue;
@@ -283,34 +281,60 @@ public final class DownedWorldEffects {
                 continue;
             }
             UUID targetId = rs.getActorVisualRescueTargetUuid();
-            if (targetId == null) {
-                continue;
-            }
-            Player victim = level.getPlayerByUUID(targetId);
+            Player victim = targetId != null ? level.getPlayerByUUID(targetId) : null;
             if (victim == null) {
                 continue;
             }
-            DownedPoseMath.WorldAnchors anchors = DownedPoseMath.computeVictimAnchors(victim, partialTick);
-            float t = (rescuer.tickCount + partialTick) / 20.0f;
-            float work = rs.isRescuingSomeone() ? Mth.sin(t * 5.2f) : 0f;
-            float workC = rs.isRescuingSomeone() ? Mth.cos(t * 5.2f) : 0f;
-            float rYawRad = Mth.rotLerp(partialTick, rescuer.yBodyRotO, rescuer.yBodyRot) * Mth.DEG_TO_RAD;
-            Vec3 rRight = new Vec3(-Mth.cos(rYawRad), 0.0, -Mth.sin(rYawRad));
-            Vec3 rFwd = new Vec3(-Mth.sin(rYawRad), 0.0, Mth.cos(rYawRad));
 
-            Vec3 kitPos = anchors.torsoMid()
-                    .add(rRight.scale(0.08 + work * 0.055))
-                    .add(rFwd.scale(workC * 0.045))
-                    .add(0.0, 0.16 + Math.abs(work) * 0.025, 0.0);
-            int light = LevelRenderer.getLightColor(level, BlockPos.containing(kitPos.x, kitPos.y + 0.15, kitPos.z));
+            PlayerDownedState vs = victim.getData(ModAttachments.PLAYER_DOWNED);
+            float pct = vs.getRescueProgress(partialTick);
+            boolean isLocal1P = mc.player != null && rescuer.getUUID().equals(mc.player.getUUID())
+                    && mc.options.getCameraType().isFirstPerson();
 
-            poseStack.pushPose();
-            poseStack.translate(kitPos.x - camPos.x, kitPos.y - camPos.y, kitPos.z - camPos.z);
-            poseStack.mulPose(Axis.YP.rotation(-rYawRad + work * 0.14f));
-            float s = Mth.lerp(contact, 0.55f, 1.0f);
-            renderMedkit3DBox(poseStack, bufferSource, light, 0.22f * s, 0.15f * s, 0.14f * s);
-            poseStack.popPose();
-            renderedAny = true;
+            // Once placed onto carpet (pct >= 0.15 in 1P, or from kneel-in in 3P), render openable 3D Medkit on floor!
+            if (!isLocal1P || pct >= 0.15f) {
+                DownedPoseMath.WorldAnchors anchors = DownedPoseMath.computeVictimAnchors(victim, partialTick);
+                double vdx = Mth.lerp(partialTick, victim.xo, victim.getX()) - Mth.lerp(partialTick, rescuer.xo, rescuer.getX());
+                double vdz = Mth.lerp(partialTick, victim.zo, victim.getZ()) - Mth.lerp(partialTick, rescuer.zo, rescuer.getZ());
+                float rYawDeg = (vdx * vdx + vdz * vdz > 0.01)
+                        ? (float) (Math.atan2(-vdx, vdz) * Mth.RAD_TO_DEG)
+                        : Mth.rotLerp(partialTick, rescuer.yBodyRotO, rescuer.yBodyRot);
+                float rYawRad = rYawDeg * Mth.DEG_TO_RAD;
+                Vec3 aRight = new Vec3(-Mth.cos(rYawRad), 0.0, -Mth.sin(rYawRad));
+
+                float placeK = smoothstep(0.0f, 0.18f, pct);
+                Vec3 startCarry = anchors.chestWound().add(aRight.scale(0.18)).add(0.0, 0.24, 0.0);
+                Vec3 kitPos = isLocal1P ? anchors.medkitFloorPos() : startCarry.lerp(anchors.medkitFloorPos(), placeK);
+
+                // Lid snaps open 108 deg after placement (0.16..0.28), stays open while pulling bandages, snaps shut at 0.80..0.94!
+                float openIn = smoothstep(0.15f, 0.27f, pct);
+                float closeOut = 1.0f - smoothstep(0.80f, 0.94f, pct);
+                float lidAngleRad = openIn * closeOut * 1.88f; // ~108 degrees
+                float scale = Mth.lerp(contact, 0.65f, 1.0f) * (1.0f - smoothstep(0.92f, 1.0f, pct) * 0.35f);
+
+                int light = LevelRenderer.getLightColor(level, BlockPos.containing(kitPos.x, kitPos.y + 0.15, kitPos.z));
+                poseStack.pushPose();
+                poseStack.translate(kitPos.x - camPos.x, kitPos.y - camPos.y, kitPos.z - camPos.z);
+                poseStack.mulPose(Axis.YP.rotation(-rYawRad + 0.35f));
+                renderOpenableMedkit3D(poseStack, bufferSource, light, scale, lidAngleRad);
+                poseStack.popPose();
+
+                // 3P held bandage compress over victim's chest wound during treatment (0.34..0.78)
+                if (!isLocal1P && pct >= 0.34f && pct < 0.78f) {
+                    Vec3 aFwd = new Vec3(-Mth.sin(rYawRad), 0.0, Mth.cos(rYawRad));
+                    float wrapPhase = ((pct - 0.38f) / 0.40f) * Mth.TWO_PI * 2.0f;
+                    Vec3 padPos = anchors.chestWound()
+                            .add(aRight.scale(Mth.cos(wrapPhase) * 0.06))
+                            .add(aFwd.scale(Mth.sin(wrapPhase) * 0.05))
+                            .add(0.0, 0.035, 0.0);
+                    poseStack.pushPose();
+                    poseStack.translate(padPos.x - camPos.x, padPos.y - camPos.y, padPos.z - camPos.z);
+                    poseStack.mulPose(Axis.YP.rotation(-rYawRad + Mth.sin(wrapPhase) * 0.25f));
+                    renderBandageCompress3D(poseStack, bufferSource, light, 1.0f);
+                    poseStack.popPose();
+                }
+                renderedAny = true;
+            }
         }
 
         if (renderedAny) {
@@ -319,9 +343,68 @@ public final class DownedWorldEffects {
     }
 
     /**
-     * Renders a crisp V8 3D voxel Medkit box (ivory case, steel rim, brass clasps, bold crimson cross)
-     * centered at the current PoseStack origin with dimensions (sx, sy, sz).
+     * Renders a 2-part hinged 3D Medkit sitting on the floor:
+     * - Base tray containing sterile ivory gauze interior
+     * - Hinged upper lid with crimson cross swinging open around rear hinge by {@code lidOpenRad}
      */
+    public static void renderOpenableMedkit3D(
+            PoseStack poseStack, MultiBufferSource bufferSource, int packedLight,
+            float scale, float lidOpenRad) {
+        float sx = 0.25f * scale;
+        float baseH = 0.095f * scale;
+        float lidH = 0.048f * scale;
+        float sz = 0.175f * scale;
+
+        // 1. Lower base case (centered vertically at y = 0)
+        poseStack.pushPose();
+        renderMedkit3DBox(poseStack, bufferSource, packedLight, sx, baseH, sz);
+        // Inner white gauze tray visible when lid is open
+        if (lidOpenRad > 0.08f) {
+            poseStack.translate(0f, baseH * 0.44f, 0f);
+            renderMedkitTrayInsert(poseStack, bufferSource, packedLight, sx * 0.84f, 0.016f * scale, sz * 0.80f);
+        }
+        poseStack.popPose();
+
+        // 2. Hinged upper lid pivoting around rear top edge (y = +baseH/2, z = -sz/2)
+        poseStack.pushPose();
+        poseStack.translate(0f, baseH * 0.5f, -sz * 0.5f);
+        poseStack.mulPose(Axis.XP.rotation(-lidOpenRad));
+        poseStack.translate(0f, lidH * 0.5f, sz * 0.5f);
+        renderMedkit3DBox(poseStack, bufferSource, packedLight, sx, lidH, sz);
+        poseStack.popPose();
+    }
+
+    /**
+     * Renders a compact sterile gauze/compress pad pressed onto the wound during treatment.
+     */
+    public static void renderBandageCompress3D(
+            PoseStack poseStack, MultiBufferSource bufferSource, int packedLight, float scale) {
+        renderMedkitTrayInsert(poseStack, bufferSource, packedLight,
+                0.095f * scale, 0.032f * scale, 0.075f * scale);
+    }
+
+    private static void renderMedkitTrayInsert(
+            PoseStack poseStack, MultiBufferSource bufferSource, int packedLight,
+            float sx, float sy, float sz) {
+        PoseStack.Pose pose = poseStack.last();
+        VertexConsumer vc = bufferSource.getBuffer(RenderType.entitySolid(MEDKIT_TEX));
+        float hx = sx * 0.5f;
+        float hy = sy * 0.5f;
+        float hz = sz * 0.5f;
+        // Ivory/red cross center sub-region of medkit.png
+        float u0 = 4.0f / 16.0f;
+        float u1 = 12.0f / 16.0f;
+        float v0 = 6.0f / 16.0f;
+        float v1 = 13.0f / 16.0f;
+
+        addBoxFace(vc, pose, packedLight, -hx, hy, hz, u0, v1, hx, hy, hz, u1, v1, hx, hy, -hz, u1, v0, -hx, hy, -hz, u0, v0, 0f, 1f, 0f);
+        addBoxFace(vc, pose, packedLight, -hx, -hy, -hz, u0, v1, hx, -hy, -hz, u1, v1, hx, -hy, hz, u1, v0, -hx, -hy, hz, u0, v0, 0f, -1f, 0f);
+        addBoxFace(vc, pose, packedLight, -hx, -hy, hz, u0, v1, hx, -hy, hz, u1, v1, hx, hy, hz, u1, v0, -hx, hy, hz, u0, v0, 0f, 0f, 1f);
+        addBoxFace(vc, pose, packedLight, hx, -hy, -hz, u0, v1, -hx, -hy, -hz, u1, v1, -hx, hy, -hz, u1, v0, hx, hy, -hz, u0, v0, 0f, 0f, -1f);
+        addBoxFace(vc, pose, packedLight, hx, -hy, hz, u0, v1, hx, -hy, -hz, u1, v1, hx, hy, -hz, u1, v0, hx, hy, hz, u0, v0, 1f, 0f, 0f);
+        addBoxFace(vc, pose, packedLight, -hx, -hy, -hz, u0, v1, -hx, -hy, hz, u1, v1, -hx, hy, hz, u1, v0, -hx, hy, -hz, u0, v0, -1f, 0f, 0f);
+    }
+
     public static void renderMedkit3DBox(
             PoseStack poseStack, MultiBufferSource bufferSource, int packedLight,
             float sx, float sy, float sz) {
@@ -330,54 +413,17 @@ public final class DownedWorldEffects {
         float hx = sx * 0.5f;
         float hy = sy * 0.5f;
         float hz = sz * 0.5f;
-        // Exact 100%-opaque case region of appletrain:textures/item/medkit.png
         float u0 = 1.0f / 16.0f;
         float u1 = 15.0f / 16.0f;
         float v0 = 4.0f / 16.0f;
         float v1 = 15.0f / 16.0f;
 
-        // +Y top
-        addBoxFace(vc, pose, packedLight,
-                -hx, hy, hz, u0, v1,
-                 hx, hy, hz, u1, v1,
-                 hx, hy, -hz, u1, v0,
-                -hx, hy, -hz, u0, v0,
-                0f, 1f, 0f);
-        // -Y bottom
-        addBoxFace(vc, pose, packedLight,
-                -hx, -hy, -hz, u0, v1,
-                 hx, -hy, -hz, u1, v1,
-                 hx, -hy, hz, u1, v0,
-                -hx, -hy, hz, u0, v0,
-                0f, -1f, 0f);
-        // +Z front
-        addBoxFace(vc, pose, packedLight,
-                -hx, -hy, hz, u0, v1,
-                 hx, -hy, hz, u1, v1,
-                 hx, hy, hz, u1, v0,
-                -hx, hy, hz, u0, v0,
-                0f, 0f, 1f);
-        // -Z back
-        addBoxFace(vc, pose, packedLight,
-                 hx, -hy, -hz, u0, v1,
-                -hx, -hy, -hz, u1, v1,
-                -hx, hy, -hz, u1, v0,
-                 hx, hy, -hz, u0, v0,
-                0f, 0f, -1f);
-        // +X right
-        addBoxFace(vc, pose, packedLight,
-                 hx, -hy, hz, u0, v1,
-                 hx, -hy, -hz, u1, v1,
-                 hx, hy, -hz, u1, v0,
-                 hx, hy, hz, u0, v0,
-                1f, 0f, 0f);
-        // -X left
-        addBoxFace(vc, pose, packedLight,
-                -hx, -hy, -hz, u0, v1,
-                -hx, -hy, hz, u1, v1,
-                -hx, hy, hz, u1, v0,
-                -hx, hy, -hz, u0, v0,
-                -1f, 0f, 0f);
+        addBoxFace(vc, pose, packedLight, -hx, hy, hz, u0, v1, hx, hy, hz, u1, v1, hx, hy, -hz, u1, v0, -hx, hy, -hz, u0, v0, 0f, 1f, 0f);
+        addBoxFace(vc, pose, packedLight, -hx, -hy, -hz, u0, v1, hx, -hy, -hz, u1, v1, hx, -hy, hz, u1, v0, -hx, -hy, hz, u0, v0, 0f, -1f, 0f);
+        addBoxFace(vc, pose, packedLight, -hx, -hy, hz, u0, v1, hx, -hy, hz, u1, v1, hx, hy, hz, u1, v0, -hx, hy, hz, u0, v0, 0f, 0f, 1f);
+        addBoxFace(vc, pose, packedLight, hx, -hy, -hz, u0, v1, -hx, -hy, -hz, u1, v1, -hx, hy, -hz, u1, v0, hx, hy, -hz, u0, v0, 0f, 0f, -1f);
+        addBoxFace(vc, pose, packedLight, hx, -hy, hz, u0, v1, hx, -hy, -hz, u1, v1, hx, hy, -hz, u1, v0, hx, hy, hz, u0, v0, 1f, 0f, 0f);
+        addBoxFace(vc, pose, packedLight, -hx, -hy, -hz, u0, v1, -hx, -hy, hz, u1, v1, -hx, hy, hz, u1, v0, -hx, hy, -hz, u0, v0, -1f, 0f, 0f);
     }
 
     private static void addBoxFace(

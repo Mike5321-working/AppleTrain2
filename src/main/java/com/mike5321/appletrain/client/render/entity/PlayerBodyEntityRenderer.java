@@ -1,12 +1,14 @@
 package com.mike5321.appletrain.client.render.entity;
 
 import com.mike5321.appletrain.AppleTrainMod;
+import com.mike5321.appletrain.client.downed.DownedPoseMath;
 import com.mike5321.appletrain.client.model.ModModelLayers;
 import com.mike5321.appletrain.client.model.entity.PlayerSkeletonEntityModel;
 import com.mike5321.appletrain.client.state.ClientStateCache;
 import com.mike5321.appletrain.client.util.EasingUtil;
 import com.mike5321.appletrain.entity.PlayerBodyEntity;
 import com.mike5321.appletrain.game.GameConstants;
+import com.mike5321.appletrain.state.player.PlayerDownedState.FallStyle;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
@@ -25,7 +27,9 @@ import net.minecraft.util.Mth;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * Renders dead player corpses with timed decomposition into a skeleton.
+ * Renders dead player corpses using directional/wall-adaptive collapse keyframes that relax smoothly
+ * into completely slack, lifeless stillness (visually distinct from clutching/breathing downed survivors),
+ * followed by timed decomposition into a skeleton.
  */
 public class PlayerBodyEntityRenderer extends LivingEntityRenderer<PlayerBodyEntity, PlayerModel<PlayerBodyEntity>> {
     public static final ResourceLocation DEFAULT_TEXTURE = AppleTrainMod.id("textures/entity/player_body_default.png");
@@ -36,6 +40,19 @@ public class PlayerBodyEntityRenderer extends LivingEntityRenderer<PlayerBodyEnt
     public PlayerBodyEntityRenderer(EntityRendererProvider.Context ctx, boolean slim) {
         super(ctx, new PlayerModel<>(ctx.bakeLayer(slim ? ModModelLayers.PLAYER_BODY_SLIM : ModModelLayers.PLAYER_BODY), slim), 0.0F);
         this.skeletonModel = new PlayerSkeletonEntityModel<>(ctx.bakeLayer(ModModelLayers.PLAYER_SKELETON));
+    }
+
+    private static DownedPoseMath.BodyPose evalPose(PlayerBodyEntity entity, float bodyYaw, float partialTicks) {
+        FallStyle style = FallStyle.byId(entity.getCorpseStyleId());
+        int side = entity.getCorpseSide();
+        float wallDist = entity.getWallDist();
+        float age = entity.tickCount + partialTicks;
+        float u = entity.isAlreadyProne() ? 1.0f : Mth.clamp(age / 18.4f, 0f, 1f);
+        // Smooth final-breath relaxation into slack lifelessness (0.7s from downed death, or latter half of instant fall)
+        float relax = entity.isAlreadyProne()
+                ? Mth.clamp(age / 14.0f, 0f, 1f)
+                : Mth.clamp((age - 11.0f) / 14.0f, 0f, 1f);
+        return DownedPoseMath.computeCorpseBodyPose(style, side, bodyYaw, wallDist, u, relax);
     }
 
     @Override
@@ -88,19 +105,14 @@ public class PlayerBodyEntityRenderer extends LivingEntityRenderer<PlayerBodyEnt
             return;
         }
         poseStack.pushPose();
-        this.model.attackTime = this.getAttackAnim(livingEntity, partialTicks);
+        this.model.attackTime = 0.0F;
         this.model.riding = livingEntity.isPassenger();
         this.model.young = livingEntity.isBaby();
 
         float bodyYaw = Mth.rotLerp(partialTicks, livingEntity.yBodyRotO, livingEntity.yBodyRot);
         float headYaw = Mth.rotLerp(partialTicks, livingEntity.yHeadRotO, livingEntity.yHeadRot);
         float netHeadYaw = headYaw - bodyYaw;
-
         float headPitch = Mth.lerp(partialTicks, livingEntity.xRotO, livingEntity.getXRot());
-        if (isEntityUpsideDown(livingEntity)) {
-            headPitch *= -1.0F;
-            netHeadYaw *= -1.0F;
-        }
 
         float entityScale = livingEntity.getScale();
         poseStack.scale(entityScale, entityScale, entityScale);
@@ -110,40 +122,35 @@ public class PlayerBodyEntityRenderer extends LivingEntityRenderer<PlayerBodyEnt
         this.scale(livingEntity, poseStack, partialTicks);
         poseStack.translate(0.0F, -1.501F, 0.0F);
 
-        float limbSwingAmount = 0.0F;
-        float limbSwing = 0.0F;
-        if (!livingEntity.isPassenger() && livingEntity.isAlive()) {
-            limbSwingAmount = livingEntity.walkAnimation.speed(partialTicks);
-            limbSwing = livingEntity.walkAnimation.position(partialTicks);
-            if (livingEntity.isBaby()) {
-                limbSwing *= 3.0F;
-            }
-            if (limbSwingAmount > 1.0F) {
-                limbSwingAmount = 1.0F;
-            }
-        }
+        model.prepareMobModel(livingEntity, 0.0F, 0.0F, partialTicks);
+        model.setupAnim(livingEntity, 0.0F, 0.0F, bob, netHeadYaw, headPitch);
 
-        model.prepareMobModel(livingEntity, limbSwing, limbSwingAmount, partialTicks);
-        model.setupAnim(livingEntity, limbSwing, limbSwingAmount, bob, netHeadYaw, headPitch);
-
-        // Apply V8 face-down prone sprawl limbs matching the live downed player pose
-        float fallU = livingEntity.isAlreadyProne()
-                ? 1.0f
-                : Mth.clamp((livingEntity.tickCount + partialTicks) / 17.0f, 0f, 1f);
-        float wSlam = Mth.clamp((fallU - 0.55f) / 0.45f, 0f, 1f);
-        wSlam = wSlam * wSlam * (3f - 2f * wSlam);
-        model.head.xRot = 0.34f * wSlam;
-        model.head.yRot = 0.44f * wSlam;
-        model.head.zRot = 0.22f * wSlam;
+        DownedPoseMath.BodyPose bp = evalPose(livingEntity, bodyYaw, partialTicks);
+        model.head.xRot = bp.headXRot();
+        model.head.yRot = bp.headYRot();
+        model.head.zRot = bp.headZRot();
         model.hat.copyFrom(model.head);
-        model.leftArm.xRot = -2.55f * wSlam;
-        model.rightArm.xRot = -2.82f * wSlam;
-        model.leftArm.zRot = -0.42f * wSlam;
-        model.rightArm.zRot = 0.18f * wSlam;
-        model.leftLeg.xRot = 0.05f;
-        model.rightLeg.xRot = -0.04f;
-        model.leftLeg.zRot = -0.16f * wSlam;
-        model.rightLeg.zRot = 0.06f * wSlam;
+
+        model.leftArm.xRot = bp.leftArmXRot();
+        model.leftArm.yRot = bp.leftArmYRot();
+        model.leftArm.zRot = bp.leftArmZRot();
+
+        model.rightArm.xRot = bp.rightArmXRot();
+        model.rightArm.yRot = bp.rightArmYRot();
+        model.rightArm.zRot = bp.rightArmZRot();
+
+        model.leftLeg.xRot = bp.leftLegXRot();
+        model.leftLeg.yRot = bp.leftLegYRot();
+        model.leftLeg.zRot = bp.leftLegZRot();
+        model.leftLeg.y = 12.0f + bp.leftLegOffY();
+        model.leftLeg.z = bp.leftLegOffZ();
+
+        model.rightLeg.xRot = bp.rightLegXRot();
+        model.rightLeg.yRot = bp.rightLegYRot();
+        model.rightLeg.zRot = bp.rightLegZRot();
+        model.rightLeg.y = 12.0f + bp.rightLegOffY();
+        model.rightLeg.z = bp.rightLegOffZ();
+
         if (model instanceof PlayerModel<PlayerBodyEntity> pm) {
             pm.leftSleeve.copyFrom(pm.leftArm);
             pm.rightSleeve.copyFrom(pm.rightArm);
@@ -199,26 +206,13 @@ public class PlayerBodyEntityRenderer extends LivingEntityRenderer<PlayerBodyEnt
 
     @Override
     protected void setupRotations(@NotNull PlayerBodyEntity entity, @NotNull PoseStack poseStack, float bob, float yBodyRot, float partialTick, float scale) {
-        float u = entity.isAlreadyProne()
-                ? 1.0f
-                : Mth.clamp((entity.tickCount + partialTick) / 17.2f, 0f, 1f);
-        float tDrop = Mth.clamp((u - 0.16f) / 0.62f, 0f, 1f);
-        float wDrop = (float) Math.pow(tDrop * tDrop * (3f - 2f * tDrop), 1.48);
-        float bounce = (!entity.isAlreadyProne() && u > 0.78f && u < 0.99f)
-                ? Mth.sin(((u - 0.78f) / 0.21f) * Mth.PI) * (1f - (u - 0.78f) / 0.21f) * 0.062f
-                : 0f;
-
-        float pitchRad = Mth.lerp((float) Math.pow(wDrop, 0.88), 0.04f, 1.54f) - bounce * 1.15f;
-        float pelvisY = Mth.lerp(wDrop, com.mike5321.appletrain.client.downed.DownedPoseMath.LEG_L, 0.135f) + bounce * 0.48f;
-        float rootY = Math.max(0.0f, pelvisY - com.mike5321.appletrain.client.downed.DownedPoseMath.LEG_L * Mth.cos(pitchRad));
-        float backShift = wDrop * com.mike5321.appletrain.client.downed.DownedPoseMath.PRONE_CENTER_SHIFT;
-        float lateralX = wDrop * 0.02f;
-
-        poseStack.mulPose(Axis.YP.rotationDegrees(180.0F - yBodyRot));
-        poseStack.translate(lateralX, rootY, backShift);
-        poseStack.mulPose(Axis.YP.rotationDegrees(2.86F * wDrop));
-        poseStack.mulPose(Axis.XP.rotationDegrees(-pitchRad * Mth.RAD_TO_DEG));
-        poseStack.mulPose(Axis.ZP.rotationDegrees(4.0F * wDrop));
+        DownedPoseMath.BodyPose bp = evalPose(entity, yBodyRot, partialTick);
+        poseStack.mulPose(Axis.YP.rotationDegrees(180.0F - bp.fallYawDeg()));
+        poseStack.translate(bp.lateralX(), bp.rootY(), bp.rootBackShift());
+        poseStack.mulPose(Axis.YP.rotationDegrees(bp.torsoYawDeg()));
+        poseStack.mulPose(Axis.XP.rotationDegrees(-bp.torsoPitchDeg()));
+        poseStack.mulPose(Axis.ZP.rotationDegrees(bp.torsoRollDeg()));
+        poseStack.mulPose(Axis.YP.rotationDegrees(bp.spineRollDeg()));
     }
 
     @Override

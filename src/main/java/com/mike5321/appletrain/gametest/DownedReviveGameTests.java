@@ -272,11 +272,15 @@ public final class DownedReviveGameTests {
             }
             helper.assertTrue(victimState.isRising() && !rescuerState.isRescuingSomeone(),
                     "100 ticks barehanded must finish rescue and enter RISING");
+            helper.assertTrue(rescuerState.isActorPullingSomeoneUp(),
+                    "Rescuer must enter coordinated two-person pull-up follow-through upon completing rescue");
 
             for (int t = 0; t < GameConstants.RESCUE_RISE_TICKS; t++) {
+                rescuerState.serverTick();
                 victimState.serverTick();
             }
             helper.assertTrue(victimState.isWeak(), "After 27 rising ticks, victim must enter WEAK phase");
+            helper.assertFalse(rescuerState.isActorPullingSomeoneUp(), "Pull-up follow-through must clear cleanly after rising");
 
             for (int t = 0; t < GameConstants.RESCUE_WEAKNESS_TICKS; t++) {
                 victimState.serverTick();
@@ -305,7 +309,29 @@ public final class DownedReviveGameTests {
             helper.assertTrue(victimState.isRising(), "40 ticks with Medkit must complete rescue");
             helper.assertTrue(killer.getMainHandItem().isEmpty(), "Medkit must be consumed upon rescue completion");
 
-            // 4. Verify Luggage.MEDKIT cost (2), budget validation, and stack item
+            // 4. Verify directional & wall-adaptive FallStyle resolution (Front -> BACK_SLUMP, Back -> KNEE_COLLAPSE_SIDE, Poison -> POISON_CLUTCH, Wall -> WALL_SLUMP)
+            victim.setYRot(-90.0f); // Facing +X; killer at base (+0), victim at base + (1.2, 0, 0) -> killer is BEHIND (-X)
+            helper.assertTrue(PlayerDownedState.resolveFallStyle(victim, killer, GameConstants.DeathReasons.KNIFE).style()
+                            == PlayerDownedState.FallStyle.KNEE_COLLAPSE_SIDE,
+                    "Backstab from behind must select KNEE_COLLAPSE_SIDE");
+            victim.setYRot(90.0f); // Facing -X toward killer -> front shot
+            helper.assertTrue(PlayerDownedState.resolveFallStyle(victim, killer, GameConstants.DeathReasons.GUN).style()
+                            == PlayerDownedState.FallStyle.BACK_SLUMP,
+                    "Front gunshot in open room must select BACK_SLUMP");
+            helper.assertTrue(PlayerDownedState.resolveFallStyle(victim, killer, GameConstants.DeathReasons.POISON).style()
+                            == PlayerDownedState.FallStyle.POISON_CLUTCH,
+                    "Poison collapse in open room must select POISON_CLUTCH");
+            BlockPos wallPos = BlockPos.containing(victim.getX() + 0.65, victim.getY() + 1.0, victim.getZ());
+            level.setBlockAndUpdate(wallPos, net.minecraft.world.level.block.Blocks.OAK_PLANKS.defaultBlockState());
+            try {
+                helper.assertTrue(PlayerDownedState.resolveFallStyle(victim, killer, GameConstants.DeathReasons.GUN).style()
+                                == PlayerDownedState.FallStyle.WALL_SLUMP,
+                        "Front gunshot with train wall right behind victim must select WALL_SLUMP");
+            } finally {
+                level.setBlockAndUpdate(wallPos, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
+            }
+
+            // 5. Verify Luggage.MEDKIT cost (2), budget validation, and stack item
             helper.assertTrue(Luggage.MEDKIT.cost == 2, "Medkit luggage cost must be 2");
             helper.assertTrue(Luggage.valid(Luggage.MEDKIT.bit() | Luggage.NOTE.bit()),
                     "Medkit (2) + Note (1) should fit within 3 luggage energy");

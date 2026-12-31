@@ -441,11 +441,29 @@ public final class GameFunctions {
         }
 
         var downedState = serverVictim.getData(ModAttachments.PLAYER_DOWNED);
-        boolean wasAlreadyProne = downedState.isDowned() && downedState.isProne();
-        float bodyYaw = downedState.isDowned() ? downedState.getFallYaw() : serverVictim.getYHeadRot();
+        boolean wasDowned = downedState.isDowned();
+        boolean wasAlreadyProne = wasDowned && downedState.isProne();
         Player creditedKiller = killer;
         if (creditedKiller == null && downedState.getLastAttacker() != null) {
             creditedKiller = serverVictim.level().getPlayerByUUID(downedState.getLastAttacker());
+        }
+
+        int corpseStyleId;
+        int corpseSide;
+        float wallDist;
+        float bodyYaw;
+        if (wasDowned) {
+            corpseStyleId = downedState.getFallStyle().id();
+            corpseSide = downedState.getFallSide();
+            wallDist = downedState.getWallBackDist();
+            bodyYaw = downedState.getFallYaw();
+        } else {
+            var resolved = com.mike5321.appletrain.state.player.PlayerDownedState.resolveFallStyle(
+                    serverVictim, creditedKiller, deathReason);
+            corpseStyleId = resolved.style().id();
+            corpseSide = resolved.fallSide();
+            wallDist = resolved.wallBackDist();
+            bodyYaw = resolved.fallYaw();
         }
 
         downedState.reset();
@@ -482,6 +500,9 @@ public final class GameFunctions {
             if (body != null) {
                 body.setPlayerUuid(serverVictim.getUUID());
                 body.setAlreadyProne(wasAlreadyProne);
+                body.setCorpseStyleId(corpseStyleId);
+                body.setCorpseSide(corpseSide);
+                body.setWallDist(wallDist);
                 body.moveTo(serverVictim.getX(), serverVictim.getY(), serverVictim.getZ(), bodyYaw, 0f);
                 body.setYRot(bodyYaw);
                 body.yBodyRot = bodyYaw;

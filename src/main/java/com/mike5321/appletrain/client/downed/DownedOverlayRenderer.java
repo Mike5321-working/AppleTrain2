@@ -80,21 +80,22 @@ public final class DownedOverlayRenderer {
                 impactFlash = (1.0f - (u - 0.82f) / 0.18f) * 0.30f;
             }
 
-            // Curved eyelid openness (blinks on slam, droops slowly with bleedout, lifts on auto-gasp, closes near death)
+            // Curved eyelid openness (blinks on slam, stays clear for corridor/hand visibility, droops near bleedout)
             float eyelidOpen = 1.0f;
-            if (u >= 0.82f && u < 1.0f) {
-                float d = (u - 0.82f) / 0.18f;
-                eyelidOpen = 1.0f - Mth.sin(d * Mth.PI) * 0.75f;
+            if (u >= 0.80f && u < 1.0f) {
+                float d = (u - 0.80f) / 0.20f;
+                eyelidOpen = 1.0f - Mth.sin(d * Mth.PI) * 0.58f;
             } else if (u >= 1.0f) {
-                float blinkWave = Math.abs((td % 6.5f) - 3.0f);
-                float blink = blinkWave < 0.42f ? smoothstep(0.42f, 0f, blinkWave) * 0.58f : 0f;
+                float blinkWave = Math.abs((td % 7.2f) - 3.4f);
+                float blink = blinkWave < 0.36f ? smoothstep(0.36f, 0f, blinkWave) * 0.48f : 0f;
                 float remSec = st.getBleedSecondsRemaining();
-                float deathClose = st.isBeingRescued() ? 0f : smoothstep(2.8f, 0.2f, remSec);
+                float deathClose = st.isBeingRescued() ? 0f : smoothstep(3.2f, 0.2f, remSec);
                 float dropFlinch = (!st.isBeingDragged() && st.getDragDropTicks() > 0)
-                        ? Mth.sin(Mth.clamp(1.0f - (st.getDragDropTicks() - partialTick) / 12.0f, 0f, 1f) * Mth.PI) * 0.26f
+                        ? Mth.sin(Mth.clamp(1.0f - (st.getDragDropTicks() - partialTick) / 12.0f, 0f, 1f) * Mth.PI) * 0.22f
                         : 0f;
+                float lateDroop = (float) Math.pow(bleedP, 1.8) * 0.36f;
                 eyelidOpen = Mth.clamp(
-                        Mth.lerp(relief, 1.0f - (0.10f + bleedP * 0.42f) - blink - dropFlinch + st.clientGaspBoost * 0.22f, 0.96f)
+                        Mth.lerp(relief, 0.96f - lateDroop - blink - dropFlinch + st.clientGaspBoost * 0.16f, 0.98f)
                                 * (1.0f - deathClose),
                         0.02f, 1.0f
                 );

@@ -8,14 +8,21 @@ import com.mojang.math.Axis;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.entity.player.PlayerRenderer;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.player.Player;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import java.util.UUID;
+
 /**
- * Applies V8 prototype's authentic 6-part rigid vanilla forward fall, prone carpet rest,
- * ankle/collar drag hoisting, smooth rescue rising, weak recovery sway, and smooth actor pelvis dip.
+ * Applies multi-stage vanilla 6-part body transforms:
+ * - Directional & wall-adaptive downed collapse (spine-roll + pitch + grounded pelvis)
+ * - 4-beat pull-up rising
+ * - Post-revive weak sway
+ * - True one-knee rescue kneel + compression weight pulses + backward counterweight pull-up heave
+ * - Braced hauling crouch for draggers
  */
 @Mixin(PlayerRenderer.class)
 public class DownedPlayerRendererMixin {
@@ -31,6 +38,7 @@ public class DownedPlayerRendererMixin {
             poseStack.mulPose(Axis.YP.rotationDegrees(bp.torsoYawDeg()));
             poseStack.mulPose(Axis.XP.rotationDegrees(-bp.torsoPitchDeg()));
             poseStack.mulPose(Axis.ZP.rotationDegrees(bp.torsoRollDeg()));
+            poseStack.mulPose(Axis.YP.rotationDegrees(bp.spineRollDeg()));
             ci.cancel();
         }
     }
@@ -43,18 +51,45 @@ public class DownedPlayerRendererMixin {
         if (downed.isWeak()) {
             float fade = Mth.clamp((downed.getWeaknessTicks() - partialTick) / 80.0f, 0f, 1f);
             float wt = (downed.clientWeakElapsedTicks + partialTick) / 20.0f;
-            poseStack.mulPose(Axis.ZP.rotationDegrees(Mth.sin(wt * 1.9f) * 3.2f * fade));
-            poseStack.mulPose(Axis.XP.rotationDegrees((4.0f + Mth.cos(wt * 1.5f) * 2.0f) * fade));
+            poseStack.mulPose(Axis.ZP.rotationDegrees(Mth.sin(wt * 1.9f) * 3.0f * fade));
+            poseStack.mulPose(Axis.XP.rotationDegrees((5.0f + Mth.cos(wt * 1.5f) * 2.2f) * fade));
         } else if (downed.isActorInRescueVisual()) {
-            // Smooth V8 Shift-sneak pelvic dip across kneel_in -> treating -> lift_up (zero snap!)
             float kneel = downed.getActorRescueKneel(partialTick);
-            poseStack.translate(0.0F, -0.11F * kneel * 0.85F, 0.0F);
+            float contact = downed.getActorRescueContact(partialTick);
+            UUID tid = downed.getActorVisualRescueTargetUuid();
+            Player victim = tid != null ? player.level().getPlayerByUUID(tid) : null;
+            float compDip = 0.0F;
+            if (victim != null) {
+                // Smoothly rotate 3P rescuer to face the victim squarely through both treatment and pull-up
+                double dx = Mth.lerp(partialTick, victim.xo, victim.getX()) - Mth.lerp(partialTick, player.xo, player.getX());
+                double dz = Mth.lerp(partialTick, victim.zo, victim.getZ()) - Mth.lerp(partialTick, player.zo, player.getZ());
+                if (dx * dx + dz * dz > 0.01) {
+                    float toVictimYaw = (float) (Math.atan2(-dx, dz) * Mth.RAD_TO_DEG);
+                    float faceWeight = Mth.clamp(Math.max(kneel, contact) * 1.25f, 0f, 1f);
+                    float yawDelta = Mth.wrapDegrees(toVictimYaw - yBodyRot) * faceWeight;
+                    poseStack.mulPose(Axis.YP.rotationDegrees(-yawDelta));
+                }
+                if (downed.isRescuingSomeone() && !downed.isActorVisualRescueMedkit()) {
+                    float pct = victim.getData(ModAttachments.PLAYER_DOWNED).getRescueProgress(partialTick);
+                    if (pct > 0.16f && pct < 0.82f) {
+                        float cyc = ((pct - 0.16f) / 0.66f) * 4.0f;
+                        float frac = cyc - Mth.floor(cyc);
+                        compDip = (float) Math.pow(Math.max(0f, Mth.sin(frac * Mth.PI)), 3) * 0.032f * kneel;
+                    }
+                }
+            }
+            // Braced low rescue crouch drop (-0.14m) + counterweight lean during two-person pull-up
+            poseStack.translate(0.0F, -0.14F * kneel - compDip, 0.0F);
+            if (downed.isActorLiftingUp()) {
+                float liftP = downed.getActorLiftProgress(partialTick);
+                float haulBackDeg = Mth.sin(Mth.clamp(liftP / 0.82f, 0f, 1f) * Mth.PI) * 11.0f;
+                poseStack.mulPose(Axis.XP.rotationDegrees(haulBackDeg));
+            }
         } else if (downed.isActorInDragVisual()) {
-            // Smooth V8 crouch dip + hauling stride bob across reach -> hoist -> drag -> stand-out
             float crouch = downed.getActorDragCrouch(partialTick);
             float stepPhase = downed.getActorDragStepPhase(partialTick);
-            float stepBob = Math.abs(Mth.sin(stepPhase)) * 0.032f * Mth.clamp(crouch * 1.4f, 0f, 1f);
-            poseStack.translate(0.0F, -0.11F * crouch + stepBob, 0.0F);
+            float stepBob = Math.abs(Mth.sin(stepPhase)) * 0.034f * Mth.clamp(crouch * 1.4f, 0f, 1f);
+            poseStack.translate(0.0F, -0.14F * crouch + stepBob, 0.0F);
         }
     }
 }

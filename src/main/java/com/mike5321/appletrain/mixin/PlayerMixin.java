@@ -48,8 +48,15 @@ public abstract class PlayerMixin extends LivingEntity {
         Player self = (Player) (Object) this;
         PlayerDownedState downed = self.getData(ModAttachments.PLAYER_DOWNED);
         if (downed.isDowned()) {
-            // Freeze during initial collapse, dragging, or being rescued; allow very slow crawl once prone
-            return downed.canCrawl() ? 0.018f : 0.0f;
+            if (!downed.canCrawl()) {
+                return 0.0f;
+            }
+            // Hand-over-hand haul pulse: reach-out slow (0.011f) -> claw-pull surge (0.025f), mean 0.018f
+            if (self.level().isClientSide && downed.clientCrawlWeight > 0.08f) {
+                float pullPulse = Math.abs(net.minecraft.util.Mth.sin(downed.clientCrawlPhase));
+                return net.minecraft.util.Mth.lerp(downed.clientCrawlWeight, 0.018f, 0.011f + 0.014f * pullPulse);
+            }
+            return 0.018f;
         }
         if (downed.isRising()) {
             return 0.0f;
@@ -57,7 +64,7 @@ public abstract class PlayerMixin extends LivingEntity {
         if (downed.isDraggingSomeone()) {
             return 0.045f;
         }
-        if (downed.isRescuingSomeone()) {
+        if (downed.isRescuingSomeone() || downed.getActorPullUpTicks() >= 7) {
             return 0.028f;
         }
         if (downed.isWeak()) {
@@ -73,7 +80,11 @@ public abstract class PlayerMixin extends LivingEntity {
     private void appletrain$limitSprint(CallbackInfo ci) {
         Player self = (Player) (Object) this;
         PlayerDownedState downed = self.getData(ModAttachments.PLAYER_DOWNED);
-        if (downed.isIncapacitated() || downed.isWeak() || downed.isDraggingSomeone() || downed.isRescuingSomeone()) {
+        if (downed.isIncapacitated()
+                || downed.isWeak()
+                || downed.isDraggingSomeone()
+                || downed.isRescuingSomeone()
+                || downed.isActorPullingSomeoneUp()) {
             this.setSprinting(false);
         }
         GameState gameState = this.level().getData(ModAttachments.GAME_STATE);

@@ -28,6 +28,12 @@ public class PlayerBodyEntity extends LivingEntity {
             SynchedEntityData.defineId(PlayerBodyEntity.class, EntityDataSerializers.OPTIONAL_UUID);
     private static final EntityDataAccessor<Boolean> ALREADY_PRONE =
             SynchedEntityData.defineId(PlayerBodyEntity.class, EntityDataSerializers.BOOLEAN);
+    private static final EntityDataAccessor<Integer> CORPSE_STYLE =
+            SynchedEntityData.defineId(PlayerBodyEntity.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Integer> CORPSE_SIDE =
+            SynchedEntityData.defineId(PlayerBodyEntity.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Float> WALL_DIST =
+            SynchedEntityData.defineId(PlayerBodyEntity.class, EntityDataSerializers.FLOAT);
     private static final UUID DEFAULT_BODY_UUID = UUID.fromString("25adae11-cd98-48f4-990b-9fe1b2ee0886");
 
     public PlayerBodyEntity(EntityType<? extends LivingEntity> entityType, Level level) {
@@ -39,6 +45,9 @@ public class PlayerBodyEntity extends LivingEntity {
         super.defineSynchedData(builder);
         builder.define(PLAYER, Optional.empty());
         builder.define(ALREADY_PRONE, false);
+        builder.define(CORPSE_STYLE, 0);
+        builder.define(CORPSE_SIDE, 1);
+        builder.define(WALL_DIST, 0.65f);
     }
 
     @Override
@@ -76,6 +85,30 @@ public class PlayerBodyEntity extends LivingEntity {
         return this.entityData.get(ALREADY_PRONE);
     }
 
+    public void setCorpseStyleId(int styleId) {
+        this.entityData.set(CORPSE_STYLE, styleId);
+    }
+
+    public int getCorpseStyleId() {
+        return this.entityData.get(CORPSE_STYLE);
+    }
+
+    public void setCorpseSide(int side) {
+        this.entityData.set(CORPSE_SIDE, side >= 0 ? 1 : -1);
+    }
+
+    public int getCorpseSide() {
+        return this.entityData.get(CORPSE_SIDE) >= 0 ? 1 : -1;
+    }
+
+    public void setWallDist(float wallDist) {
+        this.entityData.set(WALL_DIST, wallDist);
+    }
+
+    public float getWallDist() {
+        return this.entityData.get(WALL_DIST);
+    }
+
     @Override
     public boolean isInvulnerable() {
         return true;
@@ -105,6 +138,9 @@ public class PlayerBodyEntity extends LivingEntity {
             tag.putUUID("Player", this.getPlayerUuid());
         }
         tag.putBoolean("AlreadyProne", this.isAlreadyProne());
+        tag.putInt("CorpseStyle", this.getCorpseStyleId());
+        tag.putInt("CorpseSide", this.getCorpseSide());
+        tag.putFloat("WallDist", this.getWallDist());
     }
 
     @Override
@@ -121,5 +157,14 @@ public class PlayerBodyEntity extends LivingEntity {
             this.setPlayerUuid(uuid);
         }
         this.setAlreadyProne(tag.getBoolean("AlreadyProne"));
+        if (tag.contains("CorpseStyle")) {
+            this.setCorpseStyleId(tag.getInt("CorpseStyle"));
+        }
+        if (tag.contains("CorpseSide")) {
+            this.setCorpseSide(tag.getInt("CorpseSide"));
+        }
+        if (tag.contains("WallDist")) {
+            this.setWallDist(tag.getFloat("WallDist"));
+        }
     }
 }

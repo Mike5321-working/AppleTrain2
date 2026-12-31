@@ -1,12 +1,12 @@
 package com.mike5321.appletrain.client.downed;
 
 import com.mike5321.appletrain.client.state.ClientStateCache;
-import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.network.DownedActionPayload;
 import com.mike5321.appletrain.registry.ModSounds;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.player.PlayerDownedState;
+import com.mike5321.appletrain.state.player.PlayerDownedState.FallStyle;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
@@ -27,13 +27,16 @@ import java.util.UUID;
 /**
  * Client-side controller for:
  * 1. F-hold revive and G-press drag input targeting & C2S synchronization
- * 2. V8 4-bus perspective-separated audio routing (Victim 1P Internal / Actor 1P Crisp / Bystander 3P Spatial)
- * 3. Live Victim 1P physiological metrics (heartbeat pulse, BPM, ambience muffle, camera roll/pitch/FOV)
+ * 2. Perspective-separated audio routing (two-beat knee/body fall, crawl haul scrapes, staged rescue foley, pull-up)
+ * 3. Frame-rate-independent spring-damper heavy head look inertia & camera roll/pitch/FOV choreography
  */
 public final class DownedClientController {
     private static final class AudioTrack {
         boolean hitPlayed;
+        boolean kneePlayed;
         boolean landPlayed;
+        boolean kitPlacePlayed;
+        boolean rescueClaspPlayed;
         boolean rescueReliefPlayed;
         boolean wasDragged;
         boolean wasRising;
@@ -41,6 +44,7 @@ public final class DownedClientController {
         boolean wasLocalRescuer;
         int lastGaspCounter;
         int lastWrapCycle = -1;
+        int lastCrawlPullIdx = -1;
         int lastDragPullIdx = -1;
         int lastDragFootIdx = -1;
         float dragPhaseAccum = 0f;
@@ -49,13 +53,13 @@ public final class DownedClientController {
 
     private static final Map<UUID, AudioTrack> AUDIO_TRACKS = new HashMap<>();
 
-    // Local F-hold rescue & G-drag input tracking
     private static boolean clientHoldingRescue = false;
     private static int clientRescueTargetId = -1;
     private static @Nullable Player hoveredDownedTarget = null;
     private static int rescueSuccessBannerTicks = 0;
+    private static long lastSpringNano = 0L;
 
-    // Victim 1P physiological live state (recalculated each tick/frame for HUD, camera, ambience & heartbeat)
+    // Victim 1P physiological live state
     private static float heartPhase = 0f;
     private static int lastHeartCycle = -1;
     private static float currentHeartPulse = 0f;
@@ -73,6 +77,7 @@ public final class DownedClientController {
         clientRescueTargetId = -1;
         hoveredDownedTarget = null;
         rescueSuccessBannerTicks = 0;
+        lastSpringNano = 0L;
         heartPhase = 0f;
         lastHeartCycle = -1;
         currentHeartPulse = 0f;
@@ -121,7 +126,6 @@ public final class DownedClientController {
             rescueSuccessBannerTicks--;
         }
 
-        // Clean up round decals when round stops
         var game = ClientStateCache.getGameState();
         if (game != null && !game.isRunning()) {
             DownedWorldEffects.clear();
@@ -151,7 +155,6 @@ public final class DownedClientController {
                     PacketDistributor.sendToServer(new DownedActionPayload(DownedActionPayload.ACTION_START_RESCUE, target.getId()));
                 }
             } else {
-                // Re-validate client-side target is still downed; if server completed rescue, clear latch cleanly
                 var ent = level.getEntity(clientRescueTargetId);
                 if (!(ent instanceof Player target) || !GameFunctions.isPlayerDowned(target)) {
                     if (ent instanceof Player p && p.getData(ModAttachments.PLAYER_DOWNED).isRising()) {
@@ -200,7 +203,6 @@ public final class DownedClientController {
                 continue;
             }
             double dot = toTarget.scale(1.0 / dist).dot(look);
-            // Forgiving cone when looking down at a lying body, or very close proximity (< 1.55m)
             if (dot < 0.30 && dist > 1.55) {
                 continue;
             }
@@ -229,19 +231,17 @@ public final class DownedClientController {
             return;
         }
 
-        float dt = 0.05f; // 1 tick = 50ms
+        float dt = 0.05f;
         float fallU = state.getFallProgress(0f);
         float downedRamp = smoothstep(0.10f, 1.0f, fallU);
         float bleedP = state.getBleedProgress();
         float rescueRelief = state.isBeingRescued() ? smoothstep(0f, 1f, state.getRescueProgress(0f)) : 0f;
         float effectiveBleed = Mth.lerp(rescueRelief, bleedP, 0.12f);
 
-        // Final blackout ramp in last 2.2s before bleedout
         float remSec = state.getBleedSecondsRemaining();
         float blackout = state.isBeingRescued() ? 0f : smoothstep(2.2f, 0.1f, remSec);
         float fade = 1.0f - smoothstep(0.30f, 0.92f, blackout);
 
-        // V8 exact heartbeat frequency & double-thump envelope
         float freqHz = Mth.lerp(effectiveBleed * 0.5f, 1.60f, 0.54f);
         heartPhase += dt * freqHz;
         float frac = heartPhase - Mth.floor(heartPhase);
@@ -249,13 +249,12 @@ public final class DownedClientController {
         float dub = 0.76f * (float) Math.exp(-Math.pow((frac - 0.225f) / 0.056f, 2));
         float raw = Math.max(lub, dub);
 
-        float panicAdd = state.isBeingDragged() ? 0.18f : 0f;
+        float panicAdd = (state.isBeingDragged() ? 0.18f : 0f) + state.clientCrawlWeight * 0.12f;
         currentBpm = Mth.lerp(effectiveBleed, 96f, 33f) * fade;
         currentHeartWeight = Mth.clamp((0.40f + 0.90f * (float) Math.pow(effectiveBleed, 0.75) + panicAdd) * 1.15f * fade, 0f, 1.6f);
         float heartLoudness = Mth.clamp((0.32f + 0.85f * (float) Math.pow(effectiveBleed, 0.70) + panicAdd * 0.4f) * 1.10f * fade, 0f, 1.3f);
         currentHeartPulse = Mth.clamp(raw * (0.45f + 0.55f * Mth.clamp(currentHeartWeight, 0f, 1.3f)), 0f, 1.35f) * fade;
 
-        // Trigger Victim 1P-only heartbeat sound strictly on new cycle
         int cycle = Mth.floor(heartPhase);
         if (cycle != lastHeartCycle && cycle >= 0 && heartLoudness > 0.05f) {
             lastHeartCycle = cycle;
@@ -264,7 +263,6 @@ public final class DownedClientController {
             playInternal(mc, hb, Mth.clamp(heartLoudness * 0.88f, 0.12f, 1.0f), deep ? 0.95f : 1.0f);
         }
 
-        // V8 Victim 1P train ambience fade & muffle (ZERO muffle for healthy 3P / Actor 1P!)
         float targetVol = Mth.clamp(Mth.lerp(downedRamp, 1.0f, 0.40f) * (float) Math.pow(1.0f - effectiveBleed * 0.82f, 1.25f), 0.08f, 1.0f) * (1.0f - blackout * 0.88f);
         float targetPitch = Mth.lerp(Mth.clamp(downedRamp * 0.55f + effectiveBleed * 0.45f, 0f, 1f), 1.0f, 0.74f);
         if (rescueRelief > 0.01f) {
@@ -276,7 +274,6 @@ public final class DownedClientController {
     }
 
     private static void tickPerspectiveAudio(Minecraft mc, LocalPlayer local, ClientLevel level) {
-        // Prune disconnected players
         Iterator<Map.Entry<UUID, AudioTrack>> it = AUDIO_TRACKS.entrySet().iterator();
         while (it.hasNext()) {
             UUID id = it.next().getKey();
@@ -297,10 +294,12 @@ public final class DownedClientController {
             boolean isActor1P = isLocalDragger1P || isLocalRescuer1P;
 
             if (st.isDowned()) {
-                // Reset latches on fresh transition into DOWNED
                 if (tr.prevPhase != PlayerDownedState.Phase.DOWNED) {
                     tr.hitPlayed = false;
+                    tr.kneePlayed = false;
                     tr.landPlayed = false;
+                    tr.kitPlacePlayed = false;
+                    tr.rescueClaspPlayed = false;
                     tr.rescueReliefPlayed = false;
                     tr.wasDragged = false;
                     tr.wasRising = false;
@@ -308,12 +307,13 @@ public final class DownedClientController {
                     tr.wasLocalRescuer = false;
                     tr.lastGaspCounter = st.getGaspCounter();
                     tr.lastWrapCycle = -1;
+                    tr.lastCrawlPullIdx = -1;
                     tr.lastDragPullIdx = -1;
                     tr.lastDragFootIdx = -1;
                     tr.dragPhaseAccum = 0f;
                 }
 
-                // 1. Tinnitus onset (STRICTLY Victim 1P ONLY!)
+                // 1. Tinnitus onset (Victim 1P)
                 if (!tr.hitPlayed && st.getDownedTicks() >= 0) {
                     tr.hitPlayed = true;
                     if (isLocalVictim1P) {
@@ -321,18 +321,33 @@ public final class DownedClientController {
                     }
                 }
 
-                // 2. Body impact thud at u >= 0.76 (tick 13): 1P skull-conducted vs 3P wooden corridor thud
-                if (!tr.landPlayed && st.getDownedTicks() >= 13) {
-                    tr.landPlayed = true;
+                // 2a. First-beat knee drop / wall slam thud at tick 6 for multi-beat styles!
+                FallStyle style = st.getFallStyle();
+                boolean hasEarlyBeat = style == FallStyle.KNEE_COLLAPSE_SIDE
+                        || style == FallStyle.POISON_CLUTCH
+                        || style == FallStyle.WALL_SLUMP;
+                if (hasEarlyBeat && !tr.kneePlayed && st.getDownedTicks() >= 6) {
+                    tr.kneePlayed = true;
                     if (isLocalVictim1P) {
-                        playInternal(mc, ModSounds.DOWNED_BODY_FALL_1P.get(), 0.95f, 1.0f);
-                    } else if (target.distanceToSqr(local) <= 28.0 * 28.0) {
-                        playSpatial(level, target.getX(), target.getY() + 0.15, target.getZ(),
-                                ModSounds.DOWNED_BODY_FALL_3P.get(), 0.92f, 1.0f);
+                        playInternal(mc, ModSounds.DOWNED_BODY_FALL_1P.get(), 0.52f, 1.18f);
+                    } else if (target.distanceToSqr(local) <= 24.0 * 24.0) {
+                        playSpatial(level, target.getX(), target.getY() + 0.2, target.getZ(),
+                                ModSounds.DOWNED_BODY_FALL_3P.get(), 0.50f, 1.18f);
                     }
                 }
 
-                // 3. Automatic weak downed breathing (gasp_weak — synced from server every ~4.0s)
+                // 2b. Final body impact thud at tick 14
+                if (!tr.landPlayed && st.getDownedTicks() >= 14) {
+                    tr.landPlayed = true;
+                    if (isLocalVictim1P) {
+                        playInternal(mc, ModSounds.DOWNED_BODY_FALL_1P.get(), 0.92f, 0.96f);
+                    } else if (target.distanceToSqr(local) <= 28.0 * 28.0) {
+                        playSpatial(level, target.getX(), target.getY() + 0.15, target.getZ(),
+                                ModSounds.DOWNED_BODY_FALL_3P.get(), 0.90f, 0.96f);
+                    }
+                }
+
+                // 3. Automatic weak downed breathing
                 if (st.getGaspCounter() != tr.lastGaspCounter) {
                     tr.lastGaspCounter = st.getGaspCounter();
                     if (isLocalVictim1P) {
@@ -343,7 +358,25 @@ public final class DownedClientController {
                     }
                 }
 
-                // 4. Drag audio (grab, rhythmic 1P-muffled vs 3P-wool-coat pull, staggered wood boot steps, drop)
+                // 3b. Hand-over-hand pulse crawl foley (carpet cloth haul + strained breath!)
+                if (st.clientCrawlWeight > 0.45f && st.clientCrawlSpeed > 0.08f) {
+                    int crawlIdx = Mth.floor(st.clientCrawlPhase / Mth.PI);
+                    if (crawlIdx != tr.lastCrawlPullIdx && crawlIdx >= 0) {
+                        tr.lastCrawlPullIdx = crawlIdx;
+                        float pitch = (crawlIdx % 2 == 0) ? 1.08f : 1.16f;
+                        if (isLocalVictim1P) {
+                            playInternal(mc, ModSounds.DOWNED_DRAG_PULL_1P.get(), 0.42f, pitch);
+                            if (crawlIdx % 2 == 0) {
+                                playInternal(mc, ModSounds.DOWNED_GASP_WEAK.get(), 0.26f, 1.08f);
+                            }
+                        } else if (target.distanceToSqr(local) <= 16.0 * 16.0) {
+                            playSpatial(level, target.getX(), target.getY() + 0.12, target.getZ(),
+                                    ModSounds.DOWNED_DRAG_PULL_3P.get(), 0.40f, pitch);
+                        }
+                    }
+                }
+
+                // 4. Drag audio
                 boolean draggedNow = st.isBeingDragged();
                 if (draggedNow && !tr.wasDragged) {
                     tr.lastDragPullIdx = -1;
@@ -366,14 +399,11 @@ public final class DownedClientController {
                     } else if (target.distanceToSqr(local) <= 22.0 * 22.0) {
                         playSpatial(level, target.getX(), target.getY() + 0.2, target.getZ(),
                                 ModSounds.DOWNED_DRAG_DROP.get(), 0.72f, 1.0f);
-                        playSpatial(level, target.getX(), target.getY() + 0.2, target.getZ(),
-                                ModSounds.DOWNED_GASP_WEAK.get(), 0.26f, 1.0f);
                     }
                 }
                 tr.wasDragged = draggedNow;
 
                 if (draggedNow && st.getDragTicks() >= 8 && st.clientDragSpeed > 0.22f) {
-                    // Advance drag cadence proportional to real movement speed (V8 default: 0.88s/step at 1.45 m/s)
                     float rateNorm = Mth.clamp(st.clientDragSpeed / 1.45f, 0.55f, 1.35f);
                     tr.dragPhaseAccum += (0.05f / 0.88f) * rateNorm;
 
@@ -382,19 +412,15 @@ public final class DownedClientController {
                         tr.lastDragPullIdx = pullIdx;
                         float pitch = Mth.clamp(0.88f + rateNorm * 0.12f, 0.84f, 1.18f);
                         if (isLocalVictim1P) {
-                            // Victim 1P: muffled 358Hz floor-conducted drag
                             playInternal(mc, ModSounds.DOWNED_DRAG_PULL_1P.get(), 0.88f, pitch);
                         } else if (isLocalDragger1P) {
-                            // Dragger 1P: crisp close-up 1581Hz wool/canvas friction
                             playInternal(mc, ModSounds.DOWNED_DRAG_PULL_3P.get(), 0.90f, pitch);
                         } else if (target.distanceToSqr(local) <= 24.0 * 24.0) {
-                            // Standing Bystander 3P: crisp textured wool-coat drag
                             playSpatial(level, target.getX(), target.getY() + 0.15, target.getZ(),
                                     ModSounds.DOWNED_DRAG_PULL_3P.get(), 0.95f, pitch);
                         }
                     }
 
-                    // Staggered wooden-floor boot footsteps (STRICTLY stripped from Victim 1P!)
                     int footIdx = Mth.floor(tr.dragPhaseAccum * 2.0f);
                     if (footIdx != tr.lastDragFootIdx && footIdx >= 0 && !isLocalVictim1P) {
                         tr.lastDragFootIdx = footIdx;
@@ -411,44 +437,68 @@ public final class DownedClientController {
                     }
                 }
 
-                // 5. Rescue foley (bandage/medkit wrap every ~0.65s = 13 ticks, relief breath at 72%)
+                // 5. Staged 3-Beat Rescue Foley (floor medkit drop/open -> wrap/compression -> forearm clasp!)
                 if (st.isBeingRescued()) {
-                    int wrapCycle = st.getRescueProgressTicks() / 13;
-                    if (wrapCycle != tr.lastWrapCycle) {
-                        tr.lastWrapCycle = wrapCycle;
-                        if (isLocalRescuer1P) {
-                            playInternal(mc, ModSounds.DOWNED_RESCUE_WRAP.get(), 0.82f, 1.0f);
-                        } else if (isLocalVictim1P) {
-                            playInternal(mc, ModSounds.DOWNED_RESCUE_WRAP.get(), 0.60f, 1.0f);
+                    float pct = st.getRescueProgress(0f);
+                    if (st.isRescueUsingMedkit() && !tr.kitPlacePlayed && pct >= 0.14f) {
+                        tr.kitPlacePlayed = true;
+                        if (isLocalRescuer1P || isLocalVictim1P) {
+                            playInternal(mc, ModSounds.DOWNED_DRAG_DROP.get(), 0.50f, 1.32f);
                         } else if (target.distanceToSqr(local) <= 18.0 * 18.0) {
-                            playSpatial(level, target.getX(), target.getY() + 0.3, target.getZ(),
-                                    ModSounds.DOWNED_RESCUE_WRAP.get(), 0.64f, 1.0f);
+                            playSpatial(level, target.getX(), target.getY() + 0.15, target.getZ(),
+                                    ModSounds.DOWNED_DRAG_DROP.get(), 0.45f, 1.32f);
                         }
                     }
-                    if (!tr.rescueReliefPlayed && st.getRescueProgress(0f) >= 0.72f) {
+
+                    int wrapCycle = st.getRescueProgressTicks() / (st.isRescueUsingMedkit() ? 10 : 16);
+                    if (wrapCycle != tr.lastWrapCycle) {
+                        tr.lastWrapCycle = wrapCycle;
+                        float wrapPitch = st.isRescueUsingMedkit() ? 1.06f : 0.94f;
+                        if (isLocalRescuer1P) {
+                            playInternal(mc, ModSounds.DOWNED_RESCUE_WRAP.get(), 0.84f, wrapPitch);
+                        } else if (isLocalVictim1P) {
+                            playInternal(mc, ModSounds.DOWNED_RESCUE_WRAP.get(), 0.64f, wrapPitch);
+                        } else if (target.distanceToSqr(local) <= 18.0 * 18.0) {
+                            playSpatial(level, target.getX(), target.getY() + 0.3, target.getZ(),
+                                    ModSounds.DOWNED_RESCUE_WRAP.get(), 0.66f, wrapPitch);
+                        }
+                    }
+
+                    if (!tr.rescueClaspPlayed && pct >= 0.80f) {
+                        tr.rescueClaspPlayed = true;
+                        if (isLocalRescuer1P || isLocalVictim1P) {
+                            playInternal(mc, ModSounds.DOWNED_DRAG_GRAB.get(), 0.62f, 1.14f);
+                        } else if (target.distanceToSqr(local) <= 18.0 * 18.0) {
+                            playSpatial(level, target.getX(), target.getY() + 0.3, target.getZ(),
+                                    ModSounds.DOWNED_DRAG_GRAB.get(), 0.56f, 1.14f);
+                        }
+                    }
+
+                    if (!tr.rescueReliefPlayed && pct >= 0.72f) {
                         tr.rescueReliefPlayed = true;
                         if (isLocalVictim1P) {
-                            playInternal(mc, ModSounds.DOWNED_GASP_WEAK.get(), 0.36f, 1.04f);
+                            playInternal(mc, ModSounds.DOWNED_GASP_WEAK.get(), 0.38f, 1.05f);
                         } else if (target.distanceToSqr(local) <= 16.0 * 16.0) {
                             playSpatial(level, target.getX(), target.getY() + 0.25, target.getZ(),
-                                    ModSounds.DOWNED_GASP_WEAK.get(), 0.28f, 1.04f);
+                                    ModSounds.DOWNED_GASP_WEAK.get(), 0.28f, 1.05f);
                         }
                     }
                 } else {
                     tr.lastWrapCycle = -1;
+                    tr.kitPlacePlayed = false;
+                    tr.rescueClaspPlayed = false;
                     tr.rescueReliefPlayed = false;
                 }
             } else if (st.isRising() && !tr.wasRising) {
-                // Rescue finished! Play crisp stand-up foley on Victim 1P, Rescuer 1P, or nearby 3P
                 tr.wasRising = true;
                 if (isLocalVictim1P) {
-                    playInternal(mc, ModSounds.DOWNED_RESCUE_UP.get(), 0.82f, 1.0f);
+                    playInternal(mc, ModSounds.DOWNED_RESCUE_UP.get(), 0.85f, 1.0f);
                 } else if (tr.wasLocalRescuer) {
                     rescueSuccessBannerTicks = 50;
-                    playInternal(mc, ModSounds.DOWNED_RESCUE_UP.get(), 0.85f, 1.0f);
+                    playInternal(mc, ModSounds.DOWNED_RESCUE_UP.get(), 0.88f, 1.0f);
                 } else if (target.distanceToSqr(local) <= 20.0 * 20.0) {
                     playSpatial(level, target.getX(), target.getY() + 0.4, target.getZ(),
-                            ModSounds.DOWNED_RESCUE_UP.get(), 0.76f, 1.0f);
+                            ModSounds.DOWNED_RESCUE_UP.get(), 0.78f, 1.0f);
                 }
             } else if (st.getPhase() == PlayerDownedState.Phase.NONE) {
                 tr.wasRising = false;
@@ -469,9 +519,54 @@ public final class DownedClientController {
         level.playLocalSound(x, y, z, event, SoundSource.PLAYERS, volume, pitch, false);
     }
 
-    // ---- Camera Angle & FOV Helpers for ClientEventHandler ----
+    // ---- Spring-Damper Heavy Head Inertia & Camera Choreography ----
+
+    /**
+     * Advances frame-rate-independent under-damped spring inertia for the downed local player's head look,
+     * applying physical weight and momentum without making the mouse feel dead.
+     */
+    public static void updateSpringHeadLook(LocalPlayer player, float partialTick) {
+        PlayerDownedState st = player.getData(ModAttachments.PLAYER_DOWNED);
+        long now = System.nanoTime();
+        float dt = (lastSpringNano == 0L) ? 0.016f : Mth.clamp((now - lastSpringNano) * 1.0e-9f, 0.001f, 0.05f);
+        lastSpringNano = now;
+
+        if (!st.isDowned()) {
+            return;
+        }
+        if (!st.clientSpringLookInit) {
+            st.clientTargetLookYaw = 0f;
+            st.clientTargetLookPitch = Mth.clamp(player.getXRot(), -24.0f, 40.0f);
+            st.clientSpringLookYaw = 0f;
+            st.clientSpringLookPitch = st.clientTargetLookPitch;
+            st.clientSpringYawVel = 0f;
+            st.clientSpringPitchVel = 0f;
+            st.clientSpringLookInit = true;
+        }
+
+        // Physical spring-damper (omega = 9.2 rad/s, zeta = 0.84 -> heavy exhausted head with subtle inertia!)
+        float stiffness = 84.0f;
+        float damping = 15.4f;
+
+        float errYaw = st.clientTargetLookYaw - st.clientSpringLookYaw;
+        st.clientSpringYawVel += (errYaw * stiffness - st.clientSpringYawVel * damping) * dt;
+        st.clientSpringLookYaw += st.clientSpringYawVel * dt;
+
+        float errPitch = st.clientTargetLookPitch - st.clientSpringLookPitch;
+        st.clientSpringPitchVel += (errPitch * stiffness - st.clientSpringPitchVel * damping) * dt;
+        st.clientSpringLookPitch += st.clientSpringPitchVel * dt;
+
+        // Anchor base look yaw around fallYaw (or crawling direction)
+        float newYaw = st.getFallYaw() + st.clientSpringLookYaw;
+        float newPitch = Mth.clamp(st.clientSpringLookPitch, -36.0f, 52.0f);
+        player.setYRot(newYaw);
+        player.yRotO = newYaw;
+        player.setXRot(newPitch);
+        player.xRotO = newPitch;
+    }
 
     public static float computeCameraYawOffsetDegrees(LocalPlayer player, float partialTick) {
+        updateSpringHeadLook(player, partialTick);
         PlayerDownedState st = player.getData(ModAttachments.PLAYER_DOWNED);
         if (st.isDowned()) {
             return st.getClientRescueYawOffset(partialTick);
@@ -487,21 +582,34 @@ public final class DownedClientController {
         PlayerDownedState st = player.getData(ModAttachments.PLAYER_DOWNED);
 
         if (st.isDowned()) {
+            FallStyle style = st.getFallStyle();
+            int side = st.getFallSide();
             float u = Mth.clamp(((st.getDownedTicks() + partialTick) / 20.0f) / DownedPoseMath.FALL_DURATION_SEC, 0f, 1f);
             float td = Math.max(0f, ((st.getDownedTicks() + partialTick) / 20.0f) - DownedPoseMath.FALL_DURATION_SEC);
-            float fRoll = DownedPoseMath.FINAL_ROLL_DEG;
+
+            float targetRestRoll = switch (style) {
+                case WALL_SLUMP -> side * 7.5f;
+                case BACK_SLUMP -> -11.5f;
+                case KNEE_COLLAPSE_SIDE -> side * 21.0f;
+                case POISON_CLUTCH -> side * 18.0f;
+            };
+
             float roll;
-            if (u < 0.20f) {
-                roll = Mth.sin((u / 0.20f) * Mth.PI) * 6.5f;
-            } else if (u < 0.54f) {
-                roll = Mth.lerp(smoothstep(0f, 1f, (u - 0.20f) / 0.34f), 0f, fRoll * 0.44f);
-            } else if (u < 0.82f) {
-                roll = Mth.lerp((float) Math.pow((u - 0.54f) / 0.28f, 1.35), fRoll * 0.44f, fRoll * 1.10f);
+            if (u < 0.28f) {
+                roll = Mth.sin((u / 0.28f) * Mth.PI) * side * 6.5f;
             } else if (u < 1.0f) {
-                roll = Mth.lerp(smoothstep(0f, 1f, (u - 0.82f) / 0.18f), fRoll * 1.10f, fRoll);
+                float k = smoothstep(0.28f, 0.96f, u);
+                roll = Mth.lerp(k, side * 2.0f, targetRestRoll);
             } else {
-                roll = (fRoll + Mth.sin(td * 0.6f) * 0.9f + st.getBleedProgress() * 3.5f)
+                roll = (targetRestRoll + Mth.sin(td * 0.65f) * 1.1f + side * st.getBleedProgress() * 3.0f)
                         * st.getClientRescueRollScale(partialTick);
+            }
+
+            // Hand-over-hand pulse crawl shoulder roll!
+            float crawlW = st.getClientCrawlWeight(partialTick);
+            if (crawlW > 0.01f) {
+                float crawlRoll = Mth.sin(st.getClientCrawlPhase(partialTick)) * 6.8f;
+                roll = Mth.lerp(crawlW, roll, crawlRoll);
             }
 
             float dragLift = st.getClientDragLift(partialTick);
@@ -512,21 +620,23 @@ public final class DownedClientController {
                 float alt = (k % 2 == 0) ? 1.0f : -1.0f;
                 float speedFactor = Mth.clamp(st.clientDragSpeed / 1.45f, 0.2f, 1.25f);
                 float heave = (float) Math.pow(Math.max(0f, Mth.sin(frac * Mth.PI)), 1.45) * speedFactor;
-                roll += (Mth.sin(cycles * Mth.PI) * 5.8f + alt * heave * 3.5f) * dragLift;
-            } else if (st.isBeingDragged() && st.getDragTicks() < 8) {
-                float g = (st.getDragTicks() + partialTick) / 7.6f;
-                roll += Mth.sin(Mth.clamp(g, 0f, 1f) * Mth.PI) * 1.4f;
+                roll = Mth.lerp(dragLift, roll, Mth.sin(cycles * Mth.PI) * 5.2f + alt * heave * 3.2f);
             }
             return roll;
         }
         if (st.isRising()) {
-            float s = smoothstep(0f, 1f, st.getRiseProgress(partialTick));
-            return Mth.lerp(s, st.clientRiseStartRoll, Mth.sin(s * Mth.PI) * -6.0f);
+            float sp = st.getRiseProgress(partialTick);
+            float s = smoothstep(0f, 1f, sp);
+            return Mth.lerp(s, st.clientRiseStartRoll, 0f) + Mth.sin(sp * Mth.PI * 1.5f) * -5.2f * (1f - s);
         }
         if (st.isWeak()) {
             float fade = Mth.clamp((st.getWeaknessTicks() - partialTick) / 80.0f, 0f, 1f);
             float wt = (st.clientWeakElapsedTicks + partialTick) / 20.0f;
             return Mth.sin(wt * 1.9f) * 3.2f * fade;
+        }
+        if (st.isActorInRescueVisual() && st.isActorLiftingUp()) {
+            float liftP = st.getActorLiftProgress(partialTick);
+            return Mth.sin(liftP * Mth.PI) * -2.8f;
         }
         if (st.isActorInDragVisual()) {
             float crouch = st.getActorDragCrouch(partialTick);
@@ -540,24 +650,32 @@ public final class DownedClientController {
         PlayerDownedState st = player.getData(ModAttachments.PLAYER_DOWNED);
 
         if (st.isDowned()) {
+            FallStyle style = st.getFallStyle();
             float u = Mth.clamp(((st.getDownedTicks() + partialTick) / 20.0f) / DownedPoseMath.FALL_DURATION_SEC, 0f, 1f);
             float td = Math.max(0f, ((st.getDownedTicks() + partialTick) / 20.0f) - DownedPoseMath.FALL_DURATION_SEC);
-            if (u < 0.20f) {
-                float a = u / 0.20f;
-                return -Mth.sin(a * Mth.PI) * 5.8f + a * 9.0f;
-            } else if (u < 0.54f) {
-                return Mth.lerp(smoothstep(0f, 1f, (u - 0.20f) / 0.34f), 9.0f, 22.0f);
-            } else if (u < 0.82f) {
-                float c = (u - 0.54f) / 0.28f;
-                return Mth.lerp((float) Math.pow(c, 1.9), 22.0f, DownedPoseMath.FINAL_PITCH_DEG + 6.0f)
-                        + Mth.sin(c * Mth.PI) * 11.0f;
-            } else if (u < 1.0f) {
-                float d = (u - 0.82f) / 0.18f;
-                return Mth.lerp(smoothstep(0f, 1f, d), DownedPoseMath.FINAL_PITCH_DEG + 6.0f, DownedPoseMath.FINAL_PITCH_DEG)
-                        + Mth.sin(d * Mth.PI * 5f) * (1f - d) * 3.0f;
+
+            if (u < 1.0f) {
+                if (style == FallStyle.BACK_SLUMP || style == FallStyle.WALL_SLUMP) {
+                    // Gunshot / wall hit: snaps upward slightly (-9 deg) on chest hit, then settles down (+9 deg) to see clutching hand & corridor!
+                    float snapUp = -Mth.sin(Mth.clamp(u / 0.26f, 0f, 1f) * Mth.PI) * 9.5f;
+                    float settleDown = smoothstep(0.24f, 0.96f, u) * 9.0f;
+                    return snapUp + settleDown;
+                } else {
+                    // Knee-collapse / Poison: pitches down onto knees (+18 deg), brief pause, settles at +7 deg
+                    float kneeDip = Mth.sin(Mth.clamp(u / 0.45f, 0f, 1f) * Mth.PI) * 16.0f;
+                    return kneeDip + smoothstep(0.40f, 1.0f, u) * 7.0f;
+                }
             }
 
-            float pitch = DownedPoseMath.FINAL_PITCH_DEG + Mth.sin(td * 1.65f) * 0.9f;
+            float pitch = 8.0f + Mth.sin(td * 1.85f) * 0.9f - st.clientGaspBoost * 3.5f;
+
+            // Hand-over-hand crawl effort pitch bob
+            float crawlW = st.getClientCrawlWeight(partialTick);
+            if (crawlW > 0.01f) {
+                float haul = Math.abs(Mth.sin(st.getClientCrawlPhase(partialTick)));
+                pitch += (4.0f - haul * 5.5f) * crawlW;
+            }
+
             float dragLift = st.getClientDragLift(partialTick);
             if (dragLift > 0.005f) {
                 boolean collar = st.isBeingDragged() ? st.isDragCollarGrip() : st.clientLastDragCollar;
@@ -567,21 +685,30 @@ public final class DownedClientController {
                 float heave = st.isBeingDragged()
                         ? (float) Math.pow(Math.max(0f, Mth.sin(frac * Mth.PI)), 1.45) * speedFactor
                         : 0f;
-                float addPitch = collar ? (-9.0f - heave * 2.8f) : (2.0f + heave * 2.4f);
+                // Ankle drag: look slightly down (+6 deg) toward your hoisted boots & dragger!
+                float addPitch = collar ? (-4.0f - heave * 2.4f) : (6.0f - heave * 2.2f);
                 pitch += addPitch * dragLift;
             }
-            // Smooth look-up toward teammate during rescue (kneel_in -> treating)
+
             pitch += st.getClientRescuePitchOffset(partialTick);
             return pitch;
         }
         if (st.isRising()) {
-            float s = smoothstep(0f, 1f, st.getRiseProgress(partialTick));
-            return Mth.lerp(s, st.clientRiseStartPitchOffset, 4.0f) + Mth.sin(s * Mth.PI) * 12.0f;
+            // 4-Beat Rising Pitch: looks up at rescuer -> dips forward over front lunge knee (+14 deg) -> levels out!
+            float sp = st.getRiseProgress(partialTick);
+            float s = smoothstep(0f, 1f, sp);
+            float lungeDip = Mth.sin(Mth.clamp((sp - 0.22f) / 0.56f, 0f, 1f) * Mth.PI) * 13.5f;
+            return Mth.lerp(s, st.clientRiseStartPitchOffset, 4.0f) + lungeDip;
         }
         if (st.isWeak()) {
             float fade = Mth.clamp((st.getWeaknessTicks() - partialTick) / 80.0f, 0f, 1f);
             float wt = (st.clientWeakElapsedTicks + partialTick) / 20.0f;
-            return (4.0f + Mth.cos(wt * 1.5f) * 2.0f) * fade;
+            return (4.5f + Mth.cos(wt * 1.5f) * 2.0f) * fade;
+        }
+        if (st.isActorInRescueVisual() && st.isActorLiftingUp()) {
+            // Counterweight backward haul pitch on Rescuer 1P!
+            float liftP = st.getActorLiftProgress(partialTick);
+            return -Mth.sin(Mth.clamp(liftP / 0.85f, 0f, 1f) * Mth.PI) * 6.5f;
         }
         return 0f;
     }
@@ -590,7 +717,8 @@ public final class DownedClientController {
         PlayerDownedState st = player.getData(ModAttachments.PLAYER_DOWNED);
         if (st.isDowned()) {
             float dragStretch = st.isBeingDragged() ? Mth.clamp(st.clientDragSpeed * 0.026f, 0f, 0.052f) : 0f;
-            return 1.0f - currentHeartPulse * 0.013f + dragStretch;
+            float crawlPulse = st.clientCrawlWeight * Math.abs(Mth.sin(st.clientCrawlPhase)) * 0.018f;
+            return 1.0f - currentHeartPulse * 0.013f + dragStretch - crawlPulse;
         }
         if (st.isActorInDragVisual()) {
             float crouch = st.clientActorDragCrouch;
@@ -603,7 +731,11 @@ public final class DownedClientController {
             return 1.0f + crouch * 0.022f + heave * 0.026f;
         }
         if (st.isActorInRescueVisual()) {
-            return Mth.lerp(st.clientActorRescueKneel, 1.0f, 0.97f);
+            float base = Mth.lerp(st.clientActorRescueKneel, 1.0f, 0.965f);
+            if (st.isActorLiftingUp()) {
+                base += Mth.sin(st.getActorLiftProgress(0f) * Mth.PI) * 0.024f;
+            }
+            return base;
         }
         return 1.0f;
     }

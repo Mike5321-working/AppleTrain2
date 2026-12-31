@@ -21,12 +21,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.UUID;
 
 /**
- * 1:1 V8 rigid 6-part Minecraft limb animations for:
- * - Downed victim (grounded-boot weighted fall, flail -> reach -> sprawl, cheek turn, rescuer head-turn,
- *   breathing/gasp twitch, crawling, ankle-lift / collar-hoist drag)
- * - Rising victim (grounded boots lifting cleanly with torso)
- * - Rescuer 3P (smooth kneel_in -> treating -> lift_up lean with straight-arm 1-bone IK onto victim's back/shoulders)
- * - Dragger 3P (smooth crouch-in -> hoist -> haul -> stand-out lean with straight-arm 1-bone IK onto hoisted boots/shoulders)
+ * Pure vanilla 6-part multi-stage keyframe limb poses:
+ * - Downed victim (directional/wall-adaptive collapse, chest-clutch, drawn-up knee, pulse crawl, supine drag)
+ * - Rising victim (4-beat floor-plant -> one-knee lunge -> clasped forearm pull-up -> weak rib-guard)
+ * - Rescuer 3P (true asymmetric one-knee kneel, 3-beat floor-medkit / stacked-hand CPR choreography, counterweight pull-up)
+ * - Dragger 3P (low hauling crouch + straight-arm 1-bone IK onto hoisted ankles or collar)
  */
 @Mixin(PlayerModel.class)
 public abstract class DownedPlayerModelMixin<T extends LivingEntity> extends HumanoidModel<T> {
@@ -46,9 +45,7 @@ public abstract class DownedPlayerModelMixin<T extends LivingEntity> extends Hum
         if (!(entity instanceof Player player)) {
             return;
         }
-        // CRITICAL: Reset z-offsets for EVERY player! Vanilla HumanoidModel.setupAnim never resets body/head/arm z,
-        // and all SLIM (or WIDE) players share one PlayerModel instance — without this, a crouching dragger/rescuer
-        // leaks negative z-shift onto a prone victim's torso/head!
+        // Reset z-offsets for every player so shared SLIM/WIDE PlayerModel singletons never leak onto healthy players
         this.body.z = 0.0f;
         this.head.z = 0.0f;
         this.leftArm.z = 0.0f;
@@ -64,165 +61,192 @@ public abstract class DownedPlayerModelMixin<T extends LivingEntity> extends Hum
         boolean modified = false;
 
         // =========================================================================
-        // 1. DOWNED VICTIM 3P
+        // 1. DOWNED OR 4-BEAT RISING VICTIM 3P
         // =========================================================================
-        if (downed.isDowned()) {
+        if (downed.isDowned() || downed.isRising()) {
             modified = true;
             DownedPoseMath.BodyPose bp = DownedPoseMath.computeVictimBodyPose(player, downed, pt);
-            float u = bp.u();
-            float wStag = bp.wStag();
-            float wDrop = bp.wDrop();
-            float wSwing = DownedPoseMath.smoothstep(0.18f, 0.72f, u);
-            float wArmSlam = DownedPoseMath.smoothstep(0.70f, 0.96f, u);
-            float twitch = (u >= 1.0f)
-                    ? (float) Math.pow(Math.max(0f, Mth.sin(tSec * 0.85f)), 6) * 0.08f + downed.clientGaspBoost * 0.14f
-                    : 0f;
 
-            // Grounded / hoisted straight rigid legs straight from shared DownedPoseMath solver
-            float crawlAmp = (!downed.isBeingDragged() && downed.canCrawl())
-                    ? Mth.clamp(limbSwingAmount * 2.5f, 0f, 1f) : 0f;
-            float crawlCycle = limbSwing * 1.4f;
-            this.leftLeg.xRot = bp.leftLegXRot() + Mth.sin(crawlCycle) * 0.24f * crawlAmp;
-            this.rightLeg.xRot = bp.rightLegXRot() - Mth.sin(crawlCycle) * 0.24f * crawlAmp;
-            this.leftLeg.zRot = bp.leftLegZRot();
-            this.rightLeg.zRot = bp.rightLegZRot();
+            this.head.xRot = bp.headXRot();
+            this.head.yRot = bp.headYRot();
+            this.head.zRot = bp.headZRot();
 
-            // Head: hit whiplash -> lags chest slam -> turns sideways onto cheek, or watches rescuer
-            float whiplash = -Mth.sin(Mth.clamp(u / 0.22f, 0f, 1f) * Mth.PI) * 0.28f;
-            float baseHeadX = whiplash + 0.36f * wDrop - bp.headLag() + bp.breath() * 0.04f + bp.gaspLift() * 1.8f;
-            float baseHeadY = -0.15f * wStag + 0.44f * bp.wSlam() + Mth.sin(tSec * 0.65f) * 0.03f;
-            float baseHeadZ = 0.20f * bp.wSlam();
+            this.leftArm.xRot = bp.leftArmXRot();
+            this.leftArm.yRot = bp.leftArmYRot();
+            this.leftArm.zRot = bp.leftArmZRot();
 
-            float dragLift = bp.dragLift();
-            boolean collar = downed.isBeingDragged() ? downed.isDragCollarGrip() : downed.clientLastDragCollar;
-            if (dragLift > 0.01f) {
-                float dragHeadX = collar ? Mth.lerp(dragLift, 0.36f, 0.16f) : 0.34f;
-                float dragHeadY = collar ? 0.16f : 0.26f;
-                float dragHeadZ = collar ? 0.10f : 0.16f;
-                baseHeadX = Mth.lerp(dragLift, baseHeadX, dragHeadX);
-                baseHeadY = Mth.lerp(dragLift, baseHeadY, dragHeadY);
-                baseHeadZ = Mth.lerp(dragLift, baseHeadZ, dragHeadZ);
-            }
+            this.rightArm.xRot = bp.rightArmXRot();
+            this.rightArm.yRot = bp.rightArmYRot();
+            this.rightArm.zRot = bp.rightArmZRot();
 
-            float rescueYawOff = downed.getClientRescueYawOffset(pt);
-            if (downed.isBeingRescued() || Math.abs(rescueYawOff) > 0.5f) {
-                float rescueRollScale = downed.getClientRescueRollScale(pt);
-                float blend = Mth.clamp(1.0f - rescueRollScale, 0f, 1f);
-                baseHeadY = Mth.lerp(blend, baseHeadY, rescueYawOff * Mth.DEG_TO_RAD * 0.65f + 0.22f);
-                baseHeadZ *= rescueRollScale;
-            }
-            this.head.xRot = baseHeadX;
-            this.head.yRot = baseHeadY;
-            this.head.zRot = baseHeadZ;
-
-            // Arms: V8 outward flail -> forward reach -> asymmetric flat carpet sprawl, blended smoothly into drag
-            float lArmBaseX = Mth.lerp(wArmSlam, Mth.lerp(wSwing, -0.55f * wStag, -2.05f), -2.55f)
-                    + Mth.sin(crawlCycle) * 0.42f * crawlAmp;
-            float rArmBaseX = Mth.lerp(wArmSlam, Mth.lerp(wSwing, -0.45f * wStag, -2.15f), -2.82f - twitch)
-                    - Mth.sin(crawlCycle) * 0.42f * crawlAmp;
-            float lArmBaseZ = -0.42f * wArmSlam - 0.15f * wStag;
-            float rArmBaseZ = 0.18f * wArmSlam + 0.15f * wStag;
-
-            if (dragLift > 0.01f) {
-                float jit = Mth.sin(tSec * 15f) * 0.04f * dragLift;
-                if (!collar) {
-                    // Ankle drag: straight arms trail loosely forward along carpet
-                    this.leftArm.xRot = Mth.lerp(dragLift, lArmBaseX, -2.82f + jit);
-                    this.rightArm.xRot = Mth.lerp(dragLift, rArmBaseX, -2.76f - jit);
-                    this.leftArm.zRot = Mth.lerp(dragLift, lArmBaseZ, -0.22f);
-                    this.rightArm.zRot = Mth.lerp(dragLift, rArmBaseZ, 0.22f);
-                } else {
-                    // Collar drag: straight arms hang limply downward toward carpet as shoulders hoist
-                    this.leftArm.xRot = Mth.lerp(dragLift, lArmBaseX, -1.15f + jit);
-                    this.rightArm.xRot = Mth.lerp(dragLift, rArmBaseX, -1.12f - jit);
-                    this.leftArm.zRot = Mth.lerp(dragLift, lArmBaseZ, -0.16f);
-                    this.rightArm.zRot = Mth.lerp(dragLift, rArmBaseZ, 0.16f);
-                }
-            } else {
-                this.leftArm.xRot = lArmBaseX;
-                this.rightArm.xRot = rArmBaseX;
-                this.leftArm.zRot = lArmBaseZ;
-                this.rightArm.zRot = rArmBaseZ;
-            }
-        }
-        // =========================================================================
-        // 2. RISING VICTIM 3P
-        // =========================================================================
-        else if (downed.isRising()) {
-            modified = true;
-            DownedPoseMath.BodyPose bp = DownedPoseMath.computeVictimBodyPose(player, downed, pt);
-            float rise = DownedPoseMath.smoothstep(0.15f, 0.95f, downed.getRiseProgress(pt));
             this.leftLeg.xRot = bp.leftLegXRot();
-            this.rightLeg.xRot = bp.rightLegXRot();
+            this.leftLeg.yRot = bp.leftLegYRot();
             this.leftLeg.zRot = bp.leftLegZRot();
+            this.leftLeg.y = 12.0f + bp.leftLegOffY();
+            this.leftLeg.z = bp.leftLegOffZ();
+
+            this.rightLeg.xRot = bp.rightLegXRot();
+            this.rightLeg.yRot = bp.rightLegYRot();
             this.rightLeg.zRot = bp.rightLegZRot();
-
-            this.leftArm.xRot = Mth.lerp(rise, -2.55f, 0.0f);
-            this.rightArm.xRot = Mth.lerp(rise, -2.82f, 0.0f);
-            this.leftArm.zRot = Mth.lerp(rise, -0.42f, 0.0f);
-            this.rightArm.zRot = Mth.lerp(rise, 0.18f, 0.0f);
-
-            this.head.xRot = Mth.lerp(rise, 0.34f, 0.05f);
-            this.head.yRot = Mth.lerp(rise, 0.35f, 0.0f);
-            this.head.zRot = Mth.lerp(rise, 0.16f, 0.0f);
+            this.rightLeg.y = 12.0f + bp.rightLegOffY();
+            this.rightLeg.z = bp.rightLegOffZ();
         }
         // =========================================================================
-        // 3. RESCUER 3P (Smooth kneel_in -> treating -> lift_up with straight-arm IK)
+        // 2. WEAK POST-REVIVE RIB-GUARD 3P
+        // =========================================================================
+        else if (downed.isWeak()) {
+            float fade = Mth.clamp((downed.getWeaknessTicks() - pt) / 80.0f, 0f, 1f);
+            if (fade > 0.01f && this.attackTime <= 0.01f && !player.isUsingItem()) {
+                modified = true;
+                float guardW = fade * 0.72f;
+                this.rightArm.xRot = Mth.lerp(guardW, this.rightArm.xRot, -0.56f);
+                this.rightArm.yRot = Mth.lerp(guardW, this.rightArm.yRot, -0.42f);
+                this.rightArm.zRot = Mth.lerp(guardW, this.rightArm.zRot, -0.08f);
+                this.head.xRot += 0.14f * fade;
+            }
+        }
+        // =========================================================================
+        // 3. RESCUER 3P (True one-knee kneel + 3-beat tactical treatment + two-person hand-clasp pull-up!)
         // =========================================================================
         else if (downed.isActorInRescueVisual()) {
             modified = true;
             float kneel = downed.getActorRescueKneel(pt);
             float contact = downed.getActorRescueContact(pt);
             boolean lifting = downed.isActorLiftingUp();
-            float work = downed.isRescuingSomeone() ? Mth.sin(tSec * 5.2f) : 0f;
-            float workC = downed.isRescuingSomeone() ? Mth.cos(tSec * 5.2f) : 0f;
+            boolean medkit = downed.isActorVisualRescueMedkit();
 
-            // Pivot torso forward around hips so hips stay seamlessly sealed to straight braced legs!
-            float lean = kneel * 0.92f;
-            float hipShiftZ = 12.0f * Mth.sin(lean);
+            UUID targetId = downed.getActorVisualRescueTargetUuid();
+            Player victim = targetId != null ? player.level().getPlayerByUUID(targetId) : null;
+            float pct = 0.5f;
+            if (victim != null) {
+                PlayerDownedState vs = victim.getData(ModAttachments.PLAYER_DOWNED);
+                pct = lifting ? 1.0f : vs.getRescueProgress(pt);
+            }
+
+            // Compute staged compression / pressure lean pulse
+            float compPulse = 0f;
+            if (!lifting && downed.isRescuingSomeone()) {
+                if (medkit && pct >= 0.36f && pct < 0.78f) {
+                    float cyc = ((pct - 0.36f) / 0.42f) * 2.0f;
+                    float frac = cyc - Mth.floor(cyc);
+                    compPulse = (float) Math.pow(Math.max(0f, Mth.sin(frac * Mth.PI)), 2.2) * 0.09f;
+                } else if (!medkit && pct >= 0.16f && pct < 0.82f) {
+                    float cyc = ((pct - 0.16f) / 0.66f) * 4.0f;
+                    float frac = cyc - Mth.floor(cyc);
+                    compPulse = (float) Math.pow(Math.max(0f, Mth.sin(frac * Mth.PI)), 3.0) * 0.17f;
+                }
+            }
+
+            float liftP = lifting ? downed.getActorLiftProgress(pt) : 0f;
+            float haulLeanOffset = lifting ? -Mth.sin(Mth.clamp(liftP / 0.82f, 0f, 1f) * Mth.PI) * 0.28f : 0f;
+            float lean = Mth.clamp(kneel * 0.84f + compPulse + haulLeanOffset, -0.18f, 1.12f);
+
+            float hipShiftZ = 12.0f * Mth.sin(Math.max(0f, lean));
             float hipDropY = 12.0f * (1.0f - Mth.cos(lean));
             this.body.xRot = lean;
             this.body.y = hipDropY;
             this.body.z = -hipShiftZ;
             this.head.y = hipDropY;
             this.head.z = -hipShiftZ;
-            this.head.xRot = Math.max(this.head.xRot, 0.35f * kneel);
+            this.head.xRot = Math.max(this.head.xRot, 0.44f * kneel + compPulse * 0.5f);
             this.leftArm.y = 2.0f + hipDropY;
             this.leftArm.z = -hipShiftZ;
             this.rightArm.y = 2.0f + hipDropY;
             this.rightArm.z = -hipShiftZ;
 
-            // Classic vanilla Shift-sneak braced wide straight legs (boots planted on floor)
-            this.leftLeg.xRot = -0.32f * kneel;
-            this.rightLeg.xRot = 0.34f * kneel;
-            this.leftLeg.zRot = -0.08f * kneel;
-            this.rightLeg.zRot = 0.08f * kneel;
+            // Natural vanilla braced crouch: legs slightly apart laterally + subtle half-step stagger (no splits!)
+            this.leftLeg.xRot = -0.14f * kneel;
+            this.leftLeg.yRot = -0.08f * kneel;
+            this.leftLeg.zRot = -0.10f * kneel;
+            this.leftLeg.y = 12.0f - 2.1f * kneel;
+            this.leftLeg.z = -0.4f * kneel;
 
-            // Aim straight arms onto victim's back (treating) or rising shoulders (lift_up)
-            UUID targetId = downed.getActorVisualRescueTargetUuid();
-            Player victim = targetId != null ? player.level().getPlayerByUUID(targetId) : null;
+            this.rightLeg.xRot = 0.16f * kneel;
+            this.rightLeg.yRot = 0.08f * kneel;
+            this.rightLeg.zRot = 0.10f * kneel;
+            this.rightLeg.y = 12.0f - 2.1f * kneel;
+            this.rightLeg.z = 0.4f * kneel;
+
             if (victim != null && contact > 0.01f && victim.distanceToSqr(player) <= 12.25) {
                 DownedPoseMath.WorldAnchors anchors = DownedPoseMath.computeVictimAnchors(victim, pt);
-                float bodyYaw = Mth.rotLerp(pt, player.yBodyRotO, player.yBodyRot);
-                float bodyYawRad = bodyYaw * Mth.DEG_TO_RAD;
-                Vec3 aFwd = new Vec3(-Mth.sin(bodyYawRad), 0.0, Mth.cos(bodyYawRad));
+                float rawBodyYaw = Mth.rotLerp(pt, player.yBodyRotO, player.yBodyRot);
+                double vdx = Mth.lerp(pt, victim.xo, victim.getX()) - Mth.lerp(pt, player.xo, player.getX());
+                double vdz = Mth.lerp(pt, victim.zo, victim.getZ()) - Mth.lerp(pt, player.zo, player.getZ());
+                float effBodyYaw = rawBodyYaw;
+                if (vdx * vdx + vdz * vdz > 0.01) {
+                    float toVictimYaw = (float) (Math.atan2(-vdx, vdz) * Mth.RAD_TO_DEG);
+                    float faceWeight = Mth.clamp(Math.max(kneel, contact) * 1.25f, 0f, 1f);
+                    effBodyYaw = rawBodyYaw + Mth.wrapDegrees(toVictimYaw - rawBodyYaw) * faceWeight;
+                }
+                // Keep 3P rescuer head looking down at victim along the aligned torso!
+                this.head.yRot = 0.0f;
+                this.head.xRot = (0.46f * kneel + 0.18f * contact) + compPulse * 0.5f;
+
+                float bodyYawRad = effBodyYaw * Mth.DEG_TO_RAD;
                 Vec3 aRight = new Vec3(-Mth.cos(bodyYawRad), 0.0, -Mth.sin(bodyYawRad));
+                Vec3 aFwd = new Vec3(-Mth.sin(bodyYawRad), 0.0, Mth.cos(bodyYawRad));
+
+                boolean rightIsPlus = anchors.rightShoulder().subtract(anchors.leftShoulder()).dot(aRight) >= 0.0;
+                Vec3 farShoulder = rightIsPlus ? anchors.leftShoulder() : anchors.rightShoulder();
+                Vec3 nearShoulder = rightIsPlus ? anchors.rightShoulder() : anchors.leftShoulder();
 
                 Vec3 targetL;
                 Vec3 targetR;
+
                 if (lifting) {
-                    boolean rightIsPlus = anchors.rightShoulder().subtract(anchors.leftShoulder()).dot(aRight) >= 0.0;
-                    targetL = (rightIsPlus ? anchors.leftShoulder() : anchors.rightShoulder()).add(0.0, 0.04, 0.0);
-                    targetR = (rightIsPlus ? anchors.rightShoulder() : anchors.leftShoulder()).add(0.0, 0.04, 0.0);
+                    // Coordinated two-person pull-up: right hand pulls clasped wrist up; left hand steadies shoulder!
+                    targetL = nearShoulder.add(0.0, 0.04, 0.0);
+                    targetR = anchors.claspHand().add(0.0, 0.04, 0.0);
+                } else if (medkit) {
+                    // 3-Beat Floor-Medkit Tactical First Aid (2.0s)
+                    targetL = farShoulder.add(0.0, 0.06, 0.0);
+                    if (pct < 0.24f) {
+                        // Beat 1: Place 3D Medkit down onto carpet beside victim & snap lid open
+                        float placeK = DownedPoseMath.smoothstep(0.0f, 0.20f, pct);
+                        Vec3 carryStart = anchors.chestWound().add(aRight.scale(0.18)).add(0.0, 0.28, 0.0);
+                        targetR = carryStart.lerp(anchors.medkitFloorPos().add(0.0, 0.11, 0.0), placeK);
+                    } else if (pct < 0.38f) {
+                        // Beat 2a: Dip hand into open floor medkit to pull gauze/syringe
+                        float dipK = DownedPoseMath.smoothstep(0.24f, 0.36f, pct);
+                        targetR = anchors.medkitFloorPos().add(0.0, 0.08, 0.0)
+                                .lerp(anchors.chestWound().add(0.0, 0.16, 0.0), DownedPoseMath.smoothstep(0.65f, 1.0f, dipK));
+                    } else if (pct < 0.78f) {
+                        // Beat 2b: Firm two-stroke compress & bandage wrap directly over chest wound
+                        float wrapPhase = ((pct - 0.38f) / 0.40f) * Mth.TWO_PI * 2.0f;
+                        targetR = anchors.chestWound()
+                                .add(aRight.scale(Mth.cos(wrapPhase) * 0.065))
+                                .add(aFwd.scale(Mth.sin(wrapPhase) * 0.055))
+                                .add(0.0, 0.05 - compPulse * 0.22, 0.0);
+                    } else {
+                        // Beat 3: Lock forearm clasp with victim's rising hand!
+                        float claspK = DownedPoseMath.smoothstep(0.78f, 0.95f, pct);
+                        targetR = anchors.chestWound().add(0.0, 0.06, 0.0).lerp(anchors.claspHand(), claspK);
+                    }
                 } else {
-                    targetL = anchors.torsoMid().add(aRight.scale(-0.16)).add(0.0, 0.12 + Math.abs(work) * 0.015, 0.0);
-                    targetR = anchors.torsoMid().add(aRight.scale(0.10 + work * 0.055)).add(aFwd.scale(workC * 0.045))
-                            .add(0.0, 0.14 + Math.abs(work) * 0.025, 0.0);
+                    // 3-Beat Barehanded Emergency Stabilization (5.0s)
+                    if (pct < 0.16f) {
+                        // Beat 1: Grip & shake shoulders twice to rouse victim
+                        float shake = Mth.sin((pct / 0.16f) * Mth.TWO_PI * 2.0f) * 0.035f;
+                        targetL = farShoulder.add(aFwd.scale(shake)).add(0.0, 0.05, 0.0);
+                        targetR = nearShoulder.add(aFwd.scale(-shake)).add(0.0, 0.05, 0.0);
+                    } else if (pct < 0.82f) {
+                        // Beat 2: Both hands stacked over chest wound performing 4 heavy body-weight compressions!
+                        Vec3 pressPt = anchors.chestWound().add(0.0, 0.05 - compPulse * 0.20, 0.0);
+                        targetL = pressPt.add(aRight.scale(-0.04));
+                        targetR = pressPt.add(aRight.scale(0.04)).add(0.0, 0.02, 0.0);
+                    } else {
+                        // Beat 3: Brace shoulder + clasp victim's forearm ready for heave!
+                        float claspK = DownedPoseMath.smoothstep(0.82f, 0.96f, pct);
+                        targetL = anchors.chestWound().lerp(nearShoulder.add(0.0, 0.04, 0.0), claspK);
+                        targetR = anchors.chestWound().lerp(anchors.claspHand(), claspK);
+                    }
                 }
-                double pelvisDip = -0.11 * kneel * 0.85;
-                appletrain$aimArmAtWorld(player, pt, lean, pelvisDip, true, targetL, contact);
-                appletrain$aimArmAtWorld(player, pt, lean, pelvisDip, false, targetR, contact);
+
+                double pelvisDip = -0.14 * kneel - compPulse * 0.18;
+                appletrain$aimArmAtWorld(player, pt, effBodyYaw, Math.max(0f, lean), pelvisDip, true, targetL, contact);
+                appletrain$aimArmAtWorld(player, pt, effBodyYaw, Math.max(0f, lean), pelvisDip, false, targetR, contact);
             } else {
+                float work = downed.isRescuingSomeone() ? Mth.sin(tSec * 5.2f) : 0f;
                 this.leftArm.xRot = Mth.lerp(contact, this.leftArm.xRot, -1.12f + Math.abs(work) * 0.05f);
                 this.leftArm.yRot = Mth.lerp(contact, this.leftArm.yRot, 0.18f);
                 this.rightArm.xRot = Mth.lerp(contact, this.rightArm.xRot, -1.18f + work * 0.18f);
@@ -230,7 +254,7 @@ public abstract class DownedPlayerModelMixin<T extends LivingEntity> extends Hum
             }
         }
         // =========================================================================
-        // 4. DRAGGER 3P (Smooth crouch-in -> hoist -> haul -> stand-out with straight-arm IK)
+        // 4. DRAGGER 3P (Low hauling crouch + straight-arm 1-bone IK onto hoisted boots/shoulders)
         // =========================================================================
         else if (downed.isActorInDragVisual()) {
             modified = true;
@@ -240,7 +264,7 @@ public abstract class DownedPlayerModelMixin<T extends LivingEntity> extends Hum
             float stepPhase = downed.getActorDragStepPhase(pt);
             float crouchFade = Mth.clamp(crouch * 2.0f, 0f, 1f);
 
-            float lean = Mth.lerp(dragLean, 0.18f, 0.96f) * crouchFade;
+            float lean = Mth.lerp(dragLean, 0.20f, 0.94f) * crouchFade;
             float hipShiftZ = 12.0f * Mth.sin(lean);
             float hipDropY = 12.0f * (1.0f - Mth.cos(lean));
             this.body.xRot = lean;
@@ -254,20 +278,19 @@ public abstract class DownedPlayerModelMixin<T extends LivingEntity> extends Hum
             this.rightArm.y = 2.0f + hipDropY;
             this.rightArm.z = -hipShiftZ;
 
-            // V8 braced drag stride straight legs
-            float swing = Mth.sin(stepPhase) * 0.42f;
-            this.leftLeg.xRot = -(swing * 0.48f + crouch * 0.24f);
-            this.rightLeg.xRot = -(-swing * 0.48f - crouch * 0.22f);
-            this.leftLeg.zRot = -0.08f * crouch;
-            this.rightLeg.zRot = 0.08f * crouch;
+            float swing = Mth.sin(stepPhase) * 0.46f;
+            this.leftLeg.xRot = -(swing * 0.52f + crouch * 0.28f);
+            this.rightLeg.xRot = -(-swing * 0.52f - crouch * 0.24f);
+            this.leftLeg.zRot = -0.09f * crouch;
+            this.rightLeg.zRot = 0.09f * crouch;
 
-            // Straight-arm 1-bone IK onto victim's hoisted boots or coat shoulders (non-crossing!)
             UUID targetId = downed.getActorVisualDragTargetUuid();
             Player victim = targetId != null ? player.level().getPlayerByUUID(targetId) : null;
             if (victim != null && gripLock > 0.01f && victim.distanceToSqr(player) <= 16.0) {
                 boolean collar = downed.isActorVisualDragCollar();
                 DownedPoseMath.WorldAnchors anchors = DownedPoseMath.computeVictimAnchors(victim, pt);
-                float bodyYawRad = Mth.rotLerp(pt, player.yBodyRotO, player.yBodyRot) * Mth.DEG_TO_RAD;
+                float effBodyYaw = Mth.rotLerp(pt, player.yBodyRotO, player.yBodyRot);
+                float bodyYawRad = effBodyYaw * Mth.DEG_TO_RAD;
                 Vec3 aRight = new Vec3(-Mth.cos(bodyYawRad), 0.0, -Mth.sin(bodyYawRad));
                 Vec3 gL = anchors.gripLeft(collar);
                 Vec3 gR = anchors.gripRight(collar);
@@ -275,10 +298,10 @@ public abstract class DownedPlayerModelMixin<T extends LivingEntity> extends Hum
                 Vec3 targetL = rightIsPlus ? gL : gR;
                 Vec3 targetR = rightIsPlus ? gR : gL;
 
-                float stepBob = Math.abs(Mth.sin(stepPhase)) * 0.032f * Mth.clamp(crouch * 1.4f, 0f, 1f);
-                double pelvisDip = -0.11 * crouch + stepBob;
-                appletrain$aimArmAtWorld(player, pt, lean, pelvisDip, true, targetL, gripLock);
-                appletrain$aimArmAtWorld(player, pt, lean, pelvisDip, false, targetR, gripLock);
+                float stepBob = Math.abs(Mth.sin(stepPhase)) * 0.034f * Mth.clamp(crouch * 1.4f, 0f, 1f);
+                double pelvisDip = -0.14 * crouch + stepBob;
+                appletrain$aimArmAtWorld(player, pt, effBodyYaw, lean, pelvisDip, true, targetL, gripLock);
+                appletrain$aimArmAtWorld(player, pt, effBodyYaw, lean, pelvisDip, false, targetR, gripLock);
             } else {
                 this.leftArm.xRot = Mth.lerp(gripLock, this.leftArm.xRot, -0.88f);
                 this.rightArm.xRot = Mth.lerp(gripLock, this.rightArm.xRot, -0.88f);
@@ -298,21 +321,19 @@ public abstract class DownedPlayerModelMixin<T extends LivingEntity> extends Hum
     }
 
     /**
-     * Exact 1-bone straight-arm analytical IK aiming a 3P player's arm directly at {@code targetWorld}
-     * with zero gimbal lock across the entire 360-degree sphere.
+     * Exact 1-bone straight-arm analytical IK aiming a 3P player's arm directly at {@code targetWorld}.
      */
     @Unique
     private void appletrain$aimArmAtWorld(
-            Player actor, float pt, float torsoLean, double pelvisDip,
+            Player actor, float pt, float effectiveBodyYawDeg, float torsoLean, double pelvisDip,
             boolean isLeft, Vec3 targetWorld, float weight) {
         double ax = Mth.lerp(pt, actor.xo, actor.getX());
         double ay = Mth.lerp(pt, actor.yo, actor.getY());
         double az = Mth.lerp(pt, actor.zo, actor.getZ());
-        float bodyYawRad = Mth.rotLerp(pt, actor.yBodyRotO, actor.yBodyRot) * Mth.DEG_TO_RAD;
+        float bodyYawRad = effectiveBodyYawDeg * Mth.DEG_TO_RAD;
         Vec3 aFwd = new Vec3(-Mth.sin(bodyYawRad), 0.0, Mth.cos(bodyYawRad));
         Vec3 aRight = new Vec3(-Mth.cos(bodyYawRad), 0.0, -Mth.sin(bodyYawRad));
 
-        // Exact world position of actor's leaned shoulder socket (matches hip-anchored torso pivot)
         double shFwd = 0.703 * Mth.sin(torsoLean);
         double shY = 0.703 + 0.586 * Mth.cos(torsoLean) + pelvisDip;
         double shSide = isLeft ? -0.30 : 0.30;
@@ -325,7 +346,6 @@ public abstract class DownedPlayerModelMixin<T extends LivingEntity> extends Hum
         if (len < 0.05) {
             return;
         }
-        // Project into PlayerModel space: +X = actor left (-aRight), +Y = down (-up), -Z = forward (aFwd)
         float ux = (float) (-dir.dot(aRight) / len);
         float uy = (float) (-dir.y / len);
         float uz = (float) (-dir.dot(aFwd) / len);

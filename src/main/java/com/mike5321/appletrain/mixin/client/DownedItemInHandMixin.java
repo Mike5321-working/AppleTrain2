@@ -1,9 +1,11 @@
 package com.mike5321.appletrain.mixin.client;
 
+import com.mike5321.appletrain.client.downed.DownedClientController;
 import com.mike5321.appletrain.client.downed.DownedPoseMath;
 import com.mike5321.appletrain.client.downed.DownedWorldEffects;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.player.PlayerDownedState;
+import com.mike5321.appletrain.state.player.PlayerDownedState.FallStyle;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import net.minecraft.client.Camera;
@@ -36,14 +38,17 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.UUID;
 
 /**
- * 1:1 V8 first-person arm & 3D Medkit renderer:
- * - Victim 1P: reaching arms during fall -> flat horizontal arm(s) lying on carpet along fallYaw -> smooth rise pull-back
- * - Dragger 1P: world-anchored straight skinned arms locking onto victim's hoisted boots/shoulders with zero gap
- * - Rescuer 1P: world-anchored straight skinned arms bracing victim's back + 3D Medkit pressed flat onto victim's back,
- *   transitioning seamlessly into shoulder lift-up as the rescued teammate rises.
+ * Fixed-proportion vanilla 1P arm & tactical rescue prop renderer (zero 2x rubber arm stretching!):
+ * - Victim 1P: style-aware hit recoil/throat-clutch -> chest-wound clutch pulsing with heartbeat ->
+ *   alternating hand-over-hand carpet haul when crawling -> forearm clasp lock during teammate pull-up!
+ * - Rescuer 1P: Beat 1 places 3D Medkit onto floor -> Beat 2 dips into open floor kit & presses bandage compress
+ *   (or stacked-hand heavy CPR compressions) -> Beat 3 & Lift-Up clasps victim's wrist and hauls them up!
+ * - Dragger 1P: crisp fixed-length vanilla arms locking onto hoisted boots or coat collar.
  */
 @Mixin(ItemInHandRenderer.class)
 public abstract class DownedItemInHandMixin {
+    private static final float VANILLA_ARM_LEN = 0.72f;
+
     @Inject(method = "renderHandsWithItems(FLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource$BufferSource;Lnet/minecraft/client/player/LocalPlayer;I)V",
             at = @At("HEAD"), cancellable = true)
     private void appletrain$renderDownedFirstPersonHands(
@@ -54,110 +59,139 @@ public abstract class DownedItemInHandMixin {
         Camera cam = mc.gameRenderer.getMainCamera();
         float t = (player.tickCount + partialTick) / 20.0f;
 
-        // Compensate world FOV vs fixed 70-deg hand projection so world-anchored hand tips land pixel-locked onto targets
         double worldBaseFov = Mth.clamp(mc.options.fov().get(), 30.0, 110.0);
         float fovRatio = (float) (Math.tan(Math.toRadians(35.0)) / Math.tan(Math.toRadians(worldBaseFov * 0.5)));
 
         // =========================================================================
-        // 1. VICTIM 1P: Fall reach -> Prone carpet flat arm(s) -> Smooth Rise pull-back
+        // 1. VICTIM 1P: Wound-Clutch, Hand-Over-Hand Pulse Crawl, & Pull-Up Clasp!
         // =========================================================================
         if (downed.isDowned() || downed.isRising()) {
-            float dragLift = downed.getClientDragLift(partialTick);
-            boolean collar = downed.isBeingDragged() ? downed.isDragCollarGrip() : downed.clientLastDragCollar;
-            if (downed.isDowned() && collar && dragLift > 0.35f) {
-                // V8 line 2518: hide victim hands during collar hoist
-                ci.cancel();
-                return;
-            }
-
-            float yawRad = downed.getFallYaw() * Mth.DEG_TO_RAD;
-            Vec3 vFwd = new Vec3(-Mth.sin(yawRad), 0.0, Mth.cos(yawRad));
-            Vec3 vRight = new Vec3(-Mth.cos(yawRad), 0.0, -Mth.sin(yawRad));
-            Vec3 vUp = new Vec3(0.0, 1.0, 0.0);
-            Vec3 camPos = cam.getPosition();
-            double floorY = Mth.lerp(partialTick, player.yo, player.getY());
-
             if (downed.isRising()) {
-                // Smoothly pull prone right carpet arm downward out of view over first 35% of rising (zero pop!)
                 float sp = downed.getRiseProgress(partialTick);
-                if (sp < 0.35f) {
-                    float pullOut = DownedPoseMath.smoothstep(0.0f, 0.35f, sp);
-                    Vec3 shoulderR = new Vec3(camPos.x, floorY + 0.072 - pullOut * 0.24, camPos.z)
-                            .add(vRight.scale(0.39)).add(vFwd.scale(0.18 - pullOut * 0.20));
-                    Vec3 handR = new Vec3(camPos.x, floorY + 0.056 - pullOut * 0.26, camPos.z)
-                            .add(vRight.scale(0.22)).add(vFwd.scale(0.96 - pullOut * 0.36));
-                    Vector3f pA = appletrain$worldToCamera(shoulderR, cam, fovRatio);
-                    Vector3f pB = appletrain$worldToCamera(handR, cam, fovRatio);
-                    appletrain$renderSkinnedArmSegment(poseStack, buffer, packedLight, player, false, pA, pB, 0.135f);
+                if (sp < 0.76f) {
+                    float fadeOut = 1.0f - DownedPoseMath.smoothstep(0.56f, 0.76f, sp);
+                    // Left hand pushes firmly off floor during sit-up (0..38%)
+                    if (sp < 0.40f) {
+                        float pushOut = DownedPoseMath.smoothstep(0.0f, 0.40f, sp);
+                        Vector3f pAL = new Vector3f(-0.38f, -0.34f - pushOut * 0.14f, -0.06f);
+                        Vector3f pBL = new Vector3f(-0.26f, -0.46f - pushOut * 0.24f, -0.58f + pushOut * 0.12f);
+                        appletrain$renderFixedVanillaArm(poseStack, buffer, packedLight, player, true, pAL, pBL, 0.155f);
+                    }
+                    // Right arm reaches forward/up locked in pull-up clasp!
+                    Vector3f shR = new Vector3f(0.36f, -0.30f - (1.0f - fadeOut) * 0.18f, -0.04f);
+                    Vector3f claspTip = new Vector3f(0.12f, -0.04f - sp * 0.24f, -0.64f);
+                    appletrain$renderFixedVanillaArm(poseStack, buffer, packedLight, player, false, shR, claspTip, 0.155f);
                     buffer.endBatch();
                 }
                 ci.cancel();
                 return;
             }
 
+            FallStyle style = downed.getFallStyle();
             float tSec = (downed.getDownedTicks() + partialTick) / 20.0f;
             float u = Mth.clamp(tSec / DownedPoseMath.FALL_DURATION_SEC, 0f, 1f);
-            float proneBlend = DownedPoseMath.smoothstep(0.72f, 0.88f, u);
+            float settle = DownedPoseMath.smoothstep(0.65f, 1.0f, u);
+            float heartPulse = DownedClientController.getCurrentHeartPulse();
+            float gasp = downed.clientGaspBoost;
+            float crawlW = downed.getClientCrawlWeight(partialTick) * settle;
+            float crawlPhase = downed.getClientCrawlPhase(partialTick);
+            float dragLift = downed.getClientDragLift(partialTick);
+            boolean collarDrag = downed.isBeingDragged() ? downed.isDragCollarGrip() : downed.clientLastDragCollar;
 
-            // Falling reach arms: rooted cleanly off bottom-left/right shoulder edges reaching forward toward carpet
-            float r = DownedPoseMath.smoothstep(0.14f, 0.78f, u);
-            Vec3 fallAR = camPos.add(vRight.scale(0.39)).add(vUp.scale(-0.28)).add(vFwd.scale(0.08));
-            Vec3 fallBR = camPos.add(vRight.scale(0.24)).add(vUp.scale(Mth.lerp(r, -0.34, -0.14))).add(vFwd.scale(Mth.lerp(r, 0.56, 0.88)));
+            float rescuePct = downed.isBeingRescued() ? downed.getRescueProgress(partialTick) : 0f;
+            float treatW = downed.getClientRescueTreatWeight(partialTick);
+            float claspW = downed.isBeingRescued() ? DownedPoseMath.smoothstep(0.76f, 0.96f, rescuePct) * treatW : 0f;
 
-            Vec3 fallAL = camPos.add(vRight.scale(-0.39)).add(vUp.scale(-0.28)).add(vFwd.scale(0.08));
-            Vec3 fallBL = camPos.add(vRight.scale(-0.25)).add(vUp.scale(Mth.lerp(r, -0.36, -0.16))).add(vFwd.scale(Mth.lerp(r, 0.54, 0.84)));
+            // Right Arm (camera space):
+            // Base idle = clutched tightly across lower chest/ribs, trembling with heartbeat & gasps!
+            float tremorX = Mth.sin(t * 17.0f) * 0.004f * (0.4f + heartPulse);
+            float pulseLift = heartPulse * 0.014f + gasp * 0.032f;
+            Vector3f shR = new Vector3f(0.40f, -0.34f, -0.04f);
+            Vector3f clutchTipR = new Vector3f(-0.04f + tremorX, -0.25f + pulseLift, -0.50f);
 
-            // Prone flat carpet arms: continuous full-length arm from off-screen shoulder down flat along carpet!
-            boolean ankleDrag = !collar && dragLift > 0.02f;
-            float cycles = downed.getClientDragCycles(partialTick);
-            float frac = cycles - Mth.floor(cycles);
-            float speedFactor = Mth.clamp(downed.clientDragSpeed / 1.45f, 0f, 1.25f);
-            float dragHeave = downed.isBeingDragged()
-                    ? (float) Math.pow(Math.max(0f, Mth.sin(frac * Mth.PI)), 1.45) * Math.max(0.25f, speedFactor)
-                    : 0f;
-            float lag = ankleDrag ? (0.14f + dragHeave * 0.11f) * dragLift : 0f;
-            float jit = ankleDrag ? Mth.sin(t * 20.0f) * 0.011f * dragLift : Mth.sin(t * 1.7f) * 0.004f;
-
-            Vec3 proneAR = new Vec3(camPos.x, floorY + 0.072, camPos.z)
-                    .add(vRight.scale(0.39 + jit * 0.4f))
-                    .add(vFwd.scale(0.16 + lag * 0.35f));
-            Vec3 proneBR = new Vec3(camPos.x, floorY + 0.056, camPos.z)
-                    .add(vRight.scale(0.22 + jit))
-                    .add(vFwd.scale(0.96 + lag));
-
-            // Smoothly blend right arm from falling reach -> flat carpet sprawl
-            Vec3 worldAR = fallAR.lerp(proneAR, proneBlend);
-            Vec3 worldBR = fallBR.lerp(proneBR, proneBlend);
-            Vector3f camAR = appletrain$worldToCamera(worldAR, cam, fovRatio);
-            Vector3f camBR = appletrain$worldToCamera(worldBR, cam, fovRatio);
-            appletrain$renderSkinnedArmSegment(poseStack, buffer, packedLight, player, false, camAR, camBR, 0.135f);
-
-            // Left arm: visible during fall reach (smoothly dips away on landing) and flat on carpet during ankle drag
-            if (u < 0.94f || ankleDrag) {
-                Vec3 worldAL;
-                Vec3 worldBL;
-                if (ankleDrag) {
-                    Vec3 dragAL = new Vec3(camPos.x, floorY + 0.070, camPos.z)
-                            .add(vRight.scale(-0.40 - jit * 0.4f))
-                            .add(vFwd.scale(0.18 + lag * 0.30f));
-                    Vec3 dragBL = new Vec3(camPos.x, floorY + 0.054, camPos.z)
-                            .add(vRight.scale(-0.24 - jit))
-                            .add(vFwd.scale(1.02 + lag * 0.85f));
-                    // Slide smoothly forward from beneath camera edge as dragLift rises 0 -> 1
-                    float slide = DownedPoseMath.smoothstep(0.0f, 0.45f, dragLift);
-                    Vec3 hiddenAL = new Vec3(camPos.x, floorY - 0.10, camPos.z).add(vRight.scale(-0.42)).add(vFwd.scale(0.04));
-                    Vec3 hiddenBL = new Vec3(camPos.x, floorY - 0.12, camPos.z).add(vRight.scale(-0.30)).add(vFwd.scale(0.45));
-                    worldAL = hiddenAL.lerp(dragAL, slide);
-                    worldBL = hiddenBL.lerp(dragBL, slide);
-                } else {
-                    float fadeAway = DownedPoseMath.smoothstep(0.76f, 0.94f, u);
-                    Vec3 restDrop = new Vec3(0.0, -0.24 * fadeAway, 0.0).add(vFwd.scale(-0.18 * fadeAway));
-                    worldAL = fallAL.add(restDrop);
-                    worldBL = fallBL.add(restDrop);
+            if (u < 0.75f) {
+                float hitW = 1.0f - DownedPoseMath.smoothstep(0.25f, 0.75f, u);
+                if (style == FallStyle.POISON_CLUTCH) {
+                    // Snap up toward throat during poison convulsion
+                    Vector3f chokeR = new Vector3f(0.06f, -0.08f + Mth.sin(u * 34f) * 0.025f, -0.44f);
+                    clutchTipR.lerp(chokeR, hitW);
+                } else if (style == FallStyle.KNEE_COLLAPSE_SIDE) {
+                    Vector3f reachR = new Vector3f(0.22f, -0.20f, -0.60f);
+                    clutchTipR.lerp(reachR, hitW);
                 }
-                Vector3f camAL = appletrain$worldToCamera(worldAL, cam, fovRatio);
-                Vector3f camBL = appletrain$worldToCamera(worldBL, cam, fovRatio);
-                appletrain$renderSkinnedArmSegment(poseStack, buffer, packedLight, player, true, camAL, camBL, 0.135f);
+            }
+
+            // During active rescue treatment: open clutching right hand slightly downward, then lift to clasp rescuer's forearm!
+            if (treatW > 0.01f) {
+                Vector3f openForTreatR = new Vector3f(0.24f, -0.38f, -0.48f);
+                clutchTipR.lerp(openForTreatR, treatW * (1.0f - claspW));
+                if (claspW > 0.01f) {
+                    Vector3f claspReachR = new Vector3f(0.10f, -0.05f, -0.64f);
+                    Player rescuer = downed.getRescuerUuid() != null ? player.level().getPlayerByUUID(downed.getRescuerUuid()) : null;
+                    if (rescuer != null) {
+                        DownedPoseMath.WorldAnchors anc = DownedPoseMath.computeVictimAnchors(player, partialTick);
+                        Vector3f camClasp = appletrain$worldToCamera(anc.claspHand(), cam, fovRatio);
+                        if (camClasp.z < -0.18f) {
+                            claspReachR.set(
+                                    Mth.clamp(camClasp.x, -0.28f, 0.34f),
+                                    Mth.clamp(camClasp.y, -0.28f, 0.16f),
+                                    Mth.clamp(camClasp.z, -0.74f, -0.42f)
+                            );
+                        }
+                    }
+                    clutchTipR.lerp(claspReachR, claspW);
+                }
+            }
+
+            // Left Arm (camera space):
+            // Base idle = bracing low on carpet (or clutching throat during initial poison choke)
+            Vector3f shL = new Vector3f(-0.40f, -0.34f, -0.04f);
+            Vector3f braceTipL = new Vector3f(-0.26f, -0.38f + gasp * 0.018f, -0.56f);
+            boolean showLeft = (u < 0.85f) || (!style.isReclined() && dragLift < 0.3f) || crawlW > 0.03f || (!collarDrag && dragLift > 0.1f);
+            if (u < 0.75f && style == FallStyle.POISON_CLUTCH) {
+                float hitW = 1.0f - DownedPoseMath.smoothstep(0.25f, 0.75f, u);
+                braceTipL.lerp(new Vector3f(-0.06f, -0.09f - Mth.sin(u * 34f) * 0.025f, -0.44f), hitW);
+            }
+
+            // Hand-Over-Hand Pulse Crawling (1P!): alternating reach -> plant on carpet -> forceful backward haul!
+            if (crawlW > 0.02f) {
+                showLeft = true;
+                float sL = Mth.sin(crawlPhase);
+                float cL = Mth.cos(crawlPhase);
+                // Left hand reach-plant-pull loop
+                Vector3f crawlTipL = new Vector3f(
+                        -0.22f + Math.max(0f, sL) * 0.04f,
+                        -0.31f + Math.max(0f, cL) * 0.075f, // lifts during forward reach, presses flat during backward pull
+                        -0.56f - sL * 0.18f
+                );
+                // Right hand opposite phase reach-plant-pull loop
+                Vector3f crawlTipR = new Vector3f(
+                        0.22f - Math.max(0f, -sL) * 0.04f,
+                        -0.31f + Math.max(0f, -cL) * 0.075f,
+                        -0.56f + sL * 0.18f
+                );
+                braceTipL.lerp(crawlTipL, crawlW);
+                clutchTipR.lerp(crawlTipR, crawlW);
+            }
+
+            // Dragging adjustments
+            if (dragLift > 0.05f) {
+                float jit = Mth.sin(t * 16.0f) * 0.010f * dragLift;
+                if (collarDrag) {
+                    // Collar drag: hands hang low out of upper view
+                    clutchTipR.lerp(new Vector3f(0.26f, -0.44f, -0.46f), dragLift);
+                    showLeft = false;
+                } else {
+                    // Ankle drag: right hand clutches chest while left forearm slides defensively along carpet
+                    clutchTipR.lerp(new Vector3f(0.02f + jit, -0.26f, -0.48f), dragLift);
+                    braceTipL.lerp(new Vector3f(-0.28f - jit, -0.35f, -0.58f), dragLift);
+                    showLeft = true;
+                }
+            }
+
+            appletrain$renderFixedVanillaArm(poseStack, buffer, packedLight, player, false, shR, clutchTipR, 0.15f);
+            if (showLeft) {
+                appletrain$renderFixedVanillaArm(poseStack, buffer, packedLight, player, true, shL, braceTipL, 0.15f);
             }
 
             buffer.endBatch();
@@ -166,7 +200,7 @@ public abstract class DownedItemInHandMixin {
         }
 
         // =========================================================================
-        // 2. DRAGGER 1P: Straight Skinned Arms Locked Directly Onto Victim's Boots/Shoulders
+        // 2. DRAGGER 1P: Crisp Fixed-Proportion Vanilla Arms Gripping Boots/Collar
         // =========================================================================
         if (downed.isActorInDragVisual()) {
             float lock = downed.getActorDragGripLock(partialTick);
@@ -176,37 +210,28 @@ public abstract class DownedItemInHandMixin {
 
             Vector3f shL = new Vector3f(-0.36f, -0.30f, -0.02f);
             Vector3f shR = new Vector3f(0.36f, -0.30f, -0.02f);
-            Vector3f restL = new Vector3f(-0.28f, -0.44f, -0.48f);
-            Vector3f restR = new Vector3f(0.28f, -0.44f, -0.48f);
-
-            Vector3f targetL = new Vector3f(restL);
-            Vector3f targetR = new Vector3f(restR);
+            Vector3f targetL = new Vector3f(-0.26f, -0.42f, -0.50f);
+            Vector3f targetR = new Vector3f(0.26f, -0.42f, -0.50f);
 
             if (victim != null && lock > 0.005f) {
                 DownedPoseMath.WorldAnchors anchors = DownedPoseMath.computeVictimAnchors(victim, partialTick);
                 Vector3f camGL = appletrain$worldToCamera(anchors.gripLeft(collar), cam, fovRatio);
                 Vector3f camGR = appletrain$worldToCamera(anchors.gripRight(collar), cam, fovRatio);
 
-                // Non-crossing camera-X match so straight arms NEVER cross each other (V8 line 2547)
                 boolean rightIsPlusX = camGR.x >= camGL.x;
                 Vector3f worldGripL = rightIsPlusX ? camGL : camGR;
                 Vector3f worldGripR = rightIsPlusX ? camGR : camGL;
 
                 if (worldGripL.z < -0.15f && worldGripR.z < -0.15f) {
-                    // Clamp extreme lengths if player looks far away while dragging
-                    appletrain$clampReach(shL, worldGripL, 1.55f);
-                    appletrain$clampReach(shR, worldGripR, 1.55f);
+                    appletrain$clampReach(shL, worldGripL, 1.12f);
+                    appletrain$clampReach(shR, worldGripR, 1.12f);
                     targetL.lerp(worldGripL, lock);
                     targetR.lerp(worldGripR, lock);
                 }
             }
 
-            // Extend 0.035m into boot/shoulder contact for ZERO visual gap (V8 lines 2559-2560)
-            Vector3f tipL = appletrain$extendTip(shL, targetL, 0.035f * lock);
-            Vector3f tipR = appletrain$extendTip(shR, targetR, 0.035f * lock);
-
-            appletrain$renderSkinnedArmSegment(poseStack, buffer, packedLight, player, true, shL, tipL, 0.165f);
-            appletrain$renderSkinnedArmSegment(poseStack, buffer, packedLight, player, false, shR, tipR, 0.165f);
+            appletrain$renderFixedVanillaArm(poseStack, buffer, packedLight, player, true, shL, targetL, 0.16f);
+            appletrain$renderFixedVanillaArm(poseStack, buffer, packedLight, player, false, shR, targetR, 0.16f);
 
             buffer.endBatch();
             ci.cancel();
@@ -214,98 +239,129 @@ public abstract class DownedItemInHandMixin {
         }
 
         // =========================================================================
-        // 3. RESCUER 1P: Straight Skinned Arms + 3D Medkit Pressed Flat Onto Victim's Back
+        // 3. RESCUER 1P: 3-Beat Floor-Medkit / CPR Compressions + Hand-Clasp Pull-Up!
         // =========================================================================
         if (downed.isActorInRescueVisual()) {
             float contact = downed.getActorRescueContact(partialTick);
             boolean lifting = downed.isActorLiftingUp();
-            boolean activeTreat = downed.isRescuingSomeone();
-            float work = activeTreat ? Mth.sin(t * 6.5f) : 0f;
-            float workC = activeTreat ? Mth.cos(t * 6.5f) : 0f;
+            boolean medkit = downed.isActorVisualRescueMedkit();
 
             UUID targetId = downed.getActorVisualRescueTargetUuid();
             Player victim = targetId != null ? player.level().getPlayerByUUID(targetId) : null;
+            float pct = 0.5f;
+            if (victim != null) {
+                pct = lifting ? 1.0f : victim.getData(ModAttachments.PLAYER_DOWNED).getRescueProgress(partialTick);
+            }
 
             Vector3f shL = new Vector3f(-0.36f, -0.30f, -0.02f);
             Vector3f shR = new Vector3f(0.36f, -0.30f, -0.02f);
-            Vector3f restL = new Vector3f(-0.28f, -0.42f, -0.44f);
-            Vector3f restR = new Vector3f(0.28f, -0.42f, -0.44f);
-
-            Vector3f targetL = new Vector3f(restL);
-            Vector3f targetR = new Vector3f(restR);
+            Vector3f targetL = new Vector3f(-0.26f, -0.40f, -0.46f);
+            Vector3f targetR = new Vector3f(0.26f, -0.40f, -0.46f);
+            boolean holdingCarryKit = false;
+            boolean holdingCompressPad = false;
 
             if (victim != null && contact > 0.005f) {
                 DownedPoseMath.WorldAnchors anchors = DownedPoseMath.computeVictimAnchors(victim, partialTick);
+                Vector3f sL = appletrain$worldToCamera(anchors.leftShoulder().add(0.0, 0.05, 0.0), cam, fovRatio);
+                Vector3f sR = appletrain$worldToCamera(anchors.rightShoulder().add(0.0, 0.05, 0.0), cam, fovRatio);
+                boolean rightIsPlusX = sR.x >= sL.x;
+                Vector3f leftSideShoulder = rightIsPlusX ? sL : sR;
+                Vector3f rightSideShoulder = rightIsPlusX ? sR : sL;
+
                 Vector3f ptL;
                 Vector3f ptR;
 
                 if (lifting) {
-                    // V8 lift_up: hands hold both rising shoulders cleanly without crossing
-                    Vector3f sL = appletrain$worldToCamera(anchors.leftShoulder().add(0.0, 0.06, 0.0), cam, fovRatio);
-                    Vector3f sR = appletrain$worldToCamera(anchors.rightShoulder().add(0.0, 0.06, 0.0), cam, fovRatio);
-                    boolean rightIsPlusX = sR.x >= sL.x;
-                    ptL = rightIsPlusX ? sL : sR;
-                    ptR = rightIsPlusX ? sR : sL;
+                    // Hand-clasp pull-up heave! Right hand hauls victim's clasped forearm while left steadies shoulder
+                    ptL = leftSideShoulder;
+                    ptR = appletrain$worldToCamera(anchors.claspHand().add(0.0, 0.04, 0.0), cam, fovRatio);
+                } else if (medkit) {
+                    ptL = leftSideShoulder;
+                    if (pct < 0.16f) {
+                        // Beat 1: Bring closed 3D Medkit down onto carpet beside victim
+                        holdingCarryKit = true;
+                        float placeK = DownedPoseMath.smoothstep(0.0f, 0.15f, pct);
+                        Vec3 carryStart = anchors.chestWound().add(0.0, 0.24, 0.0);
+                        Vec3 worldR = carryStart.lerp(anchors.medkitFloorPos().add(0.0, 0.09, 0.0), placeK);
+                        ptR = appletrain$worldToCamera(worldR, cam, fovRatio);
+                    } else if (pct < 0.36f) {
+                        // Beat 2a: Dip right hand into open floor Medkit to pull bandage compress
+                        holdingCompressPad = pct >= 0.26f;
+                        float toChest = DownedPoseMath.smoothstep(0.25f, 0.36f, pct);
+                        Vec3 worldR = anchors.medkitFloorPos().add(0.0, 0.08, 0.0)
+                                .lerp(anchors.chestWound().add(0.0, 0.12, 0.0), toChest);
+                        ptR = appletrain$worldToCamera(worldR, cam, fovRatio);
+                    } else if (pct < 0.78f) {
+                        // Beat 2b: Two firm bandage press-and-wrap strokes directly on victim's chest wound!
+                        holdingCompressPad = true;
+                        float cyc = ((pct - 0.36f) / 0.42f) * 2.0f;
+                        float frac = cyc - Mth.floor(cyc);
+                        float press = (float) Math.pow(Math.max(0f, Mth.sin(frac * Mth.PI)), 2.2);
+                        float wrapAng = cyc * Mth.TWO_PI;
+                        Vec3 worldR = anchors.chestWound()
+                                .add(anchors.right().scale(Mth.cos(wrapAng) * 0.06))
+                                .add(anchors.forward().scale(Mth.sin(wrapAng) * 0.05))
+                                .add(0.0, 0.05 - press * 0.03, 0.0);
+                        ptR = appletrain$worldToCamera(worldR, cam, fovRatio);
+                    } else {
+                        // Beat 3: Reach down and clasp victim's raised forearm!
+                        float claspK = DownedPoseMath.smoothstep(0.78f, 0.94f, pct);
+                        Vec3 worldR = anchors.chestWound().add(0.0, 0.05, 0.0).lerp(anchors.claspHand(), claspK);
+                        ptR = appletrain$worldToCamera(worldR, cam, fovRatio);
+                    }
                 } else {
-                    // V8 kneel_in / treating: left hand braces back/hip, right hand + Medkit presses rhythmically on upper back
-                    Vector3f leftV = cam.getLeftVector();
-                    Vec3 camRightH = new Vec3(-leftV.x, 0.0, -leftV.z);
-                    camRightH = camRightH.lengthSqr() > 1e-4 ? camRightH.normalize() : anchors.forward();
-                    Vector3f lookV = cam.getLookVector();
-                    Vec3 camFwdH = new Vec3(lookV.x, 0.0, lookV.z);
-                    camFwdH = camFwdH.lengthSqr() > 1e-4 ? camFwdH.normalize() : anchors.right();
-
-                    Vec3 wPtL = anchors.torsoMid()
-                            .add(camRightH.scale(-0.16))
-                            .add(0.0, 0.13 + Math.abs(work) * 0.015, 0.0);
-                    Vec3 wPtR = anchors.torsoMid()
-                            .add(camRightH.scale(0.10 - work * 0.06))
-                            .add(camFwdH.scale(workC * 0.045))
-                            .add(0.0, 0.14 + Math.abs(work) * 0.025, 0.0);
-                    ptL = appletrain$worldToCamera(wPtL, cam, fovRatio);
-                    ptR = appletrain$worldToCamera(wPtR, cam, fovRatio);
+                    // Barehanded 3-beat emergency stabilization (5.0s)
+                    if (pct < 0.16f) {
+                        float shake = Mth.sin((pct / 0.16f) * Mth.TWO_PI * 2.0f) * 0.03f;
+                        ptL = new Vector3f(leftSideShoulder.x, leftSideShoulder.y, leftSideShoulder.z + shake);
+                        ptR = new Vector3f(rightSideShoulder.x, rightSideShoulder.y, rightSideShoulder.z - shake);
+                    } else if (pct < 0.82f) {
+                        // Stacked hands driving 4 heavy body-weight compressions!
+                        float cyc = ((pct - 0.16f) / 0.66f) * 4.0f;
+                        float frac = cyc - Mth.floor(cyc);
+                        float comp = (float) Math.pow(Math.max(0f, Mth.sin(frac * Mth.PI)), 3.0);
+                        Vec3 wPress = anchors.chestWound().add(0.0, 0.05 - comp * 0.04, 0.0);
+                        Vector3f cPress = appletrain$worldToCamera(wPress, cam, fovRatio);
+                        ptL = new Vector3f(cPress.x - 0.045f, cPress.y, cPress.z);
+                        ptR = new Vector3f(cPress.x + 0.045f, cPress.y + 0.018f, cPress.z - 0.01f);
+                    } else {
+                        float claspK = DownedPoseMath.smoothstep(0.82f, 0.96f, pct);
+                        Vector3f cChest = appletrain$worldToCamera(anchors.chestWound(), cam, fovRatio);
+                        Vector3f cClasp = appletrain$worldToCamera(anchors.claspHand(), cam, fovRatio);
+                        ptL = new Vector3f(cChest).lerp(leftSideShoulder, claspK);
+                        ptR = new Vector3f(cChest).lerp(cClasp, claspK);
+                    }
                 }
 
-                if (ptL.z < -0.15f && ptR.z < -0.15f) {
-                    appletrain$clampReach(shL, ptL, 1.45f);
-                    appletrain$clampReach(shR, ptR, 1.45f);
+                if (ptL.z < -0.14f && ptR.z < -0.14f) {
+                    appletrain$clampReach(shL, ptL, 1.08f);
+                    appletrain$clampReach(shR, ptR, 1.08f);
                     targetL.lerp(ptL, contact);
                     targetR.lerp(ptR, contact);
                 }
             }
 
-            appletrain$renderSkinnedArmSegment(poseStack, buffer, packedLight, player, true, shL, targetL, 0.15f);
-            appletrain$renderSkinnedArmSegment(poseStack, buffer, packedLight, player, false, shR, targetR, 0.15f);
+            appletrain$renderFixedVanillaArm(poseStack, buffer, packedLight, player, true, shL, targetL, 0.15f);
+            appletrain$renderFixedVanillaArm(poseStack, buffer, packedLight, player, false, shR, targetR, 0.15f);
 
-            // V8 lines 2587-2590: 3D Medkit pressed squarely onto victim's horizontal back!
-            if (downed.isActorVisualRescueMedkit() && !lifting && contact > 0.10f) {
-                Vector3f kitPos = new Vector3f(targetR.x, targetR.y + 0.055f, targetR.z - 0.04f);
+            // Render carried Medkit while placing onto carpet (pct < 0.16), or sterile compress pad in hand (0.26..0.78)!
+            if (holdingCarryKit || holdingCompressPad) {
                 poseStack.pushPose();
-                poseStack.translate(kitPos.x, kitPos.y, kitPos.z);
-                // Orient level with the horizontal world floor / victim's back regardless of camera pitch!
+                poseStack.translate(targetR.x, targetR.y + 0.03f, targetR.z - 0.03f);
                 poseStack.mulPose(new Quaternionf(cam.rotation()).conjugate());
                 float actorYawRad = Mth.rotLerp(partialTick, player.yRotO, player.getYRot()) * Mth.DEG_TO_RAD;
-                poseStack.mulPose(Axis.YP.rotation(-actorYawRad - 0.65f + work * 0.12f));
-                float s = Mth.lerp(contact, 0.65f, 1.0f);
-                DownedWorldEffects.renderMedkit3DBox(poseStack, buffer, packedLight, 0.19f * s, 0.13f * s, 0.12f * s);
+                poseStack.mulPose(Axis.YP.rotation(-actorYawRad + 0.35f));
+                if (holdingCarryKit) {
+                    DownedWorldEffects.renderOpenableMedkit3D(poseStack, buffer, packedLight, 0.88f, 0.0f);
+                } else {
+                    DownedWorldEffects.renderBandageCompress3D(poseStack, buffer, packedLight, 1.0f);
+                }
                 poseStack.popPose();
             }
 
             buffer.endBatch();
             ci.cancel();
         }
-    }
-
-    /**
-     * Exact V8 local arm shoulder direction under mat4RY(ry) * mat4RX(rx) mapped to (vRight, vUp, vFwd).
-     */
-    @Unique
-    private static Vec3 appletrain$v8ArmShoulderDir(Vec3 vRight, Vec3 vUp, Vec3 vFwd, float ry, float rx) {
-        float sx = Mth.sin(rx);
-        float cx = Mth.cos(rx);
-        float sy = Mth.sin(ry);
-        float cy = Mth.cos(ry);
-        return vRight.scale(sy * sx).add(vUp.scale(cx)).add(vFwd.scale(-cy * sx));
     }
 
     @Unique
@@ -328,37 +384,32 @@ public abstract class DownedItemInHandMixin {
         }
     }
 
-    @Unique
-    private static Vector3f appletrain$extendTip(Vector3f origin, Vector3f target, float extra) {
-        Vector3f diff = new Vector3f(target).sub(origin);
-        float len = diff.length();
-        if (len < 1e-4f) {
-            return new Vector3f(target);
-        }
-        return new Vector3f(target).add(diff.mul(extra / len));
-    }
-
     /**
-     * Renders the player's actual skinned Minecraft arm + outer sleeve layer as a crisp straight 3D segment
-     * from camera-space shoulder socket {@code pA} to hand/wrist tip {@code pB} with thickness {@code width}.
+     * Renders the player's skinned Minecraft arm + outer sleeve with authentic fixed vanilla 1:1 pixel proportions!
+     * Instead of stretching the 12px cube when reaching far targets, shifts the off-screen shoulder root along
+     * the arm vector so the wrist lands right on {@code handTip} while keeping crisp square voxel pixels.
      */
     @Unique
-    private static void appletrain$renderSkinnedArmSegment(
+    private static void appletrain$renderFixedVanillaArm(
             PoseStack poseStack, MultiBufferSource buffer, int packedLight,
-            LocalPlayer player, boolean isLeft, Vector3f pA, Vector3f pB, float width) {
-        Vector3f diff = new Vector3f(pB).sub(pA);
-        float len = diff.length();
-        if (len < 0.04f) {
+            LocalPlayer player, boolean isLeft, Vector3f shoulderHint, Vector3f handTip, float width) {
+        Vector3f diff = new Vector3f(handTip).sub(shoulderHint);
+        float rawLen = diff.length();
+        if (rawLen < 0.04f) {
             return;
         }
+        Vector3f dir = new Vector3f(diff).div(rawLen);
+        float renderLen = Mth.clamp(rawLen, 0.56f, VANILLA_ARM_LEN);
+        Vector3f pB = new Vector3f(handTip).add(new Vector3f(dir).mul(0.025f));
+        Vector3f pA = new Vector3f(pB).sub(new Vector3f(dir).mul(renderLen));
+
         Minecraft mc = Minecraft.getInstance();
         EntityRenderer<? super AbstractClientPlayer> renderer = mc.getEntityRenderDispatcher().getRenderer(player);
         if (!(renderer instanceof PlayerRenderer playerRenderer)) {
             return;
         }
 
-        // Right-handed orthonormal basis where +Y points shoulder pA -> hand tip pB (matching MC ModelPart arm cube)
-        Vector3f axisY = new Vector3f(diff).div(len);
+        Vector3f axisY = new Vector3f(dir);
         Vector3f refHint = Math.abs(axisY.y) > 0.92f ? new Vector3f(1f, 0f, 0f) : new Vector3f(0f, 1f, 0f);
         Vector3f axisX = new Vector3f(refHint).cross(axisY).normalize();
         Vector3f axisZ = new Vector3f(axisX).cross(axisY).normalize();
@@ -372,7 +423,7 @@ public abstract class DownedItemInHandMixin {
         float armCenterY = 4.0f / 16.0f;
 
         float sx = width / armWidthBlocks;
-        float sy = len / (12.0f / 16.0f);
+        float sy = renderLen / (12.0f / 16.0f);
         float sz = width / (4.0f / 16.0f);
 
         Matrix4f basis = new Matrix4f(
@@ -386,7 +437,6 @@ public abstract class DownedItemInHandMixin {
         ModelPart arm = isLeft ? model.leftArm : model.rightArm;
         ModelPart sleeve = isLeft ? model.leftSleeve : model.rightSleeve;
 
-        // Save original part transforms to avoid leaking state into 3P rendering
         float ax = arm.x, ay = arm.y, az = arm.z;
         float axr = arm.xRot, ayr = arm.yRot, azr = arm.zRot;
         float axs = arm.xScale, ays = arm.yScale, azs = arm.zScale;
@@ -420,7 +470,6 @@ public abstract class DownedItemInHandMixin {
 
         poseStack.popPose();
 
-        // Restore original transforms
         arm.setPos(ax, ay, az);
         arm.setRotation(axr, ayr, azr);
         arm.xScale = axs;
