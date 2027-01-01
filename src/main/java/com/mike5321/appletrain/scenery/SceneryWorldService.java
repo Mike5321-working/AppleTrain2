@@ -48,7 +48,7 @@ import java.util.UUID;
 /**
  * Server-side coordinator that owns {@code ServerLevel(appletrain:scenery)}, incrementally
  * pre-generates the 7 interconnected real-chunk segments ({@code A, B, C, D, T_IN, T_MID, T_OUT})
- * across fine-grained tick slices (zero server TPS spikes), lights them cleanly across consecutive
+ * across time-budgeted server ticks, lights them cleanly across consecutive
  * regenerations, and streams them into passengers' client staging bands.
  */
 public final class SceneryWorldService {
@@ -57,7 +57,6 @@ public final class SceneryWorldService {
 
     private static final String VISIT_RETURN_TAG = "appletrain:scenery_visit_return";
     private static final int CHUNKS_PER_TICK_PER_PLAYER = 16;
-    private static final int CHUNKS_X_PER_GENERATION_SLICE = 4;
     private static final int SEGMENT_STRIDE_CHUNKS_X = 16;
 
     /** Priority generation & streaming order so A, D, and B around departure mileage 0 are ready first! */
@@ -271,7 +270,7 @@ public final class SceneryWorldService {
         primeHeightmapsAndLighting(scenery, startChunkX, seg.totalGeneratedChunksX());
     }
 
-    private static void primeHeightmapsAndLighting(ServerLevel scenery, int startChunkX, int countChunksX) {
+    static void primeHeightmapsAndLighting(ServerLevel scenery, int startChunkX, int countChunksX) {
         ThreadedLevelLightEngine lightEngine = scenery.getChunkSource().getLightEngine();
         var heightmapTypes = EnumSet.of(
                 Heightmap.Types.MOTION_BLOCKING,
@@ -506,17 +505,15 @@ public final class SceneryWorldService {
         final long startGameTick;
         final int anchorChunkX;
         final int anchorChunkZ;
-        final SeamlessTerrainField field;
-        final SceneryTerrainBuilder terrainBuilder;
-        final SceneryBuildingPlacer buildingPlacer;
+        @Nullable SceneryGeneration generation;
+        final long startedNanos = System.nanoTime();
+        long slowestStepNanos;
         final List<ScenerySegmentKind> generationOrder;
         final List<SceneryStream.Slot> chunkSlots;
         final Map<UUID, SceneryStream> streamers = new HashMap<>();
 
         boolean resendEnvelope;
         int completedSegments;
-        int currentSegmentChunkXCursor;
-        @Nullable RailwayProfile activeProfile;
         long lastSteppedServerTick = Long.MIN_VALUE;
 
         LevelSession(
@@ -539,9 +536,6 @@ public final class SceneryWorldService {
             this.startGameTick = startGameTick;
             this.anchorChunkX = SectionPos.blockToSectionCoord(envelope.origin().getX() + (standalonePreview ? 0 : envelope.trainLength() / 2));
             this.anchorChunkZ = SectionPos.blockToSectionCoord(envelope.centerZ());
-            this.field = new SeamlessTerrainField(seed, envelope);
-            this.terrainBuilder = new SceneryTerrainBuilder(field);
-            this.buildingPlacer = new SceneryBuildingPlacer(sceneryLevel);
             // Generate and stream in the same order so the ready prefix is always valid.
             // The physical dimension still contains all seven segments for visits and later runs.
             var order = new ArrayList<>(GENERATION_ORDER);
@@ -551,10 +545,10 @@ public final class SceneryWorldService {
             }
             this.generationOrder = List.copyOf(order);
             this.completedSegments = reuseExistingChunks ? generationOrder.size() : 0;
-            this.currentSegmentChunkXCursor = 0;
             this.chunkSlots = buildOrderedSlots();
             if (!reuseExistingChunks) {
                 cachedSceneryComplete = false;
+                generation = new SceneryGeneration(sceneryLevel, 0, generationOrder, new SeamlessTerrainField(seed, envelope));
             }
         }
 
@@ -579,54 +573,21 @@ public final class SceneryWorldService {
             }
             lastSteppedServerTick = serverTick;
 
-            ServerLevel scenery = sceneryLevel(server);
-            if (scenery == null) {
-                completedSegments = generationOrder.size();
-                return;
-            }
-
-            ScenerySegmentKind seg = generationOrder.get(completedSegments);
-            int startChunkX = sceneryRegionStartChunkX(seg);
-            int totalChunksX = seg.totalGeneratedChunksX();
-
-            if (activeProfile == null) {
-                activeProfile = RailwayProfile.sample(field, seg);
-                currentSegmentChunkXCursor = 0;
-            }
-
-            if (currentSegmentChunkXCursor < totalChunksX) {
-                int nextCursor = Math.min(totalChunksX, currentSegmentChunkXCursor + CHUNKS_X_PER_GENERATION_SLICE);
-                terrainBuilder.buildSegmentTerrainSlice(
-                        scenery,
-                        seg,
-                        startChunkX,
-                        currentSegmentChunkXCursor,
-                        nextCursor,
-                        activeProfile
-                );
-                currentSegmentChunkXCursor = nextCursor;
-                return;
-            }
-
-            // Final sub-step for this segment: place supported Create/Vanilla buildings, flora & prime lighting!
-            List<SceneryTerrainBuilder.PlacedSiteMask> buildingMasks =
-                    buildingPlacer.placeSegmentBuildings(scenery, field, seg, startChunkX, activeProfile);
-            terrainBuilder.populateVegetation(scenery, seg, startChunkX, activeProfile, buildingMasks);
-            primeHeightmapsAndLighting(scenery, startChunkX, totalChunksX);
-
-            activeProfile = null;
-            currentSegmentChunkXCursor = 0;
-            completedSegments++;
-
+            if (generation == null) return;
+            long start = System.nanoTime();
+            generation.step();
+            slowestStepNanos = Math.max(slowestStepNanos, System.nanoTime() - start);
+            completedSegments = generation.completed();
             if (isComplete()) {
                 cachedScenerySeed = seed;
                 cachedSceneryEnvelope = envelope;
                 cachedSceneryComplete = true;
                 AppleTrainMod.LOGGER.info(
-                        "[Scenery] Generated A-B-C-D (seed={}, tunnelProb={}, train={}x{}, railY={}, buildings={})",
+                        "[Scenery] Generated A-B-C-D (seed={}, tunnelProb={}, train={}x{}, railY={}, buildings={}, elapsedMs={}, maxStepMs={})",
                         seed, tunnelProbability, envelope.trainWidth(), envelope.trainHeight(), envelope.railY(),
-                        buildingPlacer.blueprints().size()
+                        generation.buildingCount(), (System.nanoTime() - startedNanos) / 1_000_000, slowestStepNanos / 1_000_000
                 );
+                generation = null;
             }
         }
 

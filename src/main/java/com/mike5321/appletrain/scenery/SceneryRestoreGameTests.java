@@ -18,6 +18,37 @@ import java.util.List;
 public final class SceneryRestoreGameTests {
     private SceneryRestoreGameTests() {}
 
+    @GameTest(template = "empty", batch = "scenery_cold_load", timeoutTicks = 20000)
+    public static void coldSceneryLoadsWithoutBlockingOrSkipping(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var segment = ScenerySegmentKind.A;
+        int base = 512;
+        var env = TrainEnvelope.defaultAt(new BlockPos(0, 100, 64), false);
+        var job = new SceneryGeneration(level, base, List.of(segment), new SeamlessTerrainField(20261231L, env));
+        var packets = new ArrayList<SceneryNetwork.ChunkPayload>();
+        var stream = new SceneryStream(new ChunkPos(0, 0), List.of(
+                new SceneryStream.Slot(base, 0, 1, 2), new SceneryStream.Slot(base + 1, 0, 2, 2)));
+        helper.assertTrue(level.getChunkSource().getChunkNow(base, 0) == null, "Cold fixture was preloaded");
+        stream.send(level, 1, 2, 2, packets::add);
+        helper.assertTrue(packets.isEmpty(), "Streaming synchronously loaded a missing chunk");
+        job.step();
+        helper.assertTrue(job.completed() == 0, "Incomplete terrain became visible");
+        helper.startSequence().thenWaitUntil(() -> {
+            job.step();
+            helper.assertTrue(job.completed() == 1, "Waiting for cold chunk generation");
+        }).thenExecute(() -> {
+            for (int x = 0; x < segment.totalGeneratedChunksX(); x++) {
+                var chunk = level.getChunkSource().getChunkNow(base + x, 0);
+                helper.assertTrue(chunk != null && chunk.getBlockState(new BlockPos((base + x) * 16,
+                        TrainEnvelope.SCENERY_RAIL_Y, TrainEnvelope.SCENERY_CENTER_Z)).equals(CreateBlocks.eastWestTrack()),
+                        "Missing track in completed column " + x);
+            }
+            stream.send(level, 1, 2, 2, packets::add);
+            helper.assertTrue(packets.size() == 2 && packets.getFirst().stageChunkX() == 1
+                    && packets.getLast().stageChunkX() == 2, "Retry lost or reordered a chunk");
+        }).thenSucceed();
+    }
+
     @GameTest(template = "empty", batch = "procedural_scenery")
     public static void restorePreloadedTerrainAfterPartialStream(GameTestHelper helper) {
         var level = helper.getLevel();

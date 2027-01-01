@@ -31,7 +31,16 @@ final class SceneryStream {
         while (cursor < ready && budget-- > 0) {
             Slot slot = slots.get(cursor);
             ChunkPos pos = slot.at(anchor);
-            LevelChunk chunk = scenery.getChunk(slot.sourceX, slot.sourceZ);
+            LevelChunk chunk = scenery.getChunkSource().getChunkNow(slot.sourceX, slot.sourceZ);
+            if (chunk == null) {
+                // Late viewers and cached runs may need disk reads. Retry the same prefix next tick.
+                int end = Math.min(ready, cursor + 2 * (budget + 1));
+                for (int i = cursor; i < end; i++) {
+                    Slot pending = slots.get(i);
+                    SceneryGeneration.request(scenery, pending.sourceX, pending.sourceZ);
+                }
+                break;
+            }
             receiver.accept(SceneryNetwork.ChunkPayload.fromSceneryChunk(generation, pos.x, pos.z, chunk));
             cursor++;
         }

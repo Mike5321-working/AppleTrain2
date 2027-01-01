@@ -943,6 +943,11 @@ public final class SceneryTerrainBuilder {
             RailwayProfile profile,
             List<PlacedSiteMask> buildingMasks
     ) {
+        populateVegetationSlice(sceneryLevel, segment, regionStartChunkX, profile, buildingMasks, 0, segment.lengthBlocks());
+    }
+
+    void populateVegetationSlice(ServerLevel sceneryLevel, ScenerySegmentKind segment, int regionStartChunkX,
+                                 RailwayProfile profile, List<PlacedSiteMask> buildingMasks, int start, int end) {
         if (segment == ScenerySegmentKind.TUNNEL_BODY) {
             return;
         }
@@ -959,7 +964,9 @@ public final class SceneryTerrainBuilder {
         int lastX = firstX + segment.lengthBlocks() - 1;
         int firstZ = (ScenerySegmentKind.HALF_CHUNKS_Z - ScenerySegmentKind.VISIBLE_HALF_Z) * 16;
         int lastZ = widthZ - firstZ - 1;
-        for (int gx = firstX + 3; gx <= lastX; gx += 5) {
+        // Keep the original five-block lattice and visit order even when a tree crosses a slice.
+        for (int gx = firstX + 3; gx <= lastX && gx < firstX + end; gx += 5) {
+            if (gx < firstX + start) continue;
             for (int gz = firstZ + 5; gz <= lastZ; gz += 5) {
                 int localX = gx - ScenerySegmentKind.HALO_CHUNKS_X * 16;
                 int canonicalS = SeamlessTerrainField.surfaceCoordinate(segment, localX);
