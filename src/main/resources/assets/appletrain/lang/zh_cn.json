@@ -577,5 +577,9 @@
   "subtitles.downed.rescue_up": "搀扶起身",
   "subtitles.stamina.pant": "急促喘气",
   "subtitles.stamina.cough": "力竭咳嗽",
-  "subtitles.stamina.dizzy_pulse": "耳鸣心跳"
+  "subtitles.stamina.dizzy_pulse": "耳鸣心跳",
+  "subtitles.shove.push": "推搡",
+  "subtitles.shove.hit": "被推搡",
+  "appletrain.shove.cooldown": "推搡冷却中（%s 秒）",
+  "appletrain.shove.low_stamina": "体力不足，无法推搡"
 }

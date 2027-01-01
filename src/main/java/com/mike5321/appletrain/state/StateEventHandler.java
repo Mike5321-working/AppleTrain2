@@ -132,10 +132,13 @@ public final class StateEventHandler {
             return;
         }
         if (!player.level().tickRateManager().runsNormally()) return;
-        // Downed poses are public. A viewer usually lacks the remote player's role,
+        // Downed & shove poses are public. A viewer usually lacks the remote player's role,
         // so relaxed() cannot determine whether their animation should advance.
         if (player.level().isClientSide && player.hasData(ModAttachments.PLAYER_DOWNED)) {
             player.getData(ModAttachments.PLAYER_DOWNED).clientTick();
+        }
+        if (player.level().isClientSide && player.hasData(ModAttachments.PLAYER_SHOVE)) {
+            player.getData(ModAttachments.PLAYER_SHOVE).clientTick(player.isLocalPlayer());
         }
         if (TrainService.relaxed(player)) return;
         if (player.level().isClientSide) {
@@ -143,6 +146,7 @@ public final class StateEventHandler {
         } else {
             player.getData(ModAttachments.PLAYER_POISON).serverTick();
             player.getData(ModAttachments.PLAYER_DOWNED).serverTick();
+            player.getData(ModAttachments.PLAYER_SHOVE).serverTick();
         }
     }
 
@@ -162,11 +166,12 @@ public final class StateEventHandler {
             GameState gameState = serverLevel.getData(ModAttachments.GAME_STATE);
 
             if (!gameState.isRunning()) {
-                // Player reconnected after a round ended: sanitize stale poison & downed state
+                // Player reconnected after a round ended: sanitize stale poison, downed & shove state
                 if (serverPlayer.getData(ModAttachments.PLAYER_POISON).poisonTicks > -1) {
                     serverPlayer.getData(ModAttachments.PLAYER_POISON).reset();
                 }
                 serverPlayer.getData(ModAttachments.PLAYER_DOWNED).reset();
+                serverPlayer.getData(ModAttachments.PLAYER_SHOVE).reset();
                 com.mike5321.appletrain.compat.VoiceChatCompat.resetPlayer(serverPlayer.getUUID());
             } else if (gameState.getRole(serverPlayer) == null) {
                 // Late joiner (or reconnect into a new round they aren't part of): clean stale state & spectate
@@ -177,6 +182,7 @@ public final class StateEventHandler {
                     serverPlayer.getData(ModAttachments.PLAYER_VARS).reset();
                     serverPlayer.getData(ModAttachments.PLAYER_NOTE).reset();
                     serverPlayer.getData(ModAttachments.PLAYER_DOWNED).reset();
+                    serverPlayer.getData(ModAttachments.PLAYER_SHOVE).reset();
                     var specPos = serverLevel.getData(ModAttachments.MAP_VARIABLES).getSpectatorSpawnPos();
                     serverPlayer.teleportTo(serverLevel, specPos.pos.x, specPos.pos.y, specPos.pos.z, specPos.yaw, specPos.pitch);
                 }
@@ -185,6 +191,7 @@ public final class StateEventHandler {
                 }
             } else if (serverPlayer.isSpectator()) {
                 serverPlayer.getData(ModAttachments.PLAYER_DOWNED).reset();
+                serverPlayer.getData(ModAttachments.PLAYER_SHOVE).reset();
                 com.mike5321.appletrain.compat.VoiceChatCompat.addPlayer(serverPlayer.getUUID());
             }
 

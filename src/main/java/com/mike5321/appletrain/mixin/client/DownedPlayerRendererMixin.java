@@ -91,5 +91,45 @@ public class DownedPlayerRendererMixin {
             float stepBob = Math.abs(Mth.sin(stepPhase)) * 0.034f * Mth.clamp(crouch * 1.4f, 0f, 1f);
             poseStack.translate(0.0F, -0.14F * crouch + stepBob, 0.0F);
         }
+
+        // Shove 3P body transforms (pusher forward weight-drive & victim directional recoil/stagger)
+        if (!downed.isDowned() && !downed.isRising() && player.hasData(ModAttachments.PLAYER_SHOVE)) {
+            var shove = player.getData(ModAttachments.PLAYER_SHOVE);
+            if (shove.isPushing()) {
+                float p = shove.getPushProgress(partialTick);
+                float coil = DownedPoseMath.smoothstep(0.0f, 0.08f, p)
+                        * (1.0f - DownedPoseMath.smoothstep(0.08f, 0.16f, p));
+                float thrust = DownedPoseMath.smoothstep(0.06f, 0.21f, p)
+                        * (1.0f - DownedPoseMath.smoothstep(0.44f, 1.0f, p));
+                // Align torso cleanly toward the shove direction during peak drive
+                float yawDelta = Mth.wrapDegrees(shove.getPushYawDeg() - yBodyRot) * thrust * 0.72f;
+                poseStack.mulPose(Axis.YP.rotationDegrees(-yawDelta));
+                // Subtle athletic knee drop + forward lean into the two-handed thrust
+                poseStack.translate(0.0F, -0.055F * thrust, -0.085F * thrust + 0.025F * coil);
+                poseStack.mulPose(Axis.XP.rotationDegrees(3.5F * coil - 9.5F * thrust));
+                poseStack.mulPose(Axis.YP.rotationDegrees(-4.5F * thrust));
+            } else if (shove.isHitStaggering()) {
+                float h = shove.getHitProgress(partialTick);
+                float bodyYawRad = yBodyRot * Mth.DEG_TO_RAD;
+                float fwdX = -Mth.sin(bodyYawRad);
+                float fwdZ = Mth.cos(bodyYawRad);
+                float rightX = -Mth.cos(bodyYawRad);
+                float rightZ = -Mth.sin(bodyYawRad);
+                float front = Mth.clamp(-(shove.getHitDirX() * fwdX + shove.getHitDirZ() * fwdZ), -1.0f, 1.0f);
+                float side = Mth.clamp(shove.getHitDirX() * rightX + shove.getHitDirZ() * rightZ, -1.0f, 1.0f);
+
+                float imp = com.mike5321.appletrain.client.shove.ShoveClientController.impactImpulse(h);
+                float sway = com.mike5321.appletrain.client.shove.ShoveClientController.staggerRecoverySway(h);
+                float kneeDip = DownedPoseMath.smoothstep(0.08f, 0.32f, h)
+                        * (1.0f - DownedPoseMath.smoothstep(0.55f, 1.0f, h));
+
+                // Front shove jolts torso backward (+X deg); back shove pitches torso forward (-X deg)
+                float pitchDeg = front * (18.5F * imp - 5.2F * sway);
+                float rollDeg = -side * (14.5F * imp - 4.0F * sway);
+                poseStack.translate(0.0F, -0.085F * kneeDip, 0.06F * front * imp);
+                poseStack.mulPose(Axis.XP.rotationDegrees(pitchDeg));
+                poseStack.mulPose(Axis.ZP.rotationDegrees(rollDeg));
+            }
+        }
     }
 }

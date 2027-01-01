@@ -374,6 +374,77 @@ public abstract class DownedItemInHandMixin {
             return;
         }
 
+        // =========================================================================
+        // 4. IN-GAME SHOVE 1P: Two-Handed Shove Thrust & Victim Balance-Catch Flinch
+        // =========================================================================
+        if (player.hasData(ModAttachments.PLAYER_SHOVE) && !player.isInvisible() && !player.isSpectator()) {
+            var shove = player.getData(ModAttachments.PLAYER_SHOVE);
+            if (shove.isPushing()) {
+                float p = shove.getPushProgress(partialTick);
+                // Phase 1 (0..0.09): brisk raise & coil hands near chest
+                // Phase 2 (0.07..0.22): explosive two-handed forward thrust landing right at contact
+                // Phase 3 (0.24..0.52): impact hold + outward follow-through flare
+                // Phase 4 (0.50..1.00): smooth drop recovery below frame
+                float rise = DownedPoseMath.smoothstep(0.0f, 0.09f, p);
+                float thrust = DownedPoseMath.smoothstep(0.07f, 0.22f, p);
+                float follow = DownedPoseMath.smoothstep(0.28f, 0.52f, p);
+                float drop = DownedPoseMath.smoothstep(0.50f, 1.0f, p);
+
+                float xSpread = Mth.lerp(rise, 0.42f, 0.28f);
+                xSpread = Mth.lerp(thrust, xSpread, 0.145f);
+                xSpread = Mth.lerp(follow, xSpread, 0.22f);
+                xSpread = Mth.lerp(drop, xSpread, 0.42f);
+
+                float yHeight = Mth.lerp(rise, -0.52f, -0.24f);
+                yHeight = Mth.lerp(thrust, yHeight, -0.14f);
+                yHeight = Mth.lerp(follow, yHeight, -0.19f);
+                yHeight = Mth.lerp(drop, yHeight, -0.60f);
+
+                float zReach = Mth.lerp(rise, -0.32f, -0.35f);
+                zReach = Mth.lerp(thrust, zReach, -0.78f);
+                zReach = Mth.lerp(follow, zReach, -0.72f);
+                zReach = Mth.lerp(drop, zReach, -0.34f);
+
+                // Slight natural right-hand lead during the shove drive
+                float rightLead = 0.045f * thrust * (1.0f - drop);
+                Vector3f shL = new Vector3f(-0.38f, -0.34f - 0.10f * drop, -0.02f);
+                Vector3f shR = new Vector3f(0.38f, -0.34f - 0.10f * drop, -0.02f);
+                Vector3f tipL = new Vector3f(-xSpread, yHeight, zReach);
+                Vector3f tipR = new Vector3f(xSpread, yHeight + 0.015f * thrust * (1.0f - drop), zReach - rightLead);
+
+                appletrain$renderFixedVanillaArm(poseStack, buffer, packedLight, player, true, shL, tipL, 0.155f);
+                appletrain$renderFixedVanillaArm(poseStack, buffer, packedLight, player, false, shR, tipR, 0.155f);
+                buffer.endBatch();
+                ci.cancel();
+                return;
+            } else if (shove.isHitStaggering()) {
+                float h = shove.getHitProgress(partialTick);
+                if (h < 0.78f) {
+                    float flinchUp = DownedPoseMath.smoothstep(0.0f, 0.15f, h);
+                    float dropOut = DownedPoseMath.smoothstep(0.42f, 0.78f, h);
+                    float vis = flinchUp * (1.0f - dropOut);
+                    if (vis > 0.02f) {
+                        float side = com.mike5321.appletrain.client.shove.ShoveClientController.computeSideImpactFactor(player, shove);
+                        float sway = com.mike5321.appletrain.client.shove.ShoveClientController.staggerRecoverySway(h);
+                        float shiftX = side * 0.06f * vis + sway * 0.03f;
+                        float liftY = Mth.lerp(vis, -0.56f, -0.25f);
+                        float reachZ = Mth.lerp(vis, -0.34f, -0.54f);
+
+                        Vector3f shL = new Vector3f(-0.40f, -0.38f, -0.02f);
+                        Vector3f shR = new Vector3f(0.40f, -0.38f, -0.02f);
+                        Vector3f tipL = new Vector3f(-0.27f + shiftX, liftY + Math.max(0f, -side) * 0.04f * vis, reachZ);
+                        Vector3f tipR = new Vector3f(0.27f + shiftX, liftY + Math.max(0f, side) * 0.04f * vis, reachZ);
+
+                        appletrain$renderFixedVanillaArm(poseStack, buffer, packedLight, player, true, shL, tipL, 0.15f);
+                        appletrain$renderFixedVanillaArm(poseStack, buffer, packedLight, player, false, shR, tipR, 0.15f);
+                        buffer.endBatch();
+                        ci.cancel();
+                        return;
+                    }
+                }
+            }
+        }
+
         // Keep shivers out of the camera. Idle hands meet, rub and drop back below the frame.
         var vars = player.getData(ModAttachments.PLAYER_VARS);
         if (vars.getCold() >= ColdExposure.FROST && !vars.isWarming() && !downed.isWeak()

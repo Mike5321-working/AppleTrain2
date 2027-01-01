@@ -94,6 +94,10 @@ public final class ModSounds {
     public static final DeferredHolder<SoundEvent, SoundEvent> STAMINA_COUGH = register("stamina.cough");
     public static final DeferredHolder<SoundEvent, SoundEvent> STAMINA_DIZZY_PULSE = register("stamina.dizzy_pulse");
 
+    // In-game Shove (layered foley synthesized via owoevan-dev/sfx-skill)
+    public static final DeferredHolder<SoundEvent, SoundEvent> SHOVE_PUSH = register("shove.push");
+    public static final DeferredHolder<SoundEvent, SoundEvent> SHOVE_HIT = register("shove.hit");
+
     private ModSounds() {
     }
 

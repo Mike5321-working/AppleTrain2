@@ -1,0 +1,126 @@
+{
+ "made_by": "sound-effects 0.6.0",
+ "about": "Where the sounds of this folder came from. Keep it with them: it says which may be made again, and what each needs in the credits.",
+ "sounds": {
+  "hit_1.ogg": {
+   "made": "clip",
+   "clip": "shove_hit_01.wav",
+   "asked": "shove_hit_01.wav,keep",
+   "clip_sha256": "05fc8d9d092b38641c4e80588188f6bee3d93840a1660bf25b9d07153b0f300f",
+   "cut_s": [
+    0.0,
+    0.315
+   ],
+   "by": "designed with sound-effects 0.6.0",
+   "from": "synthesized with owoevan-dev/sfx-skill (skills/sound-effects v0.6.0) from shove.sfx.json",
+   "loop": false,
+   "seconds": 0.3146,
+   "level": -21.39,
+   "gain_db": 0.0,
+   "rate": 48000,
+   "channels": 1,
+   "bits": 16,
+   "sha256": "5ecb18ec62dcb434bc7a06d7d319819fd02f4a3baecb2f3418c09141dfeb22bd"
+  },
+  "hit_2.ogg": {
+   "made": "clip",
+   "clip": "shove_hit_02.wav",
+   "asked": "shove_hit_02.wav,keep",
+   "clip_sha256": "fdc4470cd5572b6ae23814e6b0a8432377c8be2c90447d247c2a6fe86b012804",
+   "cut_s": [
+    0.0,
+    0.329
+   ],
+   "by": "designed with sound-effects 0.6.0",
+   "from": "synthesized with owoevan-dev/sfx-skill (skills/sound-effects v0.6.0) from shove.sfx.json",
+   "loop": false,
+   "seconds": 0.329,
+   "level": -21.39,
+   "gain_db": 0.0,
+   "rate": 48000,
+   "channels": 1,
+   "bits": 16,
+   "sha256": "72e17d55450c7db2bde0437f1fd5c88b68ee6c0d8abfbe6a8de98b4a0e2e9904"
+  },
+  "hit_3.ogg": {
+   "made": "clip",
+   "clip": "shove_hit_03.wav",
+   "asked": "shove_hit_03.wav,keep",
+   "clip_sha256": "6771bb231426d43eac912d051412b6916378aae23ac53d0990bdc9adea7edd69",
+   "cut_s": [
+    0.0,
+    0.301
+   ],
+   "by": "designed with sound-effects 0.6.0",
+   "from": "synthesized with owoevan-dev/sfx-skill (skills/sound-effects v0.6.0) from shove.sfx.json",
+   "loop": false,
+   "seconds": 0.3009,
+   "level": -21.39,
+   "gain_db": 0.0,
+   "rate": 48000,
+   "channels": 1,
+   "bits": 16,
+   "sha256": "696e291fcbf03cb33a108b89a45a06c21906bd5cd40ec82c61951c5a921ce80a"
+  },
+  "push_1.ogg": {
+   "made": "clip",
+   "clip": "shove_push_01.wav",
+   "asked": "shove_push_01.wav,keep",
+   "clip_sha256": "1f8107c96d83f18d2dc67bc03593c3ef8fd6ba10217e36d7ebabbe581b3560d9",
+   "cut_s": [
+    0.0,
+    0.319
+   ],
+   "by": "designed with sound-effects 0.6.0",
+   "from": "synthesized with owoevan-dev/sfx-skill (skills/sound-effects v0.6.0) from shove.sfx.json",
+   "loop": false,
+   "seconds": 0.319,
+   "level": -21.39,
+   "gain_db": 0.0,
+   "rate": 48000,
+   "channels": 1,
+   "bits": 16,
+   "sha256": "ad735fa22ed2930efc4c749d25924770e6e47e30d132c2591e9e46149522d354"
+  },
+  "push_2.ogg": {
+   "made": "clip",
+   "clip": "shove_push_02.wav",
+   "asked": "shove_push_02.wav,keep",
+   "clip_sha256": "9ee25185a263a0f33d0eeccea49107d2afbc54af5375f389f862b2edd9fa5122",
+   "cut_s": [
+    0.0,
+    0.325
+   ],
+   "by": "designed with sound-effects 0.6.0",
+   "from": "synthesized with owoevan-dev/sfx-skill (skills/sound-effects v0.6.0) from shove.sfx.json",
+   "loop": false,
+   "seconds": 0.3249,
+   "level": -21.39,
+   "gain_db": 0.0,
+   "rate": 48000,
+   "channels": 1,
+   "bits": 16,
+   "sha256": "08de01b2d52ce56ee5d62fb69c6d55337beb6949245d6005b4bb7223b066cd5e"
+  },
+  "push_3.ogg": {
+   "made": "clip",
+   "clip": "shove_push_03.wav",
+   "asked": "shove_push_03.wav,keep",
+   "clip_sha256": "2d977cb96e70f336178ef4ed8ca98e3a1204afee368eefe66c2ca13f42ddc63d",
+   "cut_s": [
+    0.0,
+    0.342
+   ],
+   "by": "designed with sound-effects 0.6.0",
+   "from": "synthesized with owoevan-dev/sfx-skill (skills/sound-effects v0.6.0) from shove.sfx.json",
+   "loop": false,
+   "seconds": 0.3417,
+   "level": -21.39,
+   "gain_db": 0.0,
+   "rate": 48000,
+   "channels": 1,
+   "bits": 16,
+   "sha256": "adf89e9e1b9a6a44f71b64b572d3e6b162f0539c1c568134a11e60e637a8ec52"
+  }
+ }
+}

@@ -52,6 +52,15 @@ public final class GameConstants {
     public static final float BASE_SPRINT_SPEED = 0.10f;
     public static final float EXHAUSTED_MIN_SPEED = 0.056f;          // -20% walk speed floor at 0% stamina
 
+    // In-game Shove (tap [F] to push another standing player ~1 block forward without pushing them off the train)
+    public static final int SHOVE_COOLDOWN_TICKS = 40;               // 2.0s cooldown
+    public static final float SHOVE_STAMINA_COST_RATIO = 0.30f;      // 30% of max stamina per shove
+    public static final double SHOVE_RANGE = 2.45;                   // Max shove reach in blocks
+    public static final double SHOVE_DISTANCE_BLOCKS = 1.0;          // ~1 block controlled horizontal displacement
+    public static final int SHOVE_SLIDE_TICKS = 6;                   // 0.30s smooth edge-safe stagger slide
+    public static final int SHOVE_PUSH_ANIM_TICKS = 14;              // 0.70s full two-handed shove animation
+    public static final int SHOVE_HIT_ANIM_TICKS = 16;               // 0.80s directional victim stagger animation
+
     private static boolean initialized = false;
 
     private GameConstants() {

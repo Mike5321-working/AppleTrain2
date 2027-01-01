@@ -219,6 +219,7 @@ public final class GameFunctions {
             player.getData(ModAttachments.PLAYER_VARS).reset();
             player.getData(ModAttachments.PLAYER_NOTE).reset();
             player.getData(ModAttachments.PLAYER_DOWNED).reset();
+            player.getData(ModAttachments.PLAYER_SHOVE).reset();
             resetPlayerStamina(player);
             VoiceChatCompat.resetPlayer(player.getUUID());
 
@@ -303,6 +304,7 @@ public final class GameFunctions {
         player.getData(ModAttachments.PLAYER_VARS).reset();
         player.getData(ModAttachments.PLAYER_NOTE).reset();
         player.getData(ModAttachments.PLAYER_DOWNED).reset();
+        player.getData(ModAttachments.PLAYER_SHOVE).reset();
         resetPlayerStamina(player);
 
         HashSet<Item> cooldownItems = new HashSet<>(player.getCooldowns().cooldowns.keySet());
@@ -405,6 +407,7 @@ public final class GameFunctions {
         victim.stopUsingItem();
         victim.closeContainer();
         victim.getData(ModAttachments.PLAYER_POISON).reset();
+        victim.getData(ModAttachments.PLAYER_SHOVE).reset();
         victim.serverLevel().getData(ModAttachments.TELEPHONES).leave(victim);
         victim.serverLevel().getData(ModAttachments.TRUNKS).leave(victim);
         victim.getData(ModAttachments.PLAYER_DOWNED).enterDowned(attacker, reason);
@@ -453,6 +456,7 @@ public final class GameFunctions {
         serverVictim.setGameMode(GameType.SPECTATOR);
 
         serverVictim.getData(ModAttachments.PLAYER_POISON).reset();
+        serverVictim.getData(ModAttachments.PLAYER_SHOVE).reset();
 
         if (spawnBody) {
             PlayerBodyEntity body = ModEntities.PLAYER_BODY.get().create(serverVictim.level());

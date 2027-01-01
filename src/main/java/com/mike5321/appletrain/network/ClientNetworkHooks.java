@@ -55,6 +55,10 @@ public final class ClientNetworkHooks {
         handler.onHostReport(data);
     }
 
+    public static void onShoveEvent(@NotNull ShoveEventS2CPayload payload) {
+        handler.onShoveEvent(payload);
+    }
+
     public interface Handler {
         default void onHostReport(CompoundTag data) {}
         Handler NO_OP = new Handler() {};
@@ -80,6 +84,9 @@ public final class ClientNetworkHooks {
         }
 
         default void onLuggage(LuggagePayload payload) {
+        }
+
+        default void onShoveEvent(@NotNull ShoveEventS2CPayload payload) {
         }
     }
 }
