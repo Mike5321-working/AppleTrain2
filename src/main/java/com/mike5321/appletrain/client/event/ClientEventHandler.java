@@ -300,7 +300,12 @@ public final class ClientEventHandler {
             var stack=minecraft.player.getMainHandItem();
             boolean purse=stack.is(ModItems.STORY_PURSE.get());
             if (purse || stack.is(ModItems.STORY_PROP.get())) {
-                minecraft.setScreen(new StoryScreen(purse));
+                GameState game = ClientStateCache.getGameState();
+                if (game == null || game.getFade() <= 0) {
+                    minecraft.setScreen(PassengerInventory.active(minecraft.player)
+                            ? PassengerScreen.openStory(minecraft.player, purse)
+                            : new StoryScreen(purse));
+                }
                 minecraft.options.keyUse.setDown(false);
                 event.setSwingHand(false);
                 event.setCanceled(true);

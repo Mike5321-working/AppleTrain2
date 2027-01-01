@@ -1,7 +1,10 @@
 package com.mike5321.appletrain.client.downed;
 
+import com.mike5321.appletrain.client.gui.StoryScreen;
+import com.mike5321.appletrain.client.screen.PassengerScreen;
 import com.mike5321.appletrain.client.state.ClientStateCache;
 import com.mike5321.appletrain.game.GameFunctions;
+import com.mike5321.appletrain.game.PassengerInventory;
 import com.mike5321.appletrain.network.DownedActionPayload;
 import com.mike5321.appletrain.registry.ModSounds;
 import com.mike5321.appletrain.state.ModAttachments;
@@ -182,9 +185,12 @@ public final class DownedClientController {
                 if (target != null) {
                     PacketDistributor.sendToServer(new DownedActionPayload(DownedActionPayload.ACTION_TOGGLE_DRAG, target.getId()));
                 } else if (!ClientStateCache.story.isEmpty()) {
-                    var train = ClientStateCache.getTrainState();
-                    // Standalone train drills also use G. Do not open an old scorecard there.
-                    if (train == null || train.view() == null) mc.setScreen(new com.mike5321.appletrain.client.gui.StoryScreen());
+                    var game = ClientStateCache.getGameState();
+                    if (game == null || game.getFade() <= 0) {
+                        mc.setScreen(PassengerInventory.active(local)
+                                ? PassengerScreen.openStory(local)
+                                : new StoryScreen());
+                    }
                 }
             }
         }

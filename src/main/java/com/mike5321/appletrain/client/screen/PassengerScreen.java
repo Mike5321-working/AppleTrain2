@@ -1,5 +1,6 @@
 package com.mike5321.appletrain.client.screen;
 
+import com.mike5321.appletrain.client.gui.StoryPanel;
 import com.mike5321.appletrain.client.state.ClientStateCache;
 import com.mike5321.appletrain.game.PassengerInventory;
 import com.mike5321.appletrain.state.ModAttachments;
@@ -15,20 +16,49 @@ import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.client.event.ViewportEvent;
+import org.lwjgl.glfw.GLFW;
 
-/** Vanilla inventory key and menu. Dragging commits a single server-validated swap on release. */
+/**
+ * Vanilla inventory key and menu with integrated top-level switching between
+ * luggage ({@link #PAGE_LUGGAGE}) and the Baiyu character card ({@link #PAGE_STORY}).
+ * Dragging commits a single server-validated swap on release.
+ */
 public final class PassengerScreen extends Screen implements MenuAccess<InventoryMenu> {
+    public static final int PAGE_LUGGAGE = 0;
+    public static final int PAGE_STORY = 1;
+
     private final LocalPlayer player;
     private final BagMotion motion = new BagMotion(Util.getMillis());
     private final PassengerView view = new PassengerView(motion);
+    private final StoryPanel storyPanel;
+    private int page;
+    private boolean storyInitialized;
     private int pressed = -1;
     private ItemStack source = ItemStack.EMPTY;
     private double startX, startY;
     private boolean dragging;
 
     public PassengerScreen(LocalPlayer player) {
+        this(player, PAGE_LUGGAGE, new StoryPanel(), false);
+    }
+
+    public static PassengerScreen openStory(LocalPlayer player) {
+        return new PassengerScreen(player, PAGE_STORY, new StoryPanel(), true);
+    }
+
+    public static PassengerScreen openStory(LocalPlayer player, boolean purse) {
+        return new PassengerScreen(player, PAGE_STORY, new StoryPanel(purse), true);
+    }
+
+    private PassengerScreen(LocalPlayer player, int initialPage, StoryPanel storyPanel, boolean storyInitialized) {
         super(Component.translatable("boarding.luggage"));
         this.player = player;
+        this.page = initialPage;
+        this.storyPanel = storyPanel;
+        this.storyInitialized = storyInitialized;
+        if (initialPage != PAGE_LUGGAGE) {
+            motion.switchPage(Util.getMillis(), initialPage);
+        }
     }
 
     public static void hotbar(GuiGraphics g) {
@@ -60,6 +90,34 @@ public final class PassengerScreen extends Screen implements MenuAccess<Inventor
         return Math.round(motion.focus(Util.getMillis()) * Math.clamp(minecraft.getWindow().getWidth() * .0074f, 4, 12));
     }
 
+    public static int[] storyBounds(int guiWidth, int guiHeight) {
+        return PassengerView.storyBounds(guiWidth, guiHeight);
+    }
+
+    @Override
+    protected void init() {
+        storyPanel.clearWidgetsState();
+        if (page == PAGE_STORY) {
+            int[] bounds = PassengerView.storyBounds(width, height);
+            storyPanel.init(minecraft, font, bounds[0], bounds[1], bounds[2], bounds[3],
+                    this::addRenderableWidget, this::rebuildWidgets, this::onClose, true);
+        }
+    }
+
+    private void switchPage(int next) {
+        if (next == page || motion.closing()) return;
+        page = next;
+        pressed = -1;
+        dragging = false;
+        source = ItemStack.EMPTY;
+        motion.switchPage(Util.getMillis(), page);
+        if (page == PAGE_STORY && !storyInitialized) {
+            storyPanel.selectDefaultTab(false, false);
+            storyInitialized = true;
+        }
+        rebuildWidgets();
+    }
+
     @Override public InventoryMenu getMenu() { return player.inventoryMenu; }
     @Override public boolean isPauseScreen() { return false; }
 
@@ -68,6 +126,10 @@ public final class PassengerScreen extends Screen implements MenuAccess<Inventor
                 || player.level().getData(ModAttachments.GAME_STATE).getFade() > 0
                 || ClientStateCache.isLocalPlayerDowned() || motion.finished(Util.getMillis())) {
             player.closeContainer();
+            return;
+        }
+        if (page == PAGE_STORY && !motion.closing()) {
+            storyPanel.tick(null);
         }
     }
 
@@ -87,9 +149,23 @@ public final class PassengerScreen extends Screen implements MenuAccess<Inventor
         var game = player.level().getData(ModAttachments.GAME_STATE);
         var train = player.level().getData(ModAttachments.TRAIN_STATE);
         var inventory = player.getInventory();
-        view.render(g, mouseX, mouseY, now, inventory.items, inventory.selected, game.boarding(),
+        view.render(g, mouseX, mouseY, now, page, inventory.items, inventory.selected, game.boarding(),
                 train.landscapeDistance(partialTick), train.view() == null ? 0 : train.view().terminus(), train.getSpeed());
-        if (dragging && !motion.closing()) g.renderItem(source, mouseX - 8, mouseY - 8);
+        if (page == PAGE_LUGGAGE) {
+            if (dragging && !motion.closing()) g.renderItem(source, mouseX - 8, mouseY - 8);
+        } else {
+            float storyAlpha = motion.enter(now, 40, 320) * motion.pageEnter(now) * motion.fade(now, 180);
+            storyPanel.render(g, storyAlpha);
+            if (storyAlpha > .05f) {
+                for (var widget : renderables) {
+                    widget.render(g, mouseX, mouseY, partialTick);
+                }
+            }
+        }
+    }
+
+    @Override
+    public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
     }
 
     private void swap(int a, int b) {
@@ -101,7 +177,22 @@ public final class PassengerScreen extends Screen implements MenuAccess<Inventor
 
     @Override public boolean mouseClicked(double x, double y, int button) {
         if (motion.closing()) return true;
+        if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+            int nav = view.hitNav(x, y);
+            if (nav >= 0) {
+                switchPage(nav);
+                return true;
+            }
+        }
         if (minecraft.options.keyInventory.matchesMouse(button)) { onClose(); return true; }
+        if (ClientStateCache.STORY_KEY.matchesMouse(button)) {
+            if (page == PAGE_LUGGAGE) switchPage(PAGE_STORY);
+            else onClose();
+            return true;
+        }
+        if (page == PAGE_STORY) {
+            return super.mouseClicked(x, y, button);
+        }
         int slot = view.hit(x, y);
         if (slot < 0) return false;
         if (button == 0) {
@@ -118,12 +209,14 @@ public final class PassengerScreen extends Screen implements MenuAccess<Inventor
     }
 
     @Override public boolean mouseDragged(double x, double y, int button, double dx, double dy) {
+        if (page == PAGE_STORY) return super.mouseDragged(x, y, button, dx, dy);
         if (button != 0 || pressed < 0) return false;
         if (!source.isEmpty() && Math.hypot(x - startX, y - startY) > 2) dragging = true;
         return true;
     }
 
     @Override public boolean mouseReleased(double x, double y, int button) {
+        if (page == PAGE_STORY) return super.mouseReleased(x, y, button);
         if (button != 0 || pressed < 0 || motion.closing()) return false;
         int target = view.hit(x, y);
         if (target >= 0 && ItemStack.matches(source, player.getInventory().getItem(pressed))) {
@@ -142,11 +235,25 @@ public final class PassengerScreen extends Screen implements MenuAccess<Inventor
 
     @Override public boolean keyPressed(int key, int scan, int mods) {
         if (motion.closing()) return true;
+        if (page == PAGE_STORY && storyPanel.isTyping() && key != GLFW.GLFW_KEY_ESCAPE) {
+            return super.keyPressed(key, scan, mods);
+        }
         if (minecraft.options.keyInventory.matches(key, scan)) { onClose(); return true; }
-        for (int i = 0; i < PassengerInventory.SIZE; i++) {
-            if (minecraft.options.keyHotbarSlots[i].matches(key, scan)) {
-                player.getInventory().selected = i;
-                return true;
+        if (ClientStateCache.STORY_KEY.matches(key, scan)) {
+            if (page == PAGE_LUGGAGE) switchPage(PAGE_STORY);
+            else onClose();
+            return true;
+        }
+        if (key == GLFW.GLFW_KEY_TAB) {
+            switchPage(page == PAGE_LUGGAGE ? PAGE_STORY : PAGE_LUGGAGE);
+            return true;
+        }
+        if (page == PAGE_LUGGAGE) {
+            for (int i = 0; i < PassengerInventory.SIZE; i++) {
+                if (minecraft.options.keyHotbarSlots[i].matches(key, scan)) {
+                    player.getInventory().selected = i;
+                    return true;
+                }
             }
         }
         return super.keyPressed(key, scan, mods);

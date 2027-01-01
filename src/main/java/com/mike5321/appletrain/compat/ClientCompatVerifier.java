@@ -206,7 +206,25 @@ public final class ClientCompatVerifier {
             storyButton(screen,"提醒1").onPress();
             storyButton(screen,"确认见证");
             storyButton(screen,"婉拒");
+            // Verify embedded backpack character-card layout fits cleanly below top nav at multiple GUI sizes.
             var client=Minecraft.getInstance();
+            for (int[] size : new int[][]{{320, 240}, {427, 240}, {640, 360}, {960, 540}}) {
+                int[] b = com.mike5321.appletrain.client.screen.PassengerScreen.storyBounds(size[0], size[1]);
+                if (b[0] < 0 || b[1] <= 0 || b[2] <= 0 || b[0] + b[2] > size[0] || b[3] > size[1] || b[3] <= b[1]) {
+                    throw new AssertionError("Invalid embedded story bounds for " + size[0] + "x" + size[1]);
+                }
+                var widgets = new java.util.ArrayList<net.minecraft.client.gui.components.AbstractWidget>();
+                var panel = new com.mike5321.appletrain.client.gui.StoryPanel();
+                panel.init(client, client.font, b[0], b[1], b[2], b[3], widgets::add, () -> {}, () -> {}, true);
+                if (widgets.isEmpty()) throw new AssertionError("Embedded story panel produced no widgets");
+                for (var widget : widgets) {
+                    if (widget.getX() < 0 || widget.getY() < b[1]
+                            || widget.getX() + widget.getWidth() > size[0]
+                            || widget.getY() + widget.getHeight() > size[1]) {
+                        throw new AssertionError("Embedded story widget out of bounds at " + size[0] + "x" + size[1]);
+                    }
+                }
+            }
             var missing=client.getModelManager().getMissingModel();
             for (int model=0;model<=55;model++) {
                 var stack=new ItemStack(model==0 ? ModItems.STORY_PURSE.get() : ModItems.STORY_PROP.get());
@@ -214,7 +232,7 @@ public final class ClientCompatVerifier {
                 var baked=client.getItemRenderer().getModel(stack,null,null,0);
                 if (baked==missing || baked.isCustomRenderer()) throw new AssertionError("Invalid cargo model "+model);
             }
-            AppleTrainMod.LOGGER.info("[CompatVerify] Story controls passed (journey, rehearsal, occupation actions, history, polls, wallet, trade, contacts, invitations)");
+            AppleTrainMod.LOGGER.info("[CompatVerify] Story controls passed (journey, rehearsal, occupation actions, history, polls, wallet, trade, contacts, invitations, embedded backpack panel)");
         } finally {
             ClientStateCache.story = previous;
         }

@@ -7,14 +7,34 @@ import net.minecraft.world.item.ItemStack;
 final class BagMotion {
     private final long opened;
     private long closing = -1;
-    private long liftStart, leaveAt, changeAt, selectedAt;
+    private long liftStart, leaveAt, changeAt, selectedAt, pageSwitchAt;
     private int selection = -1;
+    private int activePage;
     private float from;
     private boolean raised;
     int slot = -1, oldSlot = -1;
     ItemStack current = ItemStack.EMPTY, previous = ItemStack.EMPTY;
 
-    BagMotion(long now) { opened = now; }
+    BagMotion(long now) {
+        opened = now;
+        pageSwitchAt = now;
+    }
+
+    void switchPage(long now, int page) {
+        if (activePage == page) return;
+        activePage = page;
+        pageSwitchAt = now;
+        if (page != 0) {
+            raised = false;
+            from = 0;
+            slot = oldSlot = -1;
+            current = previous = ItemStack.EMPTY;
+        }
+    }
+
+    float pageEnter(long now) {
+        return glide(((closing() ? closing : now) - pageSwitchAt) / 260f);
+    }
 
     boolean closing() { return closing >= 0; }
     void close(long now) { if (!closing()) closing = now; }

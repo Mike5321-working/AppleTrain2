@@ -1,6 +1,7 @@
 package com.mike5321.appletrain.client.screen;
 
 import com.mike5321.appletrain.AppleTrainMod;
+import com.mike5321.appletrain.client.gui.StoryPanel;
 import com.mike5321.appletrain.client.state.ClientStateCache;
 import com.mike5321.appletrain.game.Boarding;
 import com.mike5321.appletrain.game.Luggage;
@@ -30,11 +31,14 @@ import java.util.StringJoiner;
 final class PassengerView {
     private static final ResourceLocation WHEEL = AppleTrainMod.id("startup/atlas.png");
     private static final ResourceLocation SYMBOLS = AppleTrainMod.id("textures/gui/title/symbols.png");
-    private static final int LEFT = 38, WIDTH = 338, GOAL_WIDTH = 330, RIGHT = 413, ROUTE = 179, STEP = 43;
+    private static final int LEFT = 38, WIDTH = 338, RIGHT = 413, ROUTE = 179, STEP = 43;
+    private static final int NAV_TOP = 16, NAV_RAIL_OFFSET = 28, NAV_WIDTH = RIGHT + ROUTE - LEFT;
+    private static final int LUGGAGE_Y = 123;
     private static final int SIZE = PassengerInventory.SIZE;
     private final BagMotion motion;
     private final Font font = Minecraft.getInstance().font;
     private float scale, x0, y0, bagX;
+    private float tab0X, tab0W, tab1X, tab1W;
     private GuiGraphics g;
     private long now;
     private int sampler, originalSampler;
@@ -59,21 +63,48 @@ final class PassengerView {
 
     PassengerView(BagMotion motion) { this.motion = motion; }
 
+    static int[] storyBounds(int guiWidth, int guiHeight) {
+        float s = Math.min(guiWidth / 640f, guiHeight / 360f);
+        float ox = (guiWidth - s * 640f) / 2f;
+        float oy = (guiHeight - s * 360f) / 2f;
+        int navBottom = (int) Math.ceil(oy + (NAV_TOP + NAV_RAIL_OFFSET) * s);
+        int designSpan = Math.round(NAV_WIDTH * s);
+        int span = Math.min(NAV_WIDTH, Math.min(guiWidth - 24, Math.max(Math.min(405, guiWidth - 24), designSpan)));
+        int left = designSpan <= NAV_WIDTH && span == designSpan
+                ? Math.round(ox + LEFT * s)
+                : (guiWidth - span) / 2;
+        int availH = guiHeight - navBottom - 18;
+        int panelH = Math.min(310, Math.max(170, availH));
+        int top = Math.max(navBottom + 8, navBottom + (availH - panelH) / 2 + 4);
+        int bottom = Math.min(guiHeight - 10, top + panelH);
+        return new int[]{left, top, span, bottom};
+    }
+
+    int hitNav(double x, double y) {
+        if (scale == 0) return -1;
+        double localX = (x - x0) / scale - LEFT;
+        double localY = (y - y0) / scale;
+        if (localY < NAV_TOP - 4 || localY > NAV_TOP + NAV_RAIL_OFFSET + 4) return -1;
+        if (localX >= tab0X - 4 && localX <= tab0X + tab0W + 4) return PassengerScreen.PAGE_LUGGAGE;
+        if (localX >= tab1X - 4 && localX <= tab1X + tab1W + 4) return PassengerScreen.PAGE_STORY;
+        return -1;
+    }
+
     int hit(double x, double y) {
         if (scale == 0) return -1;
         double localY = (y - y0) / scale;
-        int index = (int)Math.floor(((x - x0) / scale - bagX + 3.5) / STEP);
-        return localY >= 238 && localY < 315 && PassengerInventory.visible(index) ? index : -1;
+        int index = (int) Math.floor(((x - x0) / scale - bagX + 3.5) / STEP);
+        return localY >= LUGGAGE_Y + 44 && localY < LUGGAGE_Y + 121 && PassengerInventory.visible(index) ? index : -1;
     }
 
-    void render(GuiGraphics graphics, int mx, int my, long time, List<ItemStack> items, int selected,
+    void render(GuiGraphics graphics, int mx, int my, long time, int page, List<ItemStack> items, int selected,
                 Boarding boarding, double meters, long terminus, int speed) {
         g = graphics;
         now = time;
         vignette(motion.focus(now));
         filterText();
         try {
-            panels(mx, my, items, selected, boarding, meters, terminus, speed);
+            panels(mx, my, page, items, selected, boarding, meters, terminus, speed);
             g.flush();
         } finally {
             if (sampler != 0) GL33C.glBindSampler(0, originalSampler);
@@ -81,7 +112,7 @@ final class PassengerView {
         }
     }
 
-    private void panels(int mx, int my, List<ItemStack> items, int selected,
+    private void panels(int mx, int my, int page, List<ItemStack> items, int selected,
                         Boarding boarding, double meters, long terminus, int speed) {
         scale = Math.min(g.guiWidth() / 640f, g.guiHeight() / 360f);
         x0 = (g.guiWidth() - scale * 640) / 2;
@@ -89,43 +120,110 @@ final class PassengerView {
         g.pose().pushPose();
         g.pose().translate(x0, y0, 0);
         g.pose().scale(scale, scale, 1);
-        float fade = motion.fade(now, 180);
-        float goals = motion.enter(now, 0, 470) * fade;
-        float bag = motion.enter(now, 120, 460) * fade;
-        float route = motion.enter(now, 170, 490) * fade;
-        bagX = LEFT - 24 * (1 - bag);
-        int hover = hit(mx, my);
-        motion.hover(now, hover, hover < 0 ? ItemStack.EMPTY : items.get(hover));
 
-        push(LEFT - 24 * (1 - goals), 0, 1);
-        goals(goals);
+        float fade = motion.fade(now, 180);
+        float navAlpha = motion.enter(now, 0, 380) * fade;
+        push(LEFT - 16 * (1 - navAlpha), NAV_TOP, 1);
+        nav(page, mx, my, navAlpha);
         g.pose().popPose();
-        push(bagX, 194, 1);
-        luggage(items, selected, boarding.localPacked(), bag);
-        g.pose().popPose();
-        push(RIGHT - 22 * (1 - route), 0, 1);
-        float lift = motion.lift(now);
-        push(0, 123 - 71 * lift, 1);
-        journey(meters, terminus, speed, route);
-        g.pose().popPose();
-        float a = motion.detail(now) * route;
-        if (motion.slot >= 0 && a > .02f) {
-            push(0, 195 + 8 * (1 - lift), 1);
-            text("物品详情", 0, 0, 1, a);
-            line(0, 16, ROUTE, 1, a * .44f);
-            float out = motion.outgoing(now);
-            float in = motion.incoming(now);
-            push(0, -3 * (1 - out), 1);
-            details(motion.previous, motion.oldSlot, boarding, a * out);
+
+        if (page == PassengerScreen.PAGE_LUGGAGE) {
+            float pageIn = motion.pageEnter(now);
+            float bag = motion.enter(now, 70, 440) * pageIn * fade;
+            float route = motion.enter(now, 120, 460) * pageIn * fade;
+            bagX = LEFT - 24 * (1 - bag);
+            int hover = hit(mx, my);
+            motion.hover(now, hover, hover < 0 ? ItemStack.EMPTY : items.get(hover));
+
+            push(bagX, LUGGAGE_Y, 1);
+            luggage(items, selected, boarding.localPacked(), bag);
             g.pose().popPose();
-            push(0, 4 * (1 - in), 1);
-            details(motion.current, motion.slot, boarding, a * in);
+
+            push(RIGHT - 22 * (1 - route), 0, 1);
+            float lift = motion.lift(now);
+            push(0, 123 - 63 * lift, 1);
+            journey(meters, terminus, speed, route);
             g.pose().popPose();
+            float a = motion.detail(now) * route;
+            if (motion.slot >= 0 && a > .02f) {
+                push(0, 195 + 8 * (1 - lift), 1);
+                text("物品详情", 0, 0, 1, a);
+                line(0, 16, ROUTE, 1, a * .44f);
+                float out = motion.outgoing(now);
+                float in = motion.incoming(now);
+                push(0, -3 * (1 - out), 1);
+                details(motion.previous, motion.oldSlot, boarding, a * out);
+                g.pose().popPose();
+                push(0, 4 * (1 - in), 1);
+                details(motion.current, motion.slot, boarding, a * in);
+                g.pose().popPose();
+                g.pose().popPose();
+            }
             g.pose().popPose();
         }
         g.pose().popPose();
+    }
+
+    private void nav(int page, int mx, int my, float a) {
+        if (a <= .02f) return;
+        String label0 = "随身行李";
+        String label1 = "白榆人物卡";
+        String alert = StoryPanel.alertSummary(ClientStateCache.story);
+        float numScale = .82f;
+        float titleScale = 1.18f;
+        float badgeScale = .82f;
+
+        tab0X = 0;
+        float numW = font.width("01") * numScale + 5;
+        tab0W = numW + font.width(label0) * titleScale + 8;
+
+        tab1X = tab0W + 24;
+        float label1W = font.width(label1) * titleScale;
+        float alertW = alert.isEmpty() ? 0 : 10 + font.width(alert) * badgeScale;
+        tab1W = numW + label1W + alertW + 8;
+
+        int hovered = hitNav(mx, my);
+        int railW = Math.round(NAV_WIDTH * motion.enter(now, 40, 400));
+        line(0, NAV_RAIL_OFFSET, railW, 1, .28f * a);
+
+        drawNavTab(tab0X, tab0W, "01", label0, "", page == PassengerScreen.PAGE_LUGGAGE,
+                hovered == PassengerScreen.PAGE_LUGGAGE, a);
+        drawNavTab(tab1X, tab1W, "02", label1, alert, page == PassengerScreen.PAGE_STORY,
+                hovered == PassengerScreen.PAGE_STORY, a);
+
+        String storyKey = ClientStateCache.STORY_KEY.getTranslatedKeyMessage().getString().toUpperCase(Locale.ROOT);
+        String invKey = Minecraft.getInstance().options.keyInventory.getTranslatedKeyMessage().getString().toUpperCase(Locale.ROOT);
+        String hint = page == PassengerScreen.PAGE_LUGGAGE
+                ? "Tab / " + storyKey + " 人物卡  ·  " + invKey + " 关闭"
+                : "Tab 行李  ·  " + invKey + " / " + storyKey + " 关闭";
+        right(hint, NAV_WIDTH, 11, fit(hint, .82f, Math.max(80, Math.round(NAV_WIDTH - tab1X - tab1W - 14))), .52f * a);
+    }
+
+    private void drawNavTab(float x, float w, String num, String label, String alert,
+                            boolean active, boolean hovered, float a) {
+        float numLight = active ? .88f : hovered ? .70f : .44f;
+        float textLight = active ? 1f : hovered ? .90f : .58f;
+        text(num, x, 11, .82f, numLight * a);
+        float labelX = x + font.width(num) * .82f + 5;
+        push(labelX, 7, 1.18f);
+        if (active) {
+            g.drawString(font, Component.literal(label).withStyle(ChatFormatting.BOLD), 0, 0, white(textLight * a), false);
+        } else {
+            g.drawString(font, label, 0, 0, white(textLight * a), false);
+        }
         g.pose().popPose();
 
+        if (!alert.isEmpty()) {
+            float badgeX = labelX + font.width(label) * 1.18f + 7;
+            line(Math.round(badgeX), 13, 3, 3, a);
+            text(alert, badgeX + 6, 11, .82f, .92f * a);
+        }
+
+        if (active) {
+            line(Math.round(x), NAV_RAIL_OFFSET - 1, Math.round(w), 2, a);
+        } else if (hovered) {
+            line(Math.round(x), NAV_RAIL_OFFSET, Math.round(w), 1, .64f * a);
+        }
     }
 
     // A single soft ellipse over the whole framebuffer, including ultrawide margins.
@@ -133,14 +231,14 @@ final class PassengerView {
         var matrix = g.pose().last().pose();
         var out = g.bufferSource().getBuffer(RenderType.gui());
         int cols = 32, rows = 18;
-        float w = g.guiWidth() / (float)cols, h = g.guiHeight() / (float)rows;
+        float w = g.guiWidth() / (float) cols, h = g.guiHeight() / (float) rows;
         for (int y = 0; y < rows; y++) {
-            int top = shade(0, y / (float)rows, focus);
+            int top = shade(0, y / (float) rows, focus);
             int bottom = shade(0, (y + 1f) / rows, focus);
             for (int x = 0; x < cols; x++) {
                 out.addVertex(matrix, x * w, y * h, 0).setColor(top);
                 out.addVertex(matrix, x * w, (y + 1) * h, 0).setColor(bottom);
-                top = shade((x + 1f) / cols, y / (float)rows, focus);
+                top = shade((x + 1f) / cols, y / (float) rows, focus);
                 bottom = shade((x + 1f) / cols, (y + 1f) / rows, focus);
                 out.addVertex(matrix, (x + 1) * w, (y + 1) * h, 0).setColor(bottom);
                 out.addVertex(matrix, (x + 1) * w, y * h, 0).setColor(top);
@@ -151,44 +249,7 @@ final class PassengerView {
 
     private static int shade(float x, float y, float focus) {
         double r = Math.min(1, Math.hypot((x - .5) / .67, (y - .48) / .66));
-        return (int)(focus * (166 + 80 * r * r * (2 - r))) << 24;
-    }
-
-    private void goals(float a) {
-        var story = ClientStateCache.story;
-        if (story == null || story.isEmpty() || !story.contains("identity")) {
-            text("随身行程", 0, 52, 1.45f, a);
-            text("按 G 查看白榆人物卡", 0, 82, 1, .72f * a);
-            return;
-        }
-        int y = 48;
-        text("随身行程", 0, y, 1.45f, a);
-        String result = story.getString("result");
-        if (!result.isEmpty()) {
-            right(result, GOAL_WIDTH, y + 3, fit(result, .9f, GOAL_WIDTH - 92), a * .88f);
-        }
-        y += 22;
-        line(0, y, Math.round(GOAL_WIDTH * motion.enter(now, 90, 420)), 2, .32f * a);
-        if (story.getBoolean("personal")) {
-            line(0, y, Math.round(GOAL_WIDTH * motion.enter(now, 85, 430)), 2, a);
-        }
-        y += 10;
-        String title = story.getString("title");
-        if (!title.isEmpty()) {
-            text(title, 0, y, fit(title, .95f, GOAL_WIDTH), a * .78f);
-            y += 14;
-        }
-        String identity = story.getString("identity");
-        text(identity, 0, y, fit(identity, 1f, GOAL_WIDTH), a);
-        y += 15;
-        String task = story.getString("task");
-        int maxLines = 3;
-        for (var row : wrap(task, GOAL_WIDTH)) {
-            if (maxLines-- <= 0 || y > 152) break;
-            if (a > .03f) g.drawString(font, row, 0, y, white(.86f * a), false);
-            y += 11;
-        }
-        text("按 G 打开白榆人物卡", 0, Math.min(166, y + 4), .9f, .68f * a);
+        return (int) (focus * (166 + 80 * r * r * (2 - r))) << 24;
     }
 
     private void luggage(List<ItemStack> items, int selected, int packed, float a) {
@@ -197,7 +258,7 @@ final class PassengerView {
         text("随身行李", 0, 0, 1.45f, a);
         amount(used, "/ " + SIZE, WIDTH, 0, a);
         float turn = motion.turn(now, selected);
-        int capacity = Math.round(WIDTH * motion.enter(now, 205, 420));
+        int capacity = Math.round(WIDTH * motion.enter(now, 140, 420));
         for (int i = 0; i < SIZE; i++) {
             line(i * STEP, 22, Math.min(STEP - 5, capacity - i * STEP), 2, (i < used ? 1 : .32f) * a);
         }
@@ -216,7 +277,7 @@ final class PassengerView {
         right(label, WIDTH, 32, fit(label, .86f, WIDTH - 70), a * .74f);
         for (int i = 0; i < SIZE; i++) {
             var stack = items.get(i);
-            float t = motion.enter(now, 215 + i * 26, 300);
+            float t = motion.enter(now, 155 + i * 24, 300);
             float alpha = a * t;
             int x = 18 + STEP * i;
             float highlight = motion.highlight(now, i);
@@ -243,16 +304,16 @@ final class PassengerView {
         boolean finite = terminus > 0 && terminus != Long.MAX_VALUE;
         double progress = finite ? Math.clamp(meters / terminus, 0, 1) : 0;
         text("列车行程", 0, 0, 1.45f, a);
-        if (finite) amount((int)(100 * progress), "%", ROUTE, 0, a);
+        if (finite) amount((int) (100 * progress), "%", ROUTE, 0, a);
         else right(speed == 0 ? "停车中" : "行驶中", ROUTE, 3, .9f, a);
-        int pos = (int)Math.round(ROUTE * progress);
-        int track = Math.round(ROUTE * motion.enter(now, 260, 420));
+        int pos = (int) Math.round(ROUTE * progress);
+        int track = Math.round(ROUTE * motion.enter(now, 200, 420));
         line(0, 45, track, 2, .39f * a);
         line(0, 45, Math.min(pos, track), 2, a);
-        float coast = motion.enter(now, 245, 440);
+        float coast = motion.enter(now, 185, 440);
         locomotive(Math.clamp(pos - 52, 0, ROUTE - 56) - Math.round(33 * (1 - coast)), 32, a * coast);
         marker(0, 46, true, false, a);
-        marker(ROUTE, 46, progress >= 1, false, a * motion.enter(now, 470, 150));
+        marker(ROUTE, 46, progress >= 1, false, a * motion.enter(now, 410, 150));
         text("始发站", 0, 55, 1, .86f * a);
         if (finite) {
             marker(ROUTE / 2, 46, true, false, (progress >= .5 ? 1 : .45f) * a);
@@ -325,7 +386,7 @@ final class PassengerView {
     }
 
     private float fit(String s, float size, int max) {
-        return Math.min(size, max / (float)Math.max(1, font.width(s)));
+        return Math.min(size, max / (float) Math.max(1, font.width(s)));
     }
 
     private void push(float x, float y, float size) {
