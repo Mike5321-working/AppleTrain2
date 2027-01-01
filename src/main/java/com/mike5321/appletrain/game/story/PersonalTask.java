@@ -48,6 +48,8 @@ interface PersonalTask {
         }
     }
 
+    /** Recomputed from presence after the reconnection window, never an authorisation. */
+    default void absent(java.util.Set<Integer> ids) {}
     boolean includes(int card);
     boolean meet(int first, int second);
     Prompt prompt(int card, boolean late);

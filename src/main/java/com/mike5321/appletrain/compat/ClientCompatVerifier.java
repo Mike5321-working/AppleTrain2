@@ -166,6 +166,42 @@ public final class ClientCompatVerifier {
             ClientStateCache.story=card.copy();
             screen.tick();
             if (storyButton(screen,"职业行动").active) throw new AssertionError("No return to story");
+            var directory=new net.minecraft.nbt.ListTag();
+            for (int i=1;i<=39;i++) {
+                var row=new CompoundTag();
+                row.putInt("id",i);
+                row.putInt("room",i);
+                row.putString("job","乘客"+i);
+                directory.add(row);
+            }
+            card.put("directory",directory);
+            ClientStateCache.story=card.copy();
+            screen.tick();
+            storyButton(screen,"寻人").onPress();
+            storyButton(screen,"约见");
+            storyButton(screen,"下一页").onPress();
+            if (!storyButton(screen,"上一页").active) throw new AssertionError("No directory paging");
+            var search=screen.children().stream().filter(net.minecraft.client.gui.components.EditBox.class::isInstance)
+                    .map(net.minecraft.client.gui.components.EditBox.class::cast).findFirst().orElseThrow();
+            search.setValue("39");
+            screen.tick();
+            ClientStateCache.story=card.copy();
+            ClientStateCache.story.putString("question","test");
+            screen.tick();
+            storyButton(screen,"表决中");
+            if (storyButton(screen,"下一页").active) throw new AssertionError("Room filter");
+            storyButton(screen,"约见");
+            var invites=new net.minecraft.nbt.ListTag();
+            var row=new CompoundTag();
+            row.putBoolean("incoming",true);
+            row.putString("kind","见证");
+            invites.add(row);
+            card.put("invites",invites);
+            ClientStateCache.story=card.copy();
+            screen.tick();
+            storyButton(screen,"提醒1").onPress();
+            storyButton(screen,"确认见证");
+            storyButton(screen,"婉拒");
             var client=Minecraft.getInstance();
             var missing=client.getModelManager().getMissingModel();
             for (int model=0;model<=55;model++) {
@@ -174,7 +210,7 @@ public final class ClientCompatVerifier {
                 var baked=client.getItemRenderer().getModel(stack,null,null,0);
                 if (baked==missing || baked.isCustomRenderer()) throw new AssertionError("Invalid cargo model "+model);
             }
-            AppleTrainMod.LOGGER.info("[CompatVerify] Story controls passed (journey, rehearsal, occupation actions, history, polls, wallet, trade)");
+            AppleTrainMod.LOGGER.info("[CompatVerify] Story controls passed (journey, rehearsal, occupation actions, history, polls, wallet, trade, contacts, invitations)");
         } finally {
             ClientStateCache.story = previous;
         }
@@ -182,7 +218,8 @@ public final class ClientCompatVerifier {
 
     private static Button storyButton(StoryScreen screen, String label) {
         return screen.children().stream().filter(Button.class::isInstance).map(Button.class::cast)
-                .filter(b -> label.equals(b.getMessage().getString())).findFirst().orElseThrow();
+                .filter(b -> label.equals(b.getMessage().getString())).findFirst()
+                .orElseThrow(() -> new AssertionError("Missing button: "+label));
     }
 
     private static void compileGlVertexShader(String label, String glslSource) {

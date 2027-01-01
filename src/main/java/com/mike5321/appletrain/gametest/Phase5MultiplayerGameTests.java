@@ -664,6 +664,7 @@ public final class Phase5MultiplayerGameTests {
                 var me=byId.get(1);
                 UUID id=me.getUUID();
                 var card=trip.card(id);
+                helper.assertTrue(trip.view(id).getList("directory",10).size()==39,"Directory includes every other passenger");
                 var peer=byId.get(card.target());
                 var friend=byId.get(card.friend());
                 if (chapter == 0) {
@@ -1228,6 +1229,170 @@ public final class Phase5MultiplayerGameTests {
             helper.assertFalse(trip.pay(again.player(),smith,1) || trip.reissue(again.player()),"Closed journey immutable");
             helper.succeed();
         } finally {
+            disconnectTestClients(level,clients);
+            resetWorldState(level);
+            trip.setNext(next);
+            trip.requestRehearsal(null);
+        }
+    }
+
+    @GameTest(template = "empty", batch = "baiyu_contacts", timeoutTicks = 400)
+    public static void privateContactsAndAbsence(GameTestHelper helper) {
+        var level=helper.getLevel();
+        var clock=(net.minecraft.world.level.storage.ServerLevelData)level.getLevelData();
+        long initial=clock.getGameTime();
+        var game=level.getData(ModAttachments.GAME_STATE);
+        var trip=level.getData(ModAttachments.JOURNEY);
+        var clients=new ArrayList<TestClient>();
+        int next=trip.nextChapter();
+        var at=Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(2,3,2)));
+        try {
+            for (int i=0;i<4;i++) clients.add(connectTestClient(level,"Desk"+i,at,GameType.ADVENTURE));
+            game.setGameMode(ModGameModes.JOURNEY);
+            game.setMapEffect(ModMapEffects.HARPY_EXPRESS_DAY);
+            game.setGameStatus(GameState.GameStatus.ACTIVE);
+            level.getData(ModAttachments.GAME_TIME).setTime(12000);
+            var players=clients.stream().map(TestClient::player).toList();
+            trip.requestRehearsal(new StoryBook.Rehearsal(1,2));
+            ModGameModes.JOURNEY.initializeGame(level,game,players);
+            var cast=new TreeMap<Integer,ServerPlayer>();
+            players.forEach(p->{ cast.put(trip.card(p.getUUID()).id(),p); equip(helper,trip,p); });
+            var me=cast.get(5);
+            var clerk=cast.get(7);
+            var smith=cast.get(6);
+            var lawyer=cast.get(8);
+            UUID a=me.getUUID(), b=clerk.getUUID(), c=lawyer.getUUID();
+            var directory=trip.view(a).getList("directory",10);
+            helper.assertTrue(directory.size()==3 && directory.getCompound(0).getInt("id")==7
+                    && !directory.getCompound(0).contains("task"),"Only public details, first contact first");
+            trip.locate(me,7);
+            var offer=trip.view(b).getList("invites",10).getCompound(0);
+            String token=offer.getString("token");
+            helper.assertTrue(offer.getBoolean("incoming") && !token.isEmpty()
+                    && trip.view(c).getList("invites",10).isEmpty(),"Private invite");
+            trip.respond(lawyer,token,true);
+            trip.respond(me,token,true);
+            helper.assertFalse(trip.view(a).contains("guide"),"No self or third-party consent");
+            trip.respond(clerk,token,true);
+            helper.assertTrue(trip.view(a).contains("guide") && trip.view(b).contains("guide")
+                    && !trip.view(c).contains("guide"),"Pair only");
+            helper.assertFalse(trip.view(a).getCompound("case").getString("meetings").contains("✓"),"Consent is not evidence");
+            trip.respond(me,token,false);
+            trip.respond(clerk,token,true);
+            helper.assertFalse(trip.view(b).contains("guide"),"Revoked guide cannot be replayed");
+            clock.setGameTime(initial+101);
+            trip.locate(me,7);
+            token=trip.view(b).getList("invites",10).getCompound(0).getString("token");
+            clock.setGameTime(initial+701);
+            trip.respond(clerk,token,true);
+            trip.tick(level);
+            helper.assertTrue(trip.view(a).getList("invites",10).isEmpty() && !trip.view(a).contains("guide"),
+                    "Invitation expires exactly at 30 seconds");
+            trip.locate(me,7);
+            token=trip.view(b).getList("invites",10).getCompound(0).getString("token");
+            trip.respond(clerk,token,true);
+            clock.setGameTime(initial+1901);
+            trip.tick(level);
+            helper.assertFalse(trip.view(a).contains("guide"),"Sharing expires at 60 seconds");
+            for (int id:cast.keySet()) helper.assertTrue(trip.act(cast.get(id),"B02_"+id+"a_1"),"Open case "+id);
+            trip.meet(clerk,me,false);
+            String witness=trip.view(a).getList("invites",10).getCompound(0).getString("token");
+            trip.respond(me,witness,false);
+            trip.respond(me,witness,true);
+            helper.assertFalse(trip.view(a).getCompound("case").getString("meetings").contains("✓"),"Refused invitation stays refused");
+            trip.meet(clerk,me,false);
+            witness=trip.view(a).getList("invites",10).getCompound(0).getString("token");
+            clerk.teleportTo(at.x+9,at.y,at.z);
+            trip.respond(me,witness,true);
+            helper.assertFalse(trip.view(a).getCompound("case").getString("meetings").contains("✓"),"No remote witness");
+            clerk.teleportTo(at.x,at.y,at.z);
+            trip.respond(me,witness,true);
+            helper.assertTrue(trip.view(a).getCompound("case").getString("meetings").contains("✓ 码头代售员"),
+                    "Nearby recipient can accept without aiming back");
+            helper.assertTrue(trip.act(clerk,"B02_7b_1"),"Prepare ticket");
+            String bill=wallet(trip,clerk).getString("bill");
+            helper.assertTrue(trip.trade(clerk,bill,true) && wallet(trip,me).getBoolean("received")
+                    && !wallet(trip,lawyer).contains("party"),"Private pending trade");
+            trip.meet(clerk,smith,false);
+            trip.locate(me,7);
+            trip.respond(clerk,trip.view(b).getList("invites",10).getCompound(0).getString("token"),true);
+            level.getServer().getPlayerList().remove(clerk);
+            helper.assertTrue(!wallet(trip,me).contains("bill") && !trip.trade(me,bill,true)
+                    && !trip.view(a).contains("guide") && trip.view(smith.getUUID()).getList("invites",10).isEmpty()
+                    && wallet(trip,me).getInt("coins")==12,"Leave cancels all pending work");
+            var again=connectTestClient(level,b,clerk.getGameProfile().getName(),at,GameType.ADVENTURE);
+            clients.set(players.indexOf(clerk),again);
+            helper.assertTrue(!trip.view(a).getCompound("case").contains("away") && !trip.trade(me,bill,true)
+                    && again.player().getInventory().countItem(ModItems.STORY_PROP.get())==1,"Reconnect without item duplication or stale bill");
+            helper.assertTrue(trip.pay(me,again.player(),3),"Preview before a peer disconnects");
+            level.getServer().getPlayerList().remove(again.player());
+            helper.assertFalse(wallet(trip,me).contains("bill"),"Cancel even an unsent private preview");
+            witness(me,smith);
+            witness(me,lawyer);
+            witness(smith,lawyer);
+            clock.setGameTime(initial+2500);
+            trip.tick(level);
+            helper.assertFalse(trip.act(smith,"B02_6b_seal"),"No early closure inside grace");
+            clock.setGameTime(initial+2501);
+            trip.tick(level);
+            helper.assertTrue(trip.act(smith,"B02_6b_seal") && trip.act(lawyer,"B02_8b_seal")
+                    && trip.act(me,"B02_5b_seal"),"Offline dependency propagates without forced consent");
+            helper.assertTrue(wallet(trip,me).getInt("coins")==12 && wallet(trip,smith).getInt("coins")==12
+                    && !trip.view(b).getBoolean("personal") && trip.view(a).getBoolean("personal")
+                    && me.getInventory().countItem(ModItems.STORY_PROP.get())==1,"No deed, fee, or absent player's signature");
+            var restored=trip.serializeNBT(level.registryAccess());
+            trip.deserializeNBT(level.registryAccess(),restored);
+            helper.assertTrue(trip.view(a).getBoolean("personal") && !trip.view(a).contains("guide"),
+                    "Durable outcome, transient sharing");
+            helper.succeed();
+        } finally {
+            clock.setGameTime(initial);
+            disconnectTestClients(level,clients);
+            resetWorldState(level);
+            trip.setNext(next);
+            trip.requestRehearsal(null);
+        }
+    }
+
+    @GameTest(template = "empty", batch = "baiyu_absent_singer", timeoutTicks = 400)
+    public static void missingSingerCannotAuthorizePrint(GameTestHelper helper) {
+        var level=helper.getLevel();
+        var clock=(net.minecraft.world.level.storage.ServerLevelData)level.getLevelData();
+        long start=clock.getGameTime();
+        var game=level.getData(ModAttachments.GAME_STATE);
+        var trip=level.getData(ModAttachments.JOURNEY);
+        var clients=new ArrayList<TestClient>();
+        var at=Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(2,3,2)));
+        int next=trip.nextChapter();
+        try {
+            for (int i=0;i<4;i++) clients.add(connectTestClient(level,"Blind"+i,at,GameType.ADVENTURE));
+            game.setGameMode(ModGameModes.JOURNEY);
+            game.setMapEffect(ModMapEffects.HARPY_EXPRESS_DAY);
+            game.setGameStatus(GameState.GameStatus.ACTIVE);
+            level.getData(ModAttachments.GAME_TIME).setTime(12000);
+            trip.requestRehearsal(new StoryBook.Rehearsal(0,1));
+            var players=clients.stream().map(TestClient::player).toList();
+            ModGameModes.JOURNEY.initializeGame(level,game,players);
+            var cast=new TreeMap<Integer,ServerPlayer>();
+            players.forEach(p->{ cast.put(trip.card(p.getUUID()).id(),p); equip(helper,trip,p); });
+            var watch=cast.get(1);
+            var singer=cast.get(2);
+            var leader=cast.get(3);
+            var editor=cast.get(4);
+            helper.assertTrue(trip.act(watch,"door") && trip.act(leader,"offer")
+                    && trip.act(editor,"consult") && trip.act(singer,"brother"),"Initial permissions");
+            level.getServer().getPlayerList().remove(singer);
+            helper.assertFalse(trip.act(editor,"hold") || trip.act(watch,"archive"),"No early closure");
+            clock.setGameTime(start+600);
+            trip.tick(level);
+            helper.assertFalse(trip.act(editor,"print"),"Absence is not consent to publish");
+            helper.assertTrue(trip.act(editor,"hold") && trip.act(leader,"close") && trip.act(watch,"archive"),
+                    "Survivors can independently protect privacy");
+            helper.assertTrue(wallet(trip,editor).getInt("coins")==12 && !trip.view(singer.getUUID()).getBoolean("personal")
+                    && !trip.act(editor,"print"),"No forged permission, publication, or advertising revenue");
+            helper.succeed();
+        } finally {
+            clock.setGameTime(start);
             disconnectTestClients(level,clients);
             resetWorldState(level);
             trip.setNext(next);

@@ -155,7 +155,7 @@ public final class StateSyncManager {
             case POISON -> player.getData(ModAttachments.PLAYER_POISON).serializeNBT(provider);
             case PSYCHO -> player.getData(ModAttachments.PLAYER_PSYCHO).serializeNBT(provider);
             case NOTE -> player.getData(ModAttachments.PLAYER_NOTE).serializeNBT(provider);
-            case STORY -> includePrivate ? player.level().getData(ModAttachments.JOURNEY).view(player.getUUID()) : new CompoundTag();
+            case STORY -> includePrivate ? player.level().getData(ModAttachments.JOURNEY).liveView(player) : new CompoundTag();
             case PLAYER_VARS -> player.getData(ModAttachments.PLAYER_VARS).serializeNBT(provider);
         };
     }

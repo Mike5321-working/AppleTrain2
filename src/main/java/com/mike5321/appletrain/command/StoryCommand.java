@@ -51,6 +51,17 @@ public final class StoryCommand {
                             return builder.buildFuture();
                         })
                         .executes(ctx -> rehearse(ctx.getSource(), StringArgumentType.getString(ctx, "case")))));
+        root.then(Commands.literal("locate").then(Commands.argument("card",IntegerArgumentType.integer(1,40)).executes(ctx -> {
+            var p=ctx.getSource().getPlayerOrException();
+            return tell(p,p.serverLevel().getData(ModAttachments.JOURNEY).locate(p,IntegerArgumentType.getInteger(ctx,"card")));
+        })));
+        for (String verb : new String[]{"accept","decline"}) {
+            root.then(Commands.literal(verb).then(Commands.argument("token",StringArgumentType.word()).executes(ctx -> {
+                var p=ctx.getSource().getPlayerOrException();
+                return tell(p,p.serverLevel().getData(ModAttachments.JOURNEY).respond(p,
+                        StringArgumentType.getString(ctx,"token"),verb.equals("accept")));
+            })));
+        }
         root.then(Commands.literal("reissue").executes(ctx -> {
             var p=ctx.getSource().getPlayerOrException();
             return p.level().getData(ModAttachments.JOURNEY).reissue(p) ? 1 : 0;

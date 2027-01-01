@@ -1,6 +1,8 @@
 # 白榆线 · 钱物与交接
 
-AppleTrain 0.5.1　｜　Minecraft Java 1.21.1　｜　NeoForge 21.1.269
+AppleTrain 0.6.0　｜　Minecraft Java 1.21.1　｜　NeoForge 21.1.269
+
+按 **G** 进入「寻人」约见乘客，前往「提醒」处理邀请。详见[寻人、回应与缺席处理](contacts.md)。
 
 ## 玩家上手
 

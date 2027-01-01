@@ -76,6 +76,8 @@ final class ScriptedCase implements PersonalTask {
     private final Map<String,Step> byKey = new HashMap<>();
     private final Map<String,Integer> answers = new LinkedHashMap<>();
     private final Set<Integer> pairs = new HashSet<>(), witnessed = new HashSet<>(), sealed = new HashSet<>();
+    private Set<Integer> absent = Set.of();
+    @Override public void absent(Set<Integer> ids) { absent = Set.copyOf(ids); }
     private int vote;
 
     ScriptedCase(StoryBook.Chapter ch, int scene, List<Integer> roles, boolean rehearsal) {
@@ -161,7 +163,9 @@ final class ScriptedCase implements PersonalTask {
     private String signatureHint(int id) {
         Set<String> possible = new LinkedHashSet<>();
         for (Step step : script) {
-            if (!includes(step.actor) || step.actor == id) continue;
+            if (!includes(step.actor) || step.actor == id || absent.contains(step.actor)) continue;
+            if (step.after.stream().anyMatch(ref -> byKey.get(ref).actor == id
+                    && sealed.contains(id) && !answers.containsKey(ref))) continue;
             if (answers.containsKey(step.id)) {
                 var signed = JourneyLedger.rule(code+"_"+step.id+"_"+answers.get(step.id));
                 if (step.readers.contains(id) || (signed != null && signed.peer() == id)) continue;
@@ -185,6 +189,23 @@ final class ScriptedCase implements PersonalTask {
                 : "心愿已完成。"+String.join("、",possible)+"可能还要找你签收，请留在附近，留意「待签」。";
     }
 
+    // Only unblock a specific missing dependency. A sealed step is never counted as an answer.
+    private String blockedBy(Step step) {
+        int id = step.actor;
+        var expected = step == paths.get(id).getLast() ? contacts.get(id) : step.meet;
+        for (int peer : expected)
+            if (absent.contains(peer) && !pairs.contains(pair(id,peer))) return job(peer)+"缺席";
+        for (String ref : step.after) {
+            int peer = byKey.get(ref).actor;
+            if (answers.containsKey(ref) || !includes(peer)) continue;
+            if (absent.contains(peer)) return job(peer)+"缺席";
+            if (sealed.contains(peer)) return job(peer)+"未能答复";
+        }
+        if (rehearsal && step.witness && !witnessed.contains(id)
+                && paths.keySet().stream().allMatch(p -> p==id || absent.contains(p))) return "缺少见证人";
+        return "";
+    }
+
     @Override public Prompt prompt(int id, boolean late) {
         Prompt p = new Prompt();
         Step s = next(id);
@@ -195,6 +216,12 @@ final class ScriptedCase implements PersonalTask {
         String wait = waiting(s);
         String prefix = code + "_" + s.id + "_";
         if (!wait.isEmpty()) {
+            String blocker = blockedBy(s);
+            if (started(id) && !blocker.isEmpty()) {
+                p.hint(blocker+"。可等候，也可将心愿以未决收尾。提交后锁定，不转钱物。");
+                p.add(prefix+"seal", "缺席备案，留存未决", () -> sealed.add(id));
+                return p;
+            }
             p.hint(wait);
             if (late && started(id) && !(s.poll && vote == 0))
                 p.add(prefix+"seal", "留存未决，不代签", () -> sealed.add(id));
@@ -203,15 +230,22 @@ final class ScriptedCase implements PersonalTask {
         String audience = s.report ? "行车意见可公开。" : "";
         p.hint(audience + s.prompt + (needsWitness(id) ? witnessHint() : ""));
         boolean needsCounterparty = true;
+        String unavailable = "";
         for (int i=0; i<s.choices.size(); i++) {
             Option option = s.choices.get(i);
             int value = i+1;
             if (!allowed(id,option,false)) continue;
             var rule = JourneyLedger.rule(prefix+value);
             if (rule == null || rule.peer() == 0) needsCounterparty = false;
+            else if (absent.contains(rule.peer())) {
+                unavailable = job(rule.peer());
+                continue;
+            }
             p.add(prefix+value,option.label,() -> answers.put(s.id,value));
         }
-        if (late && needsCounterparty && started(id))
+        if (!unavailable.isEmpty())
+            p.hint(unavailable+"缺席，相关交接暂停。可等候重连，或选择下方的收尾方式。");
+        if ((late || !unavailable.isEmpty()) && needsCounterparty && started(id))
             p.add(prefix+"seal","对方未签，留存未决", () -> sealed.add(id));
         return p;
     }
@@ -275,9 +309,11 @@ final class ScriptedCase implements PersonalTask {
     boolean readyToVote() {
         // The apprentice waits for the photographer's vote-dependent decision (A02).
         // Followers of that decision must not themselves be required to reach a poll.
-        return poll > 0 && paths.keySet().stream().allMatch(this::started)
-                && script.stream().filter(s -> s.report && includes(s.actor)).allMatch(s -> answers.containsKey(s.id))
-                && paths.keySet().stream().map(this::next).anyMatch(s -> s != null && s.poll);
+        return poll > 0 && paths.keySet().stream().allMatch(id -> absent.contains(id) || started(id))
+                && script.stream().filter(s -> s.report && includes(s.actor) && !absent.contains(s.actor)
+                        && !sealed.contains(s.actor)).allMatch(s -> answers.containsKey(s.id))
+                && paths.keySet().stream().filter(id -> !absent.contains(id)).map(this::next)
+                        .anyMatch(s -> s != null && s.poll);
     }
     String reports() {
         List<String> lines = new ArrayList<>();

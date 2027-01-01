@@ -18,6 +18,22 @@ final class ReunionCase implements PersonalTask {
         Notice(String text) { this.text = text; }
     }
 
+    private java.util.Set<Integer> absent = java.util.Set.of();
+    @Override public void absent(java.util.Set<Integer> ids) { absent = java.util.Set.copyOf(ids); }
+
+    private boolean blocked(int card) {
+        return switch (card) {
+            case CLOCK -> absent.contains(SINGER)
+                    || (!arrived && route == Route.RELAY && absent.contains(LEADER))
+                    || (!arrived && route == Route.EDITOR && absent.contains(EDITOR));
+            case SINGER -> absent.contains(CLOCK) || (!arrived && route == Route.EDITOR && absent.contains(EDITOR))
+                    || (!arrived && route == Route.RELAY && absent.contains(LEADER));
+            case LEADER -> absent.contains(SINGER) || (!arrived && absent.contains(route == Route.EDITOR ? EDITOR : CLOCK));
+            case EDITOR -> absent.contains(CLOCK) || absent.contains(SINGER);
+            default -> false;
+        };
+    }
+
     private Place place = Place.NONE;
     private Route route = Route.WAITING;
     private Answer answer = Answer.NONE;
@@ -56,6 +72,7 @@ final class ReunionCase implements PersonalTask {
 
     @Override public Prompt prompt(int card, boolean late) {
         Prompt p = new Prompt();
+        late |= blocked(card);
         switch (card) {
             case CLOCK -> clock(p, late);
             case SINGER -> singer(p, late);
@@ -123,9 +140,9 @@ final class ReunionCase implements PersonalTask {
             p.add("original", "保留匿名原文", () -> permission = Notice.ORIGINAL);
         } else if (route == Route.WAITING) {
             p.hint("决定要见谁。可先找领队互点见证，委托陪同或带话。");
-            p.add("brother", "见钟表匠", () -> route = Route.BROTHER);
-            p.add("editor", "先见编辑", () -> route = Route.EDITOR);
-            if (service != Service.CLOSED) p.add("relay", "托领队报平安", () -> route = Route.RELAY);
+            if (!absent.contains(CLOCK)) p.add("brother", "见钟表匠", () -> route = Route.BROTHER);
+            if (!absent.contains(EDITOR)) p.add("editor", "先见编辑", () -> route = Route.EDITOR);
+            if (service != Service.CLOSED && !absent.contains(LEADER)) p.add("relay", "托领队报平安", () -> route = Route.RELAY);
             p.add("decline", "婉拒并保密", this::refuse);
         } else {
             if (!arrived) {
@@ -145,6 +162,7 @@ final class ReunionCase implements PersonalTask {
             } else {
                 p.hint("等钟表匠核对暗号。");
             }
+            if (blocked(SINGER)) p.hint("约见对象缺席。可以等候，也可停止会面并保密。");
             p.add("decline", "停止会面并保密", this::refuse);
         }
     }

@@ -4,6 +4,7 @@ import com.mike5321.appletrain.api.ModRoles;
 import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.game.mapeffect.HarpyExpressTrainMapEffect;
 import com.mike5321.appletrain.game.story.StoryBook.*;
+import com.mike5321.appletrain.game.story.JourneyContacts.Kind;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.sync.PlayerStateKind;
 import com.mike5321.appletrain.state.sync.StateSyncManager;
@@ -29,9 +30,13 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         int vote;
         Entry(Card card, String player) { this.card = card; this.player = player; }
     }
-    private record Request(UUID recipient, long expires, boolean repair, boolean attestation) {}
+
     private final Map<UUID,Entry> seats = new LinkedHashMap<>();
-    private final Map<UUID,Request> requests = new HashMap<>();
+    private final JourneyContacts contacts = new JourneyContacts();
+    // The world clock keeps ticking while the round clock can be paused.
+    private final Map<Integer,Long> offline = new HashMap<>();
+    private final Set<Integer> absent = new HashSet<>();
+    private boolean checkPresence;
     private static final class CaseSlot {
         final PersonalTask task;
         int waitingSince;
@@ -94,9 +99,12 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         duration = Math.max(1, level.getData(ModAttachments.GAME_TIME).getTime());
         resolved = slowMask = restoreTicks = 0;
         voting = repaired = concluded = substitute = false;
-        requests.clear();
+        contacts.clear();
+        offline.clear();
+        absent.clear();
         var last = new HashMap<>(seats);
         seats.clear();
+        checkPresence = false;
         Random rng = new Random(level.random.nextLong());
         var cards = new ArrayList<>(rehearsal ? trial.cast() : book().deal(players.size(), rng));
         var shuffled = new ArrayList<>(players);
@@ -119,7 +127,7 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         level.players().forEach(JourneyState::sync);
     }
 
-    private static void sync(ServerPlayer p) {
+    static void sync(ServerPlayer p) {
         StateSyncManager.syncPlayerState(p, PlayerStateKind.STORY);
     }
     private void announce(ServerLevel level, String text) {
@@ -155,6 +163,146 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         };
     }
 
+    private boolean lostFriend(Entry e) {
+        Entry friend = contact(e);
+        return !rehearsal && e.secondary == null && friend != null && absent.contains(friend.card.id());
+    }
+
+    private int relation(Entry e, Entry other, Entry friend) {
+        if (other.card.id()==e.card.target()) return 0;
+        if (other.card.scene()==e.card.scene()) return 1;
+        return other==friend ? 2 : 3;
+    }
+
+    private void directory(Entry e, CompoundTag view) {
+        var list = new ListTag();
+        Entry friend = rehearsal ? null : contact(e);
+        var order = Comparator.<Entry>comparingInt(o -> relation(e,o,friend)).thenComparingInt(o -> o.card.id());
+        for (Entry other : seats.values().stream().filter(o -> o!=e).sorted(order).toList()) {
+            int id = other.card.id();
+            var row = new CompoundTag();
+            row.putInt("id",id);
+            row.putString("job",other.card.job());
+            row.putString("name",other.card.name());
+            row.putString("player",other.player);
+            row.putInt("room",other.card.room());
+            row.putInt("relation",relation(e,other,friend));
+            if (offline.containsKey(id)) row.putLong("offline",offline.get(id));
+            list.add(row);
+        }
+        view.put("directory", list);
+        contacts.project(e.card.id(),view,id -> find(id).card.job()+" "+find(id).player);
+        if (lostFriend(e)) view.putBoolean("friendAway",true);
+    }
+
+    public CompoundTag liveView(ServerPlayer player) {
+        var tag = view(player.getUUID());
+        if (tag.contains("directory"))
+            contacts.toast(card(player.getUUID()).id(),tag,player.level().getGameTime());
+        return tag;
+    }
+
+    private void flush(ServerLevel level) {
+        contacts.flush(level.players(),p -> {
+            Card c=card(p.getUUID());
+            return c==null ? -1 : c.id();
+        });
+    }
+
+    private void presenceChanged(ServerLevel level, Entry changed, String message) {
+        for (var slot : cases.values()) slot.task.absent(absent);
+        for (ServerPlayer p : level.players()) {
+            Entry e = seats.get(p.getUUID());
+            if (e==null || offline.containsKey(e.card.id())) continue;
+            if (e!=changed && (e.card.scene()==changed.card.scene() || (!rehearsal && contact(e)==changed)))
+                contacts.notice(e.card.id(), changed.card.job()+message,level.getGameTime());
+            sync(p);
+        }
+    }
+
+    private void tickContacts(ServerLevel level) {
+        long now=level.getGameTime();
+        if (checkPresence || now%20==0) {
+            checkPresence=false;
+            for (var seat : seats.entrySet()) {
+                var e=seat.getValue();
+                var p=level.getPlayerByUUID(seat.getKey());
+                if (p==null && !offline.containsKey(e.card.id())) away(level,e);
+                if (p instanceof ServerPlayer online && offline.containsKey(e.card.id()) && active(online)) back(level,e);
+            }
+        }
+        for (var left : offline.entrySet()) {
+            if (now>=left.getValue() && absent.add(left.getKey()))
+                presenceChanged(level,find(left.getKey()),"仍缺席，请查看行动页或故交页。");
+        }
+        contacts.tick(now,id -> participant(level,id));
+        flush(level);
+    }
+
+    private void away(ServerLevel level, Entry e) {
+        int id=e.card.id();
+        if (offline.putIfAbsent(id,level.getGameTime()+600)!=null) return;
+        contacts.leave(id,level.getGameTime());
+        if (ledger!=null) {
+            for (var b:ledger.involving(id)) cancel(level,b,"一方离线，已取消请求。");
+        }
+        presenceChanged(level,e,"离线。保留 30 秒，未签单据已取消。");
+    }
+
+    private void back(ServerLevel level, Entry e) {
+        if (offline.remove(e.card.id())==null) return;
+        absent.remove(e.card.id());
+        presenceChanged(level,e,"已回来，未结事项可重新发起。");
+    }
+
+    /** A directory request only opens a private, revocable invitation. */
+    public String locate(ServerPlayer p,int id) {
+        if (!active(p)) return "当前无法寻人。";
+        var level=p.serverLevel();
+        var other=participant(level,id);
+        if (p==other || !active(other) || offline.containsKey(id)) return "该乘客暂不在线。";
+        int from=card(p.getUUID()).id();
+        String result=contacts.invite(from,id,Kind.FIND,level.getGameTime());
+        if (!result.isEmpty()) contacts.notice(from,result,level.getGameTime());
+        flush(level);
+        return result.isEmpty() ? "已邀请"+find(id).card.job()+"，等待对方同意。" : result;
+    }
+
+    public String respond(ServerPlayer p, String token, boolean accept) {
+        if (!active(p)) return "当前无法回应。";
+        ServerLevel level=p.serverLevel();
+        long now=level.getGameTime();
+        int id=card(p.getUUID()).id();
+        var guide=contacts.guide(id);
+        if (!accept && guide!=null && guide.token().equals(token)) {
+            contacts.close(guide,"已结束寻人，停止共享。",now);
+            flush(level);
+            return "已结束寻人。";
+        }
+        var i=contacts.byToken(id,token,now);
+        if (i==null || (accept && i.to()!=id)) return "邀请已失效或不属于你。";
+        if (!accept) {
+            String reason=i.kind().label+(i.from()==id ? "邀请已撤回。" : "邀请已婉拒。");
+            contacts.close(i,reason,now);
+            flush(level);
+            return reason;
+        }
+        ServerPlayer other=participant(level,i.from());
+        if (!active(other)) return "对方已经离开。";
+        if (i.kind()==Kind.FIND) {
+            contacts.startGuide(i,now,n -> participant(level,n));
+            flush(level);
+            return "双方已同意。60 秒内可以互看方向和距离。";
+        }
+        if (!nearby(p,other)) {
+            String reason="请靠近到五格内并保持视线无遮挡。";
+            contacts.notice(id,reason,now);
+            flush(level);
+            return reason;
+        }
+        return meet(p,other,i.kind()==Kind.REPAIR,i);
+    }
+
     /** No hidden vote, identity tag or progress belonging to another player is included. */
     public CompoundTag view(UUID owner) {
         CompoundTag tag = new CompoundTag();
@@ -165,6 +313,7 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         CompoundTag badges = new CompoundTag();
         seats.forEach((id, person) -> badges.putString(id.toString(), person.card.job()+" · "+person.card.name()));
         tag.put("badges",badges);
+        if (!concluded) directory(e,tag);
         tag.putString("title", ch.code()+" · "+ch.title()+"  /  "+ch.scenes().get(c.scene()-1));
         tag.putString("intro", ch.date()+" · "+ch.trip()+"   "+ch.intro());
         tag.putString("identity", c.room()+" 号房  "+c.name()+" · "+c.job()+"  #"+c.goal()+"  #"+c.action());
@@ -182,12 +331,22 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
                     .sorted(Comparator.comparingInt(person -> person.card.id()))
                     .map(person -> person.card.job() + " " + person.player).toList());
             roleView.putString("cast", cast);
+            for (Entry other : seats.values()) {
+                if (other==e || other.card.scene()!=c.scene() || !offline.containsKey(other.card.id())) continue;
+                roleView.putString("away",other.card.job());
+                roleView.putLong("until",offline.get(other.card.id()));
+                if (!absent.contains(other.card.id())) break;
+            }
             tag.put("case", roleView);
         }
         if (ledger != null) {
             var wallet = ledger.view(c.id());
             int other = wallet.getInt("other");
-            if (wallet.contains("bill")) wallet.putString("partner",other == 0 ? "站务柜台" : describe(find(other)));
+            if (wallet.contains("bill")) {
+                wallet.putString("partner",other == 0 ? "站务柜台" : describe(find(other)));
+                wallet.putString("party",other == 0 ? "站务柜台" : find(other).card.job()+" "+find(other).player);
+                wallet.putBoolean("received",ledger.bill(c.id()).rule.actor()!=c.id());
+            }
             wallet.remove("other");
             tag.put("wallet",wallet);
             var scene = tag.getCompound("case");
@@ -212,6 +371,8 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         if (!concluded && !rehearsal && hasTask(e) && personal && !success)
             tag.putString("remaining", resolved >= c.event() ? "还差故交见证 · "+tag.getString("friend")
                     : "还需故交见证，或等行车表决符合你的期望。");
+        if (!concluded && personal && lostFriend(e) && !success)
+            tag.putString("remaining","故交缺席，可与其他案件的乘客互相见证。");
         tag.putBoolean("success", success);
         tag.putBoolean("rehearsal", rehearsal);
         tag.putString("result", (personal ? "✓" : "○") + " 心愿" + (rehearsal ? " · 单案试演" :
@@ -273,11 +434,13 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
     public void tick(ServerLevel level) {
         var game=level.getData(ModAttachments.GAME_STATE);
         if (game.getGameStatus()!=GameState.GameStatus.ACTIVE) return;
+        if (!concluded) tickContacts(level);
         if (ledger != null) for (var bill : ledger.expired(level.getGameTime()))
             cancel(level,bill,"钱物请求已过期，未移交财物。");
         int remaining=level.getData(ModAttachments.GAME_TIME).getTime();
         if (remaining<=0 || seats.isEmpty() || concluded ||
-                (rehearsal && seats.values().stream().allMatch(this::complete))) {
+                (rehearsal && absent.size()<seats.size()
+                        && seats.values().stream().allMatch(e -> complete(e) || absent.contains(e.card.id())))) {
             finish(level);
             GameFunctions.stopGame(level);
             return;
@@ -289,7 +452,7 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
             var ev=book().events().get(pollNumber()-1);
             announce(level,ev.question()+" 请打开人物卡表决。");
         }
-        if (voting && (elapsed>=deadline() || rehearsal && seats.values().stream().allMatch(e -> e.vote != 0)))
+        if (voting && (elapsed>=deadline() || rehearsal && seats.values().stream().allMatch(e -> e.vote != 0 || absent.contains(e.card.id()))))
             resolve(level);
         // Other cases cannot reset this case's inactivity window.
         if (elapsed >= duration * 7 / 10) for (CaseSlot slot : cases.values()) {
@@ -396,6 +559,7 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
             var rule = JourneyLedger.rule(key);
             if (rule != null) {
                 if (rule.actor()!=id || rule.peer()!=0 && find(rule.peer())==null) return false;
+                if (offline.containsKey(rule.peer())) return refuse(p,"对方暂时离线，交接尚未发起。");
                 ledger.preview(new JourneyLedger.Bill(rule,key,p.level().getGameTime()));
                 sync(p);
                 return true;
@@ -441,6 +605,7 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         for (var p : level.players()) {
             var e=seats.get(p.getUUID());
             if (e!=null && (e.card.id()==b.rule.actor() || b.sent && e.card.id()==b.rule.peer())) {
+                contacts.notice(e.card.id(),line,level.getGameTime());
                 sync(p);
                 p.sendSystemMessage(Component.literal("§6白榆钱物 · §r"+line));
             }
@@ -452,11 +617,10 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
     }
     public void leave(ServerPlayer p) {
         Entry e=seats.get(p.getUUID());
-        if (ledger==null || e==null) return;
-        var b=ledger.bill(e.card.id());
-        if (b!=null) cancel(p.serverLevel(),b,"一方离线，已取消请求。");
+        if (e!=null && !concluded) away(p.serverLevel(),e);
     }
     public void reconcile(ServerPlayer p) {
+        if (active(p)) back(p.serverLevel(),seats.get(p.getUUID()));
         if (ledger==null || !active(p)) {
             JourneyLedger.clear(p);
             return;
@@ -541,6 +705,10 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
     }
 
     public String meet(ServerPlayer p, ServerPlayer other, boolean repair) {
+        return meet(p,other,repair,null);
+    }
+
+    private String meet(ServerPlayer p, ServerPlayer other, boolean repair, JourneyContacts.Invite expected) {
         if (!active(p) || !active(other) || p==other || p.level()!=other.level()
                 || p.distanceToSqr(other)>25 || !p.hasLineOfSight(other)) return "请与同趟乘客在五格内面对面确认。";
         UUID a=p.getUUID(), b=other.getUUID();
@@ -549,26 +717,42 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
             if (repaired || delays()==0) return "当前无需抢修，或本局已经抢修过。";
             if (left.card.scene()==right.card.scene() ||
                     !(isCrew(left,right) || isCrew(right,left))) return "需由不同事件的抢修者和担保人共同确认。";
-        } else if (!substitute && left.card.scene()!=right.card.scene() && !needsWitness(left) && !needsWitness(right)
+        } else if (!substitute && !lostFriend(left) && !lostFriend(right) && left.card.scene()!=right.card.scene() && !needsWitness(left) && !needsWitness(right)
                 && contact(left)!=right && contact(right)!=left) {
             return "请先和同一事件的人或故交交谈。最后三成时间可以转托。";
         }
         long now=p.level().getGameTime();
         boolean attestation = !repair && left.card.scene()!=right.card.scene() && (needsWitness(left) || needsWitness(right));
-        Request mutual=requests.get(b);
-        if (mutual==null || !mutual.recipient.equals(a) || mutual.expires<now || mutual.repair!=repair
-                || mutual.attestation != attestation) {
-            Request previous=requests.get(a);
-            if (previous!=null && previous.expires>now+560) return "请稍候再发邀请。";
-            requests.put(a,new Request(b,now+600,repair,attestation));
-            String action=repair?"联手抢修":attestation
-                    ? "提供案外见证（不计故交）" : "互相见证";
-            other.sendSystemMessage(Component.literal("§6"+left.player+" 邀你"+action+"，请在 30 秒内面向对方，打开人物卡确认。"));
-            other.displayClientMessage(Component.literal(left.player+" 邀你"+action),true);
-            return "已邀请 "+right.player+"，请对方在 30 秒内做同一操作。";
+        Kind kind=repair ? Kind.REPAIR : attestation ? Kind.EXTRA : Kind.MEET;
+        int from=left.card.id(), to=right.card.id();
+        var mutual=contacts.incoming(to,from,kind,now);
+        if (expected!=null && mutual!=expected) {
+            contacts.close(expected,"见证用途已变化，请重新邀请。",now);
+            flush(p.serverLevel());
+            return "见证用途已变化，请重新邀请。";
         }
-        requests.remove(a);
-        requests.remove(b);
+        if (mutual==null) {
+            String error=contacts.invite(from,to,kind,now);
+            if (!error.isEmpty()) {
+                contacts.notice(from,error,now);
+                flush(p.serverLevel());
+                return error;
+            }
+            flush(p.serverLevel());
+            String action=repair?"联手抢修":attestation ? "提供案外见证（不计故交）" : "互相见证";
+            other.sendSystemMessage(Component.literal("§6"+left.player+" 邀你"+action+"，30 秒内打开人物卡的提醒回应。"));
+            return "已邀请 "+right.player+"，请对方在 30 秒内回应。";
+        }
+        contacts.remove(mutual);
+        String result=completeMeeting(p,other,left,right,a,b,repair,attestation);
+        contacts.notice(from,result,now);
+        contacts.notice(to,result,now);
+        flush(p.serverLevel());
+        return result;
+    }
+
+    private String completeMeeting(ServerPlayer p, ServerPlayer other, Entry left, Entry right,
+                                   UUID a, UUID b, boolean repair, boolean attestation) {
         if (repair) {
             repaired=true;
             announce(p.serverLevel(),"抢修完成，追回一格误点。已作出的选择保留。");
@@ -619,12 +803,12 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         if (hasTask(self)) {
             // No witness or late substitute can sign a personal decision.
             if (self.secondary == null && self.card.scene() != other.card.scene()
-                    && (contact(self) == other || substitute)) self.secondary = partner;
+                    && (contact(self) == other || substitute || lostFriend(self))) self.secondary = partner;
             return;
         }
         if (self.primary==null && self.card.scene()==other.card.scene()) self.primary=partner;
         else if (self.secondary==null && contact(self)==other) self.secondary=partner;
-        else if (substitute) {
+        else if (substitute || lostFriend(self)) {
             if (self.primary==null) self.primary=partner;
             else if (self.secondary==null) self.secondary=partner;
         }
@@ -635,7 +819,9 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         if (restoreTicks>0) level.getData(ModAttachments.TRAIN_STATE).setSpeed(priorSpeed);
         restoreTicks=0;
         voting=false;
-        requests.clear();
+        contacts.clear();
+        offline.clear();
+        absent.clear();
         concluded=true;
         if (ledger!=null) ledger.close();
         level.getData(ModAttachments.ROUND_END).setOutcome(rehearsal ? "试演结束" : ending());
@@ -694,8 +880,11 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
 
     @Override public void deserializeNBT(@NotNull HolderLookup.Provider provider,@NotNull CompoundTag t) {
         seats.clear();
-        requests.clear();
+        contacts.clear();
+        offline.clear();
+        absent.clear();
         cases.clear();
+        checkPresence = true;
         rehearsal = t.getBoolean("rehearsal");
         requested = Rehearsal.parse(t.getString("trial"));
         if (t.getBoolean("rehearsalRequested")) requested = new Rehearsal(0,1);

@@ -263,6 +263,10 @@ final class JourneyLedger {
         bills.remove(bill.rule.actor,bill);
         bills.remove(bill.rule.peer,bill);
     }
+    // An unsent preview only occupies the sender's slot, but also depends on its future signer.
+    List<Bill> involving(int id) {
+        return bills.values().stream().filter(b -> b.rule.actor==id || b.rule.peer==id).distinct().toList();
+    }
     List<Bill> expired(long now) {
         return bills.values().stream().filter(b -> now >= b.expires).distinct().toList();
     }
