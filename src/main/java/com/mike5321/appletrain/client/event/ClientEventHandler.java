@@ -6,6 +6,7 @@ import com.mike5321.appletrain.client.gui.LobbyPlayersRenderer;
 import com.mike5321.appletrain.client.gui.MoodRenderer;
 import com.mike5321.appletrain.client.gui.RoleNameRenderer;
 import com.mike5321.appletrain.client.gui.StoryScreen;
+import com.mike5321.appletrain.registry.ModItems;
 import com.mike5321.appletrain.client.gui.StoreRenderer;
 import com.mike5321.appletrain.client.gui.TimeRenderer;
 import com.mike5321.appletrain.client.screen.LimitedInventoryScreen;
@@ -235,10 +236,19 @@ public final class ClientEventHandler {
     }
 
     private static void onInteractionKeyTriggered(InputEvent.InteractionKeyMappingTriggered event) {
-        if (!event.isAttack()) {
-            return;
-        }
         Minecraft minecraft = Minecraft.getInstance();
+        if (event.isUseItem() && minecraft.player!=null && minecraft.screen==null && ClientStateCache.story.contains("wallet")) {
+            var stack=minecraft.player.getMainHandItem();
+            boolean purse=stack.is(ModItems.STORY_PURSE.get());
+            if (purse || stack.is(ModItems.STORY_PROP.get())) {
+                minecraft.setScreen(new StoryScreen(purse));
+                minecraft.options.keyUse.setDown(false);
+                event.setSwingHand(false);
+                event.setCanceled(true);
+                return;
+            }
+        }
+        if (!event.isAttack()) return;
         if (minecraft.player != null && minecraft.player.getMainHandItem().getItem() instanceof AttackUseItem attackUseItem) {
             attackUseItem.triggerAttackUseClient(minecraft.player);
             PacketDistributor.sendToServer(AttackUsePayload.INSTANCE);

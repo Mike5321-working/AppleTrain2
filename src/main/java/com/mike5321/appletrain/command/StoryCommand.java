@@ -23,6 +23,7 @@ public final class StoryCommand {
             for (String field : new String[]{"title","identity","task","target","line","friend","memory","action","wish","question","reports","result","end"}) {
                 if (view.contains(field)) tell(p,view.getString(field));
             }
+            showWallet(p,view);
             if (view.contains("case")) {
                 var scene = view.getCompound("case");
                 tell(p, scene.getString("cast"));
@@ -50,6 +51,24 @@ public final class StoryCommand {
                             return builder.buildFuture();
                         })
                         .executes(ctx -> rehearse(ctx.getSource(), StringArgumentType.getString(ctx, "case")))));
+        root.then(Commands.literal("reissue").executes(ctx -> {
+            var p=ctx.getSource().getPlayerOrException();
+            return p.level().getData(ModAttachments.JOURNEY).reissue(p) ? 1 : 0;
+        }));
+        root.then(Commands.literal("pay").then(Commands.argument("recipient",EntityArgument.player())
+                .then(Commands.argument("coins",IntegerArgumentType.integer(1,99)).executes(ctx -> {
+                    var p=ctx.getSource().getPlayerOrException();
+                    var trip=p.level().getData(ModAttachments.JOURNEY);
+                    if (!trip.pay(p,EntityArgument.getPlayer(ctx,"recipient"),IntegerArgumentType.getInteger(ctx,"coins"))) return 0;
+                    showWallet(p,trip.view(p.getUUID()));
+                    return 1;
+                }))));
+        for (String verb : new String[]{"confirm","cancel"}) {
+            root.then(Commands.literal(verb).then(Commands.argument("bill",StringArgumentType.word()).executes(ctx -> {
+                var p=ctx.getSource().getPlayerOrException();
+                return p.level().getData(ModAttachments.JOURNEY).trade(p,StringArgumentType.getString(ctx,"bill"),verb.equals("confirm")) ? 1 : 0;
+            })));
+        }
         root.then(Commands.literal("act").then(Commands.argument("action", StringArgumentType.word())
                 .executes(ctx -> {
                     var player = ctx.getSource().getPlayerOrException();
@@ -58,7 +77,12 @@ public final class StoryCommand {
                         tell(player, "这项操作现在不可用，请查看自己人物卡上的下一步。");
                         return 0;
                     }
-                    var scene = journey.view(player.getUUID()).getCompound("case");
+                    var state = journey.view(player.getUUID());
+                    if (state.getCompound("wallet").contains("bill")) {
+                        showWallet(player,state);
+                        return 1;
+                    }
+                    var scene = state.getCompound("case");
                     return tell(player, "职业行动 · " + scene.getString("next"));
                 })));
         for (String choice:new String[]{"slow","go"}) {
@@ -96,6 +120,19 @@ public final class StoryCommand {
         if (GameFunctions.startRehearsal(source.getLevel(),trial)) return 1;
         source.sendFailure(Component.literal("请回到大厅。" + trial.code() + " 的准备区需要恰好 " + trial.cast().size() + " 人。"));
         return 0;
+    }
+
+    private static void showWallet(ServerPlayer p, net.minecraft.nbt.CompoundTag view) {
+        if (!view.contains("wallet")) return;
+        var w=view.getCompound("wallet");
+        tell(p,"钱物 · "+w.getInt("coins")+" 枚铜币　"+w.getString("lots"));
+        if (!w.getBoolean("opened")) tell(p,"请手持「"+w.getString("prop")+"」发起首条行动。");
+        if (w.contains("bill")) {
+            tell(p,w.getString("partner")+" · "+w.getString("summary"));
+            String token=w.getString("bill");
+            if (!w.getBoolean("waiting")) tell(p,w.getString("confirm")+"  /appletrain:story confirm "+token);
+            tell(p,"取消  /appletrain:story cancel "+token);
+        }
     }
 
     private static int tell(ServerPlayer p,String text) {

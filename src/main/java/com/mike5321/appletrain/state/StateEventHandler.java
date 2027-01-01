@@ -172,12 +172,14 @@ public final class StateEventHandler {
                 }
             }
 
+            serverLevel.getData(ModAttachments.JOURNEY).reconcile(serverPlayer);
             StateSyncManager.syncAllToPlayerOnJoin(serverPlayer);
         }
     }
 
     private static void onPlayerLoggedOut(final PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer serverPlayer) {
+            serverPlayer.serverLevel().getData(ModAttachments.JOURNEY).leave(serverPlayer);
             PlayerPsychoState psycho = serverPlayer.getData(ModAttachments.PLAYER_PSYCHO);
             if (psycho.getPsychoTicks() > 0) {
                 GameState gameState = serverPlayer.serverLevel().getData(ModAttachments.GAME_STATE);

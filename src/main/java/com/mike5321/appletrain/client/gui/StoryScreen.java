@@ -15,13 +15,18 @@ import net.minecraft.world.phys.EntityHitResult;
 /** Local, private ticket with a contextual occupation page. All mutations are verified on the server. */
 public final class StoryScreen extends Screen {
     private static final int GOLD=0xFFF5CC84, WHITE=0xFFF6F1DF, MINT=0xFF9EDFCC;
-    private int tab, left, top, span, bottom, historyOffset;
+    private int tab, left, top, span, bottom, historyOffset, receiptOffset;
     private CompoundTag data;
     private String target;
 
     public StoryScreen() {
         super(Component.literal("白榆线 · 人物卡"));
-        tab = ClientStateCache.story.contains("question") ? 2 : 0;
+        tab = ClientStateCache.story.getCompound("wallet").contains("bill") ? 5 : ClientStateCache.story.contains("question") ? 2 : 0;
+    }
+
+    public StoryScreen(boolean purse) {
+        this();
+        tab = purse || ClientStateCache.story.getCompound("wallet").contains("bill") ? 5 : 3;
     }
 
     @Override protected void init() {
@@ -37,9 +42,18 @@ public final class StoryScreen extends Screen {
         int[] pages = scripted ? (rehearsal ? new int[]{0,3,4,2} : new int[]{0,3,4,1,2})
                 : rehearsal ? new int[]{0,3,2} : personal ? new int[]{0,3,1,2} : new int[]{0,1,2};
         if ((tab == 3 && !personal) || (tab == 1 && rehearsal) || (tab == 4 && !scripted)) tab = 0;
+        if (data.contains("wallet")) {
+            pages=java.util.Arrays.copyOf(pages,pages.length+1);
+            pages[pages.length-1]=5;
+        } else if (tab==5) tab=0;
         int column = span / pages.length;
         String[] tabs = {"人物与心愿", "故交与行动", data.contains("question") ? "表决中" :
-                rehearsal ? "试演结局" : "行车与结局", actionTab, "往来"};
+                rehearsal ? "试演结局" : "行车与结局", actionTab, "往来", data.getCompound("wallet").contains("bill") ? "待签" : "钱物"};
+        if (column<55) {
+            tabs[0]="人物";
+            tabs[1]="故交";
+            if (!data.contains("question")) tabs[2]="结局";
+        }
         for(int i=0;i<pages.length;i++){
             int page=pages[i];
             var button=Button.builder(Component.literal(tabs[page]),b->{tab=page;rebuildWidgets();})
@@ -62,11 +76,15 @@ public final class StoryScreen extends Screen {
             }
             return;
         }
-        if (data.getBoolean("finished")) return;
         target="";
         if(minecraft.player!=null && ProjectileUtil.getHitResultOnViewVector(minecraft.player,
                 e->e instanceof Player p && !p.isSpectator(),5.0) instanceof EntityHitResult hit && hit.getEntity() instanceof Player p)
             target=p.getGameProfile().getName();
+        if (tab==5) {
+            walletButtons();
+            return;
+        }
+        if (data.getBoolean("finished")) return;
         if(tab==2 && data.contains("question")) {
             choice(0,data.getString("slow")+"  +1","slow",data.getInt("vote")==1);
             choice(1,data.getString("go")+"  +0","go",data.getInt("vote")==-1);
@@ -79,7 +97,7 @@ public final class StoryScreen extends Screen {
                 int w = span / 2 - 2;
                 addRenderableWidget(Button.builder(Component.literal(scene.getString("label" + i)), b -> {
                     if (minecraft.player != null) minecraft.player.connection.sendCommand("appletrain:story act " + key);
-                    b.active = false;
+                    // The authoritative response rebuilds the page. Keep retries possible on refusal.
                 }).bounds(left + i % 2 * (w + 4), bottom - 46 + row * 24, w, 20).build());
             }
             if (count <= 2) {
@@ -95,6 +113,70 @@ public final class StoryScreen extends Screen {
             else choice(1, "行车表决", "", false);
         }
     }
+    private void walletButton(int x,int y,int w,String label,String cmd,boolean enabled) {
+        var b=Button.builder(Component.literal(label),v->{
+            if (minecraft.player!=null) minecraft.player.connection.sendCommand("appletrain:story "+cmd);
+        }).bounds(x,y,w,20).build();
+        b.active=enabled;
+        addRenderableWidget(b);
+    }
+
+    private int receiptRows() { return Math.max(1,(bottom-top-147)/12); }
+    private java.util.List<net.minecraft.util.FormattedCharSequence> receipts() {
+        var wallet=data.getCompound("wallet");
+        String items=wallet.getString("lots"), history=wallet.getString("history");
+        String body="持有 · "+(items.isBlank()?"无":items)+"\n"+(history.isBlank()?"还没有收付记录。":history);
+        return font.split(Component.literal(body),span-12);
+    }
+
+    private void walletButtons() {
+        var w=data.getCompound("wallet");
+        String token=w.getString("bill");
+        if (!token.isEmpty()) {
+            walletButton(left,bottom-22,span/2-2,w.getString("confirm"),"confirm "+token,!w.getBoolean("waiting"));
+            walletButton(left+span/2+2,bottom-22,span/2-2,"取消或拒绝","cancel "+token,true);
+            return;
+        }
+        int size=receipts().size(), rows=receiptRows();
+        receiptOffset=Math.clamp(receiptOffset,0,Math.max(0,size-1));
+        for (int i=0;i<2;i++) {
+            int delta=i==0 ? -rows : rows;
+            var page=Button.builder(Component.literal(i==0 ? "上一页" : "下一页"),v->{
+                receiptOffset+=delta;
+                rebuildWidgets();
+            }).bounds(left+i*span/4,bottom-22,span/4-2,20).build();
+            page.active=i==0 ? receiptOffset>0 : receiptOffset+rows<size;
+            addRenderableWidget(page);
+        }
+        if (data.getBoolean("finished")) return;
+        walletButton(left+span/2,bottom-22,span/2,"按账本补领","reissue",true);
+        int i=0;
+        for (int price : new int[]{1,3,6}) {
+            walletButton(left+i++*span/3,bottom-46,span/3-2,"转 "+price+" 枚","pay "+target+" "+price,
+                    !target.isEmpty() && price<=w.getInt("coins"));
+        }
+    }
+
+    private void renderWallet(GuiGraphics g,int y) {
+        var w=data.getCompound("wallet");
+        y=line(g,y,"白榆钱袋　"+w.getInt("coins")+" 枚铜币　·　本趟有效",GOLD);
+        if (w.contains("bill")) {
+            y=line(g,y,w.getString("partner"),WHITE);
+            y=line(g,y,w.getString("summary"),MINT);
+            long leftTicks=minecraft.level==null?600:w.getLong("expires")-minecraft.level.getGameTime();
+            y=line(g,y,"剩余 "+Math.max(0,(leftTicks+19)/20)+" 秒　·　取消不扣款、不推进任务",GOLD);
+            line(g,y,"柜台由本人确认。与乘客交接须双方五格内确认。",WHITE);
+        } else {
+            if (!data.getBoolean("finished"))
+                y=line(g,y,target.isEmpty()?"转账请先对准乘客再开卡。◇ 代表要办理收付。":"自愿转账给 "+target+" · 不抵任务款",MINT);
+            var lines=receipts();
+            for (int i=receiptOffset;i<Math.min(lines.size(),receiptOffset+receiptRows());i++) {
+                g.drawString(font,lines.get(i),left+6,y,WHITE,false);
+                y+=12;
+            }
+        }
+    }
+
     private void choice(int col,String label,String cmd,boolean disabled) {
         int w=span/2-2;
         var b=Button.builder(Component.literal(label),v->{
@@ -109,8 +191,13 @@ public final class StoryScreen extends Screen {
     @Override public void tick() {
         if (ClientStateCache.story.isEmpty()) { onClose(); return; }
         if (data!=ClientStateCache.story) {
-            if ((tab != 3 && ClientStateCache.story.contains("question") && !data.contains("question"))
-                    || ClientStateCache.story.getBoolean("finished")) tab=2;
+            var incoming=ClientStateCache.story;
+            boolean hadBill=data.getCompound("wallet").contains("bill");
+            boolean hasBill=incoming.getCompound("wallet").contains("bill");
+            if (incoming.getBoolean("finished")) tab=2;
+            else if (hasBill && !hadBill) tab=5;
+            else if (tab==5 && hadBill && !hasBill) { tab=3; receiptOffset=0; }
+            else if (tab!=3 && tab!=5 && incoming.contains("question") && !data.contains("question")) tab=2;
             rebuildWidgets();
         }
     }
@@ -133,13 +220,17 @@ public final class StoryScreen extends Screen {
         g.fill(left-7,top-6,left+span+7,top-5,GOLD);
         line(g,top,data.getString("title"),GOLD);
         int y=top+41;
-        if(tab==0){
+        var wallet=data.getCompound("wallet");
+        boolean first=data.contains("wallet") && !wallet.getBoolean("opened") && !data.getBoolean("finished");
+        if (tab==5) {
+            renderWallet(g,y);
+        } else if(tab==0){
             y=line(g,y,data.getString("identity"),GOLD);
             y=line(g,y,data.getString("task"),WHITE);
             y=line(g,y,"先找  "+data.getString("target"),MINT);
             y=line(g,y,data.getString("line"),WHITE);
             y=line(g,y,"同一件事  "+data.getString("cast"),MINT);
-            line(g,y,data.contains("case") ? "先在行动页做决定，再于五格内互点见证。" :
+            line(g,y,first ? "先手持「"+wallet.getString("prop")+"」，再去行动页。" : data.contains("case") ? "先在行动页做决定，再于五格内互点见证。" :
                     "交谈后，双方五格内对准彼此，30 秒内互点见证。",GOLD);
         } else if(tab==1){
             y=line(g,y,"故交  "+data.getString("friend"),MINT);
@@ -160,7 +251,8 @@ public final class StoryScreen extends Screen {
             CompoundTag scene = data.getCompound("case");
             String outcome = scene.getString("outcome");
             y=line(g,y, outcome.isEmpty() ? "○ 心愿未完成" : "✓ " + outcome, GOLD);
-            y=line(g,y,scene.getString("status"), WHITE);
+            if (first && tab==3) y=line(g,y,"首步请手持「"+wallet.getString("prop")+"」",MINT);
+            else y=line(g,y,scene.getString("status"), WHITE);
             if (data.getBoolean("finished") || tab == 2) {
                 y=line(g,y,data.contains("end") ? data.getString("end") : "全员收尾或时间用尽后自动结算。",MINT);
             } else {
@@ -187,6 +279,13 @@ public final class StoryScreen extends Screen {
                     y=line(g,y,data.getCompound("case").getString("outcome"), GOLD);
                 line(g,y,data.getString("log").isEmpty()?data.getString("intro"):data.getString("log"),MINT);
             }
+        }
+        if ((tab==5 || tab==3) && !data.getBoolean("finished") && wallet.contains("warning")
+                && minecraft.level!=null && minecraft.level.getGameTime()<wallet.getLong("warnUntil")) {
+            String warning=wallet.getString("warning");
+            int start=bottom-49-font.split(Component.literal(warning),span-12).size()*12;
+            g.fill(left,start-3,left+span,bottom-47,0xFF512829);
+            line(g,start,warning,0xFFFFE1AB);
         }
         for (var widget:renderables) widget.render(g,mx,my,dt);
     }

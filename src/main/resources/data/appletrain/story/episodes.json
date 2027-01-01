@@ -18,7 +18,7 @@
     {"id": "10b", "actor": 10, "readers": [9], "meet": [], "after": ["9b"], "prompt": "能否指认赎物人？", "choices": [{"label": "手套匠已赎回", "when": {"9b": 1}}, {"label": "只指明手套铺", "when": {"9b": 2}}, {"label": "不再追问", "when": {}}]},
     {"id": "12b", "actor": 12, "readers": [11, 9], "meet": [11], "after": ["11a"], "prompt": "先核实针脚，再决定是否引见。", "choices": [{"label": "蓝线吻合，介绍护士", "when": {"11a": 1}}, {"label": "存疑，请两人面谈", "when": {}}]},
     {"id": "9c", "actor": 9, "readers": [11], "meet": [11], "after": ["12b"], "prompt": "向原主人交代当年的选择。", "choices": [{"label": "告诉他药救了人", "when": {}}, {"label": "只说手套的去向", "when": {}}]},
-    {"id": "11b", "actor": 11, "readers": [9, 10, 12], "meet": [], "after": ["9c", "12b"], "prompt": "你更在意手套还是获救的人？", "choices": [{"label": "认下一双旧手套", "when": {"12b": 1}}, {"label": "祝病人平安", "when": {}}, {"label": "留下右手套作纪念", "when": {}}]}
+    {"id": "11b", "actor": 11, "readers": [9, 10, 12], "meet": [], "after": ["9c", "12b"], "prompt": "你更在意手套还是获救的人？", "choices": [{"label": "接回左手套", "when": {"12b": 1}}, {"label": "祝病人平安", "when": {}}, {"label": "留下右手套作纪念", "when": {}}]}
   ],
   "A04": [
     {"id": "13a", "actor": 13, "readers": [15], "meet": [], "after": [], "prompt": "向售票员询问唯一的听众。", "choices": [{"label": "想知道座位", "when": {}}, {"label": "想请听众选谢幕方向", "when": {}}]},
@@ -44,7 +44,7 @@
     {"id": "21a", "actor": 21, "readers": [20], "meet": [], "after": [], "prompt": "读出新人留下的约定。", "choices": [{"label": "送首位说恭喜的人", "when": {}}, {"label": "先问对方愿否接花", "when": {}}]},
     {"id": "21b", "actor": 21, "readers": [19, 20], "meet": [20, 19], "after": [], "prompt": "请裁缝回答，退婚能不能算喜事？", "choices": [{"label": "可贺重新开始", "when": {}}, {"label": "由新人自己定义", "when": {}}]},
     {"id": "19b", "actor": 19, "readers": [20], "meet": [20], "after": ["21b"], "prompt": "商量改衣的条件。", "choices": [{"label": "免费改为演出服", "when": {}}, {"label": "保留礼服等主人", "when": {}}]},
-    {"id": "20b", "actor": 20, "readers": [19, 21], "meet": [], "after": ["19b", "21b", "21a"], "prompt": "找愿意收花的人，按口头约定处理。", "choices": [{"label": "送给首位道喜者", "when": {"21a": 1}}, {"label": "先把花寄存", "when": {}}, {"label": "征得同意后送花", "when": {"21a": 2}}]}
+    {"id": "20b", "actor": 20, "readers": [19, 21], "meet": [], "after": ["19b", "21b", "21a"], "prompt": "找愿意收花的人，按口头约定处理。", "choices": [{"label": "送给道喜的裁缝", "when": {"21a": 1}}, {"label": "先把花寄存", "when": {}}, {"label": "经同意赠代笔人", "when": {"21a": 2}}]}
   ],
   "A07": [
     {"id": "22a", "actor": 22, "readers": [23, 24], "meet": [], "after": [], "prompt": "请两位说说旧站的称呼。", "choices": [{"label": "提议白榆小学", "when": {}}, {"label": "请孩子取名", "when": {}}]},
@@ -79,7 +79,7 @@
     {"id": "33b", "actor": 33, "readers": [31, 32], "report": true, "meet": [32], "after": ["32b"], "prompt": "向乘客说明你争取的安排。", "choices": [{"label": "希望停靠送药", "when": {}}, {"label": "愿托邮差折返", "when": {}}]},
     {"id": "31c", "actor": 31, "readers": [32, 33], "meet": [], "after": [], "poll": true, "prompt": "按决议指路。", "choices": [{"label": "引向旧站", "when": {"poll": 1}}, {"label": "指明折返路线", "when": {"poll": 2}}]},
     {"id": "32c", "actor": 32, "readers": [31, 33], "meet": [], "after": [], "poll": true, "prompt": "给接药人回电。", "choices": [{"label": "旧站等候", "when": {"poll": 1}}, {"label": "稍候邮差", "when": {"poll": 2}}]},
-    {"id": "33c", "actor": 33, "readers": [31, 32], "meet": [], "after": [], "poll": true, "prompt": "安排血清交接。", "choices": [{"label": "站台交药", "when": {"poll": 1}}, {"label": "委托邮差送药", "when": {"poll": 2}}]}
+    {"id": "33c", "actor": 33, "readers": [31, 32], "meet": [], "after": [], "poll": true, "prompt": "安排血清交接。", "choices": [{"label": "托巡道工站台交药", "when": {"poll": 1}}, {"label": "委托邮差送药", "when": {"poll": 2}}]}
   ],
   "A11": [
     {"id": "34a", "actor": 34, "readers": [36], "meet": [], "after": [], "prompt": "请制图师核对视野中的灯。", "choices": [{"label": "两盏灯一起闪", "when": {}}, {"label": "预报隧道冻雾", "when": {}}]},
@@ -103,8 +103,8 @@
     {"id": "39b", "actor": 39, "readers": [38, 40], "report": true, "meet": [38], "after": ["38b"], "prompt": "是否继续请求停车？", "choices": [{"label": "坚持请求增停", "when": {"39a": 1}}, {"label": "撤回客满声明", "when": {}}]},
     {"id": "40b", "actor": 40, "readers": [38, 39], "report": true, "meet": [38], "after": ["39b"], "prompt": "决定是否公开房态。", "choices": [{"label": "公布昨夜全空", "when": {"40a": 1}}, {"label": "支持撤回请求", "when": {}}, {"label": "要求继续查验", "when": {}}]},
     {"id": "38c", "actor": 38, "readers": [39, 40], "meet": [], "after": [], "poll": true, "prompt": "如何结案？", "choices": [{"label": "记录停车查验", "when": {"poll": 1}}, {"label": "随车保留笔录", "when": {"poll": 2}}]},
-    {"id": "39c", "actor": 39, "readers": [38, 40], "meet": [], "after": [], "poll": true, "prompt": "提出后续安排。", "choices": [{"label": "接洽误车剧团", "when": {"poll": 1}}, {"label": "改约领队谈住宿", "when": {"poll": 2}}]},
-    {"id": "40c", "actor": 40, "readers": [38, 39], "meet": [], "after": [], "poll": true, "prompt": "处理欠薪问题。", "choices": [{"label": "要求书面发薪日", "when": {}}, {"label": "保留薪金凭据", "when": {}}]}
+    {"id": "39c", "actor": 39, "readers": [40], "meet": [], "after": [], "poll": true, "prompt": "联系剧团，或先私下处理账房的欠薪。", "choices": [{"label": "接洽误车剧团", "when": {"poll": 1}}, {"label": "改约领队谈住宿", "when": {"poll": 2}}, {"label": "当场补发欠薪", "when": {}}]},
+    {"id": "40c", "actor": 40, "readers": [38, 39], "meet": [], "after": ["39c"], "poll": true, "prompt": "处理欠薪问题。", "choices": [{"label": "要求书面发薪日", "when": {"39c": 1}}, {"label": "保留薪金凭据", "when": {"39c": 2}}, {"label": "签收六枚薪钱", "when": {"39c": 3}}]}
   ],
   "B01": [
     {"id": "1a", "actor": 1, "readers": [2, 3], "meet": [], "after": [], "prompt": "给名角和绣衣师一条台上的记忆。", "choices": [{"label": "左鞋三颗黑珠", "when": {}}, {"label": "鞋里灌满了水", "when": {}}]},
@@ -121,10 +121,10 @@
     {"id": "6a", "actor": 6, "readers": [5, 8], "meet": [], "after": [], "prompt": "告诉掌舵人暗号的来历。", "choices": [{"label": "那是师父教的", "when": {}}, {"label": "我代师父归还船", "when": {}}]},
     {"id": "7a", "actor": 7, "readers": [5], "meet": [], "after": [], "prompt": "请她核验背面的画。", "choices": [{"label": "请先说乳名", "when": {}}, {"label": "请描述旧船票", "when": {}}]},
     {"id": "8a", "actor": 8, "readers": [5, 6], "meet": [], "after": [], "prompt": "交代继承人可能背负的债。", "choices": [{"label": "泊位还有欠费", "when": {}}, {"label": "可以商谈合伙", "when": {}}]},
-    {"id": "7b", "actor": 7, "readers": [5, 6], "meet": [5], "after": ["5a"], "prompt": "怎样交接带画的票？", "choices": [{"label": "出示小泊无尾鱼票", "when": {"5a": 1}}, {"label": "保管票根待核", "when": {}}]},
+    {"id": "7b", "actor": 7, "readers": [5, 6], "meet": [5], "after": ["5a"], "prompt": "怎样交接带画的票？", "choices": [{"label": "交出小泊无尾鱼票", "when": {"5a": 1}}, {"label": "保管票根待核", "when": {}}]},
     {"id": "6b", "actor": 6, "readers": [5, 8], "meet": [5], "after": ["7b"], "prompt": "亲口转达师父遗言，不冒认父亲。", "choices": [{"label": "凭票转告还船遗言", "when": {"7b": 1}}, {"label": "只传遗言不交船", "when": {}}]},
-    {"id": "8b", "actor": 8, "readers": [5, 6], "meet": [6, 5], "after": ["6b"], "prompt": "拟定不强迫继承的方案。", "choices": [{"label": "建议合伙分担欠费", "when": {"6b": 1}}, {"label": "先核欠费再交接", "when": {}}]},
-    {"id": "5b", "actor": 5, "readers": [6, 7, 8], "meet": [], "after": ["6b", "8b"], "prompt": "决定是否接下船和欠费。", "choices": [{"label": "接船并承担欠费", "when": {"6b": 1}}, {"label": "接受合伙", "when": {"8b": 1}}, {"label": "拒绝继承", "when": {}}, {"label": "只领遗言", "when": {}}]}
+    {"id": "8b", "actor": 8, "readers": [5, 6], "meet": [6, 5], "after": ["6b"], "prompt": "拟定不强迫继承的方案。", "choices": [{"label": "提议与船匠合伙", "when": {"6b": 1}}, {"label": "先核欠费再交接", "when": {}}]},
+    {"id": "5b", "actor": 5, "readers": [6, 7, 8], "meet": [], "after": ["6b", "8b"], "prompt": "泊位欠费八枚。接船须持船票，合伙须船匠同意各付四枚。", "choices": [{"label": "接船并承担欠费", "when": {"6b": 1}}, {"label": "接受合伙", "when": {"8b": 1}}, {"label": "拒绝继承", "when": {}}, {"label": "只领遗言", "when": {}}]}
   ],
   "B03": [
     {"id": "9a", "actor": 9, "readers": [10, 12], "meet": [], "after": [], "prompt": "向道具师追问暗格。", "choices": [{"label": "封条没破", "when": {}}, {"label": "箱底有湿木片", "when": {}}]},
@@ -132,9 +132,9 @@
     {"id": "11a", "actor": 11, "readers": [9], "meet": [], "after": [], "prompt": "选一个细节交给保管员。", "choices": [{"label": "银片有弯边", "when": {}}, {"label": "背面刻着凤", "when": {}}]},
     {"id": "12a", "actor": 12, "readers": [9, 10], "meet": [], "after": [], "prompt": "选择公开质询的范围。", "choices": [{"label": "要求解释失窃", "when": {}}, {"label": "承认已领补偿", "when": {}}]},
     {"id": "11b", "actor": 11, "readers": [10], "meet": [9, 10], "after": [], "prompt": "另一个细节只交道具师。", "choices": [{"label": "背面刻着凤", "when": {"11a": 1}}, {"label": "银片有弯边", "when": {"11a": 2}}]},
-    {"id": "10b", "actor": 10, "readers": [9, 11, 12], "meet": [9], "after": ["11b"], "prompt": "向保管员交代凤冠去向。", "choices": [{"label": "拆冠给救援船引路", "when": {}}, {"label": "承认拆卸愿赔偿", "when": {}}]},
+    {"id": "10b", "actor": 10, "readers": [9, 11, 12], "meet": [9], "after": ["11b"], "prompt": "向保管员交代凤冠去向。", "choices": [{"label": "拆冠给救援船引路", "when": {}}, {"label": "承认拆卸并赔偿", "when": {}}]},
     {"id": "9b", "actor": 9, "readers": [12], "meet": [10], "after": ["10b"], "witness": true, "prompt": "请一名乘客见证你的说法。", "choices": [{"label": "请求撤销偷窃指控", "when": {}}, {"label": "申请重新勘验", "when": {}}]},
-    {"id": "12b", "actor": 12, "readers": [9, 10, 11], "meet": [9, 10], "after": ["9b"], "prompt": "处理已领过的补偿。", "choices": [{"label": "先道歉再退款", "when": {}}, {"label": "先退补偿再澄清", "when": {}}]},
+    {"id": "12b", "actor": 12, "readers": [9, 10, 11], "meet": [9, 10], "after": ["9b"], "prompt": "处理已领过的补偿。", "choices": [{"label": "道歉并退回补偿", "when": {}}, {"label": "先退补偿再澄清", "when": {}}]},
     {"id": "11c", "actor": 11, "readers": [10], "meet": [], "after": ["10b"], "prompt": "决定银片去向。", "choices": [{"label": "交还银片", "when": {}}, {"label": "保留护身符", "when": {}}]}
   ],
   "B04": [
@@ -153,7 +153,7 @@
     {"id": "18a", "actor": 18, "readers": [17], "meet": [], "after": [], "prompt": "决定自己的署名权限。", "choices": [{"label": "允许本名登记", "when": {}}, {"label": "只准匿名更正", "when": {}}]},
     {"id": "17b", "actor": 17, "readers": [16, 18], "meet": [16, 18], "after": ["18a"], "prompt": "比对疤痕，不要冒用姓名。", "choices": [{"label": "按本人意愿分账", "when": {"18a": 1}}, {"label": "保留匿名分账", "when": {}}, {"label": "暂存争议", "when": {}}]},
     {"id": "16b", "actor": 16, "readers": [18], "meet": [], "after": ["17b"], "prompt": "选择是否为新账作证。", "choices": [{"label": "同意证明领款一次", "when": {}}, {"label": "拒绝替人签名", "when": {}}]},
-    {"id": "18b", "actor": 18, "readers": [16], "meet": [16], "after": ["16b", "17b"], "prompt": "就十年前的帮助道谢。", "choices": [{"label": "以本名补签", "when": {"17b": 1, "16b": 1}}, {"label": "匿名致谢", "when": {}, "unsigned": true}, {"label": "暂缓签收", "when": {}}]}
+    {"id": "18b", "actor": 18, "readers": [16], "meet": [16], "after": ["16b", "17b"], "prompt": "就十年前的帮助道谢。", "choices": [{"label": "本名补签领工钱", "when": {"17b": 1, "16b": 1}}, {"label": "匿名致谢", "when": {}, "unsigned": true}, {"label": "暂缓签收", "when": {}}, {"label": "匿名领取工钱", "when": {"17b": 2}}]}
   ],
   "B06": [
     {"id": "19a", "actor": 19, "readers": [20], "meet": [], "after": [], "prompt": "为种子请求一个临时去处。", "choices": [{"label": "想种到旧站", "when": {}}, {"label": "请先寄存种子", "when": {}}]},
@@ -221,7 +221,7 @@
     {"id": "38b", "actor": 38, "readers": [39, 40], "report": true, "meet": [39], "after": ["40b"], "prompt": "决定是否撤回加演通知。", "choices": [{"label": "改为高台谢幕", "when": {"40b": 2}}, {"label": "支持当众退款", "when": {}}]},
     {"id": "39b", "actor": 39, "readers": [38, 40], "report": true, "meet": [40], "after": ["38b"], "prompt": "交代未退的六张票。", "choices": [{"label": "支持自愿加演", "when": {"38b": 1}}, {"label": "准备全额退款", "when": {}}]},
     {"id": "38c", "actor": 38, "readers": [39, 40], "meet": [], "after": [], "poll": true, "prompt": "给剧团传话。", "choices": [{"label": "安排高台谢幕", "when": {"poll": 1}}, {"label": "撤下通知", "when": {"poll": 2}}]},
-    {"id": "39c", "actor": 39, "readers": [38, 40], "meet": [], "after": [], "poll": true, "prompt": "通知持票人。", "choices": [{"label": "可自愿换票", "when": {"poll": 1}}, {"label": "退回六张票款", "when": {"poll": 2}}]},
+    {"id": "39c", "actor": 39, "readers": [38, 40], "meet": [], "after": [], "poll": true, "prompt": "通知持票人。", "choices": [{"label": "办理六张换票", "when": {"poll": 1}}, {"label": "退回六张票款", "when": {"poll": 2}}]},
     {"id": "40c", "actor": 40, "readers": [38, 39], "meet": [], "after": [], "poll": true, "prompt": "安排安全退场。", "choices": [{"label": "守住高台入口", "when": {"poll": 1}}, {"label": "清空戏院", "when": {"poll": 2}}]}
   ],
   "C01": [
@@ -232,7 +232,7 @@
     {"id": "3b", "actor": 3, "readers": [1, 2, 4], "meet": [4], "after": ["4a"], "prompt": "依值夜人的许可传话。", "choices": [{"label": "最后一根是红线", "when": {"4a": 1}}, {"label": "只传七人接力", "when": {}}]},
     {"id": "2b", "actor": 2, "readers": [1], "meet": [3, 1], "after": ["3b"], "prompt": "解释杯底刻款的含义。", "choices": [{"label": "给所有守灯人", "when": {}}, {"label": "交一位代表保管", "when": {}}]},
     {"id": "4b", "actor": 4, "readers": [1], "meet": [1], "after": ["3b"], "prompt": "决定自己在功劳簿上的位置。", "choices": [{"label": "承认第七人是我", "when": {"4a": 1}}, {"label": "辞去个人署名", "when": {}}]},
-    {"id": "1b", "actor": 1, "readers": [2, 3, 4], "meet": [], "after": ["2b", "4b"], "prompt": "选择蓝杯去向，不能公布别人的姓名。", "choices": [{"label": "交值夜人代管", "when": {"4b": 1}}, {"label": "留给下一班共用", "when": {}}, {"label": "封存旧站", "when": {}}]}
+    {"id": "1b", "actor": 1, "readers": [2, 3, 4], "meet": [], "after": ["2b", "4b"], "prompt": "选择蓝杯去向，不能公布别人的姓名。", "choices": [{"label": "交值夜人代管", "when": {"4b": 1}}, {"label": "寄给下一班共用", "when": {}}, {"label": "封存旧站", "when": {}}]}
   ],
   "C02": [
     {"id": "5a", "actor": 5, "readers": [6, 7], "meet": [], "after": [], "prompt": "分别征求两位当事人的分册意见。", "choices": [{"label": "提议按左右手分册", "when": {}}, {"label": "提议仅核实不更名", "when": {}}]},
@@ -252,7 +252,7 @@
     {"id": "11b", "actor": 11, "readers": [9], "meet": [9, 10], "after": [], "prompt": "只交代证据，不点出看守。", "choices": [{"label": "门锁完好", "when": {"11a": 1}}, {"label": "只能证实灯数", "when": {}}]},
     {"id": "9b", "actor": 9, "readers": [12, 10], "meet": [10], "after": ["11b"], "prompt": "核实钥匙与门锁。", "choices": [{"label": "确认无破门痕迹", "when": {"11b": 1}}, {"label": "请求继续复查", "when": {}}]},
     {"id": "12b", "actor": 12, "readers": [10], "meet": [9], "after": ["9b"], "prompt": "按证词给出处理意见。", "choices": [{"label": "提议酌免罚金", "when": {"9b": 1}}, {"label": "暂缓追缴", "when": {}}]},
-    {"id": "10b", "actor": 10, "readers": [12, 9], "meet": [], "after": ["12b"], "prompt": "你可以拒绝条件或不署名。", "choices": [{"label": "认过并接受免罚", "when": {"12b": 1}}, {"label": "匿名归还月牙钥匙", "when": {}, "unsigned": true}, {"label": "保留申辩", "when": {}}]}
+    {"id": "10b", "actor": 10, "readers": [12, 9], "meet": [], "after": ["12b"], "prompt": "你可以拒绝条件或不署名。", "choices": [{"label": "认过并接受免罚", "when": {"12b": 1}}, {"label": "匿名归还月牙钥匙", "when": {}, "unsigned": true}, {"label": "保留申辩", "when": {}}, {"label": "自愿补交罚金", "when": {}, "unsigned": false}]}
   ],
   "C04": [
     {"id": "13a", "actor": 13, "readers": [14], "meet": [], "after": [], "prompt": "找到画片作者，核对旧地址。", "choices": [{"label": "寄给明天的我", "when": {}}, {"label": "请确认搬家时间", "when": {}}]},
@@ -269,7 +269,7 @@
     {"id": "18a", "actor": 18, "readers": [16], "meet": [], "after": [], "prompt": "说明唯一展位的条件。", "choices": [{"label": "站长照片没有疤", "when": {}}, {"label": "只能展出一件", "when": {}}]},
     {"id": "18b", "actor": 18, "readers": [17], "meet": [16, 17], "after": ["17a"], "prompt": "反馈比对结果，拒绝时停止辨认。", "choices": [{"label": "证实并非站长", "when": {"17a": 1}}, {"label": "未作身份认定", "when": {}}]},
     {"id": "17b", "actor": 17, "readers": [16, 18], "meet": [], "after": ["18b"], "prompt": "选择展出许可。", "choices": [{"label": "可署代塑", "when": {"18b": 1}}, {"label": "不许展出肖像", "when": {}}]},
-    {"id": "16b", "actor": 16, "readers": [18], "meet": [17], "after": ["17b"], "prompt": "交出可以陈列的样品。", "choices": [{"label": "无脸样章刻七道线", "when": {}}, {"label": "保留代塑原章", "when": {"17b": 1}}]},
+    {"id": "16b", "actor": 16, "readers": [18], "meet": [17], "after": ["17b"], "prompt": "交出可以陈列的样品。", "choices": [{"label": "无脸样章刻七道线", "when": {}}, {"label": "交出代塑原章", "when": {"17b": 1}}]},
     {"id": "18c", "actor": 18, "readers": [16, 17], "meet": [], "after": ["16b", "17b"], "prompt": "根据授权安排展位。", "choices": [{"label": "展出代塑章", "when": {"16b": 2, "17b": 1}}, {"label": "展出无脸章", "when": {"16b": 1}}, {"label": "展位留空", "when": {}}]}
   ],
   "C06": [
@@ -278,7 +278,7 @@
     {"id": "21a", "actor": 21, "readers": [19, 20], "meet": [], "after": [], "prompt": "暂时保留付款人的姓名。", "choices": [{"label": "已有两份饭钱", "when": {}}, {"label": "可以送饭到店里", "when": {}}]},
     {"id": "20b", "actor": 20, "readers": [19, 21], "meet": [21, 19], "after": [], "prompt": "安排作画和年夜饭。", "choices": [{"label": "把画桌搬进店里", "when": {}}, {"label": "画完来换班", "when": {}}, {"label": "代传祝福", "when": {}}]},
     {"id": "19b", "actor": 19, "readers": [21], "meet": [], "after": ["20b"], "prompt": "决定今晚在哪里陪母亲。", "choices": [{"label": "留店合桌", "when": {"20b": 1}}, {"label": "换班赴宴", "when": {"20b": 2}}, {"label": "托人带去祝福", "when": {}}]},
-    {"id": "21b", "actor": 21, "readers": [19, 20], "meet": [19], "after": ["19b"], "prompt": "按守铺人的意愿留座。", "choices": [{"label": "送两份饭进店", "when": {"19b": 1}}, {"label": "为母子留座", "when": {"19b": 2}}, {"label": "替他带饭和祝福", "when": {"19b": 3}}]}
+    {"id": "21b", "actor": 21, "readers": [19, 20], "meet": [19], "after": ["19b"], "prompt": "按守铺人的意愿留座。", "choices": [{"label": "送两份饭进店", "when": {"19b": 1}}, {"label": "为母子留座", "when": {"19b": 2}}, {"label": "送出饭和祝福", "when": {"19b": 3}}]}
   ],
   "C07": [
     {"id": "22a", "actor": 22, "readers": [23], "meet": [], "after": [], "prompt": "核对旧站的时间基准。", "choices": [{"label": "站钟快七分钟", "when": {}}, {"label": "请说明发车用表", "when": {}}]},
@@ -286,7 +286,7 @@
     {"id": "24a", "actor": 24, "readers": [22], "meet": [], "after": [], "prompt": "只向校钟员查时间。", "choices": [{"label": "账上扣七分钟工资", "when": {}}, {"label": "病人要求匿名", "when": {}}]},
     {"id": "23b", "actor": 23, "readers": [24], "meet": [24, 22], "after": [], "prompt": "是否同意申诉？", "choices": [{"label": "允许匿名申诉", "when": {}}, {"label": "只更正行车记录", "when": {}}]},
     {"id": "22b", "actor": 22, "readers": [24], "meet": [23, 24], "after": ["23a"], "prompt": "两只钟能证明什么？", "choices": [{"label": "腕表准点站钟快", "when": {"23a": 1}}, {"label": "只能确认钟差", "when": {}}]},
-    {"id": "24b", "actor": 24, "readers": [23], "meet": [], "after": ["22b", "23b"], "prompt": "提交不含病人姓名的结论。", "choices": [{"label": "申请退回七分钟工资", "when": {"23b": 1, "22b": 1}}, {"label": "只订正钟差", "when": {}}, {"label": "暂存待复核", "when": {}}]}
+    {"id": "24b", "actor": 24, "readers": [23], "meet": [], "after": ["22b", "23b"], "prompt": "提交不含病人姓名的结论。", "choices": [{"label": "补发七分钟工资", "when": {"23b": 1, "22b": 1}}, {"label": "只订正钟差", "when": {}}, {"label": "暂存待复核", "when": {}}]}
   ],
   "C08": [
     {"id": "25a", "actor": 25, "readers": [26], "meet": [], "after": [], "prompt": "询问租金缺额。", "choices": [{"label": "每年少一枚铜币", "when": {}}, {"label": "请说明实际住户", "when": {}}]},
@@ -294,8 +294,8 @@
     {"id": "27a", "actor": 27, "readers": [26], "meet": [], "after": [], "prompt": "谁能知道夜校的事？", "choices": [{"label": "同意见房东", "when": {}}, {"label": "只转告灯芯用途", "when": {}}]},
     {"id": "26b", "actor": 26, "readers": [25, 27], "meet": [27, 25], "after": ["27a"], "prompt": "严守授权范围。", "choices": [{"label": "引见夜校教师", "when": {"27a": 1}}, {"label": "一枚钱买了灯芯", "when": {}}]},
     {"id": "27b", "actor": 27, "readers": [25], "meet": [], "after": ["26b"], "prompt": "提交自己认可的租约方案。", "choices": [{"label": "由首届学生共同持有", "when": {"26b": 1}}, {"label": "只申请暂缓退租", "when": {}, "unsigned": true}]},
-    {"id": "25b", "actor": 25, "readers": [27], "meet": [], "after": ["27b"], "prompt": "决定是否续租。", "choices": [{"label": "同意共同续租", "when": {"27b": 1}}, {"label": "暂缓到下学期", "when": {}}, {"label": "退回钥匙", "when": {}}]},
-    {"id": "27c", "actor": 27, "readers": [25], "meet": [], "after": ["25b"], "prompt": "找一位案外乘客见证新约，或先保留提案。", "choices": [{"label": "见证共同租约", "when": {"25b": 1, "witness": 1}}, {"label": "保留提案", "when": {}}, {"label": "收回钥匙", "when": {"25b": 3}}]}
+    {"id": "25b", "actor": 25, "readers": [27], "meet": [], "after": ["27b"], "prompt": "决定是否续租。", "choices": [{"label": "同意共同续租", "when": {"27b": 1}}, {"label": "暂缓到下学期", "when": {}}, {"label": "同意退回钥匙", "when": {}}]},
+    {"id": "27c", "actor": 27, "readers": [25], "meet": [], "after": ["25b"], "prompt": "请案外人见证后补齐十年差额，或保留提案。", "choices": [{"label": "见证续租并补差", "when": {"25b": 1, "witness": 1}}, {"label": "保留提案", "when": {}}, {"label": "收回钥匙", "when": {"25b": 3}}]}
   ],
   "C09": [
     {"id": "28a", "actor": 28, "readers": [29], "meet": [], "after": [], "prompt": "请护工核实庆祝安排。", "choices": [{"label": "想在窗口放纸雪", "when": {}}, {"label": "可以划出无雪座位", "when": {}}]},
@@ -329,7 +329,7 @@
     {"id": "35c", "actor": 35, "readers": [34, 36, 37], "report": true, "meet": [], "after": ["37b"], "prompt": "只公布保管要求。", "choices": [{"label": "原件须保密", "when": {}}, {"label": "拒绝抄录姓名", "when": {}}]},
     {"id": "37c", "actor": 37, "readers": [34, 35, 36], "report": true, "meet": [], "after": ["36b"], "prompt": "提交公证意见。", "choices": [{"label": "须另请两位见证", "when": {"37b": 1}}, {"label": "只核账目不核姓名", "when": {}}]},
     {"id": "34c", "actor": 34, "readers": [35, 36, 37], "meet": [], "after": [], "poll": true, "prompt": "记录本次决议。", "choices": [{"label": "登记停车封存", "when": {"poll": 1}}, {"label": "登记匿名核账", "when": {"poll": 2}}]},
-    {"id": "35d", "actor": 35, "readers": [34, 36, 37], "meet": [], "after": [], "poll": true, "prompt": "确认原件始终保密。", "choices": [{"label": "封存原件", "when": {"poll": 1}}, {"label": "只交脱敏副本", "when": {"poll": 2}}]},
+    {"id": "35d", "actor": 35, "readers": [34, 36, 37], "meet": [], "after": [], "poll": true, "prompt": "确认原件始终保密。", "choices": [{"label": "封存账页副本", "when": {"poll": 1}}, {"label": "只交脱敏副本", "when": {"poll": 2}}]},
     {"id": "36c", "actor": 36, "readers": [34, 35, 37], "meet": [], "after": [], "poll": true, "prompt": "留下申诉。", "choices": [{"label": "保留申诉待复查", "when": {"poll": 1}}, {"label": "提交匿名工资申诉", "when": {"poll": 2}}]},
     {"id": "37d", "actor": 37, "readers": [34, 35, 36], "meet": [], "after": [], "poll": true, "prompt": "登记证明范围。", "choices": [{"label": "证明原件未开", "when": {"poll": 1}}, {"label": "只认证脱敏账目", "when": {"poll": 2}}]}
   ],

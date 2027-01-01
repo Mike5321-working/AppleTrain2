@@ -42,6 +42,8 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         }
     }
     private final Map<Integer,CaseSlot> cases = new LinkedHashMap<>();
+    // Old active saves keep their original rules until the next deal.
+    private JourneyLedger ledger;
     private Rehearsal requested;
     private boolean rehearsal;
     private int trialPoll, trialDeadline;
@@ -88,6 +90,7 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         trialPoll = trialDeadline = 0;
         chapter = rehearsal ? trial.chapter() : next;
         if (!rehearsal) setNext(next + 1);
+        ledger = new JourneyLedger(book());
         duration = Math.max(1, level.getData(ModAttachments.GAME_TIME).getTime());
         resolved = slowMask = restoreTicks = 0;
         voting = repaired = concluded = substitute = false;
@@ -108,6 +111,7 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
             seats.put(p.getUUID(), new Entry(choice, p.getGameProfile().getName()));
             game.addRole(p, ModRoles.TRAVELER);
             if (game.getMapEffect() instanceof HarpyExpressTrainMapEffect) HarpyExpressTrainMapEffect.giveKey(p, choice.room());
+            ledger.deal(choice.id(),p);
         }
         makeCases();
         level.getData(ModAttachments.ROUND_END).clear();
@@ -175,6 +179,18 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
                     .map(person -> person.card.job() + " " + person.player).toList());
             roleView.putString("cast", cast);
             tag.put("case", roleView);
+        }
+        if (ledger != null) {
+            var wallet = ledger.view(c.id());
+            int other = wallet.getInt("other");
+            if (wallet.contains("bill")) wallet.putString("partner",other == 0 ? "站务柜台" : describe(find(other)));
+            wallet.remove("other");
+            tag.put("wallet",wallet);
+            var scene = tag.getCompound("case");
+            for (int i=0;i<scene.getInt("count");i++) {
+                var r = JourneyLedger.rule(scene.getString("cmd"+i));
+                if (r != null) scene.putString("label"+i,"◇ "+scene.getString("label"+i));
+            }
         }
         Entry friend = contact(e);
         tag.putString("friend", friend == null ? "另找一位乘客" : describe(friend));
@@ -250,6 +266,8 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
     public void tick(ServerLevel level) {
         var game=level.getData(ModAttachments.GAME_STATE);
         if (game.getGameStatus()!=GameState.GameStatus.ACTIVE) return;
+        if (ledger != null) for (var bill : ledger.expired(level.getGameTime()))
+            cancel(level,bill,"钱物请求已过期，未移交财物。");
         int remaining=level.getData(ModAttachments.GAME_TIME).getTime();
         if (remaining<=0 || seats.isEmpty() || concluded ||
                 (rehearsal && seats.values().stream().allMatch(this::complete))) {
@@ -362,10 +380,30 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         if (!active(p)) return false;
         Entry e = seats.get(p.getUUID());
         var slot = slot(e);
-        if (slot == null) return false;
+        if (slot == null || !slot.task.prompt(e.card.id(),slot.lateClose).allows(key)) return false;
+        if (ledger != null) {
+            int id=e.card.id();
+            if (ledger.bill(id)!=null) return refuse(p,"请先在钱物页确认或取消当前请求。");
+            String error=ledger.checkProp(p,id);
+            if (!error.isEmpty()) return refuse(p,error);
+            var rule = JourneyLedger.rule(key);
+            if (rule != null) {
+                if (rule.actor()!=id || rule.peer()!=0 && find(rule.peer())==null) return false;
+                ledger.preview(new JourneyLedger.Bill(rule,key,p.level().getGameTime()));
+                sync(p);
+                return true;
+            }
+        }
+        return perform(p,e,key,null,null);
+    }
+
+    private boolean perform(ServerPlayer p,Entry e,String key,JourneyLedger.Bill bill,ServerPlayer peer) {
+        var slot=slot(e);
         var before = caseViews(slot);
         String summary = voting ? reports() : "";
         if (!slot.task.prompt(e.card.id(), slot.lateClose).apply(key)) return false;
+        if (ledger!=null) ledger.open(e.card.id());
+        if (bill!=null) ledger.commit(bill,p,peer);
         syncCase(p, slot, before);
         if (voting && !summary.equals(reports())) {
             for (var viewer : p.serverLevel().players())
@@ -374,6 +412,117 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         return true;
     }
 
+    public static boolean boundItem(net.minecraft.world.item.ItemStack stack) {
+        return JourneyLedger.bound(stack);
+    }
+    private boolean refuse(ServerPlayer p,String reason) {
+        if (ledger!=null && active(p)) {
+            ledger.warn(card(p.getUUID()).id(),reason,p.level().getGameTime());
+            sync(p);
+        }
+        p.sendSystemMessage(Component.literal("§6白榆钱物 · §r"+reason));
+        return false;
+    }
+    private ServerPlayer participant(ServerLevel level,int card) {
+        for (var p : level.players()) {
+            var entry=seats.get(p.getUUID());
+            if (entry!=null && entry.card.id()==card) return p;
+        }
+        return null;
+    }
+    private void notifyBill(ServerLevel level,JourneyLedger.Bill b,String line) {
+        for (var p : level.players()) {
+            var e=seats.get(p.getUUID());
+            if (e!=null && (e.card.id()==b.rule.actor() || b.sent && e.card.id()==b.rule.peer())) {
+                sync(p);
+                p.sendSystemMessage(Component.literal("§6白榆钱物 · §r"+line));
+            }
+        }
+    }
+    private void cancel(ServerLevel level,JourneyLedger.Bill bill,String reason) {
+        ledger.remove(bill);
+        notifyBill(level,bill,reason);
+    }
+    public void leave(ServerPlayer p) {
+        Entry e=seats.get(p.getUUID());
+        if (ledger==null || e==null) return;
+        var b=ledger.bill(e.card.id());
+        if (b!=null) cancel(p.serverLevel(),b,"一方离线，已取消请求。");
+    }
+    public void reconcile(ServerPlayer p) {
+        if (ledger==null || !active(p)) {
+            JourneyLedger.clear(p);
+            return;
+        }
+        if (!ledger.reissue(p,card(p.getUUID()).id())) refuse(p,"请腾出快捷栏后在钱物页补领。");
+    }
+    public boolean reissue(ServerPlayer p) {
+        if (ledger==null || !active(p)) return false;
+        int id=card(p.getUUID()).id();
+        if (ledger.bill(id)!=null) return refuse(p,"请先取消待办请求。");
+        if (!ledger.reissue(p,id)) return refuse(p,"快捷栏已满。");
+        sync(p);
+        p.sendSystemMessage(Component.literal("已按本趟记录补齐物品，余额不变。"));
+        return true;
+    }
+    private static boolean nearby(ServerPlayer a,ServerPlayer b) {
+        return a!=b && a.level()==b.level() && a.distanceToSqr(b)<=25 && a.hasLineOfSight(b) && b.hasLineOfSight(a);
+    }
+    public boolean pay(ServerPlayer p,ServerPlayer to,int amount) {
+        if (ledger==null || amount<1 || amount>99 || !active(p) || !active(to) || !nearby(p,to))
+            return refuse(p,"请与本趟乘客在五格内面对面办理。");
+        int id=card(p.getUUID()).id();
+        if (ledger.bill(id)!=null) return refuse(p,"请先处理当前请求。");
+        var rule=new JourneyLedger.Rule(id,card(to.getUUID()).id(),0,amount,0,0,"自愿转账",0);
+        var b=new JourneyLedger.Bill(rule,"",p.level().getGameTime());
+        String error=ledger.validate(b,p,to);
+        if (!error.isEmpty()) return refuse(p,error);
+        ledger.preview(b);
+        sync(p);
+        return true;
+    }
+    public boolean trade(ServerPlayer p,String token,boolean accept) {
+        if (ledger==null || !active(p)) return false;
+        int id=card(p.getUUID()).id();
+        var b=ledger.bill(id);
+        if (b==null || !b.id.toString().equals(token)) {
+            p.sendSystemMessage(Component.literal("请求已失效。"));
+            return false;
+        }
+        var level=p.serverLevel();
+        if (!accept || level.getGameTime()>=b.expires) {
+            cancel(level,b,"已取消或过期，未移交财物。");
+            return !accept;
+        }
+        var r=b.rule;
+        if (id!=(b.sent ? r.peer() : r.actor())) return refuse(p,"请等对方签收。");
+        ServerPlayer actor=participant(level,r.actor());
+        ServerPlayer peer=r.peer()==0 ? null : participant(level,r.peer());
+        if (!active(actor) || r.peer()!=0 && (!active(peer) || !nearby(actor,peer)))
+            return refuse(p,"请双方在五格内、视线无遮挡时确认。");
+        Entry e=seats.get(actor.getUUID());
+        if (!b.gift()) {
+            var slot=slot(e);
+            if (slot==null || !slot.task.prompt(r.actor(),slot.lateClose).allows(b.action)) {
+                cancel(level,b,"剧情已变化，原请求失效。");
+                return false;
+            }
+            String error=ledger.checkProp(actor,r.actor());
+            if (!error.isEmpty()) return refuse(p,error);
+        }
+        if (peer!=null && !b.sent && ledger.bill(r.peer())!=null) return refuse(p,"对方还有请求待处理。");
+        String error=ledger.validate(b,actor,peer);
+        if (!error.isEmpty()) return refuse(p,error);
+        if (peer!=null && !b.sent) {
+            ledger.send(b);
+            notifyBill(level,b,"请按 G 查看钱物页，核对数量和收付方向。");
+            return true;
+        }
+        if (b.gift()) ledger.commit(b,actor,peer);
+        else if (!perform(actor,e,b.action,b,peer)) return false;
+        notifyBill(level,b,"已办妥「"+r.title()+"」。");
+        return true;
+    }
     private boolean needsWitness(Entry e) {
         return hasTask(e) && slot(e).task instanceof ScriptedCase script && script.needsWitness(e.card.id());
     }
@@ -421,7 +570,21 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         if (hasTask(left) && slot(left) == slot(right)) {
             var slot = slot(left);
             var before = caseViews(slot);
+            if (ledger != null && slot.task instanceof ReunionCase) {
+                for (var who : List.of(p,other)) {
+                    int id=card(who.getUUID()).id();
+                    if (id==3 && !ledger.opened(id)) {
+                        String error=ledger.checkProp(who,id);
+                        if (!error.isEmpty()) {
+                            who.sendSystemMessage(Component.literal(error));
+                            return "领队须先手持通行章办理陪同。";
+                        }
+                    }
+                }
+            }
             boolean changed = slot.task.meet(left.card.id(), right.card.id());
+            if (changed && ledger!=null && slot.task instanceof ReunionCase && (left.card.id()==3 || right.card.id()==3))
+                ledger.open(3);
             if (changed) syncCase(p,slot,before);
             String result = changed ? "会面已记录，请查看行动页的下一步。" : "未推进。请先提交行动，再核对约见对象和步骤。";
             other.sendSystemMessage(Component.literal(result));
@@ -467,6 +630,7 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         voting=false;
         requests.clear();
         concluded=true;
+        if (ledger!=null) ledger.close();
         level.getData(ModAttachments.ROUND_END).setOutcome(rehearsal ? "试演结束" : ending());
         for (ServerPlayer p : level.players()) {
             if (!seats.containsKey(p.getUUID())) continue;
@@ -483,6 +647,7 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
 
     @Override public @NotNull CompoundTag serializeNBT(@NotNull HolderLookup.Provider provider) {
         CompoundTag t=new CompoundTag();
+        if (ledger!=null) t.put("ledger",ledger.save());
         t.putBoolean("rehearsal", rehearsal);
         if (requested != null) t.putString("trial",requested.code());
         t.putInt("trialDeadline",trialDeadline);
@@ -530,6 +695,7 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         trialPoll = 0;
         trialDeadline = t.getInt("trialDeadline");
         chapter=Math.floorMod(t.getInt("chapter"),3);
+        ledger = t.contains("ledger") ? JourneyLedger.restore(book(),t.getCompound("ledger")) : null;
         setNext(t.getInt("next"));
         duration=t.getInt("duration");
         resolved=Math.clamp(t.getInt("resolved"),0,3);

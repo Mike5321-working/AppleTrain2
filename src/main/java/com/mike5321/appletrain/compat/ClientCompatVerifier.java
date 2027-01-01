@@ -1,6 +1,10 @@
 package com.mike5321.appletrain.compat;
 
 import com.mike5321.appletrain.AppleTrainMod;
+import com.mike5321.appletrain.registry.ModItems;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomModelData;
 import com.mike5321.appletrain.client.gui.StoryScreen;
 import com.mike5321.appletrain.client.state.ClientStateCache;
 import net.minecraft.client.gui.components.Button;
@@ -138,7 +142,39 @@ public final class ClientCompatVerifier {
                 storyButton(screen, actionTab).onPress();
                 if (screen.children().size() != (rehearsal ? 3 : 4) + (scripted ? 1 : 0)) throw new AssertionError("Post-game action visible");
             }
-            AppleTrainMod.LOGGER.info("[CompatVerify] Story controls passed (journey, rehearsal, occupation actions, history, polls)");
+            var card=new CompoundTag();
+            var wallet=new CompoundTag();
+            var scene=new CompoundTag();
+            scene.putString("history","往来");
+            card.put("case",scene);
+            wallet.putInt("coins",12);
+            wallet.putString("lots","渡船船契×1");
+            card.put("wallet",wallet);
+            ClientStateCache.story=card;
+            var screen=new StoryScreen(true);
+            screen.init(Minecraft.getInstance(),320,240);
+            storyButton(screen,"按账本补领");
+            if (storyButton(screen,"转 3 枚").active) throw new AssertionError("No target for transfer");
+            storyButton(screen,"职业行动").onPress();
+            ClientStateCache.story=card.copy();
+            var preview=ClientStateCache.story.getCompound("wallet");
+            preview.putString("bill","test");
+            preview.putString("confirm","送交对方确认");
+            screen.tick();
+            storyButton(screen,"送交对方确认");
+            storyButton(screen,"取消或拒绝");
+            ClientStateCache.story=card.copy();
+            screen.tick();
+            if (storyButton(screen,"职业行动").active) throw new AssertionError("No return to story");
+            var client=Minecraft.getInstance();
+            var missing=client.getModelManager().getMissingModel();
+            for (int model=0;model<=55;model++) {
+                var stack=new ItemStack(model==0 ? ModItems.STORY_PURSE.get() : ModItems.STORY_PROP.get());
+                if (model>0) stack.set(DataComponents.CUSTOM_MODEL_DATA,new CustomModelData(model));
+                var baked=client.getItemRenderer().getModel(stack,null,null,0);
+                if (baked==missing || baked.isCustomRenderer()) throw new AssertionError("Invalid cargo model "+model);
+            }
+            AppleTrainMod.LOGGER.info("[CompatVerify] Story controls passed (journey, rehearsal, occupation actions, history, polls, wallet, trade)");
         } finally {
             ClientStateCache.story = previous;
         }

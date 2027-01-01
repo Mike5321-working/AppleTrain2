@@ -1,6 +1,9 @@
 package com.mike5321.appletrain.mixin;
 
 import com.mike5321.appletrain.game.GameplayHooks;
+import com.mike5321.appletrain.game.story.JourneyState;
+import net.minecraft.network.protocol.game.ServerboundContainerClickPacket;
+import net.minecraft.world.inventory.ClickType;
 import com.mike5321.appletrain.registry.ModItems;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.player.PlayerPsychoState;
@@ -66,8 +69,25 @@ public abstract class ServerGamePacketListenerImplMixin {
             return;
         }
         PlayerPsychoState psycho = this.player.getData(ModAttachments.PLAYER_PSYCHO);
-        if (psycho.getPsychoTicks() > 0) {
+        if (psycho.getPsychoTicks() > 0 || JourneyState.boundItem(this.player.getMainHandItem())) {
             this.player.inventoryMenu.sendAllDataToRemote();
+            ci.cancel();
+        }
+    }
+
+    // Bound cargo can only change hands via the bilateral journey transaction.
+    @Inject(method = "handleContainerClick", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/network/protocol/PacketUtils;ensureRunningOnSameThread(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketListener;Lnet/minecraft/server/level/ServerLevel;)V",
+            shift = At.Shift.AFTER), cancellable = true)
+    private void appletrain$protectCargo(ServerboundContainerClickPacket packet, CallbackInfo ci) {
+        var menu = this.player.containerMenu;
+        int slot = packet.getSlotNum();
+        int swap = packet.getButtonNum();
+        if (JourneyState.boundItem(menu.getCarried())
+                || slot >= 0 && slot < menu.slots.size() && JourneyState.boundItem(menu.getSlot(slot).getItem())
+                || packet.getClickType() == ClickType.SWAP && swap >= 0 && swap < 9
+                    && JourneyState.boundItem(this.player.getInventory().getItem(swap))) {
+            menu.sendAllDataToRemote();
             ci.cancel();
         }
     }

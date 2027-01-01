@@ -173,11 +173,17 @@ final class ScriptedCase implements PersonalTask {
         }
         String audience = s.report ? "行车意见可公开。" : "";
         p.hint(audience + s.prompt + (needsWitness(id) ? witnessHint() : ""));
+        boolean needsCounterparty = true;
         for (int i=0; i<s.choices.size(); i++) {
             Option option = s.choices.get(i);
             int value = i+1;
-            if (allowed(id,option)) p.add(prefix+value,option.label,() -> answers.put(s.id,value));
+            if (!allowed(id,option)) continue;
+            var rule = JourneyLedger.rule(prefix+value);
+            if (rule == null || rule.peer() == 0) needsCounterparty = false;
+            p.add(prefix+value,option.label,() -> answers.put(s.id,value));
         }
+        if (late && needsCounterparty && started(id))
+            p.add(prefix+"seal","对方未签，留存未决", () -> sealed.add(id));
         return p;
     }
 

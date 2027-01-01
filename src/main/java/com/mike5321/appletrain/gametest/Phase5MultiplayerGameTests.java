@@ -644,6 +644,7 @@ public final class Phase5MultiplayerGameTests {
                     var c = trip.card(p.getUUID());
                     helper.assertTrue(byId.put(c.id(),p)==null,"Duplicate assignment");
                     var key=p.getInventory().getItem(0);
+                    equip(helper,trip,p);
                     helper.assertTrue(key.is(ModItems.KEY.get()) && key.get(net.minecraft.core.component.DataComponents.LORE)
                             .lines().getFirst().getString().equals("Room "+c.room()),"Key matches card");
                     helper.assertTrue(p.getInventory().countItem(ModItems.LETTER.get())==0 && !game.canUseKillerFeatures(p),"No letter or shop");
@@ -796,6 +797,7 @@ public final class Phase5MultiplayerGameTests {
                     var player = c.player();
                     var view = trip.view(player.getUUID());
                     cast.put(trip.card(player.getUUID()).id(),player);
+                    equip(helper,trip,player);
                     helper.assertTrue(view.contains("case") && !view.contains("friend") && !view.contains("wish")
                             && !view.getBoolean("personal"), "Clean slate, no unreachable objectives");
                 }
@@ -826,7 +828,9 @@ public final class Phase5MultiplayerGameTests {
                     helper.assertFalse(trip.view(leader.getUUID()).getCompound("case").toString().contains("相认")
                             || trip.view(editor.getUUID()).getCompound("case").toString().contains("相认"), "Kinship stays private");
                     helper.assertTrue(trip.act(singer,"safe") && !trip.act(editor,"print"),"Two signatures required");
-                    helper.assertTrue(trip.act(clock,"respect") && trip.act(editor,"print"),"Print authorised notice");
+                    helper.assertTrue(trip.act(clock,"respect") && settle(helper,trip,editor,"print",cast),"Print authorised notice");
+                    helper.assertTrue(wallet(trip,editor).getInt("coins")==15
+                            && editor.getInventory().countItem(ModItems.STORY_PROP.get())==0,"Advertisement prepaid exactly once");
                     helper.assertFalse(trip.act(editor,"hold") || trip.act(singer,"blank"), "No changing final decisions");
                     helper.assertTrue(trip.view(singer.getUUID()).getCompound("case").getString("status").contains("只登"), "Proof returned");
                 } else if (path == 1) {
@@ -848,7 +852,7 @@ public final class Phase5MultiplayerGameTests {
                     witness(singer,editor);
                     witness(singer,leader);
                     helper.assertTrue(!trip.act(singer,"family") && trip.act(singer,"peace")
-                            && trip.act(singer,"original") && trip.act(clock,"respect") && trip.act(editor,"print"),
+                            && trip.act(singer,"original") && trip.act(clock,"respect") && settle(helper,trip,editor,"print",cast),
                             "Editor cannot replace verification");
                 } else {
                     int index = clients.indexOf(clients.stream().filter(c->c.player()==singer).findFirst().orElseThrow());
@@ -864,6 +868,7 @@ public final class Phase5MultiplayerGameTests {
                     helper.assertFalse(trip.view(uuid).getBoolean("personal"), "Absence cannot sign for the singer");
                     var back = connectTestClient(level,uuid,profile,at,GameType.ADVENTURE);
                     clients.set(index,back);
+                    equip(helper,trip,back.player());
                     helper.assertTrue(trip.act(back.player(),"decline"),"Only returning singer can sign her own decision");
                 }
                 trip.tick(level);
@@ -887,6 +892,42 @@ public final class Phase5MultiplayerGameTests {
             trip.setNext(original);
         }
     }
+    private static CompoundTag wallet(JourneyState trip, ServerPlayer p) {
+        return trip.view(p.getUUID()).getCompound("wallet");
+    }
+
+    private static void equip(GameTestHelper helper, JourneyState trip, ServerPlayer p) {
+        var inventory=p.getInventory();
+        var w=wallet(trip,p);
+        helper.assertTrue(w.getInt("coins")==12 && inventory.countItem(ModItems.STORY_PURSE.get())==1,
+                "Each passenger has a purse and twelve coins");
+        for (int i=0;i<9;i++) if (inventory.getItem(i).is(ModItems.STORY_PROP.get())) {
+            helper.assertTrue(inventory.getItem(i).getHoverName().getString().equals(w.getString("prop")), "Role-specific prop");
+            inventory.selected=i;
+            return;
+        }
+        helper.fail("Missing physical prop");
+    }
+
+    private static boolean settle(GameTestHelper helper, JourneyState trip, ServerPlayer p,
+                                  String key,Map<Integer,ServerPlayer> cast) {
+        if (!trip.act(p,key)) return false;
+        var preview=wallet(trip,p);
+        if (!preview.contains("bill")) return true;
+        String token=preview.getString("bill");
+        helper.assertFalse(trip.view(p.getUUID()).getBoolean("personal"),"Preview does not settle "+key);
+        helper.assertTrue(trip.trade(p,token,true),"Send "+key+" "+preview.getString("summary"));
+        if (wallet(trip,p).getBoolean("waiting")) {
+            var peer=cast.values().stream().filter(q -> q!=p && wallet(trip,q).getString("bill").equals(token))
+                    .findFirst().orElseThrow();
+            helper.assertFalse(trip.trade(p,token,true),"No self-confirmation");
+            helper.assertTrue(trip.trade(peer,token,true),"Accept "+key);
+            helper.assertFalse(trip.trade(peer,token,true),"No duplicate receipt");
+        }
+        helper.assertFalse(trip.trade(p,token,true),"No duplicate charge");
+        return true;
+    }
+
     private static void startStories(GameTestHelper helper, JourneyState trip, Map<Integer,ServerPlayer> cast, boolean alternate) {
         var players = List.copyOf(cast.values());
         for (var p : players) {
@@ -895,6 +936,7 @@ public final class Phase5MultiplayerGameTests {
             String key = view.getString("cmd" + (alternate ? view.getInt("count")-1 : 0));
             var wrong = players.getFirst() == p ? players.getLast() : players.getFirst();
             helper.assertFalse(trip.act(wrong,key), "Other roles cannot submit a statement");
+            equip(helper,trip,p);
             helper.assertTrue(trip.act(p,key) && !trip.act(p,key), "Action allowed only once");
             helper.assertFalse(trip.view(p.getUUID()).getBoolean("personal"), "Statement alone is not a decision");
         }
@@ -907,6 +949,32 @@ public final class Phase5MultiplayerGameTests {
 
     private static void progressStories(GameTestHelper helper, JourneyState trip, Map<Integer,ServerPlayer> cast,
                                         boolean alternate, ServerPlayer outside) {
+        progressStories(helper,trip,cast,alternate,outside,new HashSet<>(),new HashSet<>());
+    }
+
+    // Extra playthroughs for trade options that neither the first nor last route visits.
+    private static Set<String> additionalRoute(String code) {
+        var steps=switch (code) {
+            case "A06" -> List.of("20b_2");
+            case "A09" -> List.of("28b_2");
+            case "B01" -> List.of("2b_2");
+            case "B02" -> List.of("5b_2");
+            case "B05" -> List.of("17b_2","18b_4");
+            case "C01" -> List.of("1b_2");
+            case "C03" -> List.of("10b_2");
+            case "C04" -> List.of("13b_2","14b_2");
+            case "C05" -> List.of("16b_2");
+            case "C06" -> List.of("20b_2","19b_2","21b_2");
+            case "C09" -> List.of("30b_2","28c_2");
+            default -> List.<String>of();
+        };
+        Set<String> keys=new HashSet<>();
+        for (String step : steps) keys.add(code+"_"+step);
+        return keys;
+    }
+
+    private static void progressStories(GameTestHelper helper, JourneyState trip, Map<Integer,ServerPlayer> cast,
+                                        boolean alternate, ServerPlayer outside,Set<String> requested,Set<String> trades) {
         for (int pass = 0; pass < 20; pass++) {
             boolean changed = false;
             for (var p : cast.values()) {
@@ -922,7 +990,13 @@ public final class Phase5MultiplayerGameTests {
                 if (size == 0) continue;
                 helper.assertTrue(size<=4, "Choices fit screen");
                 String key = view.getString("cmd"+(alternate ? size-1 : 0));
-                helper.assertTrue(!key.endsWith("seal") && trip.act(p,key), "Unlocked choice "+key);
+                for (int i=0;i<size;i++) if (requested.remove(view.getString("cmd"+i))) {
+                    key=view.getString("cmd"+i);
+                    break;
+                }
+                helper.assertTrue(!key.endsWith("seal") && settle(helper,trip,p,key,cast), "Unlocked choice "+key);
+                for (int i=0;i<size;i++) if (view.getString("cmd"+i).equals(key)
+                        && view.getString("label"+i).startsWith("◇")) trades.add(key);
                 changed = true;
             }
             if (!changed) return;
@@ -951,13 +1025,17 @@ public final class Phase5MultiplayerGameTests {
         var clients = new ArrayList<TestClient>();
         int next = trip.nextChapter();
         int completed = 0;
+        var trades = new HashSet<String>();
         try {
             vars.setReadyArea(new AABB(at.subtract(2, 1, 2), at.add(2, 3, 2)));
             for (int i=0; i<4; i++) clients.add(connectTestClient(level,"Actor"+i,at,GameType.ADVENTURE));
             for (int chapter=0; chapter<3; chapter++) for (int scene=1; scene<=12; scene++) {
                 if (chapter==0 && scene==1) continue;
                 var trial = new StoryBook.Rehearsal(chapter,scene);
-                for (boolean alternate : new boolean[]{false,true}) {
+                for (int route=0;route<3;route++) {
+                    boolean alternate=route==1;
+                    var requested=route==2 ? additionalRoute(trial.code()) : new HashSet<String>();
+                    if (route==2 && requested.isEmpty()) continue;
                     var players = clients.stream().limit(trial.cast().size()).map(TestClient::player).toList();
                     for (var c : clients) {
                         var p = c.player();
@@ -989,7 +1067,7 @@ public final class Phase5MultiplayerGameTests {
                     var saved = trip.serializeNBT(level.registryAccess());
                     trip.deserializeNBT(level.registryAccess(),saved);
                     helper.assertTrue(before.equals(trip.view(players.getFirst().getUUID())), "Restored choices and meetings");
-                    progressStories(helper,trip,cast,alternate,null);
+                    progressStories(helper,trip,cast,alternate,null,requested,trades);
                     if (scene>=10 || trial.code().equals("A02")) {
                         trip.tick(level);
                         for (var p : players) {
@@ -998,26 +1076,148 @@ public final class Phase5MultiplayerGameTests {
                         }
                         trip.tick(level);
                         helper.assertTrue(trip.delays()==(alternate?1:0),"Trial delay");
-                        progressStories(helper,trip,cast,alternate,null);
+                        progressStories(helper,trip,cast,alternate,null,requested,trades);
                     }
+                    helper.assertTrue(requested.isEmpty(),"Missed exchanges "+requested);
                     assertResolved(helper,trip,cast);
+                    if (trial.code().equals("B02") && !alternate) {
+                        var captain=cast.get(5);
+                        int charge=route==2 ? 4 : 8;
+                        helper.assertTrue(wallet(trip,captain).getInt("coins")==12-charge
+                                && wallet(trip,cast.get(6)).getInt("coins")==4+charge
+                                && captain.getInventory().countItem(ModItems.STORY_PROP.get())==3
+                                && cast.get(6).getInventory().countItem(ModItems.STORY_PROP.get())==0,
+                                "Ticket and deed received, eight coins paid exactly once");
+                    }
+                    if (trial.code().equals("C04")) {
+                        helper.assertTrue(cast.get(14).getInventory().countItem(ModItems.STORY_PROP.get())==
+                                (route==2 ? 11 : alternate ? 1 : 2), "Postcard quantities match receipt");
+                    }
                     trip.tick(level);
                     for (var p : players) {
                         var view = trip.view(p.getUUID());
                         helper.assertTrue(view.getBoolean("finished") && view.getBoolean("success")
                                 && view.getInt("score")==1,"Rehearsal only counts personal ending");
-                        completed++;
+                        if (route!=2) completed++;
                     }
                     game.clearRoleMap();
                     game.setGameStatus(GameState.GameStatus.INACTIVE);
                 }
             }
+            helper.assertTrue(trades.size()==69,"Expected all 69 scripted trade options, got "+trades.size());
             helper.assertTrue(completed==232,"Both runs for all 116 roles");
             helper.succeed();
         } finally {
             disconnectTestClients(level,clients);
             resetWorldState(level);
             vars.setReadyArea(ready);
+            trip.setNext(next);
+            trip.requestRehearsal(null);
+        }
+    }
+
+    @GameTest(template = "empty", batch = "baiyu_custody", timeoutTicks = 400)
+    public static void physicalHandoverAndCoins(GameTestHelper helper) throws Exception {
+        var level=helper.getLevel();
+        var game=level.getData(ModAttachments.GAME_STATE);
+        var trip=level.getData(ModAttachments.JOURNEY);
+        var time=level.getData(ModAttachments.GAME_TIME);
+        var at=Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(2,3,2)));
+        var clients=new ArrayList<TestClient>();
+        int next=trip.nextChapter();
+        try {
+            for (int i=0;i<4;i++) clients.add(connectTestClient(level,"Cash"+i,at,GameType.ADVENTURE));
+            var cast=new TreeMap<Integer,ServerPlayer>();
+            var players=clients.stream().map(TestClient::player).toList();
+            game.setGameMode(ModGameModes.JOURNEY);
+            game.setMapEffect(ModMapEffects.HARPY_EXPRESS_DAY);
+            trip.requestRehearsal(new StoryBook.Rehearsal(1,2));
+            game.setGameStatus(GameState.GameStatus.ACTIVE);
+            time.setTime(12000);
+            ModGameModes.JOURNEY.initializeGame(level,game,players);
+            players.forEach(p->cast.put(trip.card(p.getUUID()).id(),p));
+            var buyer=cast.get(5);
+            var smith=cast.get(6);
+            var clerk=cast.get(7);
+            var lawyer=cast.get(8);
+            var inv=buyer.getInventory();
+            inv.selected=0;
+            helper.assertFalse(trip.act(buyer,"B02_5a_1"),"A room key cannot serve as the paddle");
+            inv.selected=1;
+            buyer.connection.handlePlayerAction(new ServerboundPlayerActionPacket(
+                    ServerboundPlayerActionPacket.Action.DROP_ITEM,BlockPos.ZERO,Direction.DOWN));
+            helper.assertTrue(inv.getItem(1).is(ModItems.STORY_PROP.get()),"Dropping cargo cannot bypass consent");
+            var paddle=inv.getItem(1).copy();
+            inv.setItem(1,smith.getInventory().getItem(1).copy());
+            inv.selected=1;
+            helper.assertFalse(trip.act(buyer,"B02_5a_1"),"Other player's item cannot be used");
+            helper.assertTrue(trip.reissue(buyer),"Restore own cargo");
+            inv.setItem(1,paddle);
+            helper.assertFalse(trip.act(buyer,"B02_5a_1"),"Old serial invalid after reissue");
+            helper.assertTrue(trip.reissue(buyer),"Restore cargo again");
+            startStories(helper,trip,cast,false);
+            helper.assertTrue(trip.act(clerk,"B02_7b_1"),"Ticket preview");
+            String first=wallet(trip,clerk).getString("bill");
+            helper.assertFalse(trip.trade(buyer,first,true),"Private preview cannot be accepted");
+            helper.assertTrue(trip.trade(clerk,first,true),"Offer ticket");
+            helper.assertFalse(trip.trade(lawyer,first,true),"Wrong person cannot accept");
+            helper.assertFalse(wallet(trip,lawyer).contains("bill"),"Offer only visible to participants");
+            helper.assertTrue(trip.trade(buyer,first,false),"Refuse ticket");
+            helper.assertFalse(trip.trade(buyer,first,true) || trip.act(smith,"B02_6b_1")
+                    || trip.view(clerk.getUUID()).getBoolean("personal"),"Refusal grants no proof");
+            helper.assertTrue(trip.act(clerk,"B02_7b_1"),"Retry ticket");
+            String token=wallet(trip,clerk).getString("bill");
+            helper.assertTrue(trip.trade(clerk,token,true),"Retry offer");
+            buyer.teleportTo(at.x+10,at.y,at.z);
+            helper.assertFalse(trip.trade(buyer,token,true),"Too far at acceptance");
+            buyer.teleportTo(at.x,at.y,at.z);
+            for (int i=3;i<9;i++) inv.setItem(i,new ItemStack(ModItems.KEY.get()));
+            helper.assertFalse(trip.trade(buyer,token,true),"Full hotbar blocks handover");
+            helper.assertTrue(clerk.getInventory().countItem(ModItems.STORY_PROP.get())==1,"Ticket stays with sender");
+            for (int i=3;i<9;i++) inv.setItem(i,ItemStack.EMPTY);
+            helper.assertTrue(trip.trade(buyer,token,true) && trip.reissue(clerk)
+                    && clerk.getInventory().countItem(ModItems.STORY_PROP.get())==0,"Cannot reissue a delivered ticket");
+            helper.assertTrue(trip.act(smith,"B02_6b_1") && trip.act(lawyer,"B02_8b_1"),"Authorize partnership");
+            helper.assertFalse(trip.pay(buyer,buyer,1) || trip.pay(buyer,lawyer,13)
+                    || trip.pay(buyer,lawyer,-1),"No self, excess or negative payments");
+            var dispatcher=level.getServer().getCommands().getDispatcher();
+            helper.assertTrue(dispatcher.execute("appletrain:story pay "+lawyer.getGameProfile().getName()+" 6",
+                    buyer.createCommandSourceStack())==1,"Transfer through player command");
+            String gift=wallet(trip,buyer).getString("bill");
+            helper.assertTrue(trip.trade(buyer,gift,true) && trip.trade(lawyer,gift,true)
+                    && !trip.trade(lawyer,gift,true),"Gift transferred once");
+            helper.assertTrue(wallet(trip,buyer).getInt("coins")==6 && wallet(trip,lawyer).getInt("coins")==18
+                    && !trip.view(buyer.getUUID()).getBoolean("personal"),"Gift cannot pay berth fee");
+            helper.assertTrue(trip.act(buyer,"B02_5b_1"),"Quote whole cost");
+            String full=wallet(trip,buyer).getString("bill");
+            helper.assertFalse(trip.trade(buyer,full,true),"Insufficient funds cannot authorize");
+            helper.assertTrue(trip.trade(buyer,full,false),"Cancel quote");
+            helper.assertTrue(trip.act(buyer,"B02_5b_2"),"Quote shared fee");
+            String shared=wallet(trip,buyer).getString("bill");
+            helper.assertTrue(trip.trade(buyer,shared,true),"Offer shared fee");
+            var ticket=inv.removeItemNoUpdate(3);
+            helper.assertFalse(trip.trade(smith,shared,true),"Missing ticket before acceptance");
+            inv.setItem(3,ticket);
+            helper.assertTrue(wallet(trip,buyer).getInt("coins")==6 && wallet(trip,smith).getInt("coins")==12
+                    && smith.getInventory().countItem(ModItems.STORY_PROP.get())==1,"No partial debit or delivery");
+            trip.deserializeNBT(level.registryAccess(),trip.serializeNBT(level.registryAccess()));
+            helper.assertFalse(trip.trade(smith,shared,true),"Outstanding offers expire on restart");
+            helper.assertTrue(settle(helper,trip,buyer,"B02_5b_2",cast),"Settle after restart");
+            var id=buyer.getUUID();
+            var name=buyer.getGameProfile().getName();
+            level.getServer().getPlayerList().remove(buyer);
+            var again=connectTestClient(level,id,name,at,GameType.ADVENTURE);
+            clients.set(players.indexOf(buyer),again);
+            helper.assertTrue(wallet(trip,again.player()).getInt("coins")==2
+                    && wallet(trip,smith).getInt("coins")==8
+                    && again.player().getInventory().countItem(ModItems.STORY_PROP.get())==3
+                    && trip.view(id).getBoolean("personal"),"Rejoin preserves balances, evidence, deed and goal");
+            trip.tick(level);
+            helper.assertFalse(trip.pay(again.player(),smith,1) || trip.reissue(again.player()),"Closed journey immutable");
+            helper.succeed();
+        } finally {
+            disconnectTestClients(level,clients);
+            resetWorldState(level);
             trip.setNext(next);
             trip.requestRehearsal(null);
         }

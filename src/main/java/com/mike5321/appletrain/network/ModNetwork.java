@@ -14,7 +14,7 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
  * via NeoForge {@link RegisterPayloadHandlersEvent}.
  */
 public final class ModNetwork {
-    public static final String PROTOCOL_VERSION = "4";
+    public static final String PROTOCOL_VERSION = "5";
 
     private ModNetwork() {
     }
