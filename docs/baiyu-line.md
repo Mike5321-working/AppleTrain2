@@ -1,6 +1,6 @@
 # 白榆线 · 雪停以后，谁来还我的名字？
 
-AppleTrain 0.5.0 · Minecraft 1.21.1 · NeoForge 21.1.269
+AppleTrain 0.5.1 · Minecraft 1.21.1 · NeoForge 21.1.269
 
 > **上车前告诉玩家**　按 **G** 看自己的卡。手持职业道具，在行动页作出选择，按提示找人，再去见另一桩事里的故交。交谈后双方点「见证」。表决开始时再按 **G** 选一边。
 
@@ -538,7 +538,7 @@ AppleTrain 0.5.0 · Minecraft 1.21.1 · NeoForge 21.1.269
 
 ### 模组开车
 
-Minecraft 1.21.1，NeoForge 21.1.269。服务端和客户端使用相同的 AppleTrain 0.5.0。沿用配置好准备区、游玩区和重置区域的列车地图。管理员输入 /appletrain:start 默认开夜车，也可用原有鸣笛开局。
+Minecraft 1.21.1，NeoForge 21.1.269。服务端和客户端使用相同的 AppleTrain 0.5.1。沿用配置好准备区、游玩区和重置区域的列车地图。管理员输入 /appletrain:start 默认开夜车，也可用原有鸣笛开局。
 
 ### 指定下一趟
 

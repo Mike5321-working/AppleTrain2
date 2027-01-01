@@ -596,6 +596,9 @@ public final class Phase5MultiplayerGameTests {
                 var cards = chapter.deal(n, new java.util.Random(31L + n * 100L + iteration));
                 helper.assertTrue(cards.size() == n && new HashSet<>(cards).size() == n, "Seat count " + n);
                 for (var c : cards) {
+                    if (chapter.code().equals("B") && c.id()==5)
+                        helper.assertTrue(cards.contains(chapter.card(7)) && cards.contains(chapter.card(6)),
+                                "Reduced cases must keep the ticket clerk and shipwright");
                     helper.assertTrue(cards.contains(chapter.card(c.target())), "Orphan first contact " + c.name());
                     if (chapter.code().equals("A") && c.scene() == 1)
                         helper.assertTrue(cards.containsAll(chapter.cards().subList(0, 4)), "Incomplete reunion cast");
@@ -980,6 +983,9 @@ public final class Phase5MultiplayerGameTests {
             for (var p : cast.values()) {
                 var view = trip.view(p.getUUID()).getCompound("case");
                 String hint = view.getString("next");
+                if (view.getString("cmd0").equals("C08_27c_2") && view.getInt("count")==2)
+                    helper.assertFalse(hint.contains("同案人再互点") || hint.contains("案外乘客"),
+                            "No extra witness after landlord returns the key");
                 if (hint.contains("案外乘客") || hint.contains("同案人再互点")) {
                     var other = outside != null ? outside : cast.values().stream().filter(q -> q != p).findFirst().orElseThrow();
                     witness(p,other);
@@ -1178,6 +1184,8 @@ public final class Phase5MultiplayerGameTests {
             helper.assertTrue(trip.trade(buyer,token,true) && trip.reissue(clerk)
                     && clerk.getInventory().countItem(ModItems.STORY_PROP.get())==0,"Cannot reissue a delivered ticket");
             helper.assertTrue(trip.act(smith,"B02_6b_1") && trip.act(lawyer,"B02_8b_1"),"Authorize partnership");
+            var hint=trip.view(smith.getUUID()).getCompound("case").getString("next");
+            helper.assertTrue(hint.contains("渡船女掌舵") && hint.contains("待签"),"Deed signer must know to stay");
             helper.assertFalse(trip.pay(buyer,buyer,1) || trip.pay(buyer,lawyer,13)
                     || trip.pay(buyer,lawyer,-1),"No self, excess or negative payments");
             var dispatcher=level.getServer().getCommands().getDispatcher();
@@ -1189,12 +1197,16 @@ public final class Phase5MultiplayerGameTests {
             helper.assertTrue(wallet(trip,buyer).getInt("coins")==6 && wallet(trip,lawyer).getInt("coins")==18
                     && !trip.view(buyer.getUUID()).getBoolean("personal"),"Gift cannot pay berth fee");
             helper.assertTrue(trip.act(buyer,"B02_5b_1"),"Quote whole cost");
+            helper.assertTrue(wallet(trip,buyer).getInt("after")==-2,"Shortfall preview");
             String full=wallet(trip,buyer).getString("bill");
             helper.assertFalse(trip.trade(buyer,full,true),"Insufficient funds cannot authorize");
             helper.assertTrue(trip.trade(buyer,full,false),"Cancel quote");
             helper.assertTrue(trip.act(buyer,"B02_5b_2"),"Quote shared fee");
             String shared=wallet(trip,buyer).getString("bill");
             helper.assertTrue(trip.trade(buyer,shared,true),"Offer shared fee");
+            helper.assertTrue(wallet(trip,buyer).getInt("after")==2 && wallet(trip,smith).getInt("after")==8
+                    && wallet(trip,smith).getString("terms").contains("柜台代收 8")
+                    && wallet(trip,buyer).contains("proof") && !wallet(trip,smith).contains("proof"),"Private net amounts");
             var ticket=inv.removeItemNoUpdate(3);
             helper.assertFalse(trip.trade(smith,shared,true),"Missing ticket before acceptance");
             inv.setItem(3,ticket);

@@ -82,11 +82,18 @@ def check_scene(code, steps, chapter, scene):
 
     for skip in omitted:
         met = set()
+        pairs = set()
         for step in steps:
             if step['actor'] != skip:
                 for peer in step['meet']:
                     if peer != skip:
                         met.update((step['actor'],peer))
+                        pairs.add(frozenset((step['actor'],peer)))
+        for card in cards:
+            if card['id'] != skip:
+                assert frozenset((card['id'], card['target'])) in pairs, (code, skip, card['id'], card['target'])
+        if code == 'B02':
+            assert {5, 6, 7} <= roles - {skip}, 'The ticket and deed must both be available'
         assert met == roles - {skip}, (code, skip, met)
         for vote in votes:
             for witness in ([0, 1] if optional else [1]):

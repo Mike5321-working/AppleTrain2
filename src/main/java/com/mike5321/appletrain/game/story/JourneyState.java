@@ -171,7 +171,11 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         tag.putString("task", c.task());
         tag.putString("line", "“"+c.opening()+"”");
         tag.putString("action", c.action()+" · "+BOOK.actions().get(c.action()));
-        tag.putString("target", describe(find(c.target())));
+        Entry target = find(c.target());
+        // In older reduced B02 casts the ticket clerk could be absent.
+        if (target == null) target = seats.values().stream()
+                .filter(a -> a != e && a.card.scene() == c.scene()).findFirst().orElse(null);
+        tag.putString("target", target == null ? "请查看行动页" : describe(target));
         if (hasTask(e)) {
             var roleView = projection(e);
             String cast = String.join("、", seats.values().stream().filter(person -> person != e && person.card.scene() == c.scene())
@@ -205,6 +209,9 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         int score = (personal ? 1 : 0) + (oldFriend ? 1 : 0) + (travel ? 1 : 0);
         boolean success = rehearsal ? personal : score >= 2 && (!hasTask(e) || personal);
         tag.putBoolean("personal", personal);
+        if (!concluded && !rehearsal && hasTask(e) && personal && !success)
+            tag.putString("remaining", resolved >= c.event() ? "还差故交见证 · "+tag.getString("friend")
+                    : "还需故交见证，或等行车表决符合你的期望。");
         tag.putBoolean("success", success);
         tag.putBoolean("rehearsal", rehearsal);
         tag.putString("result", (personal ? "✓" : "○") + " 心愿" + (rehearsal ? " · 单案试演" :

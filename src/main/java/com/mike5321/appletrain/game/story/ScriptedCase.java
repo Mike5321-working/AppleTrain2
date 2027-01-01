@@ -111,7 +111,7 @@ final class ScriptedCase implements PersonalTask {
     boolean needsWitness(int id) {
         Step s = next(id);
         return s != null && !witnessed.contains(id) && (s.witness ||
-                s.choices.stream().anyMatch(o -> o.when.containsKey("witness")));
+                s.choices.stream().anyMatch(o -> o.when.containsKey("witness") && allowed(id,o,true)));
     }
     boolean witness(int id) { return needsWitness(id) && witnessed.add(id); }
 
@@ -123,11 +123,11 @@ final class ScriptedCase implements PersonalTask {
         return changed;
     }
 
-    private boolean allowed(int id, Option choice) {
+    private boolean allowed(int id, Option choice, boolean assumeWitness) {
         for (var pre : choice.when.entrySet()) {
             int answer = switch (pre.getKey()) {
                 case "poll" -> vote;
-                case "witness" -> witnessed.contains(id) ? 1 : 0;
+                case "witness" -> assumeWitness || witnessed.contains(id) ? 1 : 0;
                 default -> answers.getOrDefault(pre.getKey(),0);
             };
             if (answer != pre.getValue()) return false;
@@ -156,11 +156,40 @@ final class ScriptedCase implements PersonalTask {
         return rehearsal ? "试演时与同案人再互点一次见证。" : "请与一位案外乘客互点见证，不占故交名额。";
     }
 
+    // A participant can finish their choices before somebody needs their signature.
+    // Use only decisions visible to this reader, never private answers or account balances.
+    private String signatureHint(int id) {
+        Set<String> possible = new LinkedHashSet<>();
+        for (Step step : script) {
+            if (!includes(step.actor) || step.actor == id) continue;
+            if (answers.containsKey(step.id)) {
+                var signed = JourneyLedger.rule(code+"_"+step.id+"_"+answers.get(step.id));
+                if (step.readers.contains(id) || (signed != null && signed.peer() == id)) continue;
+            }
+            for (int i=0; i<step.choices.size(); i++) {
+                var rule = JourneyLedger.rule(code+"_"+step.id+"_"+(i+1));
+                if (rule == null || rule.peer() != id) continue;
+                boolean blocked = false;
+                for (var pre : step.choices.get(i).when.entrySet()) {
+                    String ref = pre.getKey();
+                    Step source = byKey.get(ref);
+                    if ("poll".equals(ref) && vote != 0 && vote != pre.getValue()) blocked = true;
+                    if (source != null && (!includes(source.actor) ||
+                            (source.actor == id || source.readers.contains(id)) && answers.containsKey(ref)
+                                    && !answers.get(ref).equals(pre.getValue()))) blocked = true;
+                }
+                if (!blocked) possible.add(job(step.actor));
+            }
+        }
+        return possible.isEmpty() ? "已收尾。往来页可回看获准分享的答复。"
+                : "心愿已完成。"+String.join("、",possible)+"可能还要找你签收，请留在附近，留意「待签」。";
+    }
+
     @Override public Prompt prompt(int id, boolean late) {
         Prompt p = new Prompt();
         Step s = next(id);
         if (s == null) {
-            p.hint("已收尾。往来页可回看获准分享的答复。");
+            p.hint(signatureHint(id));
             return p;
         }
         String wait = waiting(s);
@@ -177,7 +206,7 @@ final class ScriptedCase implements PersonalTask {
         for (int i=0; i<s.choices.size(); i++) {
             Option option = s.choices.get(i);
             int value = i+1;
-            if (!allowed(id,option)) continue;
+            if (!allowed(id,option,false)) continue;
             var rule = JourneyLedger.rule(prefix+value);
             if (rule == null || rule.peer() == 0) needsCounterparty = false;
             p.add(prefix+value,option.label,() -> answers.put(s.id,value));
@@ -229,6 +258,8 @@ final class ScriptedCase implements PersonalTask {
         for (int peer : contacts.get(id)) {
             if (pairs.contains(pair(id,peer))) log.add("已会面 · " + job(peer));
         }
+        view.putString("meetings",String.join("　",contacts.get(id).stream()
+                .map(peer -> (pairs.contains(pair(id,peer)) ? "✓ " : "○ ") + job(peer)).toList()));
         view.putString("history",String.join("\n",log));
         Step step = next(id);
         if (step != null && !finished) {

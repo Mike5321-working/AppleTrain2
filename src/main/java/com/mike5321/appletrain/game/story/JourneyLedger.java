@@ -284,6 +284,7 @@ final class JourneyLedger {
             t.putString("warning",a.warning);
             t.putLong("warnUntil",a.warnUntil);
         }
+        t.putInt("reserve",reserve(id));
         t.putString("prop",good(id).name);
         t.putBoolean("opened",a.opened);
         t.putString("lots",String.join("、",a.lots.entrySet().stream()
@@ -295,6 +296,16 @@ final class JourneyLedger {
             boolean actor = r.actor == id;
             t.putString("bill",b.id.toString());
             t.putString("summary",summary(b,id));
+            t.putBoolean("gift",b.gift());
+            t.putInt("after",a.coins - (actor ? r.cost() : r.otherCost()));
+            String terms;
+            if (r.cash != 0) terms = (actor == (r.cash > 0) ? "你付给对方" : "对方付给你") + Math.abs(r.cash)+" 枚";
+            else if (r.fee + r.share < 0) terms = "柜台向"+(actor ? "你" : "对方")+"结转预付款 "+(-r.fee-r.share)+" 枚";
+            else if (r.fee + r.share > 0) terms = "柜台代收 "+(r.fee+r.share)+" 枚" + (r.peer == 0 ? "" :
+                    " · 你付 "+(actor ? r.fee : r.share)+" 枚，对方付 "+(actor ? r.share : r.fee)+" 枚");
+            else terms = "仅交接物品，双方都无需付款";
+            t.putString("terms",terms);
+            if (r.proof != 0 && actor) t.putString("proof",good(r.proof).name);
             t.putInt("other",actor ? r.peer : r.actor);
             t.putBoolean("waiting",actor && b.sent);
             t.putString("confirm", !actor ? "确认收付" : b.sent ? "等候对方确认" : r.peer==0 ? "确认办理" : "送交对方确认");
