@@ -8,12 +8,15 @@ import com.mike5321.appletrain.scenery.SceneryLoopGraph;
 import com.mike5321.appletrain.scenery.SceneryScrollMath;
 import com.mike5321.appletrain.scenery.ScenerySegmentKind;
 import com.mike5321.appletrain.scenery.SceneryTerrainBuilder;
+import com.mike5321.appletrain.scenery.SceneryWorldService;
 import com.mike5321.appletrain.scenery.SeamlessTerrainField;
 import com.mike5321.appletrain.scenery.StructureSupportAnalyzer;
 import com.mike5321.appletrain.scenery.SupportFoundationBuilder;
 import com.mike5321.appletrain.scenery.TrainEnvelope;
 import com.mike5321.appletrain.train.CarInstance;
 import com.mike5321.appletrain.train.TrainBox;
+import com.mike5321.appletrain.train.TrainData;
+import com.mike5321.appletrain.train.TrainPlan;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Vec3i;
@@ -175,7 +178,21 @@ public final class ProceduralSceneryGameTests {
         }
         assertTrue(helper, changed > 20, "Increasing train height did not adjust the middle distance");
         var north = new TrainEnvelope(BlockPos.ZERO, 96, 8, 80, -4, 4, 8, true, -12, -18, 6, 11);
-        var northProfile = RailwayProfile.sample(new SeamlessTerrainField(20268888, north), ScenerySegmentKind.A);
+        RailwayProfile northProfile = null;
+        outer:
+        for (long s = 20268888L; s < 20268920L; s++) {
+            var candidate = new SeamlessTerrainField(s, north);
+            for (var seg : List.of(ScenerySegmentKind.A, ScenerySegmentKind.B, ScenerySegmentKind.C, ScenerySegmentKind.D)) {
+                var prof = RailwayProfile.sample(candidate, seg);
+                for (var row : prof.sections()) {
+                    if (row.branchZ() != 0) {
+                        northProfile = prof;
+                        break outer;
+                    }
+                }
+            }
+        }
+        assertTrue(helper, northProfile != null, "Expected a north-side passing loop on a valley bench");
         int signedPoints = 0;
         for (var row : northProfile.sections()) {
             if (row.junction() && row.branchZ() == 0) signedPoints++;
@@ -293,12 +310,36 @@ public final class ProceduralSceneryGameTests {
     @GameTest(template = "empty", batch = "procedural_scenery", timeoutTicks = 400)
     public static void valleyPassingLoopSplitsAndRejoins(GameTestHelper helper) {
         var env = TrainEnvelope.defaultAt(BlockPos.ZERO, true);
-        var field = new SeamlessTerrainField(42L, env);
-        var segment = ScenerySegmentKind.A;
-        var profile = RailwayProfile.sample(field, segment);
-        var noPassing = RailwayProfile.sample(new SeamlessTerrainField(42L,
+        SeamlessTerrainField field = null;
+        ScenerySegmentKind segment = null;
+        RailwayProfile profile = null;
+        RailwayProfile unsuitable = null;
+        long matchedSeed = 42L;
+        for (long candidateSeed = 42L; candidateSeed < 96L && (profile == null || unsuitable == null); candidateSeed++) {
+            var candidate = new SeamlessTerrainField(candidateSeed, env);
+            for (var seg : List.of(ScenerySegmentKind.A, ScenerySegmentKind.B, ScenerySegmentKind.C, ScenerySegmentKind.D)) {
+                var prof = RailwayProfile.sample(candidate, seg);
+                boolean hasBranch = false;
+                for (var row : prof.sections()) {
+                    if (row.branchZ() != 0) {
+                        hasBranch = true;
+                        break;
+                    }
+                }
+                if (hasBranch && profile == null) {
+                    field = candidate;
+                    segment = seg;
+                    profile = prof;
+                    matchedSeed = candidateSeed;
+                } else if (!hasBranch && unsuitable == null) {
+                    unsuitable = prof;
+                }
+            }
+        }
+        assertTrue(helper, field != null && segment != null && profile != null, "Expected a suitable valley bench passing loop");
+        assertTrue(helper, unsuitable != null, "Expected an unsuitable segment that remains single track");
+        var noPassing = RailwayProfile.sample(new SeamlessTerrainField(matchedSeed,
                 TrainEnvelope.defaultAt(BlockPos.ZERO, false)), segment);
-        var unsuitable = RailwayProfile.sample(new SeamlessTerrainField(7L, env), segment);
         var level = helper.getLevel();
         int baseChunk = 220;
         var builder = new SceneryTerrainBuilder(field);
@@ -363,9 +404,11 @@ public final class ProceduralSceneryGameTests {
                 if (mix == field.surfaceMix((s + 8) % 640, 47)) repeats++;
             }
             assertTrue(helper, same > repeats && repeats < 320, "Soil must clump without repeating every eight blocks");
-            int bank = field.sampleOpenLoop(562, 64).surfaceRelY() < field.sampleOpenLoop(562, -64).surfaceRelY() ? 1 : -1;
+            int fjordS = (int) Math.round(field.fjordCenterS());
+            int bank = field.lakeChirality();
             int broad = 0, water = 0;
-            for (int s = 546; s <= 578; s++) {
+            for (int ds = -18; ds <= 18; ds++) {
+                int s = fjordS + ds;
                 for (int z = 38; z <= 80; z++) {
                     int h = field.sampleOpenLoop(s, z * bank).surfaceRelY() - SeamlessTerrainField.WATER_REL_Y;
                     if (h < 0) water++;
@@ -404,18 +447,19 @@ public final class ProceduralSceneryGameTests {
 
         SeamlessTerrainField field = new SeamlessTerrainField(20268888L, wideDualEnv);
         SceneryTerrainBuilder builder = new SceneryTerrainBuilder(field);
+        ScenerySegmentKind gorgeSeg = field.segmentForS(field.gorgeCenterS());
 
-        // Generate real physical chunks for Segment B (Waterfall Gorge & Viaduct) and TUNNEL_BODY at isolated test chunks
-        int baseChunkB = 180;
+        // Generate real physical chunks for the Gorge segment (Waterfall Gorge & Viaduct) and TUNNEL_BODY at isolated test chunks
+        int baseChunkGorge = 180;
         int baseChunkTunnel = 200;
-        var profileB = RailwayProfile.sample(field, ScenerySegmentKind.B);
+        var profileGorge = RailwayProfile.sample(field, gorgeSeg);
         var profileT = RailwayProfile.sample(field, ScenerySegmentKind.TUNNEL_BODY);
-        builder.buildSegmentTerrain(level, ScenerySegmentKind.B, baseChunkB, profileB);
+        builder.buildSegmentTerrain(level, gorgeSeg, baseChunkGorge, profileGorge);
         builder.buildSegmentTerrain(level, ScenerySegmentKind.TUNNEL_BODY, baseChunkTunnel, profileT);
 
         int railY = TrainEnvelope.SCENERY_RAIL_Y;
         int centerZ = TrainEnvelope.SCENERY_CENTER_Z;
-        int bActiveStartX = (baseChunkB + ScenerySegmentKind.HALO_CHUNKS_X) * 16;
+        int gorgeActiveStartX = (baseChunkGorge + ScenerySegmentKind.HALO_CHUNKS_X) * 16;
         int tActiveStartX = (baseChunkTunnel + ScenerySegmentKind.HALO_CHUNKS_X) * 16;
 
         boolean sawHighMountain = false;
@@ -424,23 +468,30 @@ public final class ProceduralSceneryGameTests {
         boolean sawWaterUnderBridge = false;
 
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        // Check kinematic clearance & tracks across both Segment B and TUNNEL_BODY
+        // Check kinematic clearance & tracks across both the Gorge segment and TUNNEL_BODY
         for (int dx = 0; dx < 160; dx += 4) {
-            int wxB = bActiveStartX + dx;
+            int wxG = gorgeActiveStartX + dx;
             int wxT = tActiveStartX + dx;
+            var sectionG = profileGorge.sections()[ScenerySegmentKind.HALO_CHUNKS_X * 16 + dx];
 
-            for (int wx : new int[]{wxB, wxT}) {
-                assertTrue(helper, level.getBlockState(pos.set(wx, railY, centerZ)).equals(CreateBlocks.eastWestTrack()),
-                        "Missing straight Create track at x=" + wx);
-                assertTrue(helper, !level.getBlockState(pos.set(wx, railY, centerZ + wideDualEnv.parallelTrackRelZ()))
-                        .is(CreateBlocks.eastWestTrack().getBlock()), "Unexpected permanent parallel track at x=" + wx);
+            Block trackBlock = CreateBlocks.eastWestTrack().getBlock();
+            assertTrue(helper, level.getBlockState(pos.set(wxG, railY, centerZ)).is(trackBlock),
+                    "Missing Create track at x=" + wxG);
+            assertTrue(helper, level.getBlockState(pos.set(wxT, railY, centerZ)).equals(CreateBlocks.eastWestTrack()),
+                    "Missing straight Create track in tunnel at x=" + wxT);
+            assertTrue(helper, !level.getBlockState(pos.set(wxT, railY, centerZ + wideDualEnv.parallelTrackRelZ())).is(trackBlock),
+                    "Unexpected parallel track in tunnel at x=" + wxT);
+            if (sectionG.bridge() != SeamlessTerrainField.BridgeStyle.EMBANKMENT
+                    || sectionG.branchZ() != wideDualEnv.parallelTrackRelZ()) {
+                assertTrue(helper, !level.getBlockState(pos.set(wxG, railY, centerZ + wideDualEnv.parallelTrackRelZ())).is(trackBlock),
+                        "Unexpected permanent parallel track at x=" + wxG);
             }
             assertTrue(helper, !level.getBlockState(pos.set(wxT, railY + 3, centerZ + wideDualEnv.mainMaxZ() + 2)).isAir(),
                     "Tunnel must narrow to single-track width");
             for (int relZ = wideDualEnv.mainMinZ(); relZ <= wideDualEnv.mainMaxZ(); relZ++) {
                 for (int relY = 1; relY <= wideDualEnv.clearanceHeight(); relY++) {
-                    assertTrue(helper, level.getBlockState(pos.set(wxB, railY + relY, centerZ + relZ)).isAir(),
-                            "Clearance obstruction in Segment B at relY=" + relY + ", relZ=" + relZ);
+                    assertTrue(helper, level.getBlockState(pos.set(wxG, railY + relY, centerZ + relZ)).isAir(),
+                            "Clearance obstruction in gorge segment at relY=" + relY + ", relZ=" + relZ);
                     assertTrue(helper, level.getBlockState(pos.set(wxT, railY + relY, centerZ + relZ)).isAir(),
                             "Clearance obstruction inside single-track tunnel at relY=" + relY + ", relZ=" + relZ);
                 }
@@ -453,21 +504,21 @@ public final class ProceduralSceneryGameTests {
 
         for (int dx = 16; dx < 160; dx += 32) {
             int beamY = railY + wideDualEnv.clearanceHeight() + 2;
-            var section = profileB.sections()[ScenerySegmentKind.HALO_CHUNKS_X * 16 + dx];
+            var section = profileGorge.sections()[ScenerySegmentKind.HALO_CHUNKS_X * 16 + dx];
             for (int z : new int[]{section.minZ() - 2, section.maxZ() + 2}) {
                 for (int y = railY - 2; y <= beamY; y++) {
-                    BlockState mast = level.getBlockState(pos.set(bActiveStartX + dx, y, centerZ + z));
+                    BlockState mast = level.getBlockState(pos.set(gorgeActiveStartX + dx, y, centerZ + z));
                     assertTrue(helper, y < railY || y == beamY ? !mast.isAir() : mast.is(CreateBlocks.metalGirder()),
                             "Gantry missing a mast or footing at " + pos);
                 }
             }
         }
 
-        // Scan Segment B for majestic distant mountains (> +55 above rail), 3-tier foaming waterfalls, and viaduct piers
+        // Scan Gorge segment for majestic distant mountains (> +55 above rail), 3-tier foaming waterfalls, and viaduct piers
         boolean sawWaterfallFoam = false;
         for (int dx = 0; dx < 160; dx += 2) {
-            int wx = bActiveStartX + dx;
-            if (profileB.sections()[dx + 16].bridge() != SeamlessTerrainField.BridgeStyle.EMBANKMENT) {
+            int wx = gorgeActiveStartX + dx;
+            if (profileGorge.sections()[dx + 16].bridge() != SeamlessTerrainField.BridgeStyle.EMBANKMENT) {
                 var footing = level.getBlockState(pos.set(wx, railY - 12, centerZ + wideDualEnv.mainMinZ()));
                 if (!footing.isAir() && footing.getFluidState().isEmpty()) sawViaductPierInGorge = true;
                 if (level.getBlockState(pos.set(wx, railY + SeamlessTerrainField.WATER_REL_Y, centerZ)).is(Blocks.WATER)) {
@@ -479,27 +530,30 @@ public final class ProceduralSceneryGameTests {
                     sawHighMountain = true;
                 }
             }
-            for (int relZ = 28; relZ <= 68; relZ++) {
-                if (level.getBlockState(pos.set(wx, railY + 18, centerZ + relZ)).is(Blocks.WATER)) {
-                    sawWaterfallAboveRail = true;
-                }
-                for (int y = railY - 16; y <= railY + 26; y += 2) {
-                    Block b = level.getBlockState(pos.set(wx, y, centerZ + relZ)).getBlock();
-                    if (b == Blocks.WHITE_STAINED_GLASS || b == Blocks.LIGHT_BLUE_STAINED_GLASS || b == Blocks.COBWEB) {
-                        sawWaterfallFoam = true;
+            for (int side : new int[]{-1, 1}) {
+                for (int absZ = 28; absZ <= 68; absZ++) {
+                    int relZ = side * absZ;
+                    if (level.getBlockState(pos.set(wx, railY + 18, centerZ + relZ)).is(Blocks.WATER)) {
+                        sawWaterfallAboveRail = true;
+                    }
+                    for (int y = railY - 16; y <= railY + 26; y += 2) {
+                        Block b = level.getBlockState(pos.set(wx, y, centerZ + relZ)).getBlock();
+                        if (b == Blocks.WHITE_STAINED_GLASS || b == Blocks.LIGHT_BLUE_STAINED_GLASS || b == Blocks.COBWEB) {
+                            sawWaterfallFoam = true;
+                        }
                     }
                 }
             }
         }
 
-        assertTrue(helper, sawHighMountain, "Segment B must generate soaring distant peaks >55 blocks above rail level");
-        assertTrue(helper, sawWaterfallAboveRail, "Segment B must generate multi-tier cascading waterfalls above rail level");
-        assertTrue(helper, sawWaterfallFoam, "Segment B waterfalls must generate 3D whitewater splash foam & mist");
+        assertTrue(helper, sawHighMountain, "Gorge segment must generate soaring distant peaks >55 blocks above rail level");
+        assertTrue(helper, sawWaterfallAboveRail, "Gorge segment must generate multi-tier cascading waterfalls above rail level");
+        assertTrue(helper, sawWaterfallFoam, "Gorge segment waterfalls must generate 3D whitewater splash foam & mist");
         assertTrue(helper, sawWaterUnderBridge, "Bridge clearance must not dry out the river");
-        assertTrue(helper, sawViaductPierInGorge, "Segment B must construct deep arch viaduct piers below rail level");
+        assertTrue(helper, sawViaductPierInGorge, "Gorge segment must construct deep arch viaduct piers below rail level");
 
-        builder.populateVegetation(level, ScenerySegmentKind.B, baseChunkB, profileB, List.of());
-        verifyTreeConnectivity(helper, level, bActiveStartX);
+        builder.populateVegetation(level, gorgeSeg, baseChunkGorge, profileGorge, List.of());
+        verifyTreeConnectivity(helper, level, gorgeActiveStartX);
 
         // Verify multi-biome diversity, both STEEL_TRUSS and STONE_ARCH_VIADUCT styles, and open non-walled vistas!
         java.util.Set<SeamlessTerrainField.BiomeZone> seenBiomes = java.util.EnumSet.noneOf(SeamlessTerrainField.BiomeZone.class);
@@ -527,13 +581,13 @@ public final class ProceduralSceneryGameTests {
         // Verify consecutive 2nd regeneration into the EXACT SAME chunks cleanly resets blocks, lighting & clearance!
         SeamlessTerrainField secondField = new SeamlessTerrainField(99887766L, wideDualEnv);
         SceneryTerrainBuilder secondBuilder = new SceneryTerrainBuilder(secondField);
-        secondBuilder.buildSegmentTerrain(level, ScenerySegmentKind.B, baseChunkB,
-                RailwayProfile.sample(secondField, ScenerySegmentKind.B));
+        secondBuilder.buildSegmentTerrain(level, gorgeSeg, baseChunkGorge,
+                RailwayProfile.sample(secondField, gorgeSeg));
         for (int dx = 0; dx < 160; dx += 16) {
-            int wxB = bActiveStartX + dx;
+            int wxG = gorgeActiveStartX + dx;
             for (int relZ = wideDualEnv.mainMinZ(); relZ <= wideDualEnv.mainMaxZ(); relZ++) {
                 for (int relY = 1; relY <= wideDualEnv.clearanceHeight(); relY++) {
-                    assertTrue(helper, level.getBlockState(pos.set(wxB, railY + relY, centerZ + relZ)).isAir(),
+                    assertTrue(helper, level.getBlockState(pos.set(wxG, railY + relY, centerZ + relZ)).isAir(),
                             "2nd consecutive regeneration left obstruction at relY=" + relY + ", relZ=" + relZ);
                 }
             }
@@ -625,6 +679,138 @@ public final class ProceduralSceneryGameTests {
         }
 
         helper.succeed();
+    }
+
+    @GameTest(template = "empty", batch = "procedural_scenery")
+    public static void differentSeedsVaryMacroTerrainAndDeparture(GameTestHelper helper) {
+        TrainEnvelope env = TrainEnvelope.defaultAt(new BlockPos(0, 98, 0), true);
+        Set<String> layouts = new HashSet<>();
+        Set<SeamlessTerrainField.BiomeZone> departureBiomes = new HashSet<>();
+        Set<ScenerySegmentKind> gorgeSegments = new HashSet<>();
+        Set<ScenerySegmentKind> fjordSegments = new HashSet<>();
+        Set<Integer> chiralities = new HashSet<>();
+        int minStartElev = Integer.MAX_VALUE;
+        int maxStartElev = Integer.MIN_VALUE;
+
+        long[] seeds = {
+                101L, 202L, 303L, 404L, 505L, 606L,
+                20261231L, -918273645L, 42L, 99887766L, -1234567890123L, 7777777L
+        };
+        for (long seed : seeds) {
+            SeamlessTerrainField field = new SeamlessTerrainField(seed, env);
+            layouts.add(field.describeLayout());
+            gorgeSegments.add(field.segmentForS(field.gorgeCenterS()));
+            fjordSegments.add(field.segmentForS(field.fjordCenterS()));
+            chiralities.add(field.lakeChirality());
+
+            var startSample = field.sampleOpenLoop(40, 40);
+            departureBiomes.add(startSample.biome());
+            minStartElev = Math.min(minStartElev, startSample.surfaceRelY());
+            maxStartElev = Math.max(maxStartElev, startSample.surfaceRelY());
+
+            // Every randomized seed must remain 100% seamless across A->B->C->D->A and tunnel transitions
+            ScenerySegmentKind[] loop = {
+                    ScenerySegmentKind.A, ScenerySegmentKind.B, ScenerySegmentKind.C, ScenerySegmentKind.D
+            };
+            for (int i = 0; i < loop.length; i++) {
+                ScenerySegmentKind prev = loop[i];
+                ScenerySegmentKind next = loop[(i + 1) % loop.length];
+                for (int relZ = -72; relZ <= 72; relZ += 12) {
+                    var exitCol = field.sampleSegmentColumn(prev, 0, relZ);
+                    var entryCol = field.sampleSegmentColumn(next, next.lengthBlocks(), relZ);
+                    assertTrue(helper, exitCol.surfaceRelY() == entryCol.surfaceRelY() && exitCol.biome() == entryCol.biome(),
+                            "Randomized seed " + seed + " broke seam " + prev + "->" + next + " at relZ=" + relZ);
+                }
+            }
+        }
+
+        assertTrue(helper, layouts.size() >= 8,
+                "Expected varied macro chapter layouts across seeds, got only " + layouts.size() + ": " + layouts);
+        assertTrue(helper, departureBiomes.size() >= 3,
+                "Expected departure scenery to vary across multiple biomes, got " + departureBiomes);
+        assertTrue(helper, gorgeSegments.size() >= 3 && fjordSegments.size() >= 3,
+                "Expected gorge and fjord chapters to move across segments (gorge=" + gorgeSegments + ", fjord=" + fjordSegments + ")");
+        assertTrue(helper, chiralities.size() == 2,
+                "Expected fjord lake chirality to vary between North and South banks");
+        assertTrue(helper, maxStartElev - minStartElev >= 25,
+                "Expected departure elevation to vary substantially across seeds (spread=" + (maxStartElev - minStartElev) + ")");
+
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", batch = "procedural_scenery", timeoutTicks = 400)
+    public static void consecutiveStartsRecreateFreshRandomTerrain(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        TrainData data = TrainData.get(level);
+        TrainPlan plan = new TrainPlan("random_scenery_check", 1, new BlockPos(0, 100, 64), List.of(), "");
+        TrainEnvelope env = TrainEnvelope.fromPlan(data, plan, true);
+        try {
+            // 1. Consecutive random starts must always pick distinct seeds and begin fresh generation
+            long s1 = SceneryWorldService.nextRandomSeed(level);
+            long s2 = SceneryWorldService.nextRandomSeed(level);
+            assertTrue(helper, s1 != 0L && s2 != 0L && s1 != s2,
+                    "Consecutive nextRandomSeed calls must yield distinct non-zero seeds (" + s1 + " vs " + s2 + ")");
+
+            SceneryWorldService.beginForTesting(level, level, env, 0L, true);
+            long firstActive = SceneryWorldService.activeSeed(level);
+            assertTrue(helper, firstActive != 0L, "First match start must initialize an active scenery seed");
+            assertTrue(helper, !SceneryWorldService.isGenerationComplete(level),
+                    "Fresh match start must trigger terrain regeneration instead of reusing cached chunks");
+
+            SceneryWorldService.stopSession(level);
+
+            SceneryWorldService.beginForTesting(level, level, env, 0L, true);
+            long secondActive = SceneryWorldService.activeSeed(level);
+            assertTrue(helper, secondActive != 0L && secondActive != firstActive,
+                    "Second match start must choose a new random seed (" + firstActive + " vs " + secondActive + ")");
+            assertTrue(helper, !SceneryWorldService.isGenerationComplete(level),
+                    "Second match start must trigger fresh terrain generation");
+
+            // 2. Even if an explicit seed was just cached, a forced match start still recreates it
+            SceneryWorldService.markCachedForTesting(20261231L, env, new SeamlessTerrainField(20261231L, env));
+            SceneryWorldService.beginForTesting(level, level, env, 20261231L, true);
+            assertTrue(helper, !SceneryWorldService.isGenerationComplete(level),
+                    "Match start must always force fresh terrain recreation rather than reusing cached chunks");
+
+            // 3. Building Segment A twice into the same isolated chunks with consecutive random seeds produces distinct terrain
+            int baseChunk = 300;
+            int activeStartX = (baseChunk + ScenerySegmentKind.HALO_CHUNKS_X) * 16;
+            SeamlessTerrainField field1 = new SeamlessTerrainField(firstActive, env);
+            new SceneryTerrainBuilder(field1).buildSegmentTerrain(level, ScenerySegmentKind.A, baseChunk,
+                    RailwayProfile.sample(field1, ScenerySegmentKind.A));
+            int[] heights1 = new int[40];
+            BlockPos.MutableBlockPos scan = new BlockPos.MutableBlockPos();
+            for (int i = 0; i < heights1.length; i++) {
+                int wx = activeStartX + (i % 10) * 16 + 8;
+                int wz = TrainEnvelope.SCENERY_CENTER_Z + ((i / 10) - 2) * 24 + 12;
+                heights1[i] = findTopSolidY(level, scan, wx, wz);
+            }
+
+            SeamlessTerrainField field2 = new SeamlessTerrainField(secondActive, env);
+            new SceneryTerrainBuilder(field2).buildSegmentTerrain(level, ScenerySegmentKind.A, baseChunk,
+                    RailwayProfile.sample(field2, ScenerySegmentKind.A));
+            int diffs = 0;
+            for (int i = 0; i < heights1.length; i++) {
+                int wx = activeStartX + (i % 10) * 16 + 8;
+                int wz = TrainEnvelope.SCENERY_CENTER_Z + ((i / 10) - 2) * 24 + 12;
+                int h2 = findTopSolidY(level, scan, wx, wz);
+                if (h2 != heights1[i]) diffs++;
+            }
+            assertTrue(helper, diffs >= 15,
+                    "Expected consecutive random-seed terrain builds to produce distinct surface heights (diffs=" + diffs + "/40)");
+        } finally {
+            SceneryWorldService.stopSession(level);
+        }
+        helper.succeed();
+    }
+
+    private static int findTopSolidY(ServerLevel level, BlockPos.MutableBlockPos pos, int wx, int wz) {
+        for (int y = 256; y >= SceneryTerrainBuilder.MIN_SOLID_WORLD_Y; y--) {
+            if (!level.getBlockState(pos.set(wx, y, wz)).isAir()) {
+                return y;
+            }
+        }
+        return SceneryTerrainBuilder.MIN_SOLID_WORLD_Y - 1;
     }
 
     private static void verifyTreeConnectivity(GameTestHelper helper, ServerLevel level, int startX) {

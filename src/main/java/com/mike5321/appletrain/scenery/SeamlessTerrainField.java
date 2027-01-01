@@ -77,9 +77,53 @@ public final class SeamlessTerrainField {
             boolean waterfallSprayZone
     ) {}
 
+    public enum MacroChapter {
+        ALPINE("Alpine"),
+        GORGE("Gorge"),
+        MEADOW("Meadow"),
+        CHERRY_FJORD("CherryFjord");
+
+        private final String label;
+
+        MacroChapter(String label) {
+            this.label = label;
+        }
+
+        public String label() {
+            return label;
+        }
+    }
+
     private final long seed;
     private final TrainEnvelope envelope;
-    private final int lakeChirality; // +1 or -1: which side opens into the vast Fjord Lake in D/A/B transitions
+    private final MacroChapter[] chapterOrder;
+    private final double alpineAngle;
+    private final double gorgeAngle;
+    private final double meadowAngle;
+    private final double cherryFjordAngle;
+    private final double alpineHalfWidth;
+    private final double gorgeHalfWidth;
+    private final double meadowHalfWidth;
+    private final double cherryFjordHalfWidth;
+    private final double fjordMainAngle;
+    private final double fjordMainHalfWidth;
+    private final double fjordMouthAngle;
+    private final double canyonCenterAngle;
+    private final double headlandAngle;
+    private final int lakeChirality; // +1 or -1: which side opens into the vast Fjord Lake
+    private final int alpinePeakSide; // +1 or -1: which side towers with jagged alpine peaks
+    private final int gorgeMainSide; // +1 or -1: which side holds the main grand waterfall & high gorge rim
+    private final int gorgeSkewDir; // +1 or -1: diagonal skew of canyon river beneath the viaduct
+    private final int headlandSide; // +1 or -1: which side projects a rocky headland near the cherry valley
+    private final double peakScale;
+    private final double canyonDepthScale;
+    private final double terraceStep;
+    private final double snowLineOffset;
+    private final double warpAmplitude;
+    private final double noiseFreqScale;
+    private final double noiseOffU;
+    private final double noiseOffV;
+    private final double noiseOffZ;
     private final List<WaterfallSource> waterfalls;
     private final double reliefScaleY;
     private final ColumnSample[] tunnelBase = new ColumnSample[ScenerySegmentKind.TOTAL_CHUNKS_Z * 16];
@@ -91,6 +135,61 @@ public final class SeamlessTerrainField {
         this.seed = seed;
         this.envelope = envelope;
         this.lakeChirality = hashUnit(8) < 0.5 ? -1 : 1;
+        this.alpinePeakSide = hashUnit(10001) < 0.5 ? -1 : 1;
+        this.gorgeMainSide = hashUnit(10002) < 0.5 ? -1 : 1;
+        this.gorgeSkewDir = hashUnit(10003) < 0.5 ? -1 : 1;
+        this.headlandSide = hashUnit(10004) < 0.5 ? -1 : 1;
+
+        // Shuffle the 4 macro scenic chapters and apply a continuous 360-degree phase rotation
+        // so every match departs into a different landscape and encounters biomes in a fresh order.
+        MacroChapter[] chapters = MacroChapter.values();
+        for (int i = chapters.length - 1; i > 0; i--) {
+            int j = Math.min(i, (int) (hashUnit(10010L + i) * (i + 1)));
+            MacroChapter tmp = chapters[i];
+            chapters[i] = chapters[j];
+            chapters[j] = tmp;
+        }
+        this.chapterOrder = chapters;
+
+        double twoPi = 2.0 * Math.PI;
+        double loopPhaseRad = hashUnit(10020) * twoPi;
+        double alpineA = 0.72, gorgeA = 2.32, meadowA = 3.88, cherryA = 5.35;
+        for (int q = 0; q < chapters.length; q++) {
+            double jitter = (hashUnit(10030L + q) - 0.5) * 0.28;
+            double center = positiveMod(loopPhaseRad + q * (Math.PI * 0.5) + jitter, twoPi);
+            switch (chapters[q]) {
+                case ALPINE -> alpineA = center;
+                case GORGE -> gorgeA = center;
+                case MEADOW -> meadowA = center;
+                case CHERRY_FJORD -> cherryA = center;
+            }
+        }
+        this.alpineAngle = alpineA;
+        this.gorgeAngle = gorgeA;
+        this.meadowAngle = meadowA;
+        this.cherryFjordAngle = cherryA;
+
+        this.alpineHalfWidth = 0.82 + hashUnit(10040) * 0.28;
+        this.gorgeHalfWidth = 0.72 + hashUnit(10041) * 0.20;
+        this.meadowHalfWidth = 0.88 + hashUnit(10042) * 0.28;
+        this.cherryFjordHalfWidth = 0.90 + hashUnit(10043) * 0.24;
+
+        this.fjordMainAngle = positiveMod(cherryA + (hashUnit(10044) - 0.5) * 0.24, twoPi);
+        this.fjordMainHalfWidth = 0.80 + hashUnit(10045) * 0.16;
+        this.fjordMouthAngle = positiveMod(gorgeA + gorgeSkewDir * (0.56 + hashUnit(10046) * 0.14), twoPi);
+        this.canyonCenterAngle = positiveMod(gorgeA + (hashUnit(10047) - 0.5) * 0.14, twoPi);
+        this.headlandAngle = positiveMod(cherryA - headlandSide * (0.36 + hashUnit(10048) * 0.12), twoPi);
+
+        this.peakScale = 0.86 + hashUnit(10050) * 0.36;
+        this.canyonDepthScale = 0.88 + hashUnit(10051) * 0.26;
+        this.terraceStep = 5.0 + hashUnit(10052) * 2.8;
+        this.snowLineOffset = (hashUnit(10053) - 0.5) * 16.0;
+        this.warpAmplitude = 10.5 + hashUnit(10054) * 7.0;
+        this.noiseFreqScale = 0.84 + hashUnit(10055) * 0.32;
+        this.noiseOffU = (hashUnit(10056) - 0.5) * 240.0;
+        this.noiseOffV = (hashUnit(10057) - 0.5) * 240.0;
+        this.noiseOffZ = (hashUnit(10058) - 0.5) * 120.0;
+
         // Taller observation decks look over the foreground. Raise the middle distance gently,
         // without scaling the waterline, the rail datum or the embankment.
         this.reliefScaleY = Mth.clamp(1.0 + (envelope.trainHeight() - 8) * 0.04, 0.85, 1.35);
@@ -112,6 +211,59 @@ public final class SeamlessTerrainField {
 
     public List<WaterfallSource> waterfalls() {
         return waterfalls;
+    }
+
+    public int lakeChirality() {
+        return lakeChirality;
+    }
+
+    public double alpineCenterS() {
+        return angleToS(alpineAngle);
+    }
+
+    public double gorgeCenterS() {
+        return angleToS(canyonCenterAngle);
+    }
+
+    public double meadowCenterS() {
+        return angleToS(meadowAngle);
+    }
+
+    public double fjordCenterS() {
+        return angleToS(fjordMainAngle);
+    }
+
+    public ScenerySegmentKind segmentForS(double s) {
+        int idx = Math.floorMod((int) Math.floor(positiveMod(s, LOOP_LEN) / ScenerySegmentKind.MAIN_SEGMENT_BLOCKS), 4);
+        return switch (idx) {
+            case 0 -> ScenerySegmentKind.A;
+            case 1 -> ScenerySegmentKind.B;
+            case 2 -> ScenerySegmentKind.C;
+            default -> ScenerySegmentKind.D;
+        };
+    }
+
+    public String describeLayout() {
+        return String.format(java.util.Locale.ROOT,
+                "A=%s B=%s C=%s D=%s (lake=%s, peakScale=%.2f)",
+                dominantChapterAtS(80.0).label(),
+                dominantChapterAtS(240.0).label(),
+                dominantChapterAtS(400.0).label(),
+                dominantChapterAtS(560.0).label(),
+                lakeChirality > 0 ? "S" : "N",
+                peakScale);
+    }
+
+    private MacroChapter dominantChapterAtS(double s) {
+        double angle = (2.0 * Math.PI * positiveMod(s, LOOP_LEN)) / LOOP_LEN;
+        double a = smoothSector(angle, alpineAngle, alpineHalfWidth);
+        double g = smoothSector(angle, gorgeAngle, gorgeHalfWidth);
+        double m = smoothSector(angle, meadowAngle, meadowHalfWidth);
+        double c = smoothSector(angle, cherryFjordAngle, cherryFjordHalfWidth);
+        if (g >= a && g >= m && g >= c) return MacroChapter.GORGE;
+        if (c >= a && c >= m) return MacroChapter.CHERRY_FJORD;
+        if (m >= a) return MacroChapter.MEADOW;
+        return MacroChapter.ALPINE;
     }
 
     /**
@@ -139,53 +291,55 @@ public final class SeamlessTerrainField {
         double angle = (2.0 * Math.PI * wrappedS) / LOOP_LEN;
         double u = RADIUS * Math.cos(angle);
         double v = RADIUS * Math.sin(angle);
+        double nu = (u + noiseOffU) * noiseFreqScale;
+        double nv = (v + noiseOffV) * noiseFreqScale;
+        double nz = (relZ + noiseOffZ) * noiseFreqScale;
 
         // 1. FastNoiseLite-style 3D periodic domain warping so landforms meander organically
-        double warpU = fbm3(u * 0.016, v * 0.016, relZ * 0.014, 2, 41) * 14.0;
-        double warpV = fbm3(u * 0.016 + 19.3, v * 0.016 - 11.7, relZ * 0.014, 2, 59) * 14.0;
-        double warpZ = fbm3(u * 0.018 - 7.1, v * 0.018 + 23.5, relZ * 0.015, 2, 73) * 11.0;
-        double wu = u + warpU;
-        double wv = v + warpV;
-        double wz = relZ + warpZ;
+        double warpU = fbm3(nu * 0.016, nv * 0.016, nz * 0.014, 2, 41) * warpAmplitude;
+        double warpV = fbm3(nu * 0.016 + 19.3, nv * 0.016 - 11.7, nz * 0.014, 2, 59) * warpAmplitude;
+        double warpZ = fbm3(nu * 0.018 - 7.1, nv * 0.018 + 23.5, nz * 0.015, 2, 73) * (warpAmplitude * 0.78);
+        double wu = nu + warpU;
+        double wv = nv + warpV;
+        double wz = nz + warpZ;
 
         int bankSide = relZ < 0 ? -1 : 1;
         int corridorEdge = relZ < 0 ? envelope.mainMinZ() : envelope.mainMaxZ();
         double distFromCorridor = Math.max(0.0, Math.abs(relZ) - Math.abs(corridorEdge));
 
-        // 2. Macro Scenic Chapters around the 640m cylinder:
-        //    - Seg A (s ~ 0..160, angle ~ 0..1.57): Old-Growth Taiga & Wide Glacial U-Valley (distant snow peaks on ONE side, open vista on other!)
-        //    - Seg B (s ~ 160..320, angle ~ 1.57..3.14): Grand Waterfall Canyon Viaduct & Fjord Mouth
-        //    - Seg C (s ~ 320..480, angle ~ 3.14..4.71): Wide-Open Vanilla Flower Meadow Plains (open sky on BOTH sides!)
-        //    - Seg D (s ~ 480..640, angle ~ 4.71..6.28): Cherry Blossom Terraced Valley & Vast Island-Dotted Fjord Lake Causeway
+        // 2. Seed-shuffled & phase-rotated Macro Scenic Chapters around the 640m cylinder:
+        //    - Alpine & Old-Growth Taiga U-Valley (distant snow peaks on alpinePeakSide, open vista on other)
+        //    - Grand Waterfall Canyon Viaduct & Fjord Mouth
+        //    - Wide-Open Vanilla Flower Meadow Plains (open sky on BOTH sides)
+        //    - Cherry Blossom Terraced Valley & Vast Island-Dotted Fjord Lake Causeway
         double climateJitter = fbm3(wu * 0.010, wv * 0.010, wz * 0.007, 3, 101) * 0.24;
 
-        double alpineChapter = smoothSector(angle, 0.72, 0.95) + climateJitter * 0.35;
-        double gorgeChapter = smoothSector(angle, 2.32, 0.82);
-        double meadowChapter = smoothSector(angle, 3.88, 1.05);
-        double cherryFjordChapter = smoothSector(angle, 5.35, 1.02);
+        double alpineChapter = smoothSector(angle, alpineAngle, alpineHalfWidth) + climateJitter * 0.35;
+        double gorgeChapter = smoothSector(angle, gorgeAngle, gorgeHalfWidth);
+        double meadowChapter = smoothSector(angle, meadowAngle, meadowHalfWidth);
+        double cherryFjordChapter = smoothSector(angle, cherryFjordAngle, cherryFjordHalfWidth);
 
         // 3. Asymmetric Bank Openness! Prevents "two walls surrounding the train":
-        //    - In Meadow Plains (Seg C), BOTH sides stay open low rolling hills!
-        //    - In Cherry/Fjord (Seg D) & Fjord-Mouth (early Seg B), one side opens into a vast horizon lake
+        //    - In Meadow Plains, BOTH sides stay open low rolling hills!
+        //    - In Cherry/Fjord & Fjord-Mouth, lakeChirality opens into a vast horizon lake
         //      while the opposite bank rises into scenic cherry terraces or limestone bluffs.
-        //    - Even in Alpine (Seg A), near/mid valley (< 38m) stays a wide open U-valley floor, and one bank
-        //      is 60% lower foothill pastures while soaring Jagged Peaks tower in the far background!
+        //    - In Alpine, alpinePeakSide rises into jagged snow peaks while the opposite bank stays open!
         double bankBiasNoise = fbm3(wu * 0.012, wv * 0.012, bankSide * 9.5, 2, 137);
         boolean isOpenLakeSide = (bankSide == lakeChirality);
 
         // Vast Fjord Lake mask: opens one entire bank into open water + crosses under the tracks as a lake bay!
         double fjordAlongLoop = Math.max(
-                smoothSector(angle, 5.55, 0.88),
-                smoothSector(angle, 1.72, 0.52) * 0.85
+                smoothSector(angle, fjordMainAngle, fjordMainHalfWidth),
+                smoothSector(angle, fjordMouthAngle, 0.48) * 0.80
         );
         double lateralLakeReach = isOpenLakeSide
                 ? quintic((relZ * lakeChirality + 18.0 + 14.0 * bankBiasNoise) / 30.0)
                 : quintic((10.0 + 10.0 * bankBiasNoise - Math.abs(relZ)) / 24.0) * 0.65;
         double fjordLakeWeight = Mth.clamp(fjordAlongLoop * lateralLakeReach, 0.0, 1.0);
 
-        // Diagonal Canyon River cutting beneath the viaduct in Segment B
-        double diagonalGorgeAngle = angle + (relZ * 0.0038 * -lakeChirality);
-        double canyonCore = Math.pow(smoothSector(diagonalGorgeAngle, 2.36, 0.68), 1.45);
+        // Diagonal Canyon River cutting beneath the viaduct in the Gorge chapter
+        double diagonalGorgeAngle = angle + (relZ * 0.0038 * -gorgeSkewDir);
+        double canyonCore = Math.pow(smoothSector(diagonalGorgeAngle, canyonCenterAngle, gorgeHalfWidth * 0.84), 1.45);
         double canyonJitter = fbm3(wu * 0.032, wv * 0.032, wz * 0.024, 2, 202) * 0.14;
         double canyonDepthFactor = Mth.clamp(canyonCore + canyonJitter - 0.10, 0.0, 1.0);
 
@@ -209,15 +363,19 @@ public final class SeamlessTerrainField {
         // Asymmetric mountain suppression: open meadows flatten mountains on both sides;
         // on the open-vista bank, suppress tall cliffs so the passenger gets sweeping horizon views!
         double openMeadowFlatten = Mth.clamp(meadowChapter * 1.15, 0.0, 0.94);
-        double asymmetricBankScale = isOpenLakeSide
+        double lakeOpenScale = isOpenLakeSide
                 ? (0.28 + 0.25 * (1.0 - cherryFjordChapter))
                 : (0.85 + 0.30 * Math.max(0.0, bankBiasNoise));
-        // In Segment B South (+Z) & North (-Z), ensure dramatic backdrop peaks far behind the waterfalls
-        double gorgePeakBoost = gorgeChapter * (bankSide > 0 ? 1.18 : 0.72);
+        double alpineOpenScale = (bankSide != alpinePeakSide)
+                ? 0.34
+                : (0.90 + 0.28 * Math.max(0.0, bankBiasNoise));
+        double asymmetricBankScale = Mth.lerp(Mth.clamp(alpineChapter, 0.0, 1.0), lakeOpenScale, alpineOpenScale);
+        // Ensure dramatic backdrop peaks behind the waterfalls in the Gorge chapter
+        double gorgePeakBoost = gorgeChapter * (bankSide == gorgeMainSide ? 1.20 : 0.72);
         double reliefScale = Mth.clamp(
                 (1.0 - openMeadowFlatten) * Math.max(asymmetricBankScale, gorgePeakBoost) * (1.0 - 0.92 * fjordLakeWeight),
                 0.06,
-                1.30
+                1.35
         );
 
         // Rolling foreland, with low saddles between projecting spurs. Suppress the largest
@@ -232,19 +390,19 @@ public final class SeamlessTerrainField {
 
         // Vanilla Cherry / Highland stepped terraces (natural plateau benches via soft staircase spline!)
         double rawTerraceHeight = (10.0 + 22.0 * peaksValleys * (1.0 - 0.45 * erosion)) * midTerraceMask;
-        double terracedMid = softTerrace(rawTerraceHeight, 6.0, 0.42) * reliefScale;
+        double terracedMid = softTerrace(rawTerraceHeight, terraceStep, 0.42) * reliefScale;
 
         // Jagged alpine massifs beyond the lower foothills
         double peakPower = Math.pow(ridged, 1.28) * (0.65 + 0.35 * peaksValleys);
-        double distantPeaks = (28.0 + 68.0 * peakPower) * farVistaPeakMask * reliefScale;
-        if (alpineChapter > 0.0 && !isOpenLakeSide) {
-            distantPeaks += 16.0 * alpineChapter * Math.pow(ridged, 1.15) * farVistaPeakMask;
+        double distantPeaks = (28.0 + 68.0 * peakPower) * farVistaPeakMask * reliefScale * peakScale;
+        if (alpineChapter > 0.0 && bankSide == alpinePeakSide) {
+            distantPeaks += 16.0 * alpineChapter * Math.pow(ridged, 1.15) * farVistaPeakMask * peakScale;
         }
 
         // A spur jutting into the cherry valley produces a real cutting, with the depth
         // measured before grading. The fjord and canyon can still carve through this ridge.
-        double headland = smoothSector(angle + 0.004 * warpZ, 4.94, 0.28);
-        double spurRise = headland * (7.0 + 9.0 * continental) * quintic((12.0 - lakeChirality * relZ) / 18.0);
+        double headland = smoothSector(angle + 0.004 * warpZ, headlandAngle, 0.28);
+        double spurRise = headland * (7.0 + 9.0 * continental) * quintic((12.0 - headlandSide * relZ) / 18.0);
         double rawNatural = rollingBase + (terracedMid + spurRise) * reliefScaleY + distantPeaks;
 
         // 5. Carve Vast Fjord Lake Basin + Scenic Rocky Pine Islands out in the open water!
@@ -261,7 +419,7 @@ public final class SeamlessTerrainField {
         if (canyonDepthFactor > 0.01) {
             double riverChannel = Math.cos(Math.min(Math.PI, Math.abs(relZ - 6.0 * warpU * 0.1) / 36.0 * Math.PI));
             double riverFocus = 0.72 + 0.28 * Math.max(0.0, riverChannel);
-            double canyonCut = canyonDepthFactor * riverFocus * (23.0 + 8.0 * (0.5 + 0.5 * microDetail))
+            double canyonCut = canyonDepthFactor * riverFocus * canyonDepthScale * (23.0 + 8.0 * (0.5 + 0.5 * microDetail))
                     * (1.0 - 0.62 * farVistaPeakMask);
             rawNatural -= canyonCut;
         }
@@ -440,17 +598,17 @@ public final class SeamlessTerrainField {
             zone = BiomeZone.MEADOW_PLAINS;
         } else if (cherryFjordChapter > 0.42 && !isOpenLakeSide) {
             zone = BiomeZone.CHERRY_GROVE;
-        } else if (alpineChapter > 0.42 && (surfaceY > 24 || (!isOpenLakeSide && distFromCorridor > 30))) {
+        } else if (alpineChapter > 0.42 && (surfaceY > 24 + snowLineOffset * 0.5 || (bankSide == alpinePeakSide && distFromCorridor > 28))) {
             zone = BiomeZone.ALPINE_SNOW;
         } else {
             zone = BiomeZone.OLD_GROWTH_TAIGA;
         }
 
-        double snowLine = 42.0 - 24.0 * Math.max(0.0, alpineChapter);
+        double snowLine = (42.0 + snowLineOffset) - 24.0 * Math.max(0.0, alpineChapter);
         double altitudeSnow = Mth.clamp((surfaceY - snowLine) / 16.0, 0.0, 1.0);
         double valleyFrost = (zone == BiomeZone.ALPINE_SNOW && alpineChapter > 0.58) ? 0.62 : 0.0;
         double snowiness = (zone == BiomeZone.MEADOW_PLAINS || zone == BiomeZone.CHERRY_GROVE)
-                ? Mth.clamp((surfaceY - 54.0) / 16.0, 0.0, 1.0)
+                ? Mth.clamp((surfaceY - (54.0 + snowLineOffset * 0.5)) / 16.0, 0.0, 1.0)
                 : Mth.clamp(Math.max(valleyFrost, altitudeSnow), 0.0, 1.0);
 
         return new ColumnSample(
@@ -507,19 +665,22 @@ public final class SeamlessTerrainField {
     private List<Island> planIslands() {
         // Leave clear water between the islands and the bridge, including on wide dual-track runs.
         int edge = lakeChirality > 0 ? envelope.maxCorridorRelZ() : -envelope.minCorridorRelZ();
+        double fjordCenter = fjordCenterS();
         List<Island> result = new ArrayList<>();
-        double[] centers = {562, 539, 586, 574};
-        double[] depths = {65, 52, 69, 37};
-        double[] radii = {10, 5, 6, 2.5};
-        for (int i = 0; i < centers.length; i++) {
+        // Anchor a signature broad island near the fjord center plus 2-4 varied flanking islets.
+        double[] offsets = {0.0, -23.0, 24.0, 12.0, -34.0};
+        double[] depths = {64.0, 52.0, 68.0, 38.0, 60.0};
+        double[] radii = {10.0, 5.2, 6.2, 2.7, 4.4};
+        int count = 4 + (hashUnit(1099L) < 0.55 ? 1 : 0);
+        for (int i = 0; i < count; i++) {
             long k = 1001L + i * 8L;
-            double minor = radii[i] * (0.86 + 0.18 * hashUnit(k));
-            double major = minor * (1.16 + 0.28 * hashUnit(k + 1));
-            double z = Math.max(edge + 21 + minor, depths[i] + 7 * hashUnit(k + 2) - 3.5);
+            double minor = radii[i] * (0.86 + 0.22 * hashUnit(k));
+            double major = minor * (1.16 + 0.30 * hashUnit(k + 1));
+            double z = Math.max(edge + 21 + minor, depths[i] + 8 * hashUnit(k + 2) - 4.0);
             if (z + major > 85 || (i == 3 && z > 48)) continue;
-            double s = centers[i] + 6 * hashUnit(k + 3) - 3;
-            double angle = (hashUnit(k + 4) - 0.5) * 1.6;
-            double height = minor * (0.55 + 0.17 * hashUnit(k + 5));
+            double s = positiveMod(fjordCenter + offsets[i] + 10.0 * hashUnit(k + 3) - 5.0, LOOP_LEN);
+            double angle = (hashUnit(k + 4) - 0.5) * 1.8;
+            double height = minor * (0.55 + 0.19 * hashUnit(k + 5));
             result.add(new Island(s, lakeChirality * z, major, minor, height, Math.cos(angle), Math.sin(angle)));
         }
         return List.copyOf(result);
@@ -680,9 +841,10 @@ public final class SeamlessTerrainField {
             default -> BC_SEAM_S;
         };
         double angle = (2.0 * Math.PI * positiveMod(s, LOOP_LEN)) / LOOP_LEN;
-        double u = RADIUS * Math.cos(angle);
-        double v = RADIUS * Math.sin(angle);
-        double density3d = fbm3(u * 0.055 + relY * 0.031, v * 0.055 - relY * 0.027, relZ * 0.055, 2, 808);
+        double u = (RADIUS * Math.cos(angle) + noiseOffU) * noiseFreqScale;
+        double v = (RADIUS * Math.sin(angle) + noiseOffV) * noiseFreqScale;
+        double nz = (relZ + noiseOffZ) * noiseFreqScale;
+        double density3d = fbm3(u * 0.055 + relY * 0.031, v * 0.055 - relY * 0.027, nz * 0.055, 2, 808);
         double heightFade = 1.0 - (relY - col.surfaceRelY()) / 7.0;
         return density3d * col.ruggedness() * heightFade > 0.38;
     }
@@ -691,28 +853,51 @@ public final class SeamlessTerrainField {
         List<WaterfallSource> list = new ArrayList<>(4);
         int corrSouth = envelope.mainMaxZ();
         int corrNorth = Math.abs(envelope.mainMinZ());
+        double gorgeS = gorgeCenterS();
+        double fjordS = fjordCenterS();
+        double alpineS = alpineCenterS();
+        double segLen = ScenerySegmentKind.MAIN_SEGMENT_BLOCKS;
 
-        // 1. Signature Grand 3-Tier Split-Stream Waterfall in Segment B's canyon (South amphitheater)
-        double mainSouthS = 226.0 + 24.0 * (hashUnit(11) - 0.5);
-        int southLipZ = Math.min(62, Math.max(corrSouth + 26, 42 + (int) (hashUnit(12) * 10)));
-        int southLipY = 42 + (int) (hashUnit(13) * 16); // 42..58m above rail, cascading in 3 tiers!
-        list.add(new WaterfallSource(mainSouthS, 1, southLipZ, southLipY, 4 + (int) (hashUnit(14) * 2), 15, true));
+        // 1. Signature Grand 3-Tier Split-Stream Waterfall in the Gorge chapter (kept clear of segment seams)
+        int gorgeSeg = (int) Math.floor(positiveMod(gorgeS, LOOP_LEN) / segLen);
+        double gorgeLocal = positiveMod(gorgeS, LOOP_LEN) - gorgeSeg * segLen;
+        double mainS = gorgeSeg * segLen + Mth.clamp(gorgeLocal + 18.0 * (hashUnit(11) - 0.5), 24.0, segLen - 24.0);
+        int mainEdge = gorgeMainSide > 0 ? corrSouth : corrNorth;
+        int mainLipZ = gorgeMainSide * Math.min(62, Math.max(mainEdge + 26, 42 + (int) (hashUnit(12) * 10)));
+        int mainLipY = 42 + (int) (hashUnit(13) * 16); // 42..58m above rail, cascading in 3 tiers!
+        list.add(new WaterfallSource(mainS, gorgeMainSide, mainLipZ, mainLipY, 4 + (int) (hashUnit(14) * 2), 15, true));
 
-        // 2. Staggered Secondary Gorge Cascade further down Segment B on the opposite North cliff
-        double northGorgeS = 272.0 + 18.0 * (hashUnit(21) - 0.5);
-        int northLipZ = -Math.min(62, Math.max(corrNorth + 26, 42 + (int) (hashUnit(22) * 10)));
-        int northLipY = 34 + (int) (hashUnit(23) * 14);
-        list.add(new WaterfallSource(northGorgeS, -1, northLipZ, northLipY, 3 + (int) (hashUnit(24) * 2), 12, true));
+        // 2. Staggered Secondary Gorge Cascade on the opposite canyon cliff
+        int secSide = -gorgeMainSide;
+        double secOffset = (hashUnit(20) < 0.5 ? 1.0 : -1.0) * (32.0 + 18.0 * hashUnit(21));
+        double secS = positiveMod(gorgeS + secOffset, LOOP_LEN);
+        int secEdge = secSide > 0 ? corrSouth : corrNorth;
+        int secLipZ = secSide * Math.min(62, Math.max(secEdge + 26, 42 + (int) (hashUnit(22) * 10)));
+        int secLipY = 34 + (int) (hashUnit(23) * 14);
+        list.add(new WaterfallSource(secS, secSide, secLipZ, secLipY, 3 + (int) (hashUnit(24) * 2), 12, hashUnit(25) < 0.75));
 
-        // 3. Coastal Bluff Cascade pouring opposite the Fjord Lake in Segment D / A transition
-        double coastalS = 562.0 + 28.0 * (hashUnit(31) - 0.5);
+        // 3. Coastal Bluff Cascade pouring opposite the Fjord Lake
+        double coastalS = positiveMod(fjordS + 28.0 * (hashUnit(31) - 0.5), LOOP_LEN);
         int bluffSide = -lakeChirality;
         int baseEdge = bluffSide > 0 ? corrSouth : corrNorth;
         int bluffLipZ = bluffSide * Math.min(64, Math.max(baseEdge + 28, 44 + (int) (hashUnit(33) * 10)));
         int bluffLipY = 32 + (int) (hashUnit(34) * 14);
-        list.add(new WaterfallSource(coastalS, bluffSide, bluffLipZ, bluffLipY, 3, 12, false));
+        list.add(new WaterfallSource(coastalS, bluffSide, bluffLipZ, bluffLipY, 3 + (int) (hashUnit(35) * 2), 12, hashUnit(36) < 0.35));
+
+        // 4. Optional Alpine Meltwater Cascade on the tall glacial cliff
+        if (hashUnit(40) < 0.55) {
+            double alpineWfS = positiveMod(alpineS + 32.0 * (hashUnit(41) - 0.5), LOOP_LEN);
+            int alpineEdge = alpinePeakSide > 0 ? corrSouth : corrNorth;
+            int alpineLipZ = alpinePeakSide * Math.min(64, Math.max(alpineEdge + 28, 45 + (int) (hashUnit(42) * 10)));
+            int alpineLipY = 36 + (int) (hashUnit(43) * 16);
+            list.add(new WaterfallSource(alpineWfS, alpinePeakSide, alpineLipZ, alpineLipY, 3, 11, hashUnit(44) < 0.5));
+        }
 
         return List.copyOf(list);
+    }
+
+    private static double angleToS(double rad) {
+        return positiveMod(rad, 2.0 * Math.PI) * LOOP_LEN / (2.0 * Math.PI);
     }
 
     // --- High-quality deterministic 3D gradient / FBM / Ridged-Multifractal noise ---

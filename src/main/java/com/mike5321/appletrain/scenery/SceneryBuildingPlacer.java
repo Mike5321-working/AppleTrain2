@@ -168,12 +168,18 @@ public final class SceneryBuildingPlacer {
 
         // 3. Candidate hillside, terrace & ridge settlement buildings on BOTH North and South banks!
         if (!segment.isTunnelRelated()) {
-            int desiredCount = 4;
+            int desiredCount = 3 + (int) (field.hashUnit(segment.ordinal() * 263L + 19) * 3); // 3..5 sites
+            int stride = Math.max(26, (segLen - 28) / desiredCount);
+            int sideFlip = field.hashUnit(segment.ordinal() * 277L + 23) < 0.5 ? 0 : 1;
             for (int slot = 0; slot < desiredCount; slot++) {
-                int side = (slot % 2 == 0) ? 1 : -1;
+                int side = (((slot + sideFlip) % 2) == 0) ? 1 : -1;
+                if (field.hashUnit(segment.ordinal() * 283L + slot * 41L) < 0.25) {
+                    side = -side;
+                }
                 Rotation rot = side < 0 ? Rotation.NONE : Rotation.CLOCKWISE_180;
 
-                int approxLocalX = 14 + slot * 36 + (int) (field.hashUnit(segment.ordinal() * 401L + slot * 53L) * 18);
+                int approxLocalX = 12 + slot * stride + (int) (field.hashUnit(segment.ordinal() * 401L + slot * 53L) * Math.max(10, stride - 12));
+                approxLocalX = Math.clamp(approxLocalX, 8, segLen - 12);
                 var section = profile.sections()[approxLocalX + ScenerySegmentKind.HALO_CHUNKS_X * 16];
                 int corridorEdge = side < 0 ? -section.minZ() : section.maxZ();
                 int distOut = corridorEdge + 12 + (int) (field.hashUnit(segment.ordinal() * 607L + slot * 89L) * 28);

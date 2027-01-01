@@ -119,7 +119,9 @@ public final class TrainService {
         TrainPlan selectedPlan = data.plan(plan);
         assembly = new Assembly(level, workshop.apply(level), data, selectedPlan, mode, seed);
         pending = mode;
-        pendingScenerySeed = seed;
+        pendingScenerySeed = (mode == Journey.Mode.GAME || seed == 0L)
+                ? com.mike5321.appletrain.scenery.SceneryWorldService.nextRandomSeed(level)
+                : seed;
         checking = check;
         this.output = output;
         if (!check) {
@@ -137,7 +139,7 @@ public final class TrainService {
         idle(level);
         assembly = new Assembly(level, source(level), data, plan, Journey.Mode.PREVIEW, seed, line, picks);
         pending = Journey.Mode.PREVIEW;
-        pendingScenerySeed = seed;
+        pendingScenerySeed = com.mike5321.appletrain.scenery.SceneryWorldService.nextRandomSeed(level);
         checking = false;
         this.output = output;
         com.mike5321.appletrain.scenery.SceneryWorldService.beginForModularPlan(level, data, plan, pendingScenerySeed);
@@ -145,7 +147,8 @@ public final class TrainService {
     }
 
     public void prepareGame(ServerLevel level) {
-        prepare(level, data.selected, Journey.Mode.GAME, false, level.random.nextLong(), message -> {
+        long seed = com.mike5321.appletrain.scenery.SceneryWorldService.nextRandomSeed(level);
+        prepare(level, data.selected, Journey.Mode.GAME, false, seed, message -> {
             AppleTrainMod.LOGGER.info("[AppleTrain] {}", message);
             for (ServerPlayer player : level.players()) {
                 if (player.hasPermissions(2)) player.sendSystemMessage(Component.literal(message));

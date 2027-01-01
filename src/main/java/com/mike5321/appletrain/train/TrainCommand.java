@@ -159,7 +159,7 @@ public final class TrainCommand {
         })));
         for (String name : List.of("check", "preview", "run")) {
             root.then(literal(name).then(id(Kind.PLAN)
-                    .executes(action(i -> dispatch(i, name, i.world.random.nextLong())))
+                    .executes(action(i -> dispatch(i, name, com.mike5321.appletrain.scenery.SceneryWorldService.nextRandomSeed(i.world))))
                     .then(argument("seed", LongArgumentType.longArg()).executes(action(i ->
                             dispatch(i, name, LongArgumentType.getLong(i.context, "seed")))))));
         }

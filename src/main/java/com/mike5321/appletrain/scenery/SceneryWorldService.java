@@ -72,8 +72,10 @@ public final class SceneryWorldService {
 
     private static final Map<ResourceKey<Level>, LevelSession> SESSIONS = new HashMap<>();
     private static long nextGenerationCounter = 1L;
+    private static long lastGeneratedSeed = Long.MIN_VALUE;
     private static long cachedScenerySeed = Long.MIN_VALUE;
     private static @Nullable TrainEnvelope cachedSceneryEnvelope = null;
+    private static @Nullable SeamlessTerrainField cachedSceneryField = null;
     private static boolean cachedSceneryComplete = false;
 
     private SceneryWorldService() {
@@ -96,14 +98,36 @@ public final class SceneryWorldService {
         return server.getLevel(SCENERY_DIMENSION);
     }
 
-    /** Begins pre-generating real chunks for a modular {@link TrainPlan} before dispatch finishes. */
+    /** Generates a fresh non-zero random scenery seed guaranteed to differ from the previous run. */
+    public static long nextRandomSeed(ServerLevel level) {
+        long s = mixSeed(level.random.nextLong() ^ System.nanoTime() ^ (nextGenerationCounter * 0x9E3779B97F4A7C15L));
+        while (s == 0L || s == lastGeneratedSeed || s == cachedScenerySeed) {
+            s = mixSeed(s + 0x9E3779B97F4A7C15L);
+        }
+        return s;
+    }
+
+    private static long mixSeed(long z) {
+        z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
+        z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
+        return z ^ (z >>> 31);
+    }
+
+    /** Active session seed for diagnostics and tests (0 if no session is active). */
+    public static long activeSeed(ServerLevel railwayLevel) {
+        LevelSession session = SESSIONS.get(railwayLevel.dimension());
+        return session != null ? session.seed : 0L;
+    }
+
+    /** Begins pre-generating fresh real chunks for a modular {@link TrainPlan} before dispatch finishes. */
     public static void beginForModularPlan(ServerLevel railwayLevel, TrainData data, TrainPlan plan, long rawSeed) {
         if (railwayLevel.dimension() != Level.OVERWORLD) return;
         boolean dual = ServerConfig.isSceneryDualTrackPassing();
         TrainEnvelope envelope = TrainEnvelope.fromPlan(data, plan, dual);
-        long resolvedSeed = ServerConfig.resolveScenerySeed(rawSeed);
+        long candidate = rawSeed != 0L ? rawSeed : nextRandomSeed(railwayLevel);
+        long resolvedSeed = ServerConfig.resolveScenerySeed(candidate);
         float tunnelProb = ServerConfig.getSceneryTunnelProbability();
-        startSession(railwayLevel, resolvedSeed, tunnelProb, envelope, false, 0);
+        startSession(railwayLevel, resolvedSeed, tunnelProb, envelope, false, 0, true);
     }
 
     /** Begins or updates real-chunk scenery for an assembled {@link TrainRun} preserving its pre-generation seed. */
@@ -116,7 +140,7 @@ public final class SceneryWorldService {
                 ^ run.view(railwayLevel).run().getLeastSignificantBits();
         long resolvedSeed = ServerConfig.resolveScenerySeed(preferredRawSeed != 0L ? preferredRawSeed : fallbackSeed);
         float tunnelProb = ServerConfig.getSceneryTunnelProbability();
-        startSession(railwayLevel, resolvedSeed, tunnelProb, envelope, false, 0);
+        startSession(railwayLevel, resolvedSeed, tunnelProb, envelope, false, 0, false);
     }
 
     /** Recovery overload when reconstructing a scenery session after a server reload. */
@@ -156,14 +180,16 @@ public final class SceneryWorldService {
             TrainEnvelope envelope
     ) {
         ServerLevel scenery = Objects.requireNonNull(sceneryLevel(server), "Missing appletrain:scenery dimension");
-        generateAllIntoLevel(scenery, 0, seed, envelope);
+        SeamlessTerrainField field = generateAllIntoLevel(scenery, 0, seed, envelope);
+        lastGeneratedSeed = seed;
         cachedScenerySeed = seed;
         cachedSceneryEnvelope = envelope;
+        cachedSceneryField = field;
         cachedSceneryComplete = true;
     }
 
     /** Generates all 7 segments into {@code targetLevel} starting at {@code baseChunkX} (used by both live scenery & GameTests). */
-    public static void generateAllIntoLevel(
+    public static SeamlessTerrainField generateAllIntoLevel(
             ServerLevel targetLevel,
             int baseChunkX,
             long seed,
@@ -175,6 +201,7 @@ public final class SceneryWorldService {
         for (ScenerySegmentKind seg : GENERATION_ORDER) {
             generateSingleSegmentAt(targetLevel, baseChunkX + sceneryRegionStartChunkX(seg), field, terrainBuilder, buildingPlacer, seg);
         }
+        return field;
     }
 
     public static void stopSession(ServerLevel railwayLevel) {
@@ -184,6 +211,30 @@ public final class SceneryWorldService {
                 removed.stopStreaming(player);
             }
         }
+        cachedSceneryComplete = false;
+    }
+
+    /** Test hook exercising the exact production session lifecycle when GameTestServer omits appletrain:scenery. */
+    public static void beginForTesting(
+            ServerLevel railwayLevel,
+            ServerLevel targetScenery,
+            TrainEnvelope envelope,
+            long rawSeed,
+            boolean forceRegenerate
+    ) {
+        long candidate = rawSeed != 0L ? rawSeed : nextRandomSeed(railwayLevel);
+        long resolvedSeed = ServerConfig.resolveScenerySeed(candidate);
+        startSession(railwayLevel, targetScenery, resolvedSeed, ServerConfig.getSceneryTunnelProbability(),
+                envelope, false, 0, forceRegenerate);
+    }
+
+    /** Test hook simulating a completed cached generation for reuse/invalidation verification. */
+    public static void markCachedForTesting(long seed, TrainEnvelope envelope, SeamlessTerrainField field) {
+        lastGeneratedSeed = seed;
+        cachedScenerySeed = seed;
+        cachedSceneryEnvelope = envelope;
+        cachedSceneryField = field;
+        cachedSceneryComplete = true;
     }
 
     private static void startSession(
@@ -192,17 +243,31 @@ public final class SceneryWorldService {
             float tunnelProb,
             TrainEnvelope envelope,
             boolean standalonePreview,
-            int previewSpeedKmh
+            int previewSpeedKmh,
+            boolean forceRegenerate
     ) {
         ServerLevel scenery = sceneryLevel(railwayLevel.getServer());
         if (scenery == null) {
             AppleTrainMod.LOGGER.debug("Dimension appletrain:scenery is unavailable; skipping scenery generation.");
             return;
         }
+        startSession(railwayLevel, scenery, seed, tunnelProb, envelope, standalonePreview, previewSpeedKmh, forceRegenerate);
+    }
 
+    private static void startSession(
+            ServerLevel railwayLevel,
+            ServerLevel scenery,
+            long seed,
+            float tunnelProb,
+            TrainEnvelope envelope,
+            boolean standalonePreview,
+            int previewSpeedKmh,
+            boolean forceRegenerate
+    ) {
         if (!envelope.fitsTunnel()) tunnelProb = 0;
         LevelSession existing = SESSIONS.get(railwayLevel.dimension());
-        if (existing != null
+        if (!forceRegenerate
+                && existing != null
                 && existing.seed == seed
                 && Float.compare(existing.tunnelProbability, tunnelProb) == 0
                 && existing.standalonePreview == standalonePreview
@@ -218,12 +283,15 @@ public final class SceneryWorldService {
             }
         }
 
-        // Reuse already-generated chunks in appletrain:scenery if seed & clearance geometry match!
-        boolean reuseChunks = cachedSceneryComplete
+        // Only reuse already-generated chunks on non-forced recovery of the exact same seed & geometry.
+        // Every new match/dispatch/preview passes forceRegenerate=true to recreate terrain from scratch.
+        boolean reuseChunks = !forceRegenerate
+                && cachedSceneryComplete
                 && cachedScenerySeed == seed
                 && envelopeSameSceneryGeometry(cachedSceneryEnvelope, envelope);
 
         long genId = nextGenerationCounter++;
+        lastGeneratedSeed = seed;
         LevelSession session = new LevelSession(
                 genId,
                 seed,
@@ -341,8 +409,10 @@ public final class SceneryWorldService {
 
     private static void onServerStopped(ServerStoppedEvent event) {
         SESSIONS.clear();
+        lastGeneratedSeed = Long.MIN_VALUE;
         cachedSceneryComplete = false;
         cachedSceneryEnvelope = null;
+        cachedSceneryField = null;
         cachedScenerySeed = Long.MIN_VALUE;
     }
 
@@ -369,12 +439,12 @@ public final class SceneryWorldService {
                 .then(Commands.literal("stop")
                         .executes(c -> cmdStopPreview(c.getSource())))
                 .then(Commands.literal("visit")
-                        .executes(c -> cmdVisitDimension(c.getSource(), ScenerySegmentKind.A))
-                        .then(Commands.literal("falls").executes(c -> cmdVisitDimension(c.getSource(), ScenerySegmentKind.B)))
-                        .then(Commands.literal("tunnel").executes(c -> cmdVisitDimension(c.getSource(), ScenerySegmentKind.TUNNEL_ENTER)))
-                        .then(Commands.literal("meadow").executes(c -> cmdVisitDimension(c.getSource(), ScenerySegmentKind.C)))
-                        .then(Commands.literal("highlands").executes(c -> cmdVisitDimension(c.getSource(), ScenerySegmentKind.C)))
-                        .then(Commands.literal("cherry").executes(c -> cmdVisitDimension(c.getSource(), ScenerySegmentKind.D))))
+                        .executes(c -> cmdVisitDimension(c.getSource(), "alpine"))
+                        .then(Commands.literal("falls").executes(c -> cmdVisitDimension(c.getSource(), "falls")))
+                        .then(Commands.literal("tunnel").executes(c -> cmdVisitDimension(c.getSource(), "tunnel")))
+                        .then(Commands.literal("meadow").executes(c -> cmdVisitDimension(c.getSource(), "meadow")))
+                        .then(Commands.literal("highlands").executes(c -> cmdVisitDimension(c.getSource(), "meadow")))
+                        .then(Commands.literal("cherry").executes(c -> cmdVisitDimension(c.getSource(), "cherry"))))
                 .then(Commands.literal("leave")
                         .executes(c -> cmdLeaveDimension(c.getSource())))
                 .then(Commands.literal("config")
@@ -419,8 +489,8 @@ public final class SceneryWorldService {
         } else {
             env = TrainEnvelope.defaultAt(new BlockPos(0, 80, 0), ServerConfig.isSceneryDualTrackPassing());
         }
-        long seed = requestedSeed != 0L ? requestedSeed : ServerConfig.resolveScenerySeed(level.random.nextLong());
-        startSession(level, seed, tunnelProb, env, activeRun == null, speedKmh);
+        long seed = requestedSeed != 0L ? requestedSeed : ServerConfig.resolveScenerySeed(nextRandomSeed(level));
+        startSession(level, seed, tunnelProb, env, activeRun == null, speedKmh, true);
         source.sendSuccess(() -> Component.literal(String.format(Locale.ROOT,
                 "生成窗景 · 种子 %d · 车体宽 %d 高 %d · 轨面 Y=%d · 隧道净空宽 %d 高 %d (%.0f%%) · 谷地会车线%s",
                 seed, env.trainWidth(), env.trainHeight(), env.railY(), env.mainMaxZ() - env.mainMinZ() + 1,
@@ -440,7 +510,7 @@ public final class SceneryWorldService {
         return 1;
     }
 
-    private static int cmdVisitDimension(CommandSourceStack source, ScenerySegmentKind targetSeg) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+    private static int cmdVisitDimension(CommandSourceStack source, String chapterKey) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerPlayer player = source.getPlayerOrException();
         ServerLevel scenery = sceneryLevel(source.getServer());
         if (scenery == null) {
@@ -448,11 +518,12 @@ public final class SceneryWorldService {
             return 0;
         }
         if (!cachedSceneryComplete) {
-            long seed = ServerConfig.resolveScenerySeed(scenery.random.nextLong());
+            long seed = ServerConfig.resolveScenerySeed(nextRandomSeed(scenery));
             TrainEnvelope env = TrainEnvelope.defaultAt(new BlockPos(0, TrainEnvelope.SCENERY_RAIL_Y + 2, TrainEnvelope.SCENERY_CENTER_Z),
                     ServerConfig.isSceneryDualTrackPassing());
             generateAllImmediately(source.getServer(), seed, env);
         }
+        ScenerySegmentKind targetSeg = resolveVisitSegment(chapterKey);
         if (player.level().dimension() != SCENERY_DIMENSION) {
             CompoundTag back = new CompoundTag();
             back.putString("Dim", player.level().dimension().location().toString());
@@ -473,6 +544,25 @@ public final class SceneryWorldService {
         source.sendSuccess(() -> Component.literal("已进入实体地形维度 appletrain:scenery (" + targetSeg.shortName()
                 + ") · 使用 /appletrain:scenery leave 返回原处"), false);
         return 1;
+    }
+
+    private static ScenerySegmentKind resolveVisitSegment(String chapterKey) {
+        if ("tunnel".equals(chapterKey)) return ScenerySegmentKind.TUNNEL_ENTER;
+        SeamlessTerrainField field = cachedSceneryField;
+        if (field == null) {
+            return switch (chapterKey) {
+                case "falls" -> ScenerySegmentKind.B;
+                case "meadow" -> ScenerySegmentKind.C;
+                case "cherry" -> ScenerySegmentKind.D;
+                default -> ScenerySegmentKind.A;
+            };
+        }
+        return switch (chapterKey) {
+            case "falls" -> field.segmentForS(field.gorgeCenterS());
+            case "meadow" -> field.segmentForS(field.meadowCenterS());
+            case "cherry" -> field.segmentForS(field.fjordCenterS());
+            default -> field.segmentForS(field.alpineCenterS());
+        };
     }
 
     private static int cmdLeaveDimension(CommandSourceStack source) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
@@ -505,6 +595,7 @@ public final class SceneryWorldService {
         final long startGameTick;
         final int anchorChunkX;
         final int anchorChunkZ;
+        @Nullable SeamlessTerrainField field;
         @Nullable SceneryGeneration generation;
         final long startedNanos = System.nanoTime();
         long slowestStepNanos;
@@ -548,7 +639,10 @@ public final class SceneryWorldService {
             this.chunkSlots = buildOrderedSlots();
             if (!reuseExistingChunks) {
                 cachedSceneryComplete = false;
-                generation = new SceneryGeneration(sceneryLevel, 0, generationOrder, new SeamlessTerrainField(seed, envelope));
+                this.field = new SeamlessTerrainField(seed, envelope);
+                generation = new SceneryGeneration(sceneryLevel, 0, generationOrder, this.field);
+            } else {
+                this.field = cachedSceneryField;
             }
         }
 
@@ -581,10 +675,12 @@ public final class SceneryWorldService {
             if (isComplete()) {
                 cachedScenerySeed = seed;
                 cachedSceneryEnvelope = envelope;
+                cachedSceneryField = field;
                 cachedSceneryComplete = true;
                 AppleTrainMod.LOGGER.info(
-                        "[Scenery] Generated A-B-C-D (seed={}, tunnelProb={}, train={}x{}, railY={}, buildings={}, elapsedMs={}, maxStepMs={})",
-                        seed, tunnelProbability, envelope.trainWidth(), envelope.trainHeight(), envelope.railY(),
+                        "[Scenery] Generated A-B-C-D (seed={}, layout={}, tunnelProb={}, train={}x{}, railY={}, buildings={}, elapsedMs={}, maxStepMs={})",
+                        seed, field != null ? field.describeLayout() : "unknown", tunnelProbability,
+                        envelope.trainWidth(), envelope.trainHeight(), envelope.railY(),
                         generation.buildingCount(), (System.nanoTime() - startedNanos) / 1_000_000, slowestStepNanos / 1_000_000
                 );
                 generation = null;

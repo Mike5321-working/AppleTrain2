@@ -113,7 +113,9 @@ public final class TrainConsole {
             String message = "";
             if (op.equals("run")) {
                 String plan = data.plan(args.getFirst()).name();
-                long seed = args.get(1).isBlank() ? level.random.nextLong() : Long.parseLong(args.get(1));
+                long seed = args.get(1).isBlank()
+                        ? com.mike5321.appletrain.scenery.SceneryWorldService.nextRandomSeed(level)
+                        : Long.parseLong(args.get(1));
                 data.service.prepare(level, plan, Journey.Mode.STANDALONE, false, seed, text -> progress(p, data, text));
                 message = "正在准备 " + plan;
             } else if (op.equals("demo")) {
