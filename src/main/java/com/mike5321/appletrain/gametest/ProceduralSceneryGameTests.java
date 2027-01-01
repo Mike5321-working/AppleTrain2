@@ -804,6 +804,77 @@ public final class ProceduralSceneryGameTests {
         helper.succeed();
     }
 
+    @GameTest(template = "empty", batch = "procedural_scenery", timeoutTicks = 400)
+    public static void vanillaSaplingTreesGrowAcrossBiomesWithoutHaloLeaksOrDetachedLeaves(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        TrainEnvelope env = TrainEnvelope.defaultAt(new BlockPos(0, 98, 0), true);
+        SeamlessTerrainField field = new SeamlessTerrainField(20261231L, env);
+        SceneryTerrainBuilder builder = new SceneryTerrainBuilder(field);
+
+        Set<Block> seenLogs = new HashSet<>();
+        Set<Block> seenLeaves = new HashSet<>();
+        ScenerySegmentKind[] openLoop = {
+                ScenerySegmentKind.A, ScenerySegmentKind.B, ScenerySegmentKind.C, ScenerySegmentKind.D
+        };
+
+        int segBase = 180;
+        for (ScenerySegmentKind seg : openLoop) {
+            var profile = RailwayProfile.sample(field, seg);
+            builder.buildSegmentTerrain(level, seg, segBase, profile);
+            builder.populateVegetation(level, seg, segBase, profile, List.of());
+
+            int visibleStartX = (segBase + ScenerySegmentKind.HALO_CHUNKS_X) * 16;
+            verifyTreeConnectivity(helper, level, visibleStartX, seg.lengthBlocks());
+
+            int totalChunksX = seg.totalGeneratedChunksX();
+            for (int dxChunk = 0; dxChunk < totalChunksX; dxChunk++) {
+                int cx = segBase + dxChunk;
+                boolean haloX = dxChunk < ScenerySegmentKind.HALO_CHUNKS_X
+                        || dxChunk >= ScenerySegmentKind.HALO_CHUNKS_X + seg.activeChunksX();
+                for (int cz = -ScenerySegmentKind.HALF_CHUNKS_Z; cz <= ScenerySegmentKind.HALF_CHUNKS_Z; cz++) {
+                    boolean halo = haloX || Math.abs(cz) > ScenerySegmentKind.VISIBLE_HALF_Z;
+                    var chunk = level.getChunk(cx, cz);
+                    for (int i = 0; i < chunk.getSections().length; i++) {
+                        var section = chunk.getSection(i);
+                        if (section.hasOnlyAir()) continue;
+                        if (!section.maybeHas(st -> st.is(BlockTags.LEAVES) || st.is(BlockTags.LOGS)
+                                || st.is(Blocks.BEEHIVE) || st.is(Blocks.BEE_NEST))) continue;
+                        for (int j = 0; j < 4096; j++) {
+                            int lx = j & 15, lz = (j >> 4) & 15, ly = j >> 8;
+                            BlockState state = section.getBlockState(lx, ly, lz);
+                            assertTrue(helper, !state.is(Blocks.BEEHIVE) && !state.is(Blocks.BEE_NEST),
+                                    "Scenery trees must not spawn beehives in " + seg);
+                            if (state.is(BlockTags.LOGS) || state.is(BlockTags.LEAVES)) {
+                                assertTrue(helper, !halo,
+                                        "Tree block leaked into hidden halo chunk in " + seg + " at (" + cx + "," + cz + ")");
+                                int gx = dxChunk * 16 + lx;
+                                int relZ = cz * 16 + lz - TrainEnvelope.SCENERY_CENTER_Z;
+                                assertTrue(helper, profile.sections()[gx].distanceOutside(relZ) > 3,
+                                        "Tree block intruded into railway clearance in " + seg + " at relZ=" + relZ);
+                                if (state.is(BlockTags.LOGS)) seenLogs.add(state.getBlock());
+                                if (state.is(BlockTags.LEAVES)) seenLeaves.add(state.getBlock());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        assertTrue(helper, seenLogs.contains(Blocks.OAK_LOG)
+                        && seenLogs.contains(Blocks.SPRUCE_LOG)
+                        && seenLogs.contains(Blocks.BIRCH_LOG)
+                        && seenLogs.contains(Blocks.CHERRY_LOG),
+                "Expected vanilla oak, spruce, birch, and cherry logs across loop, got " + seenLogs);
+        assertTrue(helper, seenLeaves.contains(Blocks.OAK_LEAVES)
+                        && seenLeaves.contains(Blocks.SPRUCE_LEAVES)
+                        && seenLeaves.contains(Blocks.BIRCH_LEAVES)
+                        && seenLeaves.contains(Blocks.CHERRY_LEAVES)
+                        && (seenLeaves.contains(Blocks.AZALEA_LEAVES) || seenLeaves.contains(Blocks.FLOWERING_AZALEA_LEAVES)),
+                "Expected vanilla oak, spruce, birch, cherry, and azalea leaves across loop, got " + seenLeaves);
+
+        helper.succeed();
+    }
+
     private static int findTopSolidY(ServerLevel level, BlockPos.MutableBlockPos pos, int wx, int wz) {
         for (int y = 256; y >= SceneryTerrainBuilder.MIN_SOLID_WORLD_Y; y--) {
             if (!level.getBlockState(pos.set(wx, y, wz)).isAir()) {
@@ -814,10 +885,14 @@ public final class ProceduralSceneryGameTests {
     }
 
     private static void verifyTreeConnectivity(GameTestHelper helper, ServerLevel level, int startX) {
+        verifyTreeConnectivity(helper, level, startX, ScenerySegmentKind.B.lengthBlocks());
+    }
+
+    private static void verifyTreeConnectivity(GameTestHelper helper, ServerLevel level, int startX, int lengthBlocks) {
         // Only inspect the visible interior. A leaf with a trunk in the hidden halo is a failure.
         Set<BlockPos> leaves = new HashSet<>();
         var connected = new ArrayDeque<BlockPos>();
-        for (int x = startX; x < startX + ScenerySegmentKind.B.lengthBlocks(); x += 16) {
+        for (int x = startX; x < startX + lengthBlocks; x += 16) {
             for (int cz = -ScenerySegmentKind.VISIBLE_HALF_Z; cz <= ScenerySegmentKind.VISIBLE_HALF_Z; cz++) {
                 var chunk = level.getChunk(x >> 4, cz);
                 for (int i = 0; i < chunk.getSections().length; i++) {

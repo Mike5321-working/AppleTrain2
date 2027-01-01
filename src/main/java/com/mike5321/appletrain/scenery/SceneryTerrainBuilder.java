@@ -4,25 +4,55 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.data.worldgen.features.TreeFeatures;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ThreadedLevelLightEngine;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.flag.FeatureFlagSet;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.LevelReader;
+import net.minecraft.world.level.LevelSimulatedReader;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.PinkPetalsBlock;
 import net.minecraft.world.level.block.RotatedPillarBlock;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.border.WorldBorder;
+import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.dimension.DimensionType;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.feature.ConfiguredFeature;
+import net.minecraft.world.level.levelgen.feature.configurations.TreeConfiguration;
+import net.minecraft.world.level.levelgen.feature.foliageplacers.FoliagePlacer;
+import net.minecraft.world.level.lighting.LevelLightEngine;
+import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.shapes.VoxelShape;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
+import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.function.BiConsumer;
+import java.util.function.Predicate;
 
 /**
  * High-throughput real-chunk terrain, waterfall, Create railway bridge/tunnel, and Vanilla biome
@@ -932,9 +962,10 @@ public final class SceneryTerrainBuilder {
     }
 
     /**
-     * Populates biome-authentic Vanilla trees (Cherry Blossom Groves, Old-Growth Mega Spruces,
-     * Silver Birches, Meadow Oaks, Lush Azaleas), mossy erratic boulders, and meadow haystacks
-     * directly into {@link LevelChunkSection}s for ultra-fast pre-departure generation.
+     * Populates biome-authentic Vanilla trees grown from vanilla sapling {@link TreeFeatures}
+     * (Cherry Blossom, Spruce &amp; 2x2 Mega Spruce/Pine, Birch, Oak &amp; Fancy Oak, and Azalea),
+     * mossy erratic boulders, and meadow haystacks directly into {@link LevelChunkSection}s for
+     * ultra-fast pre-departure generation.
      */
     public void populateVegetation(
             ServerLevel sceneryLevel,
@@ -959,11 +990,25 @@ public final class SceneryTerrainBuilder {
         int railY = TrainEnvelope.SCENERY_RAIL_Y;
         int waterWorldY = railY + SeamlessTerrainField.WATER_REL_Y;
         var sampleGrid = profile.terrain();
+        Registry<ConfiguredFeature<?, ?>> configuredFeatures =
+                sceneryLevel.registryAccess().registryOrThrow(Registries.CONFIGURED_FEATURE);
 
         int firstX = ScenerySegmentKind.HALO_CHUNKS_X * 16;
         int lastX = firstX + segment.lengthBlocks() - 1;
         int firstZ = (ScenerySegmentKind.HALF_CHUNKS_Z - ScenerySegmentKind.VISIBLE_HALF_Z) * 16;
         int lastZ = widthZ - firstZ - 1;
+        TreeGrowContext growContext = new TreeGrowContext(
+                sceneryLevel,
+                configuredFeatures,
+                profile,
+                buildingMasks,
+                minBlockX,
+                minBlockX + firstX,
+                minBlockX + lastX,
+                minBlockZ + firstZ,
+                minBlockZ + lastZ
+        );
+
         // Keep the original five-block lattice and visit order even when a tree crosses a slice.
         for (int gx = firstX + 3; gx <= lastX && gx < firstX + end; gx += 5) {
             if (gx < firstX + start) continue;
@@ -1026,7 +1071,14 @@ public final class SceneryTerrainBuilder {
 
                 if (densityRoll <= maxTreeThreshold) {
                     int radius = col.biome() == SeamlessTerrainField.BiomeZone.CHERRY_GROVE ? 5 : 3;
-                    if (margin >= radius) placeBiomeTreeFast(sceneryLevel, worldX, groundY + 1, worldZ, col, variant);
+                    if (margin >= radius) {
+                        long treeSeed = field.seed()
+                                ^ (treeS * 0x9E3779B97F4A7C15L)
+                                ^ (relZ * 0xBF58476D1CE4E5B9L)
+                                ^ (segment.ordinal() * 0x94D049BB133111EBL);
+                        growVanillaSaplingTree(growContext, worldX, groundY + 1, worldZ, col, variant, margin,
+                                RandomSource.create(treeSeed));
+                    }
                 } else if (col.biome() == SeamlessTerrainField.BiomeZone.OLD_GROWTH_TAIGA && densityRoll > 0.90 && slope <= 1) {
                     placeMossyBoulderFast(sceneryLevel, worldX, groundY, worldZ, minBlockX, minBlockX + widthX - 1, variant);
                 } else if (col.biome() == SeamlessTerrainField.BiomeZone.MEADOW_PLAINS && densityRoll > 0.95 && slope <= 1) {
@@ -1036,29 +1088,254 @@ public final class SceneryTerrainBuilder {
         }
     }
 
-    /** Build a small, per-tree candidate set. Only face-connected leaves can survive
-     * collision with a cliff. No decay updates or world-wide cleanup pass are needed. */
-    private static final class TreePlan {
+    private record TreeGrowContext(
+            ServerLevel level,
+            Registry<ConfiguredFeature<?, ?>> configuredFeatures,
+            RailwayProfile profile,
+            List<PlacedSiteMask> buildingMasks,
+            int minBlockX,
+            int visibleMinX,
+            int visibleMaxX,
+            int visibleMinZ,
+            int visibleMaxZ
+    ) {
+        boolean isBlockedZone(int x, int y, int z) {
+            if (y < level.getMinBuildHeight() || y >= level.getMaxBuildHeight()) return true;
+            if (x < visibleMinX || x > visibleMaxX || z < visibleMinZ || z > visibleMaxZ) return true;
+            int gx = x - minBlockX;
+            int relZ = z - TrainEnvelope.SCENERY_CENTER_Z;
+            if (profile.sections()[gx].distanceOutside(relZ) <= 3) return true;
+            for (PlacedSiteMask mask : buildingMasks) {
+                if (mask.containsXZ(x, z, 1)) return true;
+            }
+            return false;
+        }
+    }
+
+    /**
+     * Stages a single vanilla {@link TreeConfiguration} growth attempt into memory, acting as its
+     * {@link LevelSimulatedReader} and {@link LevelReader} (required by NeoForge's
+     * {@code TrunkPlacer.setDirtAt} hook) so vanilla {@code TrunkPlacer} and {@code FoliagePlacer}
+     * produce exact bonemealed-sapling geometry while respecting visible segment bounds, railway
+     * clearance, building footprints, and strict 6-face leaf connectivity with fast chunk-section writes.
+     */
+    private static final class TreePlan implements LevelSimulatedReader, LevelReader {
         private static final Direction[] FACES = Direction.values();
+        private static final BlockState BLOCKED = Blocks.BEDROCK.defaultBlockState();
+        private static final BlockState AIR = Blocks.AIR.defaultBlockState();
+
+        private final TreeGrowContext ctx;
+        private final Long2ObjectOpenHashMap<BlockState> dirt = new Long2ObjectOpenHashMap<>();
         private final Long2ObjectOpenHashMap<BlockState> wood = new Long2ObjectOpenHashMap<>();
         private final Long2ObjectOpenHashMap<BlockState> leaves = new Long2ObjectOpenHashMap<>();
 
-        void log(int x, int y, int z, BlockState state) {
-            wood.put(BlockPos.asLong(x, y, z), state);
+        private TreePlan(TreeGrowContext ctx) {
+            this.ctx = ctx;
         }
 
-        void leaf(int x, int y, int z, BlockState state) {
-            long key = BlockPos.asLong(x, y, z);
-            if (!wood.containsKey(key)) leaves.put(key, state);
+        void acceptTrunkOrDirt(BlockPos pos, BlockState state) {
+            if (ctx.isBlockedZone(pos.getX(), pos.getY(), pos.getZ())) return;
+            long key = pos.asLong();
+            if (state.is(BlockTags.LOGS)) {
+                wood.put(key, state);
+                leaves.remove(key);
+            } else {
+                dirt.put(key, state);
+            }
         }
 
-        void place(ServerLevel level, boolean snowy) {
+        void acceptLeaf(BlockPos pos, BlockState state) {
+            if (ctx.isBlockedZone(pos.getX(), pos.getY(), pos.getZ())) return;
+            long key = pos.asLong();
+            if (wood.containsKey(key)) return;
+            if (state.hasProperty(LeavesBlock.PERSISTENT)) {
+                state = state.setValue(LeavesBlock.PERSISTENT, true);
+            }
+            leaves.put(key, state);
+        }
+
+        boolean hasLeaf(BlockPos pos) {
+            return leaves.containsKey(pos.asLong());
+        }
+
+        @Override
+        public boolean isStateAtPosition(BlockPos pos, Predicate<BlockState> predicate) {
+            int x = pos.getX(), y = pos.getY(), z = pos.getZ();
+            if (ctx.isBlockedZone(x, y, z)) {
+                return predicate.test(BLOCKED);
+            }
+            long key = pos.asLong();
+            BlockState staged = wood.get(key);
+            if (staged == null) staged = dirt.get(key);
+            if (staged == null) staged = leaves.get(key);
+            if (staged != null) {
+                return predicate.test(staged);
+            }
+            BlockState existing = getWorldFast(ctx.level, x, y, z);
+            if (!existing.getFluidState().isEmpty() || existing.is(BlockTags.LOGS)) {
+                return predicate.test(BLOCKED);
+            }
+            if (isReplaceableGroundCover(existing)) {
+                return predicate.test(AIR);
+            }
+            return predicate.test(existing);
+        }
+
+        @Override
+        public boolean isFluidAtPosition(BlockPos pos, Predicate<FluidState> predicate) {
+            BlockState existing = getWorldFast(ctx.level, pos.getX(), pos.getY(), pos.getZ());
+            return predicate.test(existing.getFluidState());
+        }
+
+        @Override
+        public @Nullable BlockEntity getBlockEntity(BlockPos pos) {
+            return null;
+        }
+
+        @Override
+        public <T extends BlockEntity> Optional<T> getBlockEntity(BlockPos pos, BlockEntityType<T> type) {
+            return Optional.empty();
+        }
+
+        @Override
+        public BlockState getBlockState(BlockPos pos) {
+            long key = pos.asLong();
+            BlockState staged = wood.get(key);
+            if (staged == null) staged = dirt.get(key);
+            if (staged == null) staged = leaves.get(key);
+            if (staged != null) return staged;
+            return getWorldFast(ctx.level, pos.getX(), pos.getY(), pos.getZ());
+        }
+
+        @Override
+        public FluidState getFluidState(BlockPos pos) {
+            return getBlockState(pos).getFluidState();
+        }
+
+        @Override
+        public BlockPos getHeightmapPos(Heightmap.Types type, BlockPos pos) {
+            return pos;
+        }
+
+        @Override
+        public @Nullable ChunkAccess getChunk(int x, int z, ChunkStatus chunkStatus, boolean requireChunk) {
+            return ctx.level.getChunk(x, z, chunkStatus, requireChunk);
+        }
+
+        @Override
+        @SuppressWarnings("deprecation")
+        public boolean hasChunk(int chunkX, int chunkZ) {
+            return ctx.level.hasChunk(chunkX, chunkZ);
+        }
+
+        @Override
+        public int getHeight(Heightmap.Types heightmapType, int x, int z) {
+            return ctx.level.getHeight(heightmapType, x, z);
+        }
+
+        @Override
+        public int getSkyDarken() {
+            return ctx.level.getSkyDarken();
+        }
+
+        @Override
+        public BiomeManager getBiomeManager() {
+            return ctx.level.getBiomeManager();
+        }
+
+        @Override
+        public Holder<Biome> getUncachedNoiseBiome(int x, int y, int z) {
+            return ctx.level.getUncachedNoiseBiome(x, y, z);
+        }
+
+        @Override
+        public boolean isClientSide() {
+            return false;
+        }
+
+        @Override
+        @SuppressWarnings("deprecation")
+        public int getSeaLevel() {
+            return ctx.level.getSeaLevel();
+        }
+
+        @Override
+        public DimensionType dimensionType() {
+            return ctx.level.dimensionType();
+        }
+
+        @Override
+        public RegistryAccess registryAccess() {
+            return ctx.level.registryAccess();
+        }
+
+        @Override
+        public FeatureFlagSet enabledFeatures() {
+            return ctx.level.enabledFeatures();
+        }
+
+        @Override
+        public float getShade(Direction direction, boolean shade) {
+            return ctx.level.getShade(direction, shade);
+        }
+
+        @Override
+        public LevelLightEngine getLightEngine() {
+            return ctx.level.getLightEngine();
+        }
+
+        @Override
+        public WorldBorder getWorldBorder() {
+            return ctx.level.getWorldBorder();
+        }
+
+        @Override
+        public List<VoxelShape> getEntityCollisions(@Nullable Entity entity, AABB collisionBox) {
+            return List.of();
+        }
+
+        boolean place(BlockPos origin, boolean snowy) {
+            if (wood.isEmpty() || leaves.isEmpty()) return false;
+            long originKey = origin.asLong();
+            if (!wood.containsKey(originKey)) return false;
+
+            // Verify every log is 26-connected to the base trunk so no branch floats past a cliff wall.
+            Long2ObjectOpenHashMap<BlockState> connectedWood = new Long2ObjectOpenHashMap<>(wood.size());
+            LongArrayFIFOQueue woodQueue = new LongArrayFIFOQueue();
+            connectedWood.put(originKey, wood.get(originKey));
+            woodQueue.enqueue(originKey);
+            while (!woodQueue.isEmpty()) {
+                long p = woodQueue.dequeueLong();
+                int px = BlockPos.getX(p), py = BlockPos.getY(p), pz = BlockPos.getZ(p);
+                for (int dx = -1; dx <= 1; dx++) {
+                    for (int dy = -1; dy <= 1; dy++) {
+                        for (int dz = -1; dz <= 1; dz++) {
+                            if (dx == 0 && dy == 0 && dz == 0) continue;
+                            long next = BlockPos.asLong(px + dx, py + dy, pz + dz);
+                            if (connectedWood.containsKey(next)) continue;
+                            BlockState log = wood.get(next);
+                            if (log != null) {
+                                connectedWood.put(next, log);
+                                woodQueue.enqueue(next);
+                            }
+                        }
+                    }
+                }
+            }
+            if (connectedWood.size() != wood.size()) return false;
+
             LongArrayFIFOQueue queue = new LongArrayFIFOQueue();
-            for (long p : wood.keySet()) {
-                var existing = getWorldFast(level, BlockPos.getX(p), BlockPos.getY(p), BlockPos.getZ(p));
-                if (!existing.canBeReplaced() || !existing.getFluidState().isEmpty()) return;
+            for (long p : connectedWood.keySet()) {
+                int px = BlockPos.getX(p), py = BlockPos.getY(p), pz = BlockPos.getZ(p);
+                if (ctx.isBlockedZone(px, py, pz)) return false;
+                BlockState existing = getWorldFast(ctx.level, px, py, pz);
+                if (!existing.getFluidState().isEmpty()) return false;
+                if (!existing.isAir() && !existing.is(BlockTags.LEAVES) && !isReplaceableGroundCover(existing)) {
+                    return false;
+                }
                 queue.enqueue(p);
             }
+
             int planned = leaves.size();
             Long2ObjectOpenHashMap<BlockState> canopy = new Long2ObjectOpenHashMap<>();
             while (!queue.isEmpty()) {
@@ -1066,23 +1343,40 @@ public final class SceneryTerrainBuilder {
                 for (Direction face : FACES) {
                     long next = BlockPos.offset(p, face);
                     BlockState leaf = leaves.remove(next);
-                    if (leaf == null || !getWorldFast(level, BlockPos.getX(next), BlockPos.getY(next),
-                            BlockPos.getZ(next)).isAir()) continue;
-                    canopy.put(next, leaf);
-                    queue.enqueue(next);
-                }
-            }
-            if (canopy.size() < Math.max(12, planned / 2)) return;
-            wood.long2ObjectEntrySet().fastForEach(entry -> write(level, entry.getLongKey(), entry.getValue()));
-            canopy.long2ObjectEntrySet().fastForEach(entry -> write(level, entry.getLongKey(), entry.getValue()));
-            if (snowy) {
-                for (long p : canopy.keySet()) {
-                    long above = BlockPos.offset(p, Direction.UP);
-                    if (getWorldFast(level, BlockPos.getX(above), BlockPos.getY(above), BlockPos.getZ(above)).isAir()) {
-                        write(level, above, Blocks.SNOW.defaultBlockState());
+                    if (leaf == null) continue;
+                    int nx = BlockPos.getX(next), ny = BlockPos.getY(next), nz = BlockPos.getZ(next);
+                    if (ctx.isBlockedZone(nx, ny, nz)) continue;
+                    BlockState existing = getWorldFast(ctx.level, nx, ny, nz);
+                    if (existing.isAir() || existing.is(Blocks.SNOW)) {
+                        canopy.put(next, leaf);
+                        queue.enqueue(next);
+                    } else if (existing.is(BlockTags.LEAVES)) {
+                        // Existing leaves are already face-connected to a trunk log in this segment;
+                        // preserve them while letting adjacent canopies blend cleanly.
+                        queue.enqueue(next);
                     }
                 }
             }
+            if (canopy.size() < Math.max(10, planned / 2)) return false;
+
+            dirt.long2ObjectEntrySet().fastForEach(entry -> {
+                long p = entry.getLongKey();
+                Block existingGround = getWorldFast(ctx.level, BlockPos.getX(p), BlockPos.getY(p), BlockPos.getZ(p)).getBlock();
+                if (isTreeGround(existingGround)) {
+                    write(ctx.level, p, entry.getValue());
+                }
+            });
+            connectedWood.long2ObjectEntrySet().fastForEach(entry -> write(ctx.level, entry.getLongKey(), entry.getValue()));
+            canopy.long2ObjectEntrySet().fastForEach(entry -> write(ctx.level, entry.getLongKey(), entry.getValue()));
+            if (snowy) {
+                for (long p : canopy.keySet()) {
+                    long above = BlockPos.offset(p, Direction.UP);
+                    if (getWorldFast(ctx.level, BlockPos.getX(above), BlockPos.getY(above), BlockPos.getZ(above)).isAir()) {
+                        write(ctx.level, above, Blocks.SNOW.defaultBlockState());
+                    }
+                }
+            }
+            return true;
         }
 
         private static void write(ServerLevel level, long pos, BlockState state) {
@@ -1091,126 +1385,199 @@ public final class SceneryTerrainBuilder {
         }
     }
 
-    private static void placeBiomeTreeFast(
-            ServerLevel level,
+    private static void growVanillaSaplingTree(
+            TreeGrowContext ctx,
             int x,
             int baseY,
             int z,
             SeamlessTerrainField.ColumnSample col,
-            double variant
+            double variant,
+            int margin,
+            RandomSource random
     ) {
-        Block ground = getWorldFast(level, x, baseY - 1, z).getBlock();
-        if (ground != Blocks.GRASS_BLOCK && ground != Blocks.DIRT && ground != Blocks.PODZOL
-                && ground != Blocks.COARSE_DIRT && ground != Blocks.SNOW_BLOCK && ground != Blocks.MOSS_BLOCK) {
+        if (!isTreeGround(getWorldFast(ctx.level, x, baseY - 1, z).getBlock())) {
             return;
         }
 
-        TreePlan tree = new TreePlan();
-        if (col.biome() == SeamlessTerrainField.BiomeZone.CHERRY_GROVE) {
-            placeCherryBlossomTreeFast(tree, x, baseY, z, variant);
-            tree.place(level, false);
-            return;
-        }
+        BlockPos origin = new BlockPos(x, baseY, z);
+        ResourceKey<ConfiguredFeature<?, ?>> primary;
+        @Nullable ResourceKey<ConfiguredFeature<?, ?>> fallback = null;
+        boolean snowyConifer = false;
 
-        boolean conifer = col.biome() == SeamlessTerrainField.BiomeZone.ALPINE_SNOW
-                || col.biome() == SeamlessTerrainField.BiomeZone.OLD_GROWTH_TAIGA
-                || (col.biome() == SeamlessTerrainField.BiomeZone.FJORD_LAKE && variant < 0.72);
-        boolean snowy = col.snowiness() > 0.45;
-
-        if (conifer) {
-            int height = 9 + (int) (variant * 8.0); // 9..16 tall spruce/pine
-            BlockState log = Blocks.SPRUCE_LOG.defaultBlockState();
-            BlockState leaves = Blocks.SPRUCE_LEAVES.defaultBlockState().setValue(LeavesBlock.PERSISTENT, true);
-            for (int dy = 0; dy < height - 1; dy++) {
-                tree.log(x, baseY + dy, z, log);
+        switch (col.biome()) {
+            case CHERRY_GROVE -> primary = TreeFeatures.CHERRY;
+            case ALPINE_SNOW -> {
+                primary = TreeFeatures.SPRUCE;
+                snowyConifer = col.snowiness() > 0.45;
             }
-            for (int dy = 3; dy <= height + 1; dy++) {
-                int tier = height + 1 - dy;
-                int radius = dy == height + 1 ? 0 : Math.min(3, (tier / 2) + (dy % 2 == 0 ? 1 : 0));
-                for (int dx = -radius; dx <= radius; dx++) {
-                    for (int dz = -radius; dz <= radius; dz++) {
-                        if (dx == 0 && dz == 0 && dy < height - 1) continue;
-                        if (dx * dx + dz * dz > radius * radius + 1) continue;
-                        tree.leaf(x + dx, baseY + dy, z + dz, leaves);
+            case OLD_GROWTH_TAIGA -> {
+                snowyConifer = col.snowiness() > 0.45;
+                if (variant < 0.22 && margin >= 5 && isFlatTwoByTwoSoil(ctx.level, x, baseY - 1, z)) {
+                    primary = random.nextBoolean() ? TreeFeatures.MEGA_SPRUCE : TreeFeatures.MEGA_PINE;
+                    fallback = TreeFeatures.SPRUCE;
+                } else {
+                    primary = TreeFeatures.SPRUCE;
+                }
+            }
+            case FJORD_LAKE -> {
+                if (variant < 0.72) {
+                    primary = TreeFeatures.SPRUCE;
+                    snowyConifer = col.snowiness() > 0.45;
+                } else {
+                    // Matches TreeGrower.OAK (10% Fancy Oak, 90% Oak)
+                    if (random.nextFloat() < 0.1F && margin >= 5) {
+                        primary = TreeFeatures.FANCY_OAK;
+                        fallback = TreeFeatures.OAK;
+                    } else {
+                        primary = TreeFeatures.OAK;
                     }
                 }
             }
-        } else {
-            boolean birch = col.biome() == SeamlessTerrainField.BiomeZone.MEADOW_PLAINS && variant > 0.55;
-            boolean lushAzalea = col.biome() == SeamlessTerrainField.BiomeZone.WATERFALL_GORGE;
-            int height = birch ? (7 + (int) (variant * 4.0)) : (5 + (int) (variant * 4.0));
-            BlockState log = (birch ? Blocks.BIRCH_LOG : Blocks.OAK_LOG).defaultBlockState();
-            Block leafBlock = birch ? Blocks.BIRCH_LEAVES
-                    : lushAzalea ? (variant > 0.45 ? Blocks.FLOWERING_AZALEA_LEAVES : Blocks.AZALEA_LEAVES)
-                    : Blocks.OAK_LEAVES;
-            BlockState leaves = leafBlock.defaultBlockState().setValue(LeavesBlock.PERSISTENT, true);
-            for (int dy = 0; dy < height - 1; dy++) {
-                tree.log(x, baseY + dy, z, log);
+            case MEADOW_PLAINS -> {
+                if (variant > 0.55) {
+                    primary = TreeFeatures.BIRCH;
+                } else if (random.nextFloat() < 0.1F && margin >= 5) {
+                    primary = TreeFeatures.FANCY_OAK;
+                    fallback = TreeFeatures.OAK;
+                } else {
+                    primary = TreeFeatures.OAK;
+                }
             }
-            for (int dy = height - 3; dy <= height + 1; dy++) {
-                int radius = (dy == height + 1 || dy == height - 3) ? 1 : 2;
-                for (int dx = -radius; dx <= radius; dx++) {
-                    for (int dz = -radius; dz <= radius; dz++) {
-                        if (dx == 0 && dz == 0 && dy < height - 1) continue;
-                        if (Math.abs(dx) == radius && Math.abs(dz) == radius && dy >= height) continue;
-                        tree.leaf(x + dx, baseY + dy, z + dz, leaves);
+            case WATERFALL_GORGE -> {
+                if (variant < 0.60) {
+                    primary = TreeFeatures.AZALEA_TREE;
+                    fallback = TreeFeatures.OAK;
+                } else if (random.nextFloat() < 0.1F && margin >= 5) {
+                    primary = TreeFeatures.FANCY_OAK;
+                    fallback = TreeFeatures.OAK;
+                } else {
+                    primary = TreeFeatures.OAK;
+                }
+            }
+            default -> primary = TreeFeatures.OAK;
+        }
+
+        if (!tryGrowConfiguredTree(ctx, primary, origin, random, snowyConifer) && fallback != null) {
+            tryGrowConfiguredTree(ctx, fallback, origin, random, snowyConifer);
+        }
+    }
+
+    /** Runs vanilla {@code TreeFeature.doPlace} against a staged {@link TreePlan}. */
+    private static boolean tryGrowConfiguredTree(
+            TreeGrowContext ctx,
+            ResourceKey<ConfiguredFeature<?, ?>> featureKey,
+            BlockPos origin,
+            RandomSource random,
+            boolean snowy
+    ) {
+        ConfiguredFeature<?, ?> configured = ctx.configuredFeatures.get(featureKey);
+        if (configured == null || !(configured.config() instanceof TreeConfiguration config)) {
+            return false;
+        }
+
+        int treeHeight = config.trunkPlacer.getTreeHeight(random);
+        int foliageHeight = config.foliagePlacer.foliageHeight(random, treeHeight, config);
+        int trunkTopOffset = treeHeight - foliageHeight;
+        int foliageRadius = config.foliagePlacer.foliageRadius(random, trunkTopOffset);
+        BlockPos trunkOrigin = config.rootPlacer.map(rp -> rp.getTrunkOrigin(origin, random)).orElse(origin);
+        int minY = Math.min(origin.getY(), trunkOrigin.getY());
+        int maxY = Math.max(origin.getY(), trunkOrigin.getY()) + treeHeight + 1;
+        if (minY < ctx.level.getMinBuildHeight() + 1 || maxY > ctx.level.getMaxBuildHeight()) {
+            return false;
+        }
+
+        TreePlan plan = new TreePlan(ctx);
+        OptionalInt minClipped = config.minimumSize.minClippedHeight();
+        int freeHeight = getMaxFreeTreeHeight(plan, treeHeight, trunkOrigin, config);
+        if (freeHeight < treeHeight && (minClipped.isEmpty() || freeHeight < minClipped.getAsInt())) {
+            return false;
+        }
+
+        BiConsumer<BlockPos, BlockState> trunkSetter = plan::acceptTrunkOrDirt;
+        if (config.rootPlacer.isPresent()
+                && !config.rootPlacer.get().placeRoots(plan, trunkSetter, random, origin, trunkOrigin, config)) {
+            return false;
+        }
+
+        List<FoliagePlacer.FoliageAttachment> attachments =
+                config.trunkPlacer.placeTrunk(plan, trunkSetter, random, freeHeight, trunkOrigin, config);
+        FoliagePlacer.FoliageSetter foliageSetter = new FoliagePlacer.FoliageSetter() {
+            @Override
+            public void set(BlockPos pos, BlockState state) {
+                plan.acceptLeaf(pos, state);
+            }
+
+            @Override
+            public boolean isSet(BlockPos pos) {
+                return plan.hasLeaf(pos);
+            }
+        };
+        for (FoliagePlacer.FoliageAttachment attachment : attachments) {
+            config.foliagePlacer.createFoliage(plan, foliageSetter, random, config, freeHeight, attachment,
+                    foliageHeight, foliageRadius);
+        }
+
+        return plan.place(trunkOrigin, snowy);
+    }
+
+    private static int getMaxFreeTreeHeight(
+            LevelSimulatedReader reader,
+            int maxHeight,
+            BlockPos pos,
+            TreeConfiguration config
+    ) {
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        for (int y = 0; y <= maxHeight + 1; y++) {
+            int radius = config.minimumSize.getSizeAtHeight(maxHeight, y);
+            for (int dx = -radius; dx <= radius; dx++) {
+                for (int dz = -radius; dz <= radius; dz++) {
+                    cursor.setWithOffset(pos, dx, y, dz);
+                    if (!config.trunkPlacer.isFree(reader, cursor)
+                            || (!config.ignoreVines && reader.isStateAtPosition(cursor, s -> s.is(Blocks.VINE)))) {
+                        return y - 2;
                     }
                 }
             }
         }
-        tree.place(level, snowy && conifer);
+        return maxHeight;
     }
 
-    /** Branching Vanilla 1.20 Cherry Blossom tree with wide flat-layered pink canopy & curved boughs! */
-    private static void placeCherryBlossomTreeFast(
-            TreePlan tree,
-            int x,
-            int baseY,
-            int z,
-            double variant
-    ) {
-        BlockState trunk = Blocks.CHERRY_LOG.defaultBlockState();
-        BlockState branchX = Blocks.CHERRY_LOG.defaultBlockState().setValue(RotatedPillarBlock.AXIS, Direction.Axis.X);
-        BlockState branchZ = Blocks.CHERRY_LOG.defaultBlockState().setValue(RotatedPillarBlock.AXIS, Direction.Axis.Z);
-        BlockState leaves = Blocks.CHERRY_LEAVES.defaultBlockState().setValue(LeavesBlock.PERSISTENT, true);
-
-        int trunkH = 5 + (int) (variant * 3.0);
-        int leanDir = variant < 0.5 ? 1 : -1;
-        for (int dy = 0; dy < trunkH; dy++) {
-            int ox = dy >= 3 ? leanDir : 0;
-            tree.log(x + ox, baseY + dy, z, trunk);
-        }
-        tree.log(x, baseY + 3, z, branchX);
-        // Horizontal spreading cherry boughs
-        int topY = baseY + trunkH - 1;
-        for (int b = 1; b <= 2; b++) {
-            tree.log(x + leanDir + b, topY, z, branchX);
-            tree.log(x + leanDir - b, topY - 1, z, branchX);
-            tree.log(x + leanDir, topY, z + b * leanDir, branchZ);
-        }
-
-        // Dual flat-umbrella pink cherry blossom canopy clusters + drooping petal tips
-        placeCherryCanopyPad(tree, x + leanDir + 1, topY + 1, z, 3, leaves);
-        placeCherryCanopyPad(tree, x - 1, topY, z - leanDir, 2, leaves);
+    private static boolean isTreeGround(Block ground) {
+        return ground == Blocks.GRASS_BLOCK
+                || ground == Blocks.DIRT
+                || ground == Blocks.PODZOL
+                || ground == Blocks.COARSE_DIRT
+                || ground == Blocks.SNOW_BLOCK
+                || ground == Blocks.MOSS_BLOCK
+                || ground == Blocks.ROOTED_DIRT;
     }
 
-    private static void placeCherryCanopyPad(
-            TreePlan tree,
-            int cx,
-            int cy,
-            int cz,
-            int radius,
-            BlockState leaves
-    ) {
-        for (int dy = -1; dy <= 1; dy++) {
-            int r = dy == 0 ? radius : Math.max(1, radius - 1);
-            for (int dx = -r; dx <= r; dx++) {
-                for (int dz = -r; dz <= r; dz++) {
-                    if (dx * dx + dz * dz > r * r + 1) continue;
-                    tree.leaf(cx + dx, cy + dy, cz + dz, leaves);
+    private static boolean isFlatTwoByTwoSoil(ServerLevel level, int x, int groundY, int z) {
+        for (int dx = 0; dx <= 1; dx++) {
+            for (int dz = 0; dz <= 1; dz++) {
+                if (!isTreeGround(getWorldFast(level, x + dx, groundY, z + dz).getBlock())) {
+                    return false;
+                }
+                BlockState above = getWorldFast(level, x + dx, groundY + 1, z + dz);
+                if (!above.isAir() && !isReplaceableGroundCover(above)) {
+                    return false;
                 }
             }
         }
+        return true;
+    }
+
+    private static boolean isReplaceableGroundCover(BlockState state) {
+        return state.is(Blocks.SNOW)
+                || state.is(Blocks.PINK_PETALS)
+                || state.is(Blocks.MOSS_CARPET)
+                || state.is(Blocks.SHORT_GRASS)
+                || state.is(Blocks.FERN)
+                || state.is(Blocks.RED_MUSHROOM)
+                || state.is(Blocks.SWEET_BERRY_BUSH)
+                || state.is(Blocks.AZALEA)
+                || state.is(Blocks.FLOWERING_AZALEA)
+                || state.is(BlockTags.SMALL_FLOWERS);
     }
 
     private static void placeMossyBoulderFast(
