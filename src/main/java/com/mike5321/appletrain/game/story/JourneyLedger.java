@@ -1,6 +1,7 @@
 package com.mike5321.appletrain.game.story;
 
 import com.google.gson.Gson;
+import com.mike5321.appletrain.game.PassengerInventory;
 import com.mike5321.appletrain.registry.ModItems;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
@@ -110,12 +111,17 @@ final class JourneyLedger {
         for (int i=0;i<inv.getContainerSize();i++) if (bound(inv.getItem(i))) inv.setItem(i,ItemStack.EMPTY);
         if (bound(p.containerMenu.getCarried())) p.containerMenu.setCarried(ItemStack.EMPTY);
     }
+    private static int slotLimit(ServerPlayer p) {
+        return PassengerInventory.active(p) ? PassengerInventory.SIZE : 9;
+    }
+
     /** Reconcile a lost stack or a player save that predates the world ledger. Never grant money. */
     boolean reissue(ServerPlayer p, int owner) {
         Account a = accounts.get(owner);
         if (a == null) return false;
         List<Integer> slots = new ArrayList<>();
-        for (int i=0;i<9;i++) {
+        int limit = slotLimit(p);
+        for (int i=0;i<limit;i++) {
             var stack = p.getInventory().getItem(i);
             if (stack.isEmpty() || bound(stack)) slots.add(i);
         }
@@ -135,13 +141,15 @@ final class JourneyLedger {
         int count = origin == 0 ? 1 : accounts.get(owner).lots.getOrDefault(origin,0);
         if (count == 0) return -1;
         ItemStack expected = token(owner,origin,count);
-        for (int i=0;i<9;i++) {
+        int limit = slotLimit(p);
+        for (int i=0;i<limit;i++) {
             if (ItemStack.matches(p.getInventory().getItem(i),expected)) return i;
         }
         return -1;
     }
     private int space(ServerPlayer p) {
-        for (int i=0;i<9;i++) if (p.getInventory().getItem(i).isEmpty()) return i;
+        int limit = slotLimit(p);
+        for (int i=0;i<limit;i++) if (p.getInventory().getItem(i).isEmpty()) return i;
         return -1;
     }
     void warn(int id,String message,long now) {

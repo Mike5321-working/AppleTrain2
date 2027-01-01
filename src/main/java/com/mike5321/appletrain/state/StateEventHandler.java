@@ -200,7 +200,7 @@ public final class StateEventHandler {
         // Before modular dispatch, returning passengers are not yet train participants.
         ServerLevel level = player.serverLevel();
         GameState game = level.getData(ModAttachments.GAME_STATE);
-        if (game.getGameStatus() == GameState.GameStatus.STARTING && game.getGameMode() != ModGameModes.BAIYU
+        if (game.getGameStatus() == GameState.GameStatus.STARTING
                 && level.getData(ModAttachments.MAP_VARIABLES).getReadyArea().contains(player.position())) {
             game.boarding().open(player);
         }

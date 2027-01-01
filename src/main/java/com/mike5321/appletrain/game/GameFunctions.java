@@ -138,8 +138,11 @@ public final class GameFunctions {
     /** Called by TrainService once the modular train assembly and scenery chunks are ready. */
     public static void beginBoarding(ServerLevel level) {
         GameState game = level.getData(ModAttachments.GAME_STATE);
+        List<ServerPlayer> ready = getReadyPlayerList(level);
         game.setFade(0);
+        game.boarding().begin(ready);
         game.setGameStatus(GameState.GameStatus.STARTING);
+        ready.forEach(game.boarding()::open);
     }
 
     private static void notifyNotReady(ServerLevel level, GameMode mode) {
@@ -200,6 +203,7 @@ public final class GameFunctions {
         baseInitialize(serverLevel, gameState, readyPlayers);
         gameState.getGameMode().initializeGame(serverLevel, gameState, readyPlayers);
         TrainGame.distribute(serverLevel, run, readyPlayers);
+        gameState.boarding().deliver(readyPlayers);
         gameState.sync();
 
         GameLifecycleEvent.fireFinishInitialize(serverLevel, gameState);
@@ -287,6 +291,7 @@ public final class GameFunctions {
         gameState.setGameStatus(GameState.GameStatus.INACTIVE);
         level.getData(ModAttachments.AUTO_START).reset();
         gameState.sync();
+        gameState.boarding().finish(level);
 
         GameLifecycleEvent.fireFinishFinalize(level, gameState);
     }

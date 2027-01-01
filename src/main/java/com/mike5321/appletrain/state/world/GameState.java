@@ -260,7 +260,7 @@ public class GameState implements INBTSerializable<CompoundTag> {
             this.mapEffect = ModMapEffects.HARPY_EXPRESS_NIGHT;
         }
 
-        if (this.gameStatus == GameStatus.STARTING && gameMode != ModGameModes.BAIYU && boarding.ticks() > 0) {
+        if (this.gameStatus == GameStatus.STARTING && boarding.ticks() > 0) {
             boarding.tick();
             if (this.level instanceof ServerLevel server && boarding.ticks() % 20 == 0) {
                 boarding.invite(GameFunctions.getReadyPlayerList(server));
@@ -347,7 +347,7 @@ public class GameState implements INBTSerializable<CompoundTag> {
     }
 
     private void writeRoleView(CompoundTag tag, UUID id, @Nullable Role role) {
-        if (role == ModRoles.TRAVELER) {
+        if (role != null) {
             boarding.writePrivate(tag, id);
         }
         if (role == null) {

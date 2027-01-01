@@ -150,7 +150,9 @@ public final class BaiyuGameTests {
                 for (var client : clients) {
                     var p = client.player();
                     var c = trip.card(p.getUUID());
-                    helper.assertFalse(com.mike5321.appletrain.game.PassengerInventory.active(p), "Baiyu keeps all inventory slots");
+                    helper.assertTrue(com.mike5321.appletrain.game.PassengerInventory.active(p),
+                            "Baiyu enables beautified passenger inventory");
+                    com.mike5321.appletrain.game.PassengerInventory.reconcile(p);
                     helper.assertTrue(byId.put(c.id(),p)==null,"Duplicate assignment");
                     equip(helper,trip,p);
                     helper.assertTrue(p.getInventory().countItem(ModItems.LETTER.get())==0,"No welcome letter");
@@ -946,10 +948,14 @@ public final class BaiyuGameTests {
             host.teleportTo(outside.x,outside.y,outside.z);
             HostDesk.request(host,HostDesk.START,202,lobby.getLong("revision"));
             fixture.waitStarting();
+            helper.assertTrue(game.boarding().ticks() == com.mike5321.appletrain.game.Boarding.DURATION,
+                    "Baiyu rehearsal opens pre-round luggage boarding");
             GameFunctions.initializeGame(level);
             helper.assertTrue(host.isSpectator() && trip.size()==4 && trip.card(host.getUUID())==null,"Operator stays outside the cast");
             helper.assertTrue(game.getGameMode()==ModGameModes.BAIYU && game.boarding().ticks()==0
-                    && ordinary.getInventory().countItem(ModItems.LETTER.get())==0, "Baiyu bypasses luggage and welcome letters");
+                    && com.mike5321.appletrain.game.PassengerInventory.active(ordinary)
+                    && ordinary.getInventory().countItem(ModItems.LETTER.get())==0,
+                    "Baiyu completes boarding with beautified inventory and no welcome letters");
             Vec3 huddle = Vec3.atBottomCenterOf(fixture.interiorPos());
             var cast=new TreeMap<Integer,ServerPlayer>();
             for (var c:clients.subList(1,5)) {
@@ -1028,8 +1034,25 @@ public final class BaiyuGameTests {
                     "/appletrain:start test must accept 1 ready player");
             fixture.waitStarting();
             helper.assertTrue(game.getGameStatus() == GameState.GameStatus.STARTING, "Solo test enters STARTING");
+            helper.assertTrue(game.boarding().ticks() == com.mike5321.appletrain.game.Boarding.DURATION,
+                    "Solo practice opens luggage selection");
+            var openLuggage = clients.getFirst().drainPayloads().stream()
+                    .filter(com.mike5321.appletrain.network.LuggagePayload.class::isInstance)
+                    .map(com.mike5321.appletrain.network.LuggagePayload.class::cast)
+                    .filter(p -> !p.ending()).findFirst().orElse(null);
+            helper.assertTrue(openLuggage != null, "Solo practice receives LuggagePayload");
+            for (int t = 0; t < com.mike5321.appletrain.game.Boarding.INTRO; t++) game.boarding().tick();
+            int chosenMask = com.mike5321.appletrain.game.Luggage.NOTE.bit()
+                    | com.mike5321.appletrain.game.Luggage.MEDKIT.bit();
+            helper.assertTrue(game.boarding().choose(solo.getUUID(), openLuggage.session(), chosenMask),
+                    "Solo practice accepts luggage selection");
             GameFunctions.initializeGame(level);
             helper.assertTrue(game.getGameStatus() == GameState.GameStatus.ACTIVE, "Solo test enters ACTIVE");
+            helper.assertTrue(com.mike5321.appletrain.game.PassengerInventory.active(solo),
+                    "Solo practice activates beautified passenger inventory");
+            helper.assertTrue(solo.getInventory().countItem(ModItems.NOTE.get()) == 1
+                    && solo.getInventory().countItem(ModItems.MEDKIT.get()) == 1,
+                    "Solo practice delivers selected luggage items");
             helper.assertTrue(trip.practice() && !trip.rehearsal() && trip.size() == 1,
                     "JourneyState records 1-player practice round");
             helper.assertTrue(trip.nextChapter() == nextBefore, "Practice round must not consume formal chapter order");
@@ -1041,7 +1064,14 @@ public final class BaiyuGameTests {
             String firstCmd = view.getCompound("case").getString("cmd0");
             equip(helper, trip, solo);
             helper.assertTrue(trip.act(solo, firstCmd), "Solo player can perform first story action");
+            clients.getFirst().clearOutbound();
             GameFunctions.finalizeGame(level);
+            var endLuggage = clients.getFirst().drainPayloads().stream()
+                    .filter(com.mike5321.appletrain.network.LuggagePayload.class::isInstance)
+                    .map(com.mike5321.appletrain.network.LuggagePayload.class::cast)
+                    .filter(com.mike5321.appletrain.network.LuggagePayload::ending).findFirst().orElse(null);
+            helper.assertTrue(endLuggage != null && endLuggage.mask() == chosenMask,
+                    "Solo practice sends ending luggage summary on finalize");
             fixture.waitIdle();
             helper.assertTrue(game.getGameStatus() == GameState.GameStatus.INACTIVE, "Solo test finalizes cleanly");
             helper.succeed();

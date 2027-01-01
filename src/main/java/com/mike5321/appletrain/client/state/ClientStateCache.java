@@ -13,6 +13,7 @@ import com.mike5321.appletrain.client.trunk.TrunkScreen;
 import com.mike5321.appletrain.network.TrunkView;
 import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.game.GameFunctions;
+import com.mike5321.appletrain.game.PassengerInventory;
 import com.mike5321.appletrain.item.RevolverItem;
 import com.mike5321.appletrain.network.ClientNetworkHooks;
 import com.mike5321.appletrain.network.GunShootPayload;
@@ -109,6 +110,7 @@ public final class ClientStateCache {
     private static volatile Runnable openNoteScreenCallback = () -> {};
 
     private static @Nullable LuggagePayload pendingLuggage;
+    private static int pendingLuggageTicks;
 
     private ClientStateCache() {
     }
@@ -121,6 +123,7 @@ public final class ClientStateCache {
         story = new CompoundTag();
         TrunkScreen.clear();
         pendingLuggage = null;
+        pendingLuggageTicks = 0;
         com.mike5321.appletrain.client.scenery.SceneryClientManager.clear();
         PLAYER_ENTRIES_CACHE.clear();
         PENDING_PLAYER_STATES.clear();
@@ -261,14 +264,20 @@ public final class ClientStateCache {
         LocalPlayer localPlayer = minecraft.player;
         if (pendingLuggage != null && localPlayer != null
                 && !(minecraft.screen instanceof ReceivingLevelScreen)) {
-            if (gameState.getGameStatus() == (pendingLuggage.ending() ? GameState.GameStatus.INACTIVE : GameState.GameStatus.STARTING)) {
+            GameState.GameStatus expected = pendingLuggage.ending()
+                    ? GameState.GameStatus.INACTIVE : GameState.GameStatus.STARTING;
+            if (gameState.getGameStatus() == expected) {
                 minecraft.setScreen(new LuggageScreen(gameState, pendingLuggage));
+                pendingLuggage = null;
+                pendingLuggageTicks = 0;
+            } else if ((!pendingLuggage.ending() && gameState.isRunning()) || ++pendingLuggageTicks > 40) {
+                pendingLuggage = null;
+                pendingLuggageTicks = 0;
             }
-            pendingLuggage = null;
         }
         if (!prevGameRunning && gameState.isRunning() && localPlayer != null && gameState.getFade() > 0
                 && !localPlayer.getMainHandItem().is(com.mike5321.appletrain.registry.ModItems.HOST_BOOK.get())) {
-            localPlayer.getInventory().selected = 8;
+            localPlayer.getInventory().selected = PassengerInventory.active(localPlayer) ? 0 : 8;
         }
         prevGameRunning = gameState.isRunning();
 
@@ -426,6 +435,7 @@ public final class ClientStateCache {
         @Override
         public void onLuggage(LuggagePayload payload) {
             pendingLuggage = payload;
+            pendingLuggageTicks = 0;
         }
     }
 

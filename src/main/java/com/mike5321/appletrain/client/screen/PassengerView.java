@@ -1,9 +1,11 @@
 package com.mike5321.appletrain.client.screen;
 
 import com.mike5321.appletrain.AppleTrainMod;
+import com.mike5321.appletrain.client.state.ClientStateCache;
 import com.mike5321.appletrain.game.Boarding;
 import com.mike5321.appletrain.game.Luggage;
 import com.mike5321.appletrain.game.PassengerInventory;
+import com.mike5321.appletrain.game.story.JourneyState;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.math.Axis;
 import net.minecraft.ChatFormatting;
@@ -28,7 +30,7 @@ import java.util.StringJoiner;
 final class PassengerView {
     private static final ResourceLocation WHEEL = AppleTrainMod.id("startup/atlas.png");
     private static final ResourceLocation SYMBOLS = AppleTrainMod.id("textures/gui/title/symbols.png");
-    private static final int LEFT = 38, WIDTH = 225, RIGHT = 413, ROUTE = 179, STEP = 47;
+    private static final int LEFT = 38, WIDTH = 338, GOAL_WIDTH = 330, RIGHT = 413, ROUTE = 179, STEP = 43;
     private static final int SIZE = PassengerInventory.SIZE;
     private final BagMotion motion;
     private final Font font = Minecraft.getInstance().font;
@@ -60,7 +62,7 @@ final class PassengerView {
     int hit(double x, double y) {
         if (scale == 0) return -1;
         double localY = (y - y0) / scale;
-        int index = (int)Math.floor(((x - x0) / scale - bagX + 5) / STEP);
+        int index = (int)Math.floor(((x - x0) / scale - bagX + 3.5) / STEP);
         return localY >= 238 && localY < 315 && PassengerInventory.visible(index) ? index : -1;
     }
 
@@ -153,8 +155,40 @@ final class PassengerView {
     }
 
     private void goals(float a) {
-        text("随身行程", 0, 52, 1.45f, a);
-        text("按 G 查看白榆人物卡", 0, 82, 1, .72f * a);
+        var story = ClientStateCache.story;
+        if (story == null || story.isEmpty() || !story.contains("identity")) {
+            text("随身行程", 0, 52, 1.45f, a);
+            text("按 G 查看白榆人物卡", 0, 82, 1, .72f * a);
+            return;
+        }
+        int y = 48;
+        text("随身行程", 0, y, 1.45f, a);
+        String result = story.getString("result");
+        if (!result.isEmpty()) {
+            right(result, GOAL_WIDTH, y + 3, fit(result, .9f, GOAL_WIDTH - 92), a * .88f);
+        }
+        y += 22;
+        line(0, y, Math.round(GOAL_WIDTH * motion.enter(now, 90, 420)), 2, .32f * a);
+        if (story.getBoolean("personal")) {
+            line(0, y, Math.round(GOAL_WIDTH * motion.enter(now, 85, 430)), 2, a);
+        }
+        y += 10;
+        String title = story.getString("title");
+        if (!title.isEmpty()) {
+            text(title, 0, y, fit(title, .95f, GOAL_WIDTH), a * .78f);
+            y += 14;
+        }
+        String identity = story.getString("identity");
+        text(identity, 0, y, fit(identity, 1f, GOAL_WIDTH), a);
+        y += 15;
+        String task = story.getString("task");
+        int maxLines = 3;
+        for (var row : wrap(task, GOAL_WIDTH)) {
+            if (maxLines-- <= 0 || y > 152) break;
+            if (a > .03f) g.drawString(font, row, 0, y, white(.86f * a), false);
+            y += 11;
+        }
+        text("按 G 打开白榆人物卡", 0, Math.min(166, y + 4), .9f, .68f * a);
     }
 
     private void luggage(List<ItemStack> items, int selected, int packed, float a) {
@@ -165,7 +199,7 @@ final class PassengerView {
         float turn = motion.turn(now, selected);
         int capacity = Math.round(WIDTH * motion.enter(now, 205, 420));
         for (int i = 0; i < SIZE; i++) {
-            line(i * 46, 22, Math.min(41, capacity - i * 46), 2, (i < used ? 1 : .32f) * a);
+            line(i * STEP, 22, Math.min(STEP - 5, capacity - i * STEP), 2, (i < used ? 1 : .32f) * a);
         }
         text("开局能量", 0, 32, 1, .85f * a);
         int cost = Luggage.cost(packed);
@@ -179,10 +213,10 @@ final class PassengerView {
             if (option.in(packed)) summary.add(option.stack().getHoverName().getString() + " " + option.cost + " 点");
         }
         String label = summary.toString();
-        right(label, WIDTH, 32, fit(label, .86f, 159), a * .74f);
+        right(label, WIDTH, 32, fit(label, .86f, WIDTH - 70), a * .74f);
         for (int i = 0; i < SIZE; i++) {
             var stack = items.get(i);
-            float t = motion.enter(now, 215 + i * 32, 300);
+            float t = motion.enter(now, 215 + i * 26, 300);
             float alpha = a * t;
             int x = 18 + STEP * i;
             float highlight = motion.highlight(now, i);
@@ -198,8 +232,8 @@ final class PassengerView {
             else icon(stack, x - 10 * (1 - t), 63 - Math.round(highlight), 22 + Math.round(4 * highlight), alpha);
             String name = empty ? "空位" : stack.getHoverName().getString();
             float light = empty ? .58f : selected == i ? 1 : .8f + .2f * highlight;
-            center(name, x, 95, fit(name, 1, 43), light * alpha);
-            int half = Math.min(21, font.width(name) / 2);
+            center(name, x, 95, fit(name, 1, STEP - 4), light * alpha);
+            int half = Math.min((STEP - 5) / 2, font.width(name) / 2);
             line(x - half, 106, Math.round(2 * half * highlight), 1, .86f * alpha);
             center(Integer.toString(i + 1), x, 111, .8f, .7f * alpha);
         }
@@ -261,7 +295,9 @@ final class PassengerView {
         String name = stack.getHoverName().getString();
         text(name, 51, 35, fit(name, 1.4f, ROUTE - 51), a);
         String origin = "途中拾取";
-        if (boarding.localOrigin(stack)) {
+        if (JourneyState.boundItem(stack)) {
+            origin = "白榆配发";
+        } else if (boarding.localOrigin(stack)) {
             origin = "房间配发";
             for (var option : Luggage.OPTIONS) {
                 if (stack.is(option.stack().getItem())) origin = "开局携带  ·  " + option.cost + " 点能量";
@@ -351,6 +387,9 @@ final class PassengerView {
         RenderSystem.setShaderColor(1, 1, 1, a);
         if (sampler != 0) GL33C.glBindSampler(0, originalSampler);
         g.renderItem(stack, 0, 0);
+        if (stack.getCount() > 1) {
+            g.renderItemDecorations(font, stack, 0, 0);
+        }
         g.flush();
         if (sampler != 0) GL33C.glBindSampler(0, sampler);
         RenderSystem.setShaderColor(1, 1, 1, 1);

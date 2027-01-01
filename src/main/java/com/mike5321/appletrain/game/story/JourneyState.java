@@ -962,10 +962,12 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         absent.clear();
         concluded=true;
         if (ledger!=null) ledger.close();
+        var game=level.getData(ModAttachments.GAME_STATE);
         for (ServerPlayer p : level.players()) {
             if (!seats.containsKey(p.getUUID())) continue;
             sync(p);
             var result=view(p.getUUID());
+            game.boarding().recordPersonalResult(p.getUUID(), result.getBoolean("success"), !GameFunctions.isPlayerEliminated(p));
             p.sendSystemMessage(Component.literal("§6"+result.getString("end")+"  §r"+result.getString("result")));
             if (result.contains("case")) {
                 var story = result.getCompound("case");

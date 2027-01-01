@@ -229,18 +229,23 @@ public final class Phase5MultiplayerGameTests {
             p.addItem(ModItems.KEY.toStack());
             p.addItem(ModItems.LETTER.toStack());
             game.boarding().deliver(players);
-            helper.assertTrue(inv.getFreeSlot() == -1 && inv.getItem(4).is(ModItems.CHAMPAGNE.get()), "five places");
+            p.addItem(ModItems.FIRECRACKER.toStack());
+            p.addItem(ModItems.LOCKPICK.toStack());
+            p.addItem(ModItems.CROWBAR.toStack());
+            helper.assertTrue(inv.getFreeSlot() == -1 && inv.getItem(4).is(ModItems.CHAMPAGNE.get())
+                    && inv.getItem(7).is(ModItems.CROWBAR.get()), "eight places");
             var extra = ModItems.MEDKIT.toStack();
-            helper.assertTrue(!inv.add(extra) && !extra.isEmpty() && inv.getItem(5).isEmpty(), "lost sixth item");
+            helper.assertTrue(!inv.add(extra) && !extra.isEmpty() && inv.getItem(PassengerInventory.EMPTY_HAND).isEmpty(),
+                    "lost ninth item");
             inv.selected = PassengerInventory.EMPTY_HAND;
             PassengerInventory.reconcile(p);
             helper.assertTrue(p.getMainHandItem().isEmpty() && !inv.add(extra), "full bag must allow empty hand only");
             inv.swapPaint(-1);
             helper.assertTrue(inv.selected == 0, "wheel from empty hand");
             inv.swapPaint(1);
-            helper.assertTrue(inv.selected == 4, "wheel wrap");
+            helper.assertTrue(inv.selected == PassengerInventory.SIZE - 1, "wheel wrap");
             var menu = p.inventoryMenu;
-            menu.clicked(36, 5, ClickType.SWAP, p);
+            menu.clicked(36, PassengerInventory.EMPTY_HAND, ClickType.SWAP, p);
             menu.clicked(36, 40, ClickType.SWAP, p);
             helper.assertTrue(inv.getItem(0).is(ModItems.KEY.get()), "hidden swap");
             menu.clicked(36, 2, ClickType.SWAP, p);
@@ -258,13 +263,13 @@ public final class Phase5MultiplayerGameTests {
             var other = players.getLast();
             var old = other.getInventory();
             old.clearContent();
-            old.setItem(7, new ItemStack(ModItems.NOTE.get(), 4));
-            old.setItem(8, ModItems.KEY.toStack());
+            old.setItem(8, new ItemStack(ModItems.NOTE.get(), 7));
+            old.setItem(9, ModItems.KEY.toStack());
             old.setItem(40, ModItems.MEDKIT.toStack());
             PassengerInventory.reconcile(other);
             helper.assertTrue(old.getFreeSlot() == -1 && old.getItem(0).getCount() == 1
-                    && old.getItem(4).is(ModItems.KEY.get()) && old.getItem(7).isEmpty()
-                    && old.getItem(8).isEmpty() && old.getItem(40).isEmpty(), "migrate old inventory");
+                    && old.getItem(7).is(ModItems.KEY.get()) && old.getItem(8).isEmpty()
+                    && old.getItem(9).isEmpty() && old.getItem(40).isEmpty(), "migrate old inventory");
             var overflow = level.getEntitiesOfClass(ItemEntity.class, other.getBoundingBox().inflate(2),
                     item -> item.getItem().is(ModItems.MEDKIT.get()));
             helper.assertTrue(overflow.size() == 1, "preserve overflow without duplication");
@@ -277,7 +282,7 @@ public final class Phase5MultiplayerGameTests {
             restored.deserializeNBT(level.registryAccess(), game.serializeNBT(level.registryAccess()));
             helper.assertTrue(restored.boarding().packed(p.getUUID()) == mask, "delivery missing after save");
             game.setGameStatus(GameState.GameStatus.INACTIVE);
-            helper.assertTrue(inv.add(extra) && inv.getItem(5).is(ModItems.MEDKIT.get()), "lobby inventory restricted");
+            helper.assertTrue(inv.add(extra) && inv.getItem(8).is(ModItems.MEDKIT.get()), "lobby inventory restricted");
             helper.succeed();
         } finally {
             game.boarding().clear();
@@ -644,6 +649,8 @@ public final class Phase5MultiplayerGameTests {
             helper.assertTrue(TrainService.occupied(level) && auto.getTime() == 0,
                     "Auto-start must dispatch modular train preparation");
             fixture.waitStarting();
+            helper.assertTrue(game.boarding().ticks() > 0, "Auto-start must open luggage boarding");
+            while (game.boarding().ticks() > 0) game.boarding().tick();
             int fade = GameConstants.FADE_TIME + GameConstants.FADE_PAUSE;
             for (int i = 0; i < fade; i++) {
                 game.serverTick();
@@ -671,9 +678,11 @@ public final class Phase5MultiplayerGameTests {
             auto.tick();
             fixture.waitStarting();
             helper.assertTrue(game.getGameStatus() == GameState.GameStatus.STARTING
-                    && game.getGameMode() == ModGameModes.BAIYU, "Second round should enter STARTING");
+                    && game.getGameMode() == ModGameModes.BAIYU
+                    && game.boarding().ticks() > 0, "Second round should enter STARTING with boarding");
             // Drop below 6 players before fade completes -> launch aborts cleanly
             clients.get(5).player().teleportTo(outside.x, outside.y, outside.z);
+            while (game.boarding().ticks() > 0) game.boarding().tick();
             for (int i = 0; i < fade; i++) game.serverTick();
             fixture.waitIdle();
             helper.assertTrue(game.getGameStatus() == GameState.GameStatus.INACTIVE && game.getRoles().isEmpty()

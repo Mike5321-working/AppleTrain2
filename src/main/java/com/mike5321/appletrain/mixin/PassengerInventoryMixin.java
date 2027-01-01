@@ -1,6 +1,7 @@
 package com.mike5321.appletrain.mixin;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.llamalad7.mixinextras.sugar.Local;
 import com.mike5321.appletrain.game.PassengerInventory;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
@@ -35,11 +36,11 @@ abstract class PassengerInventoryMixin {
         }
     }
 
-    // Vanilla splits BEFORE calling add(slot, ...). Never split off more than one item.
+    // Vanilla splits BEFORE calling add(slot, ...). Keep bound Baiyu stacks intact while capping ordinary items to 1.
     @ModifyExpressionValue(method = "placeItemBackInInventory(Lnet/minecraft/world/item/ItemStack;Z)V",
             at = @At(value = "INVOKE", target = "Lnet/minecraft/world/item/ItemStack;getMaxStackSize()I"))
-    private int appletrain$returnSize(int normal) {
-        return PassengerInventory.active(player) ? 1 : normal;
+    private int appletrain$returnSize(int normal, @Local(argsOnly = true) ItemStack stack) {
+        return PassengerInventory.active(player) ? Math.min(normal, PassengerInventory.maxAllowed(stack)) : normal;
     }
 
     @Inject(method = "swapPaint", at = @At("HEAD"), cancellable = true)

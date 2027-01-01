@@ -1,5 +1,6 @@
 package com.mike5321.appletrain.game;
 
+import com.mike5321.appletrain.game.story.JourneyState;
 import com.mike5321.appletrain.network.LuggagePayload;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
@@ -138,11 +139,14 @@ public final class Boarding {
             UUID receipt = UUID.randomUUID();
             receipts.put(player.getUUID(), receipt);
             // Room keys and letters were issued before the optional energy-budget items.
+            // Never alter bound Baiyu story stacks because JourneyLedger validates exact DataComponents.
             if (PassengerInventory.active(player)) {
                 for (int i = 0; i < PassengerInventory.SIZE; i++) {
                     ItemStack issued = inventory.getItem(i);
-                    if (!issued.isEmpty()) CustomData.update(DataComponents.CUSTOM_DATA, issued,
-                            data -> data.putUUID(RECEIPT, receipt));
+                    if (!issued.isEmpty() && !JourneyState.boundItem(issued)) {
+                        CustomData.update(DataComponents.CUSTOM_DATA, issued,
+                                data -> data.putUUID(RECEIPT, receipt));
+                    }
                 }
             }
             for (Luggage option : Luggage.OPTIONS) {
@@ -155,6 +159,7 @@ public final class Boarding {
                 packed |= option.bit();
             }
             bags.put(player.getUUID(), packed);
+            player.inventoryMenu.broadcastChanges();
         }
     }
 
