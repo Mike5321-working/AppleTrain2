@@ -97,16 +97,16 @@ public class DownedPlayerRendererMixin {
             var shove = player.getData(ModAttachments.PLAYER_SHOVE);
             if (shove.isPushing()) {
                 float p = shove.getPushProgress(partialTick);
-                float coil = DownedPoseMath.smoothstep(0.0f, 0.16f, p)
-                        * (1.0f - DownedPoseMath.smoothstep(0.16f, 0.28f, p));
-                float thrust = DownedPoseMath.smoothstep(0.12f, 0.34f, p)
-                        * (1.0f - DownedPoseMath.smoothstep(0.46f, 1.0f, p));
+                float coil = DownedPoseMath.smoothstep(0.0f, 0.08f, p)
+                        * (1.0f - DownedPoseMath.smoothstep(0.08f, 0.16f, p));
+                float thrust = DownedPoseMath.smoothstep(0.06f, 0.21f, p)
+                        * (1.0f - DownedPoseMath.smoothstep(0.44f, 1.0f, p));
                 // Align torso cleanly toward the shove direction during peak drive
                 float yawDelta = Mth.wrapDegrees(shove.getPushYawDeg() - yBodyRot) * thrust * 0.72f;
                 poseStack.mulPose(Axis.YP.rotationDegrees(-yawDelta));
                 // Subtle athletic knee drop + forward lean into the two-handed thrust
-                poseStack.translate(0.0F, -0.055F * thrust, -0.075F * thrust + 0.025F * coil);
-                poseStack.mulPose(Axis.XP.rotationDegrees(4.2F * coil - 11.5F * thrust));
+                poseStack.translate(0.0F, -0.055F * thrust, -0.085F * thrust + 0.025F * coil);
+                poseStack.mulPose(Axis.XP.rotationDegrees(3.5F * coil - 9.5F * thrust));
                 poseStack.mulPose(Axis.YP.rotationDegrees(-4.5F * thrust));
             } else if (shove.isHitStaggering()) {
                 float h = shove.getHitProgress(partialTick);

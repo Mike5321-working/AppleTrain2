@@ -45,18 +45,30 @@ public abstract class DownedPlayerModelMixin<T extends LivingEntity> extends Hum
         if (!(entity instanceof Player player)) {
             return;
         }
-        // Reset z-offsets for every player so shared SLIM/WIDE PlayerModel singletons never leak onto healthy players
+        // Reset pivot offsets for every player so shared SLIM/WIDE PlayerModel singletons never leak onto healthy players
+        this.body.y = 0.0f;
         this.body.z = 0.0f;
+        this.head.y = 0.0f;
         this.head.z = 0.0f;
+        this.leftArm.y = 2.0f;
         this.leftArm.z = 0.0f;
+        this.rightArm.y = 2.0f;
         this.rightArm.z = 0.0f;
+        this.leftLeg.y = 12.0f;
         this.leftLeg.z = 0.0f;
+        this.rightLeg.y = 12.0f;
         this.rightLeg.z = 0.0f;
+        this.jacket.y = 0.0f;
         this.jacket.z = 0.0f;
+        this.hat.y = 0.0f;
         this.hat.z = 0.0f;
+        this.leftSleeve.y = 2.0f;
         this.leftSleeve.z = 0.0f;
+        this.rightSleeve.y = 2.0f;
         this.rightSleeve.z = 0.0f;
+        this.leftPants.y = 12.0f;
         this.leftPants.z = 0.0f;
+        this.rightPants.y = 12.0f;
         this.rightPants.z = 0.0f;
 
         PlayerDownedState downed = player.getData(ModAttachments.PLAYER_DOWNED);
@@ -333,36 +345,45 @@ public abstract class DownedPlayerModelMixin<T extends LivingEntity> extends Hum
             if (shove.isPushing()) {
                 modified = true;
                 float p = shove.getPushProgress(pt);
-                float coil = DownedPoseMath.smoothstep(0.0f, 0.16f, p)
-                        * (1.0f - DownedPoseMath.smoothstep(0.16f, 0.28f, p));
-                float thrust = DownedPoseMath.smoothstep(0.12f, 0.34f, p)
-                        * (1.0f - DownedPoseMath.smoothstep(0.45f, 1.0f, p));
+                // Crisp fast wind-up (0..0.09) -> explosive thrust peaking at tick 2.5..5 (0.06..0.22) -> smooth recovery (0.44..1.0)
+                float coil = DownedPoseMath.smoothstep(0.0f, 0.08f, p)
+                        * (1.0f - DownedPoseMath.smoothstep(0.08f, 0.16f, p));
+                float thrust = DownedPoseMath.smoothstep(0.06f, 0.21f, p)
+                        * (1.0f - DownedPoseMath.smoothstep(0.44f, 1.0f, p));
                 float poseW = Mth.clamp(coil + thrust * 1.15f, 0.0f, 1.0f);
 
-                // Torso forward lean & shoulder twist into the shove
-                float torsoLean = -0.08f * coil + 0.24f * thrust;
+                // Hip-hinged forward torso lean (shifts shoulders forward/down so waist stays seamlessly connected to hips!)
+                float torsoLean = Mth.clamp(-0.06f * coil + 0.22f * thrust, -0.10f, 0.30f);
+                float hipShiftZ = 12.0f * Mth.sin(torsoLean);
+                float hipDropY = 12.0f * (1.0f - Mth.cos(torsoLean));
                 this.body.xRot = Mth.lerp(poseW, this.body.xRot, torsoLean);
-                this.body.yRot += 0.12f * thrust;
-                this.head.xRot = Mth.lerp(poseW, this.head.xRot, this.head.xRot - 0.12f * thrust);
+                this.body.y = hipDropY;
+                this.body.z = -hipShiftZ;
+                this.body.yRot += 0.10f * thrust;
+                this.head.y = hipDropY;
+                this.head.z = -hipShiftZ;
+                this.head.xRot = Mth.lerp(poseW, this.head.xRot, this.head.xRot - 0.10f * thrust);
 
-                // Two-handed arms: coil tight to chest, then punch straight forward with palms converging slightly
-                float armX = -0.62f * coil + (-1.60f) * thrust;
-                float leftArmTargetX = armX + 0.06f * thrust;
+                // Two-handed arms: snappy coil then punch straight forward with palms converging slightly
+                float armX = -0.62f * coil + (-1.58f) * thrust;
+                float leftArmTargetX = armX + 0.05f * thrust;
                 float rightArmTargetX = armX - 0.06f * thrust;
                 this.leftArm.xRot = Mth.lerp(poseW, this.leftArm.xRot, leftArmTargetX);
                 this.rightArm.xRot = Mth.lerp(poseW, this.rightArm.xRot, rightArmTargetX);
-                this.leftArm.yRot = Mth.lerp(poseW, this.leftArm.yRot, -0.18f * coil + 0.24f * thrust);
-                this.rightArm.yRot = Mth.lerp(poseW, this.rightArm.yRot, 0.18f * coil - 0.24f * thrust);
-                this.leftArm.zRot = Mth.lerp(poseW, this.leftArm.zRot, -0.28f * coil - 0.09f * thrust);
-                this.rightArm.zRot = Mth.lerp(poseW, this.rightArm.zRot, 0.28f * coil + 0.09f * thrust);
-                this.leftArm.z = 0.6f * coil - 1.7f * thrust;
-                this.rightArm.z = 0.6f * coil - 2.1f * thrust;
+                this.leftArm.yRot = Mth.lerp(poseW, this.leftArm.yRot, -0.16f * coil + 0.24f * thrust);
+                this.rightArm.yRot = Mth.lerp(poseW, this.rightArm.yRot, 0.16f * coil - 0.24f * thrust);
+                this.leftArm.zRot = Mth.lerp(poseW, this.leftArm.zRot, -0.24f * coil - 0.08f * thrust);
+                this.rightArm.zRot = Mth.lerp(poseW, this.rightArm.zRot, 0.24f * coil + 0.08f * thrust);
+                this.leftArm.y = 2.0f + hipDropY;
+                this.rightArm.y = 2.0f + hipDropY;
+                this.leftArm.z = -hipShiftZ + 0.4f * coil - 1.1f * thrust;
+                this.rightArm.z = -hipShiftZ + 0.4f * coil - 1.5f * thrust;
 
                 // Athletic braced lunge stride
-                this.leftLeg.xRot = Mth.lerp(thrust * 0.85f, this.leftLeg.xRot, -0.34f);
-                this.rightLeg.xRot = Mth.lerp(thrust * 0.85f, this.rightLeg.xRot, 0.30f);
-                this.leftLeg.z = -0.9f * thrust;
-                this.rightLeg.z = 0.9f * thrust;
+                this.leftLeg.xRot = Mth.lerp(thrust * 0.85f, this.leftLeg.xRot, -0.32f);
+                this.rightLeg.xRot = Mth.lerp(thrust * 0.85f, this.rightLeg.xRot, 0.28f);
+                this.leftLeg.z = -0.7f * thrust;
+                this.rightLeg.z = 0.7f * thrust;
             } else if (shove.isHitStaggering()) {
                 modified = true;
                 float h = shove.getHitProgress(pt);
@@ -376,8 +397,8 @@ public abstract class DownedPlayerModelMixin<T extends LivingEntity> extends Hum
                 float side = Mth.clamp(shove.getHitDirX() * rightX + shove.getHitDirZ() * rightZ, -1.0f, 1.0f);
 
                 float imp = com.mike5321.appletrain.client.shove.ShoveClientController.impactImpulse(h);
-                float catchW = DownedPoseMath.smoothstep(0.16f, 0.42f, h)
-                        * (1.0f - DownedPoseMath.smoothstep(0.60f, 1.0f, h));
+                float catchW = DownedPoseMath.smoothstep(0.18f, 0.44f, h)
+                        * (1.0f - DownedPoseMath.smoothstep(0.62f, 1.0f, h));
                 float poseW = Mth.clamp(imp * 1.15f + catchW * 0.85f, 0.0f, 1.0f);
 
                 // Head whip on impact, then nod forward to regain balance
@@ -386,8 +407,19 @@ public abstract class DownedPlayerModelMixin<T extends LivingEntity> extends Hum
                 this.head.yRot -= side * 0.28f * imp;
                 this.head.zRot -= side * 0.16f * imp;
 
-                // Subtle torso counter-bend complementing PlayerRenderer body rotation
-                this.body.xRot += (-0.12f * front * imp + 0.08f * catchW);
+                // Hip-hinged subtle torso recoil complementing PlayerRenderer body rotation (zero waist gap)
+                float bodyLean = -0.10f * front * imp + 0.07f * catchW;
+                float hipShiftZ = 12.0f * Mth.sin(bodyLean);
+                float hipDropY = 12.0f * (1.0f - Mth.cos(bodyLean));
+                this.body.xRot += bodyLean;
+                this.body.y = hipDropY;
+                this.body.z = -hipShiftZ;
+                this.head.y = hipDropY;
+                this.head.z = -hipShiftZ;
+                this.leftArm.y = 2.0f + hipDropY;
+                this.leftArm.z = -hipShiftZ;
+                this.rightArm.y = 2.0f + hipDropY;
+                this.rightArm.z = -hipShiftZ;
 
                 // Arms fling outward & upward on impact, then sweep wide/down to steady balance
                 float armLift = (front >= 0f ? -1.16f : -1.32f) * imp + (-0.42f) * catchW;

@@ -377,11 +377,11 @@ public final class ShoveClientController {
         return Mth.clamp(shove.getHitDirX() * rightX + shove.getHitDirZ() * rightZ, -1.0f, 1.0f);
     }
 
-    /** Fast rise (0..18%) followed by crisp exponential decay for immediate physical shock. */
+    /** Fast rise (4..22%) synced to pusher palm contact, followed by crisp exponential decay. */
     public static float impactImpulse(float h) {
-        float rise = DownedPoseMath.smoothstep(0.0f, 0.16f, h);
-        float decay = (float) Math.exp(-h * 4.2f) * (1.0f - DownedPoseMath.smoothstep(0.68f, 1.0f, h));
-        return Mth.clamp(rise * decay * 1.45f, 0.0f, 1.0f);
+        float rise = DownedPoseMath.smoothstep(0.04f, 0.22f, h);
+        float decay = (float) Math.exp(-Math.max(0f, h - 0.04f) * 4.2f) * (1.0f - DownedPoseMath.smoothstep(0.70f, 1.0f, h));
+        return Mth.clamp(rise * decay * 1.48f, 0.0f, 1.0f);
     }
 
     /** Secondary damped balance-catch counter-sway after initial impact. */

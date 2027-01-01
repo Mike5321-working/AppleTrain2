@@ -381,14 +381,14 @@ public abstract class DownedItemInHandMixin {
             var shove = player.getData(ModAttachments.PLAYER_SHOVE);
             if (shove.isPushing()) {
                 float p = shove.getPushProgress(partialTick);
-                // Phase 1 (0..0.16): raise & coil hands near chest
-                // Phase 2 (0.16..0.38): explosive two-handed forward thrust converging toward center
-                // Phase 3 (0.38..0.56): brief impact hold + outward follow-through flare
-                // Phase 4 (0.56..1.00): smooth drop recovery below frame
-                float rise = DownedPoseMath.smoothstep(0.0f, 0.16f, p);
-                float thrust = DownedPoseMath.smoothstep(0.14f, 0.34f, p);
-                float follow = DownedPoseMath.smoothstep(0.36f, 0.56f, p);
-                float drop = DownedPoseMath.smoothstep(0.54f, 1.0f, p);
+                // Phase 1 (0..0.09): brisk raise & coil hands near chest
+                // Phase 2 (0.07..0.22): explosive two-handed forward thrust landing right at contact
+                // Phase 3 (0.24..0.52): impact hold + outward follow-through flare
+                // Phase 4 (0.50..1.00): smooth drop recovery below frame
+                float rise = DownedPoseMath.smoothstep(0.0f, 0.09f, p);
+                float thrust = DownedPoseMath.smoothstep(0.07f, 0.22f, p);
+                float follow = DownedPoseMath.smoothstep(0.28f, 0.52f, p);
+                float drop = DownedPoseMath.smoothstep(0.50f, 1.0f, p);
 
                 float xSpread = Mth.lerp(rise, 0.42f, 0.28f);
                 xSpread = Mth.lerp(thrust, xSpread, 0.145f);
