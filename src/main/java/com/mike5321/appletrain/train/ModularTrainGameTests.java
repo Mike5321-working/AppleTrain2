@@ -276,20 +276,21 @@ public final class ModularTrainGameTests {
         clock.sync(sampleView(id, 20, 720, 72), 93);
         test.assertTrue(clock.distance(94, 0.5f) == 10, "First frame predicted unconfirmed travel");
         clock.sample(id, 22, 864, 95);
-        test.assertTrue(clock.distance(96, 0.5f) == 11.5, "Missing sub-tick interpolation");
+        test.assertTrue(clock.distance(96, 0.5f) == 10, "Playback started before the jitter buffer filled");
+        test.assertTrue(clock.distance(98, 0.5f) == 11.5, "Missing sub-tick interpolation");
         test.assertTrue(clock.distance(90, 0.1f) == 11.5, "World time correction reversed the train");
         clock.sample(other, 23, 9999, 96);
         clock.sample(id, 21, 500, 96);
         clock.sample(id, 22, 864, 96);
         test.assertTrue(clock.distance(200, 0.5f) == 12, "Late packet or network stall changed confirmed mileage");
         clock.sync(sampleView(id, 24, 936, 36), 202);
-        test.assertTrue(clock.distance(203, 0) == 12.5, "Speed change rewrote prior distance");
-        clock.sync(sampleView(id, 25, 972, 0), 203);
-        clock.sample(id, 26, 1008, 204);
-        test.assertTrue(clock.distance(203, 0) == 13.5 && clock.distance(300, 0.7f) == 13.5, "Drifted at a stop");
+        test.assertTrue(clock.distance(205, 0) == 12.5, "Speed change rewrote prior distance");
+        clock.sync(sampleView(id, 25, 972, 0), 205);
+        clock.sample(id, 26, 1008, 206);
+        test.assertTrue(clock.distance(205, 0) == 13.5 && clock.distance(300, 0.7f) == 13.5, "Drifted at a stop");
         clock.sync(sampleView(id, 125, 972, 36), 300);
         clock.sample(id, 126, 1008, 301);
-        test.assertTrue(clock.distance(301, 0.5f) == 13.75, "Restart failed to interpolate");
+        test.assertTrue(clock.distance(304, 0.5f) == 13.75, "Restart failed to interpolate");
         clock.sample(id, 200, 3672, 375);
         test.assertTrue(clock.distance(375, 0) == 51, "Re-entering range replayed the missed trip");
         clock.sync(sampleView(other, 202, 0, 0), 377);
@@ -297,6 +298,43 @@ public final class ModularTrainGameTests {
         clock.sync(null, 378);
         clock.sample(other, 204, 90, 379);
         test.assertTrue(clock.distance(379, 0) == 0, "Retired train accepted progress");
+        test.succeed();
+    }
+
+    @GameTest(template = "empty", batch = "phase7_to_13")
+    public static void playbackSurvivesJitterAndRepeatedRuns(GameTestHelper test) {
+        TrainPlayback clock = new TrainPlayback();
+        int speed = 130;
+        int framesPerTick = 6;
+        for (int pass = 0; pass < 3; pass++) {
+            UUID id = UUID.randomUUID();
+            clock.sync(sampleView(id, 0, 0, speed), 0);
+            test.assertTrue(clock.distance(0, 0) == 0, "Previous run left buffered motion");
+            double previous = 0;
+            int next = 2;
+            for (int frame = 0; frame < 1200; frame++) {
+                int now = frame / framesPerTick;
+                float partial = (float) (frame % framesPerTick) / framesPerTick;
+                // Alternate across a tick boundary, hold a half-tick offset, then drift gradually.
+                int lag = switch (pass) {
+                    case 0 -> next % 4 == 0 ? 6 : 5;
+                    case 1 -> 3;
+                    default -> next / 40;
+                };
+                if (frame == next * framesPerTick + lag) {
+                    if (next % 20 == 0) clock.sync(sampleView(id, next, next * speed, speed), now);
+                    else clock.sample(id, next, next * speed, now);
+                    next += 2;
+                }
+                double distance = clock.distance(now, partial);
+                if (now > TrainPlayback.DELAY + 2) {
+                    double step = speed / (72.0 * framesPerTick);
+                    test.assertTrue(Math.abs(distance - previous - step) < 1e-5, "Stalled or jumped at frame " + frame);
+                }
+                test.assertTrue(clock.distance(now, partial) == distance, "Wheel and window disagree in one frame");
+                previous = distance;
+            }
+        }
         test.succeed();
     }
 

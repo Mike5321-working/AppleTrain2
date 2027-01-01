@@ -27,13 +27,15 @@ public class TrainState implements INBTSerializable<CompoundTag> {
     // Transient mirror only. TrainData owns the complete, private run and its recovery record.
     private @Nullable TrainView view;
     private final TrainPlayback playback = new TrainPlayback();
+    // Client ticks pause with the game and cannot jump when the server corrects world time.
+    private long playbackTick;
 
     public void receiveProgress(UUID run, long tick, long units) {
-        playback.sample(run, tick, units, level.getGameTime());
+        playback.sample(run, tick, units, playbackTick);
     }
 
     public double displayDistance(float partialTick) {
-        return playback.distance(level.getGameTime(), partialTick);
+        return playback.distance(playbackTick, partialTick);
     }
 
     public @Nullable TrainView view() { return view; }
@@ -127,6 +129,7 @@ public class TrainState implements INBTSerializable<CompoundTag> {
     }
 
     public void clientTick() {
+        playbackTick++;
     }
 
     public void serverTick() {
@@ -145,7 +148,7 @@ public class TrainState implements INBTSerializable<CompoundTag> {
     @Override
     public void deserializeNBT(HolderLookup.@NotNull Provider provider, @NotNull CompoundTag tag) {
         this.view = tag.contains("Scene") ? TrainView.load(tag.getCompound("Scene")) : null;
-        if (level.isClientSide()) playback.sync(view, level.getGameTime());
+        if (level.isClientSide()) playback.sync(view, playbackTick);
         if (tag.contains("Snow")) {
             this.snow = tag.getBoolean("Snow");
         }

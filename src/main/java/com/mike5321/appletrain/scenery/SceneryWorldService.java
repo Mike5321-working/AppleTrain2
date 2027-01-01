@@ -130,6 +130,12 @@ public final class SceneryWorldService {
         beginForModularRun(railwayLevel, run, fallbackSeed);
     }
 
+    /** Use actual scenery subscriptions so even distant observers get the moving odometer. */
+    public static boolean isWatchingTrain(ServerPlayer player) {
+        LevelSession session = SESSIONS.get(player.serverLevel().dimension());
+        return session != null && !session.standalonePreview && session.streamers.containsKey(player.getUUID());
+    }
+
     /** True once all 7 segments of the active session on {@code railwayLevel} have finished generating in {@code appletrain:scenery}. */
     public static boolean isGenerationComplete(ServerLevel railwayLevel) {
         LevelSession session = SESSIONS.get(railwayLevel.dimension());

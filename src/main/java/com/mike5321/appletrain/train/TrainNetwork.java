@@ -1,6 +1,7 @@
 package com.mike5321.appletrain.train;
 
 import com.mike5321.appletrain.AppleTrainMod;
+import com.mike5321.appletrain.scenery.SceneryWorldService;
 import com.mike5321.appletrain.state.ModAttachments;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.UUIDUtil;
@@ -150,13 +151,16 @@ public final class TrainNetwork {
         if (run.scenes.isEmpty() && progress == null) return;
         for (ServerPlayer player : level.players()) {
             int offset = (int) Math.floor(player.getX() - run.plan.origin().getX());
-            if (offset < -96 || offset > run.length() + 96
-                    || Math.abs(player.getZ() - run.plan.origin().getZ()) > 96
-                    || Math.abs(player.getY() - run.plan.origin().getY()) > 128) {
+            boolean nearby = offset >= -96 && offset <= run.length() + 96
+                    && Math.abs(player.getZ() - run.plan.origin().getZ()) <= 96
+                    && Math.abs(player.getY() - run.plan.origin().getY()) <= 128;
+            if (progress != null && (nearby || SceneryWorldService.isWatchingTrain(player))) {
+                PacketDistributor.sendToPlayer(player, progress);
+            }
+            if (!nearby) {
                 if (viewers.remove(player.getUUID()) != null) sendManifest(player, run, Map.of());
                 continue;
             }
-            if (progress != null) PacketDistributor.sendToPlayer(player, progress);
             if (run.scenes.isEmpty()) continue;
             Viewer viewer = viewers.computeIfAbsent(player.getUUID(), id -> new Viewer());
             if (viewer.lastManifest == Long.MIN_VALUE || tick - viewer.lastManifest >= 10) {
