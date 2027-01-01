@@ -437,6 +437,11 @@ public final class ClientStateCache {
             pendingLuggage = payload;
             pendingLuggageTicks = 0;
         }
+
+        @Override
+        public void onShoveEvent(@NotNull com.mike5321.appletrain.network.ShoveEventS2CPayload payload) {
+            com.mike5321.appletrain.client.shove.ShoveClientController.onShoveEvent(payload);
+        }
     }
 
     private static final class ClientInteractionHandler implements ClientHooks.Handler {

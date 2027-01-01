@@ -81,6 +81,7 @@ import java.util.Set;
 public final class ClientEventHandler {
     private static final ResourceLocation LAYER_SLEEP_OVERLAY = AppleTrainMod.id("sleep_overlay");
     private static final ResourceLocation LAYER_STAMINA_POSTFX = AppleTrainMod.id("stamina_postfx");
+    private static final ResourceLocation LAYER_SHOVE_POSTFX = AppleTrainMod.id("shove_postfx");
     private static final ResourceLocation LAYER_COLD = AppleTrainMod.id("cold");
     private static final ResourceLocation LAYER_DOWNED_POSTFX = AppleTrainMod.id("downed_postfx");
     private static final ResourceLocation LAYER_CROSSHAIR = AppleTrainMod.id("crosshair");
@@ -133,6 +134,7 @@ public final class ClientEventHandler {
         event.registerBelow(VanillaGuiLayers.CROSSHAIR, LAYER_SLEEP_OVERLAY, ClientEventHandler::renderSleepOverlay);
         // Low-stamina vertigo / dizziness screen vignette & arterial pulse below crosshair & HUD
         event.registerBelow(VanillaGuiLayers.CROSSHAIR, LAYER_STAMINA_POSTFX, StaminaClientController::renderPostFx);
+        event.registerBelow(VanillaGuiLayers.CROSSHAIR, LAYER_SHOVE_POSTFX, com.mike5321.appletrain.client.shove.ShoveClientController::renderPostFx);
         event.registerBelow(VanillaGuiLayers.CROSSHAIR, LAYER_COLD, ColdRenderer::render);
         // Victim 1P near-death screen effects below crosshair & HUD
         event.registerBelow(VanillaGuiLayers.CROSSHAIR, LAYER_DOWNED_POSTFX, DownedOverlayRenderer::renderPostFx);
@@ -337,8 +339,10 @@ public final class ClientEventHandler {
         PlayerPoisonState poisonState = player.getData(ModAttachments.PLAYER_POISON);
         float mult = PoisonUtils.getFovMultiplier(1f, poisonState);
         if (player instanceof LocalPlayer local) {
+            float partialTick = Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(true);
             mult *= DownedClientController.computeFovMultiplier(local);
             mult *= StaminaClientController.computeFovMultiplier();
+            mult *= com.mike5321.appletrain.client.shove.ShoveClientController.computeFovMultiplier(local, partialTick);
         }
         if (mult != 1f) {
             event.setNewFovModifier(event.getNewFovModifier() * mult);
@@ -372,14 +376,17 @@ public final class ClientEventHandler {
         }
         float partialTick = (float) event.getPartialTick();
 
-        // 1. V8 Downed / Drag / Rescue / Rising / Weakness + Low-Stamina Vertigo & Cough choreography
+        // 1. V8 Downed / Drag / Rescue / Rising / Weakness + Low-Stamina Vertigo + Shove choreography
         if (Minecraft.getInstance().options.getCameraType().isFirstPerson()) {
             float yawOff = DownedClientController.computeCameraYawOffsetDegrees(player, partialTick)
-                    + StaminaClientController.computeCameraYawOffsetDegrees(partialTick);
+                    + StaminaClientController.computeCameraYawOffsetDegrees(partialTick)
+                    + com.mike5321.appletrain.client.shove.ShoveClientController.computeCameraYawOffsetDegrees(player, partialTick);
             float roll = DownedClientController.computeCameraRollDegrees(player, partialTick)
-                    + StaminaClientController.computeCameraRollDegrees(partialTick);
+                    + StaminaClientController.computeCameraRollDegrees(partialTick)
+                    + com.mike5321.appletrain.client.shove.ShoveClientController.computeCameraRollDegrees(player, partialTick);
             float pitchOff = DownedClientController.computeCameraPitchOffsetDegrees(player, partialTick)
-                    + StaminaClientController.computeCameraPitchOffsetDegrees(partialTick);
+                    + StaminaClientController.computeCameraPitchOffsetDegrees(partialTick)
+                    + com.mike5321.appletrain.client.shove.ShoveClientController.computeCameraPitchOffsetDegrees(player, partialTick);
             if (yawOff != 0f) {
                 event.setYaw(event.getYaw() + yawOff);
             }
@@ -442,6 +449,12 @@ public final class ClientEventHandler {
         }
         if (downed.isDraggingSomeone()) {
             input.jumping = false;
+        }
+        if (player.hasData(ModAttachments.PLAYER_SHOVE) && player.getData(ModAttachments.PLAYER_SHOVE).isSliding()) {
+            // Brief stumble dampening during the 6-tick shove slide prevents jumping over railings or fighting the push
+            input.jumping = false;
+            input.forwardImpulse *= 0.15F;
+            input.leftImpulse *= 0.15F;
         }
         if (player.isUsingItem() && !player.isPassenger()) {
             // Compensate for LocalPlayer.aiStep()'s 0.2F slowdown multiplier while eating/drinking/charging knife

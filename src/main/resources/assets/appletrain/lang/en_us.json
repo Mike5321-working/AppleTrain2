@@ -608,5 +608,9 @@
   "subtitles.downed.rescue_up": "Lifted to feet",
   "subtitles.stamina.pant": "Heavy panting",
   "subtitles.stamina.cough": "Exhausted coughing",
-  "subtitles.stamina.dizzy_pulse": "Pulse pounding"
+  "subtitles.stamina.dizzy_pulse": "Pulse pounding",
+  "subtitles.shove.push": "Passenger shoved",
+  "subtitles.shove.hit": "Shoved back",
+  "appletrain.shove.cooldown": "Shove recharging (%ss)",
+  "appletrain.shove.low_stamina": "Not enough stamina to shove"
 }

@@ -312,6 +312,22 @@
     ],
     "subtitle": "subtitles.item.revolver.shoot"
   },
+  "shove.hit": {
+    "sounds": [
+      "appletrain:shove/hit_1",
+      "appletrain:shove/hit_2",
+      "appletrain:shove/hit_3"
+    ],
+    "subtitle": "subtitles.shove.hit"
+  },
+  "shove.push": {
+    "sounds": [
+      "appletrain:shove/push_1",
+      "appletrain:shove/push_2",
+      "appletrain:shove/push_3"
+    ],
+    "subtitle": "subtitles.shove.push"
+  },
   "stamina.cough": {
     "sounds": [
       "appletrain:stamina/cough_1",

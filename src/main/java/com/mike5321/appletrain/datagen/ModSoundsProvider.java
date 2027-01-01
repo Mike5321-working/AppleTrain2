@@ -75,6 +75,9 @@ final class ModSoundsProvider extends SoundDefinitionsProvider {
         variants(STAMINA_PANT, "stamina.pant", "stamina/pant_", 4);
         variants(STAMINA_COUGH, "stamina.cough", "stamina/cough_", 4);
         variants(STAMINA_DIZZY_PULSE, "stamina.dizzy_pulse", "stamina/dizzy_pulse_", 3);
+
+        variants(SHOVE_PUSH, "shove.push", "shove/push_", 3);
+        variants(SHOVE_HIT, "shove.hit", "shove/hit_", 3);
     }
 
     private void single(DeferredHolder<SoundEvent, SoundEvent> event, String path) {
