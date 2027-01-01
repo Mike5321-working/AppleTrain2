@@ -3,8 +3,12 @@ package com.mike5321.appletrain.client.event;
 import com.mike5321.appletrain.client.downed.DownedClientController;
 import com.mike5321.appletrain.client.screen.PlayerInteractionScreen;
 import com.mike5321.appletrain.client.state.ClientStateCache;
+import net.minecraft.Util;
+import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.EntityHitResult;
 import net.neoforged.neoforge.client.event.InputEvent;
@@ -15,8 +19,11 @@ public final class PlayerInteractionInput {
     // Share the existing F binding so remapping it also moves the interaction menu.
     private static final KeyMapping KEY = ClientStateCache.REVIVE_KEY;
     private static final int HOLD_TICKS = 10;
+    private static final long PREVIEW_DELAY_MS = 65L;
+    private static final float HOLD_DURATION_MS = HOLD_TICKS * 50f;
     private static @Nullable Player heldTarget;
     private static int heldTicks;
+    private static long holdStartMs;
 
     private PlayerInteractionInput() {
     }
@@ -37,6 +44,7 @@ public final class PlayerInteractionInput {
     private static void beginHold() {
         heldTarget = aimedPlayer(Minecraft.getInstance());
         heldTicks = 0;
+        holdStartMs = heldTarget != null ? Util.getMillis() : 0L;
     }
 
     private static @Nullable Player aimedPlayer(Minecraft client) {
@@ -54,6 +62,23 @@ public final class PlayerInteractionInput {
                 && KEY.isDown() && KEY.getKey().equals(mapping.getKey());
     }
 
+    static void renderHoldPreview(GuiGraphics graphics, DeltaTracker deltaTracker) {
+        Player target = heldTarget;
+        if (target == null || holdStartMs <= 0L) {
+            return;
+        }
+        Minecraft client = Minecraft.getInstance();
+        if (client.screen != null || client.options.hideGui || client.isPaused() || !KEY.isDown()) {
+            return;
+        }
+        float elapsed = Util.getMillis() - holdStartMs - PREVIEW_DELAY_MS;
+        if (elapsed <= 0f) {
+            return;
+        }
+        float progress = Mth.clamp(elapsed / (HOLD_DURATION_MS - PREVIEW_DELAY_MS), 0f, 1f);
+        PlayerInteractionScreen.renderHoldPreview(graphics, target, progress);
+    }
+
     static void tick(Minecraft client) {
         if (heldTarget == null) {
             return;
@@ -63,12 +88,13 @@ public final class PlayerInteractionInput {
         } else if (++heldTicks >= HOLD_TICKS) {
             Player target = heldTarget;
             reset();
-            client.setScreen(new PlayerInteractionScreen(target));
+            client.setScreen(new PlayerInteractionScreen(target, true));
         }
     }
 
     static void reset() {
         heldTarget = null;
         heldTicks = 0;
+        holdStartMs = 0L;
     }
 }

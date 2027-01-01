@@ -5,29 +5,41 @@ import com.mike5321.appletrain.client.state.ClientStateCache;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.player.PlayerDownedState;
 import com.mike5321.appletrain.state.world.GameState;
+import com.mojang.blaze3d.systems.RenderSystem;
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Player;
+import net.neoforged.neoforge.client.event.ViewportEvent;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 
 public final class PlayerInteractionScreen extends Screen {
-    private static final int WIDTH = 228;
-    private static final int HEIGHT = 164;
-    private static final int WHITE = 0xFFFFFFFF;
     private static final String PREFIX = "appletrain.gui.interaction.";
+    private static final Component HEADER_TITLE = Component.translatable(PREFIX + "header");
+    private static final Component DETAIL_HEADER = Component.translatable(PREFIX + "detail_header");
+    private static final Component CONTROLS_HINT = Component.translatable(PREFIX + "controls");
     private static final Component HIDDEN_TITLE = Component.translatable(PREFIX + "title", "???");
+    private static final Action[] ACTIONS = Action.values();
 
     private final Player target;
-    private Component feedback = Component.translatable(PREFIX + "controls");
+    private final boolean fromHold;
+    private final InteractionMotion motion = new InteractionMotion(Util.getMillis(), 0);
+    private final PlayerInteractionView view = new PlayerInteractionView(motion);
+    private int lastMouseX = Integer.MIN_VALUE;
+    private int lastMouseY = Integer.MIN_VALUE;
 
     public PlayerInteractionScreen(Player target) {
+        this(target, false);
+    }
+
+    public PlayerInteractionScreen(Player target, boolean fromHold) {
         super(Component.translatable(PREFIX + "title", target.getDisplayName()));
         this.target = target;
+        this.fromHold = fromHold;
     }
 
     public static boolean canInteract(Minecraft client, Player target) {
@@ -44,6 +56,32 @@ public final class PlayerInteractionScreen extends Screen {
                 && (game == null || game.getFade() <= 0);
     }
 
+    public static void zoom(ViewportEvent.ComputeFov event) {
+        if (event.usedConfiguredFov() && Minecraft.getInstance().screen instanceof PlayerInteractionScreen screen) {
+            long now = Util.getMillis();
+            float t = screen.motion.enter(now, 0, 420) * screen.motion.fade(now, 260);
+            event.setFOV(event.getFOV() * (1 - .018 * t));
+        }
+    }
+
+    public static void renderHoldPreview(GuiGraphics graphics, Player target, float progress) {
+        Player viewer = ClientStateCache.getLocalPlayer();
+        Component targetLabel = viewer != null && RoleNameRenderer.hasEnoughLight(viewer)
+                ? Component.translatable(PREFIX + "title", target.getDisplayName())
+                : HIDDEN_TITLE;
+        Component holdHint = Component.translatable(PREFIX + "hold_hint",
+                ClientStateCache.REVIVE_KEY.getTranslatedKeyMessage());
+        PlayerInteractionView.renderHoldPreview(graphics, HEADER_TITLE, targetLabel, holdHint, progress);
+    }
+
+    public int blurRadius() {
+        if (minecraft == null) {
+            return 0;
+        }
+        float focus = motion.focus(Util.getMillis());
+        return Math.round(focus * Math.clamp(minecraft.getWindow().getWidth() * .0058f, 3, 9));
+    }
+
     @Override
     public @NotNull Component getTitle() {
         Player viewer = ClientStateCache.getLocalPlayer();
@@ -51,22 +89,51 @@ public final class PlayerInteractionScreen extends Screen {
                 ? super.getTitle() : HIDDEN_TITLE;
     }
 
-    @Override
-    protected void init() {
-        for (Action action : Action.values()) {
-            addRenderableWidget(new ActionButton(action));
+    private @Nullable String resolveBadge() {
+        Player viewer = ClientStateCache.getLocalPlayer();
+        GameState game = ClientStateCache.getGameState();
+        if (viewer == null || !RoleNameRenderer.hasEnoughLight(viewer) || game == null || !game.isRunning()
+                || ClientStateCache.story.getBoolean("finished")) {
+            return null;
         }
+        String badge = ClientStateCache.story.getCompound("badges").getString(target.getStringUUID());
+        return badge.isBlank() ? null : badge;
     }
 
     @Override
     public void tick() {
-        if (minecraft != null && !canInteract(minecraft, target)) {
-            onClose();
+        if (minecraft == null) {
+            return;
+        }
+        long now = Util.getMillis();
+        if (motion.finished(now)) {
+            minecraft.setScreen(null);
+            return;
+        }
+        GameState game = ClientStateCache.getGameState();
+        Player player = minecraft.player;
+        if ((game != null && game.getFade() > 0) || player == null || !player.isAlive()
+                || ClientStateCache.isLocalPlayerDowned()) {
+            minecraft.setScreen(null);
+            return;
+        }
+        if (!canInteract(minecraft, target)) {
+            motion.close(now);
         }
     }
 
+    @Override
+    public void removed() {
+        view.release();
+    }
+
+    @Override
+    public void onClose() {
+        motion.close(Util.getMillis());
+    }
+
     private void select(Action action) {
-        if (minecraft == null) {
+        if (minecraft == null || motion.closing()) {
             return;
         }
         if (!canInteract(minecraft, target)) {
@@ -74,52 +141,111 @@ public final class PlayerInteractionScreen extends Screen {
             return;
         }
         // Future actions use this screen's target, never the current crosshair hit.
-        feedback = Component.translatable(PREFIX + "unavailable", action.label);
+        motion.showFeedback(Util.getMillis(), Component.translatable(PREFIX + "unavailable", action.label));
+    }
+
+    private void moveSelection(int delta) {
+        int next = Math.floorMod(motion.selected + delta, ACTIONS.length);
+        motion.select(Util.getMillis(), next);
+    }
+
+    @Override
+    public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (motion.closing()) {
+            return true;
+        }
+        if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
+            onClose();
+            return true;
+        }
+        if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+            int index = view.hit(mouseX, mouseY, ACTIONS.length);
+            if (index >= 0) {
+                motion.select(Util.getMillis(), index);
+                select(ACTIONS[index]);
+                return true;
+            }
+            if (!view.inPanel(mouseX, mouseY)) {
+                onClose();
+                return true;
+            }
+        }
+        return super.mouseClicked(mouseX, mouseY, button);
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        if (motion.closing()) {
+            return true;
+        }
+        if (scrollY > 0) {
+            moveSelection(-1);
+            return true;
+        }
+        if (scrollY < 0) {
+            moveSelection(1);
+            return true;
+        }
+        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
     }
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        for (GuiEventListener child : children()) {
-            if (child instanceof ActionButton button && button.action.key == keyCode) {
-                setFocused(button);
-                return true;
-            }
+        if (motion.closing()) {
+            return true;
+        }
+        if (keyCode == GLFW.GLFW_KEY_UP || keyCode == GLFW.GLFW_KEY_W) {
+            moveSelection(-1);
+            return true;
+        }
+        if (keyCode == GLFW.GLFW_KEY_DOWN || keyCode == GLFW.GLFW_KEY_S) {
+            moveSelection(1);
+            return true;
+        }
+        if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER || keyCode == GLFW.GLFW_KEY_SPACE) {
+            select(ACTIONS[motion.selected]);
+            return true;
+        }
+        int shortcut = shortcutIndex(keyCode);
+        if (shortcut >= 0 && shortcut < ACTIONS.length) {
+            motion.select(Util.getMillis(), shortcut);
+            return true;
         }
         return super.keyPressed(keyCode, scanCode, modifiers);
     }
 
+    private static int shortcutIndex(int keyCode) {
+        if (keyCode >= GLFW.GLFW_KEY_1 && keyCode <= GLFW.GLFW_KEY_9) {
+            return keyCode - GLFW.GLFW_KEY_1;
+        }
+        if (keyCode >= GLFW.GLFW_KEY_KP_1 && keyCode <= GLFW.GLFW_KEY_KP_9) {
+            return keyCode - GLFW.GLFW_KEY_KP_1;
+        }
+        return -1;
+    }
+
+    @Override
+    public void render(@NotNull GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        long now = Util.getMillis();
+        if (mouseX != lastMouseX || mouseY != lastMouseY) {
+            if (lastMouseX != Integer.MIN_VALUE) {
+                int hovered = view.hit(mouseX, mouseY, ACTIONS.length);
+                if (hovered >= 0) {
+                    motion.select(now, hovered);
+                }
+            }
+            lastMouseX = mouseX;
+            lastMouseY = mouseY;
+        }
+        graphics.flush();
+        renderBlurredBackground(partialTick);
+        RenderSystem.enableDepthTest();
+        view.render(graphics, now, fromHold, HEADER_TITLE, getTitle(), resolveBadge(),
+                ACTIONS, DETAIL_HEADER, CONTROLS_HINT);
+    }
+
     @Override
     public void renderBackground(@NotNull GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        int x = width / 2;
-        int y = height / 2;
-        graphics.fill(x - WIDTH / 2, y - HEIGHT / 2, x + WIDTH / 2, y + HEIGHT / 2, 0xFF171717);
-        graphics.renderOutline(x - WIDTH / 2, y - HEIGHT / 2, WIDTH, HEIGHT, 0xFFBBBBBB);
-        drawLine(graphics, getTitle(), y - 71, WHITE);
-        drawLine(graphics, feedback, y + 63, 0xFFCCCCCC);
-        drawArrows(graphics, x, y);
-    }
-
-    private void drawLine(GuiGraphics graphics, Component text, int y, int color) {
-        int maxWidth = WIDTH - 20;
-        if (font.width(text) > maxWidth) {
-            text = Component.literal(font.plainSubstrByWidth(text.getString(), maxWidth - font.width("…")) + "…");
-        }
-        graphics.drawCenteredString(font, text, width / 2, y, color);
-    }
-
-    private static void drawArrows(GuiGraphics graphics, int x, int y) {
-        graphics.fill(x - 2, y - 3, x + 3, y + 4, WHITE);
-        graphics.fill(x - 3, y - 2, x + 4, y + 3, WHITE);
-        for (int side = -1; side <= 1; side += 2) {
-            graphics.hLine(x + side * 8, x + side * 31, y, WHITE);
-            graphics.vLine(x, y + side * 7, y + side * 26, WHITE);
-            for (int i = 0; i <= 4; i++) {
-                int tipX = x + side * (31 - i);
-                int tipY = y + side * (25 - i);
-                graphics.fill(tipX, y - i, tipX + 1, y + i + 1, WHITE);
-                graphics.fill(x - i, tipY, x + i + 1, tipY + 1, WHITE);
-            }
-        }
     }
 
     @Override
@@ -127,40 +253,26 @@ public final class PlayerInteractionScreen extends Screen {
         return false;
     }
 
-    private enum Action {
-        GIFT("gift", GLFW.GLFW_KEY_UP, 0, -42),
-        TRADE("trade", GLFW.GLFW_KEY_LEFT, -70, 0),
-        COMMISSION("commission", GLFW.GLFW_KEY_RIGHT, 70, 0),
-        VIEW("view", GLFW.GLFW_KEY_DOWN, 0, 42);
+    enum Action {
+        GIFT("gift"),
+        TRADE("trade"),
+        COMMISSION("commission"),
+        VIEW("view");
 
-        final Component label;
-        final int key;
-        final int x;
-        final int y;
+        private final Component label;
+        private final Component description;
 
-        Action(String id, int key, int x, int y) {
+        Action(String id) {
             this.label = Component.translatable(PREFIX + id);
-            this.key = key;
-            this.x = x;
-            this.y = y;
-        }
-    }
-
-    private final class ActionButton extends Button {
-        private final Action action;
-
-        ActionButton(Action action) {
-            super(PlayerInteractionScreen.this.width / 2 + action.x - 32, PlayerInteractionScreen.this.height / 2 + action.y - 11,
-                    64, 22, action.label, button -> select(action), DEFAULT_NARRATION);
-            this.action = action;
+            this.description = Component.translatable(PREFIX + id + ".desc");
         }
 
-        @Override
-        protected void renderWidget(@NotNull GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-            boolean highlighted = isHoveredOrFocused();
-            graphics.fill(getX(), getY(), getRight(), getBottom(), highlighted ? 0xFF505050 : 0xFF282828);
-            graphics.renderOutline(getX(), getY(), getWidth(), getHeight(), highlighted ? WHITE : 0xFF999999);
-            renderString(graphics, font, WHITE);
+        Component label() {
+            return label;
+        }
+
+        Component description() {
+            return description;
         }
     }
 }

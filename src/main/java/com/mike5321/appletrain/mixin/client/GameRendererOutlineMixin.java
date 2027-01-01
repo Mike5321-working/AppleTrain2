@@ -3,6 +3,7 @@ package com.mike5321.appletrain.mixin.client;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.mike5321.appletrain.client.screen.PassengerScreen;
+import com.mike5321.appletrain.client.screen.PlayerInteractionScreen;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mike5321.appletrain.util.AdventureUsable;
 import net.minecraft.client.Minecraft;
@@ -27,7 +28,13 @@ public class GameRendererOutlineMixin {
     @ModifyExpressionValue(method = "processBlurEffect", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/Options;getMenuBackgroundBlurriness()I"))
     private int appletrain$passengerBlur(int normal) {
-        return minecraft.screen instanceof PassengerScreen screen ? screen.blurRadius() : normal;
+        if (minecraft.screen instanceof PassengerScreen screen) {
+            return screen.blurRadius();
+        }
+        if (minecraft.screen instanceof PlayerInteractionScreen screen) {
+            return screen.blurRadius();
+        }
+        return normal;
     }
 
     @WrapOperation(
