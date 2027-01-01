@@ -286,7 +286,19 @@ public abstract class DownedPlayerModelMixin<T extends LivingEntity> extends Hum
 
             UUID targetId = downed.getActorVisualDragTargetUuid();
             Player victim = targetId != null ? player.level().getPlayerByUUID(targetId) : null;
-            if (victim != null && gripLock > 0.01f && victim.distanceToSqr(player) <= 16.0) {
+            double distSq = victim != null ? victim.distanceToSqr(player) : Double.MAX_VALUE;
+            float rangeFade = victim != null
+                    ? 1.0f - DownedPoseMath.smoothstep(12.25f, 16.0f, (float) distSq)
+                    : 0.0f;
+            float fallbackW = gripLock * (1.0f - rangeFade);
+            if (fallbackW > 0.001f) {
+                this.leftArm.xRot = Mth.lerp(fallbackW, this.leftArm.xRot, -0.88f);
+                this.rightArm.xRot = Mth.lerp(fallbackW, this.rightArm.xRot, -0.88f);
+                this.leftArm.yRot = Mth.lerp(fallbackW, this.leftArm.yRot, 0.08f);
+                this.rightArm.yRot = Mth.lerp(fallbackW, this.rightArm.yRot, -0.08f);
+            }
+            float effGripLock = gripLock * rangeFade;
+            if (victim != null && effGripLock > 0.01f) {
                 boolean collar = downed.isActorVisualDragCollar();
                 DownedPoseMath.WorldAnchors anchors = DownedPoseMath.computeVictimAnchors(victim, pt);
                 float effBodyYaw = Mth.rotLerp(pt, player.yBodyRotO, player.yBodyRot);
@@ -294,19 +306,19 @@ public abstract class DownedPlayerModelMixin<T extends LivingEntity> extends Hum
                 Vec3 aRight = new Vec3(-Mth.cos(bodyYawRad), 0.0, -Mth.sin(bodyYawRad));
                 Vec3 gL = anchors.gripLeft(collar);
                 Vec3 gR = anchors.gripRight(collar);
-                boolean rightIsPlus = gR.subtract(gL).dot(aRight) >= 0.0;
-                Vec3 targetL = rightIsPlus ? gL : gR;
-                Vec3 targetR = rightIsPlus ? gR : gL;
+                double dot = gR.subtract(gL).dot(aRight);
+                if (dot > 0.05) {
+                    downed.clientDrag3PHandFlipped = false;
+                } else if (dot < -0.05) {
+                    downed.clientDrag3PHandFlipped = true;
+                }
+                Vec3 targetL = downed.clientDrag3PHandFlipped ? gR : gL;
+                Vec3 targetR = downed.clientDrag3PHandFlipped ? gL : gR;
 
                 float stepBob = Math.abs(Mth.sin(stepPhase)) * 0.034f * Mth.clamp(crouch * 1.4f, 0f, 1f);
                 double pelvisDip = -0.14 * crouch + stepBob;
-                appletrain$aimArmAtWorld(player, pt, effBodyYaw, lean, pelvisDip, true, targetL, gripLock);
-                appletrain$aimArmAtWorld(player, pt, effBodyYaw, lean, pelvisDip, false, targetR, gripLock);
-            } else {
-                this.leftArm.xRot = Mth.lerp(gripLock, this.leftArm.xRot, -0.88f);
-                this.rightArm.xRot = Mth.lerp(gripLock, this.rightArm.xRot, -0.88f);
-                this.leftArm.yRot = 0.08f * gripLock;
-                this.rightArm.yRot = -0.08f * gripLock;
+                appletrain$aimArmAtWorld(player, pt, effBodyYaw, lean, pelvisDip, true, targetL, effGripLock);
+                appletrain$aimArmAtWorld(player, pt, effBodyYaw, lean, pelvisDip, false, targetR, effGripLock);
             }
         }
 
@@ -327,9 +339,9 @@ public abstract class DownedPlayerModelMixin<T extends LivingEntity> extends Hum
     private void appletrain$aimArmAtWorld(
             Player actor, float pt, float effectiveBodyYawDeg, float torsoLean, double pelvisDip,
             boolean isLeft, Vec3 targetWorld, float weight) {
-        double ax = Mth.lerp(pt, actor.xo, actor.getX());
-        double ay = Mth.lerp(pt, actor.yo, actor.getY());
-        double az = Mth.lerp(pt, actor.zo, actor.getZ());
+        double ax = Mth.lerp(pt, actor.xOld, actor.getX());
+        double ay = Mth.lerp(pt, actor.yOld, actor.getY());
+        double az = Mth.lerp(pt, actor.zOld, actor.getZ());
         float bodyYawRad = effectiveBodyYawDeg * Mth.DEG_TO_RAD;
         Vec3 aFwd = new Vec3(-Mth.sin(bodyYawRad), 0.0, Mth.cos(bodyYawRad));
         Vec3 aRight = new Vec3(-Mth.cos(bodyYawRad), 0.0, -Mth.sin(bodyYawRad));
@@ -355,7 +367,8 @@ public abstract class DownedPlayerModelMixin<T extends LivingEntity> extends Hum
 
         ModelPart arm = isLeft ? this.leftArm : this.rightArm;
         arm.xRot = Mth.lerp(weight, arm.xRot, aimX);
-        arm.yRot = Mth.lerp(weight, arm.yRot, aimY);
+        float yDeltaRad = Mth.wrapDegrees((aimY - arm.yRot) * Mth.RAD_TO_DEG) * Mth.DEG_TO_RAD;
+        arm.yRot = arm.yRot + yDeltaRad * weight;
         arm.zRot = Mth.lerp(weight, arm.zRot, 0.0f);
     }
 }

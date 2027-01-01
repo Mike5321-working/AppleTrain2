@@ -78,6 +78,11 @@ public final class StateSyncManager {
         }
     }
 
+    public static void syncPlayerStateToSelf(@NotNull ServerPlayer serverPlayer, @NotNull PlayerStateKind kind) {
+        CompoundTag tag = serializePlayerStateForSync(serverPlayer, kind, true);
+        PacketDistributor.sendToPlayer(serverPlayer, new SyncPlayerStatePayload(serverPlayer.getId(), kind, tag));
+    }
+
     public static void syncAllSelfStates(@NotNull ServerPlayer player) {
         for (PlayerStateKind kind : PlayerStateKind.values()) {
             CompoundTag tag = serializePlayerStateForSync(player, kind, true);

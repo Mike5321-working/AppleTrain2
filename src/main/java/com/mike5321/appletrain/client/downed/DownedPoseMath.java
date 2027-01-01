@@ -136,7 +136,7 @@ public final class DownedPoseMath {
     public static BodyPose computeVictimBodyPose(Player player, PlayerDownedState downed, float partialTick) {
         FallStyle style = downed.getFallStyle();
         int side = downed.getFallSide();
-        float fallYaw = downed.getFallYaw();
+        float fallYaw = downed.getRenderFallYaw(partialTick);
 
         if (downed.isDowned()) {
             float tSec = (downed.getDownedPoseTicks() + partialTick) / 20.0f;
@@ -157,14 +157,15 @@ public final class DownedPoseMath {
             boolean collar = downed.isBeingDragged() ? downed.isDragCollarGrip() : downed.clientLastDragCollar;
             float dragCycles = downed.getClientDragCycles(partialTick);
             float dragFrac = dragCycles - Mth.floor(dragCycles);
-            float speedFactor = Mth.clamp(downed.clientDragSpeed / 1.45f, 0f, 1.25f);
+            float speedFactor = Mth.clamp(downed.getClientDragSpeed(partialTick) / 1.45f, 0f, 1.25f);
             float dragHeave = downed.isBeingDragged()
                     ? (float) Math.pow(Math.max(0f, Mth.sin(dragFrac * Mth.PI)), 1.45) * Math.max(0.25f, speedFactor)
                     : 0f;
 
             float dropBounce = 0f;
-            if (!downed.isBeingDragged() && downed.getDragDropTicks() > 0) {
-                float dr = Mth.clamp(1.0f - (downed.getDragDropTicks() - partialTick) / 12.0f, 0f, 1f);
+            int dropTicks = downed.getDragDropPoseTicks();
+            if (!downed.isBeingDragged() && dropTicks > 0) {
+                float dr = Mth.clamp(1.0f - (dropTicks - partialTick) / 12.0f, 0f, 1f);
                 dropBounce = Mth.sin(Mth.clamp((dr - 0.50f) / 0.50f, 0f, 1f) * Mth.PI) * (1f - dr) * 0.055f;
             }
 
@@ -778,9 +779,9 @@ public final class DownedPoseMath {
         PlayerDownedState downed = victim.getData(ModAttachments.PLAYER_DOWNED);
         BodyPose bp = computeVictimBodyPose(victim, downed, partialTick);
 
-        double ex = Mth.lerp(partialTick, victim.xo, victim.getX());
-        double ey = Mth.lerp(partialTick, victim.yo, victim.getY());
-        double ez = Mth.lerp(partialTick, victim.zo, victim.getZ());
+        double ex = Mth.lerp(partialTick, victim.xOld, victim.getX());
+        double ey = Mth.lerp(partialTick, victim.yOld, victim.getY());
+        double ez = Mth.lerp(partialTick, victim.zOld, victim.getZ());
         Vec3 origin = new Vec3(ex, ey, ez);
 
         float yawRad = (bp.fallYawDeg() + bp.torsoYawDeg() * 0.5f) * Mth.DEG_TO_RAD;

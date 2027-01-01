@@ -124,17 +124,18 @@ public class CameraShakeMixin {
 
                     // Supine collar / ankle drag heave
                     float dragLift = downed.getClientDragLift(partialTick);
-                    if (dragLift > 0.005f || downed.getDragDropTicks() > 0) {
+                    int dropTicks = downed.getDragDropPoseTicks();
+                    if (dragLift > 0.005f || dropTicks > 0) {
                         boolean collar = downed.isBeingDragged() ? downed.isDragCollarGrip() : downed.clientLastDragCollar;
                         float cycles = downed.getClientDragCycles(partialTick);
                         float frac = cycles - Mth.floor(cycles);
-                        float speedFactor = Mth.clamp(downed.clientDragSpeed / 1.45f, 0f, 1.25f);
+                        float speedFactor = Mth.clamp(downed.getClientDragSpeed(partialTick) / 1.45f, 0f, 1.25f);
                         float heave = downed.isBeingDragged()
                                 ? (float) Math.pow(Math.max(0f, Mth.sin(frac * Mth.PI)), 1.45) * Math.max(0.25f, speedFactor)
                                 : 0f;
                         float dropBounce = 0f;
-                        if (!downed.isBeingDragged() && downed.getDragDropTicks() > 0) {
-                            float dr = Mth.clamp(1.0f - (downed.getDragDropTicks() - partialTick) / 12.0f, 0f, 1f);
+                        if (!downed.isBeingDragged() && dropTicks > 0) {
+                            float dr = Mth.clamp(1.0f - (dropTicks - partialTick) / 12.0f, 0f, 1f);
                             dropBounce = Mth.sin(Mth.clamp((dr - 0.50f) / 0.50f, 0f, 1f) * Mth.PI) * (1f - dr) * 0.05f;
                         }
                         float dragEye = collar ? 0.44f : 0.28f;
@@ -146,7 +147,7 @@ public class CameraShakeMixin {
                 }
 
                 pos = appletrain$applyWallSafeVictimOffset(level, player, baseX, baseY, baseZ,
-                        downed.getFallYaw(), forwardDist, lateralX, targetEyeY);
+                        downed.getRenderFallYaw(partialTick), forwardDist, lateralX, targetEyeY);
             } else if (downed.isRising()) {
                 // 4-Beat Rising Camera: Seated (0.56m) -> One-Knee Lunge (1.06m, forward lean) -> Stand (1.56m)!
                 float sp = downed.getRiseProgress(partialTick);
@@ -164,7 +165,7 @@ public class CameraShakeMixin {
 
                 float swayX = Mth.sin(sp * Mth.PI) * 0.045f * (1.0f - wStand);
                 pos = appletrain$applyWallSafeVictimOffset(level, player, baseX, baseY, baseZ,
-                        downed.getFallYaw(), fwdDist, swayX, eyeY);
+                        downed.getRenderFallYaw(partialTick), fwdDist, swayX, eyeY);
             } else if (downed.isWeak()) {
                 float fade = Mth.clamp((downed.getWeaknessTicks() - partialTick) / 80.0f, 0f, 1f);
                 float wt = (downed.clientWeakElapsedTicks + partialTick) / 20.0f;
@@ -172,7 +173,7 @@ public class CameraShakeMixin {
                 float fwdDist = 0.12f * fade;
                 float swayX = Mth.sin(wt * 1.9f) * 0.055f * fade;
                 pos = appletrain$applyWallSafeVictimOffset(level, player, baseX, baseY, baseZ,
-                        downed.getFallYaw(), fwdDist, swayX, eyeY);
+                        downed.getRenderFallYaw(partialTick), fwdDist, swayX, eyeY);
             } else if (downed.isActorInRescueVisual()) {
                 // True one-knee rescue kneel (1.62 -> 0.98m) + tactile CPR compression dips + counterweight pull-up rise!
                 float kneel = downed.getActorRescueKneel(partialTick);

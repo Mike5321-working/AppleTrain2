@@ -220,15 +220,23 @@ public abstract class DownedItemInHandMixin {
                 Vector3f camGL = appletrain$worldToCamera(anchors.gripLeft(collar), cam, fovRatio);
                 Vector3f camGR = appletrain$worldToCamera(anchors.gripRight(collar), cam, fovRatio);
 
-                boolean rightIsPlusX = camGR.x >= camGL.x;
-                Vector3f worldGripL = rightIsPlusX ? camGL : camGR;
-                Vector3f worldGripR = rightIsPlusX ? camGR : camGL;
+                float sepX = camGR.x - camGL.x;
+                if (sepX > 0.06f) {
+                    downed.clientDrag1PHandFlipped = false;
+                } else if (sepX < -0.06f) {
+                    downed.clientDrag1PHandFlipped = true;
+                }
+                Vector3f worldGripL = downed.clientDrag1PHandFlipped ? camGR : camGL;
+                Vector3f worldGripR = downed.clientDrag1PHandFlipped ? camGL : camGR;
 
-                if (worldGripL.z < -0.15f && worldGripR.z < -0.15f) {
+                float maxZ = Math.max(worldGripL.z, worldGripR.z);
+                float vis = DownedPoseMath.smoothstep(-0.02f, -0.24f, maxZ);
+                float effLock = lock * vis;
+                if (effLock > 0.001f) {
                     appletrain$clampReach(shL, worldGripL, 1.12f);
                     appletrain$clampReach(shR, worldGripR, 1.12f);
-                    targetL.lerp(worldGripL, lock);
-                    targetR.lerp(worldGripR, lock);
+                    targetL.lerp(worldGripL, effLock);
+                    targetR.lerp(worldGripR, effLock);
                 }
             }
 

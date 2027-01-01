@@ -141,7 +141,7 @@ public final class DownedWorldEffects {
             }
 
             // 3. Drag OR desperate crawl smeared blood trail & carpet dust
-            boolean movingDrag = state.isBeingDragged() && state.getDragTicks() >= 8;
+            boolean movingDrag = state.isBeingDragged() && state.getDragPoseTicks() >= 8;
             boolean movingCrawl = state.clientCrawlWeight > 0.35f && state.clientCrawlSpeed > 0.12f;
             if (movingDrag || movingCrawl) {
                 Vec3 curr = player.position();

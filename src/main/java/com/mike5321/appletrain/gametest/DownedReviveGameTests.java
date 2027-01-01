@@ -367,21 +367,45 @@ public final class DownedReviveGameTests {
                     "Approaching from head/shoulders end must select collar grip");
             helper.assertFalse(PlayerDownedState.toggleDrag(killer, victim), "Re-toggling drag must release victim");
             helper.assertFalse(victimState.isBeingDragged(), "Victim must be released after toggle off");
+            // Simulate client ACK for the single release teleport before starting the second drag session
+            for (int id = 1; id <= 5; id++) {
+                victim.connection.handleAcceptTeleportPacket(
+                        new net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket(id));
+            }
 
             killer.teleportTo(base.x, base.y, base.z + 0.8);
             helper.assertTrue(PlayerDownedState.toggleDrag(killer, victim), "Should start dragging from feet end");
             helper.assertTrue(victimState.isBeingDragged() && !victimState.isDragCollarGrip(),
                     "Approaching from feet end must select ankle grip");
 
-            // Move dragger back and tick -> victim follows dragger
+            // Move dragger back and tick -> victim follows dragger smoothly with 20Hz tracking impulse & no rubberband
             double zBefore = victim.getZ();
             killer.teleportTo(base.x, base.y, base.z - 0.5);
+            boolean sawImpulse = false;
             for (int t = 0; t < 10; t++) {
+                victim.hasImpulse = false;
                 killerState.serverTick();
+                if (victim.hasImpulse) {
+                    sawImpulse = true;
+                }
                 victimState.serverTick();
             }
             helper.assertTrue(victim.getZ() < zBefore - 0.3 && victimState.getDragDistance() > 0.2f,
                     "Dragged victim must follow moving dragger");
+            helper.assertTrue(sawImpulse, "Moving dragged victim must set hasImpulse for 20Hz tracking sync");
+            var dragSyncTag = victimState.writeSyncTag();
+            helper.assertTrue(dragSyncTag.contains("dragX") && dragSyncTag.contains("dragY") && dragSyncTag.contains("dragZ"),
+                    "Dragged victim sync tag must include authoritative drag coordinates for smooth local interpolation");
+
+            // Stale client movement packet from dragged victim must not rubberband server position, while rotation still applies
+            double draggedZ = victim.getZ();
+            victim.connection.handleMovePlayer(new net.minecraft.network.protocol.game.ServerboundMovePlayerPacket.PosRot(
+                    victim.getX(), victim.getY(), zBefore, 135.0f, 12.0f, true));
+            helper.assertTrue(Math.abs(victim.getZ() - draggedZ) < 1.0e-4,
+                    "Stale victim client movement packet must not rubberband dragged server position");
+            helper.assertTrue(Math.abs(net.minecraft.util.Mth.wrapDegrees(victim.getYRot() - 135.0f)) < 1.0f,
+                    "Dragged victim must still be able to rotate their look yaw");
+
             PlayerDownedState.stopDrag(killer);
             helper.assertFalse(victimState.isBeingDragged(), "stopDrag must release victim");
 

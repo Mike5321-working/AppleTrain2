@@ -91,8 +91,9 @@ public final class DownedOverlayRenderer {
                 float blink = blinkWave < 0.36f ? smoothstep(0.36f, 0f, blinkWave) * 0.48f : 0f;
                 float remSec = st.getBleedSecondsRemaining();
                 float deathClose = st.isBeingRescued() ? 0f : smoothstep(3.2f, 0.2f, remSec);
-                float dropFlinch = (!st.isBeingDragged() && st.getDragDropTicks() > 0)
-                        ? Mth.sin(Mth.clamp(1.0f - (st.getDragDropTicks() - partialTick) / 12.0f, 0f, 1f) * Mth.PI) * 0.22f
+                int dropTicks = st.getDragDropPoseTicks();
+                float dropFlinch = (!st.isBeingDragged() && dropTicks > 0)
+                        ? Mth.sin(Mth.clamp(1.0f - (dropTicks - partialTick) / 12.0f, 0f, 1f) * Mth.PI) * 0.22f
                         : 0f;
                 float lateDroop = (float) Math.pow(bleedP, 1.8) * 0.36f;
                 eyelidOpen = Mth.clamp(
@@ -122,8 +123,9 @@ public final class DownedOverlayRenderer {
             }
 
             // 4. Subtle radial drag motion rim when dragged
-            if (st.isBeingDragged() && st.clientDragSpeed > 0.25f) {
-                float dm = Mth.clamp(st.clientDragSpeed * 0.18f, 0f, 0.32f);
+            float dragSpeed = st.getClientDragSpeed(partialTick);
+            if (st.isBeingDragged() && dragSpeed > 0.25f) {
+                float dm = Mth.clamp(dragSpeed * 0.18f, 0f, 0.32f);
                 drawDragMotionEdge(guiGraphics, w, h, dm, timeSec);
             }
 

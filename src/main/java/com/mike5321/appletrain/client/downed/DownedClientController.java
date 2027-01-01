@@ -407,7 +407,7 @@ public final class DownedClientController {
                 }
                 tr.wasDragged = draggedNow;
 
-                if (draggedNow && st.getDragTicks() >= 8 && st.clientDragSpeed > 0.22f) {
+                if (draggedNow && st.getDragPoseTicks() >= 8 && st.clientDragSpeed > 0.22f) {
                     float rateNorm = Mth.clamp(st.clientDragSpeed / 1.45f, 0.55f, 1.35f);
                     tr.dragPhaseAccum += (0.05f / 0.88f) * rateNorm;
 
@@ -561,7 +561,7 @@ public final class DownedClientController {
         st.clientSpringLookPitch += st.clientSpringPitchVel * dt;
 
         // Anchor base look yaw around fallYaw (or crawling direction)
-        float newYaw = st.getFallYaw() + st.clientSpringLookYaw;
+        float newYaw = st.getRenderFallYaw(partialTick) + st.clientSpringLookYaw;
         float newPitch = Mth.clamp(st.clientSpringLookPitch, -36.0f, 52.0f);
         player.setYRot(newYaw);
         player.yRotO = newYaw;
@@ -622,7 +622,7 @@ public final class DownedClientController {
                 int k = Mth.floor(cycles);
                 float frac = cycles - k;
                 float alt = (k % 2 == 0) ? 1.0f : -1.0f;
-                float speedFactor = Mth.clamp(st.clientDragSpeed / 1.45f, 0.2f, 1.25f);
+                float speedFactor = Mth.clamp(st.getClientDragSpeed(partialTick) / 1.45f, 0.2f, 1.25f);
                 float heave = (float) Math.pow(Math.max(0f, Mth.sin(frac * Mth.PI)), 1.45) * speedFactor;
                 roll = Mth.lerp(dragLift, roll, Mth.sin(cycles * Mth.PI) * 5.2f + alt * heave * 3.2f);
             }
@@ -685,7 +685,7 @@ public final class DownedClientController {
                 boolean collar = st.isBeingDragged() ? st.isDragCollarGrip() : st.clientLastDragCollar;
                 float cycles = st.getClientDragCycles(partialTick);
                 float frac = cycles - Mth.floor(cycles);
-                float speedFactor = Mth.clamp(st.clientDragSpeed / 1.45f, 0.2f, 1.25f);
+                float speedFactor = Mth.clamp(st.getClientDragSpeed(partialTick) / 1.45f, 0.2f, 1.25f);
                 float heave = st.isBeingDragged()
                         ? (float) Math.pow(Math.max(0f, Mth.sin(frac * Mth.PI)), 1.45) * speedFactor
                         : 0f;
