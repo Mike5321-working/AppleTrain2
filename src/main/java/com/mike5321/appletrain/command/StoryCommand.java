@@ -53,6 +53,14 @@ public final class StoryCommand {
                             return builder.buildFuture();
                         })
                         .executes(ctx -> rehearse(ctx.getSource(), StringArgumentType.getString(ctx, "case")))));
+        root.then(Commands.literal("test").requires(source -> source.hasPermission(2))
+                .executes(ctx -> practice(ctx.getSource(), 1, 10))
+                .then(Commands.argument("chapter", IntegerArgumentType.integer(1, 3))
+                        .executes(ctx -> practice(ctx.getSource(), IntegerArgumentType.getInteger(ctx, "chapter"), 10))
+                        .then(Commands.argument("minutes", IntegerArgumentType.integer(1, 240))
+                                .executes(ctx -> practice(ctx.getSource(),
+                                        IntegerArgumentType.getInteger(ctx, "chapter"),
+                                        IntegerArgumentType.getInteger(ctx, "minutes"))))));
         root.then(Commands.literal("locate").then(Commands.argument("card",IntegerArgumentType.integer(1,40)).executes(ctx -> {
             var p=ctx.getSource().getPlayerOrException();
             return tell(p,p.serverLevel().getData(ModAttachments.JOURNEY).locate(p,IntegerArgumentType.getInteger(ctx,"card")));
@@ -140,6 +148,24 @@ public final class StoryCommand {
         }
         if (GameFunctions.startRehearsal(source.getLevel(),trial)) return 1;
         source.sendFailure(Component.literal("请回到大厅。" + trial.code() + " 的准备区需要恰好 " + trial.cast().size() + " 人。"));
+        return 0;
+    }
+
+    private static int practice(CommandSourceStack source, int chapter, int minutes) {
+        if (!com.mike5321.appletrain.train.TrainGame.selected(source.getLevel())) {
+            source.sendFailure(Component.literal("请先在【列车总控台】选定或初始化列车方案，例如 /appletrain:train select demo"));
+            return 0;
+        }
+        if (com.mike5321.appletrain.train.TrainService.occupied(source.getLevel())) {
+            source.sendFailure(Component.literal("列车运行区正忙，请稍候再试。"));
+            return 0;
+        }
+        if (GameFunctions.startPractice(source.getLevel(), com.mike5321.appletrain.api.ModMapEffects.HARPY_EXPRESS_NIGHT,
+                com.mike5321.appletrain.game.GameConstants.getInTicks(minutes, 0), chapter - 1)) {
+            source.sendSuccess(() -> Component.literal("正在启动第 " + chapter + " 章测试局（不消耗正式章节进度）…"), true);
+            return 1;
+        }
+        source.sendFailure(Component.literal("请回到大厅并确保准备区内有 1–40 名冒险/生存模式玩家。"));
         return 0;
     }
 

@@ -23,6 +23,8 @@ interface PersonalTask {
 
         void hint(String text) { hint = text; }
 
+        boolean empty() { return choices.isEmpty(); }
+
         boolean allows(String key) {
             return choices.stream().anyMatch(c -> c.key().equals(key));
         }

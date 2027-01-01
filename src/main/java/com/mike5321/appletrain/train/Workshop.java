@@ -261,37 +261,123 @@ public final class Workshop {
     }
 
     private static void click(PlayerInteractEvent.RightClickBlock event) {
-        if (!is(event.getLevel())) return;
-        if (event.getEntity() instanceof ServerPlayer p && !allowed(p)) {
+        Level level = event.getLevel();
+        boolean inWorkshop = is(level);
+        boolean inOverworld = level.dimension() == Level.OVERWORLD;
+        if (inWorkshop && event.getEntity() instanceof ServerPlayer p && !allowed(p)) {
             event.setCanceled(true);
             return;
         }
-        if (!ModItems.isWorkshopSelectionTool(event.getItemStack())) return;
+        if (!ModItems.isTrainWand(event.getItemStack())) return;
+        if (!inWorkshop && !inOverworld) return;
         event.setCanceled(true);
         event.setCancellationResult(InteractionResult.SUCCESS);
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         try {
-            BlockPos pos = event.getPos().immutable();
-            if (event.getItemStack().is(ModItems.COMPONENT_MARKER.get()) && !player.isShiftKeyDown()
-                    && selection(player).mode == ToolMode.SELECT) {
-                TrainData data = TrainData.get(player.serverLevel());
-                if (!data.available()) throw new IllegalStateException("列车存档处于只读保护状态");
-                var hit = data.templates.values().stream().filter(t -> t.isCar() && t.box().contains(pos)).findFirst();
-                if (hit.isPresent()) {
-                    TrainTemplate t = hit.get();
-                    mark(player, t, ToolMode.SELECT, null);
-                    data.editor.focusTemplate(player, t.name());
-                    player.displayClientMessage(Component.literal("已选中模板 " + t.name()), true);
-                    TrainConsole.openTool(player, "markers", false);
-                } else {
-                    player.displayClientMessage(Component.literal("此处不属于已保存模板 · 右键空气可从列表选择模板"), true);
-                }
+            if (!allowed(player)) throw new IllegalStateException("此工具需要管理员权限 (OP 2)");
+            if (inOverworld) {
+                player.displayClientMessage(Component.literal(
+                        useOverworldWand(player, event.getItemStack(), event.getPos().immutable(), event.getFace())), true);
                 return;
             }
+            BlockPos pos = event.getPos().immutable();
             player.displayClientMessage(Component.literal(use(player, pos)), true);
         } catch (IllegalArgumentException | IllegalStateException error) {
             player.sendSystemMessage(Component.literal("§c" + error.getMessage()));
         }
+    }
+
+    static String overworldModeLabel(String mode) {
+        return switch (mode) {
+            case com.mike5321.appletrain.item.TrainToolItem.MODE_LOBBY -> "设大厅返回点";
+            case com.mike5321.appletrain.item.TrainToolItem.MODE_TRAIN_ORIGIN -> "放列车起点";
+            default -> "圈选准备区";
+        };
+    }
+
+    static String workshopModeLabel(ToolMode mode) {
+        return switch (mode) {
+            case ANCHOR -> "点地板基准";
+            case SPAWN -> "点出生点";
+            case MARKER -> "查/标组件";
+            default -> "框选车厢";
+        };
+    }
+
+    static String useOverworldWand(ServerPlayer player, net.minecraft.world.item.ItemStack stack, BlockPos clicked, net.minecraft.core.Direction face) {
+        ServerLevel world = player.server.overworld();
+        TrainData data = TrainData.get(world);
+        if (!data.available()) throw new IllegalStateException("列车存档处于只读保护状态");
+        if (player.isShiftKeyDown()) {
+            if (data.arenaFirstCorner.remove(player.getUUID()) != null) {
+                TrainNetwork.arenaGuide(player, data, data.editor.activePlanFor(player), null, 20 * 15);
+                return "已取消准备区第 1 角";
+            }
+            String next = com.mike5321.appletrain.item.TrainToolItem.cycleOverworldMode(stack, 1);
+            TrainNetwork.arenaGuide(player, data, data.editor.activePlanFor(player), null, 20 * 15);
+            return "标定杖模式 → 【" + overworldModeLabel(next) + "】";
+        }
+        LaunchSetup.idle(world);
+        BlockPos pick = world.getBlockState(clicked).getCollisionShape(world, clicked).isEmpty()
+                ? clicked : clicked.relative(face);
+        String mode = com.mike5321.appletrain.item.TrainToolItem.overworldMode(stack);
+        var map = world.getData(ModAttachments.MAP_VARIABLES);
+        if (com.mike5321.appletrain.item.TrainToolItem.MODE_LOBBY.equals(mode)) {
+            if (!world.isInWorldBounds(pick) || !world.getWorldBorder().isWithinBounds(pick) || !TemplateSnapshot.safe(world, pick)) {
+                throw new IllegalArgumentException("大厅返回点需要稳固地面，且脚部与头部两格为空气 @" + pick.toShortString());
+            }
+            map.setSpawnPos(new com.mike5321.appletrain.state.world.MapVariablesState.PosWithOrientation(
+                    Vec3.atBottomCenterOf(pick), player.getYRot(), 0));
+            TrainNetwork.arenaGuide(player, data, data.editor.activePlanFor(player), null, 20 * 30);
+            boolean overlap = map.getPlayArea().contains(Vec3.atBottomCenterOf(pick));
+            return "✓ 已设大厅返回点 @" + pick.toShortString() + (overlap ? "（⚠ 与列车活动区重叠，请调整）" : "");
+        }
+        if (com.mike5321.appletrain.item.TrainToolItem.MODE_TRAIN_ORIGIN.equals(mode)) {
+            TrainPlan updated = data.editor.setOriginFromWand(player, pick);
+            LaunchSetup.syncArenaForPlan(world, data, updated);
+            TrainNetwork.arenaGuide(player, data, updated, null, 20 * 30);
+            boolean overlap = map.getPlayArea().intersects(map.getReadyArea()) || map.getPlayArea().contains(map.getSpawnPos().pos);
+            return "✓ 已设列车 [" + updated.name() + "] 起点 @" + pick.toShortString() + " 并同步活动区"
+                    + (overlap ? "（⚠ 与大厅/准备区重叠）" : "");
+        }
+        // Default: MODE_READY_AREA two-corner pick
+        BlockPos first = data.arenaFirstCorner.get(player.getUUID());
+        if (first == null) {
+            data.arenaFirstCorner.put(player.getUUID(), pick);
+            TrainNetwork.arenaGuide(player, data, data.editor.activePlanFor(player), pick, 20 * 30);
+            return "① 已定准备区第 1 角 @" + pick.toShortString() + " · 右键对角完成圈选（潜行右键取消）";
+        }
+        data.arenaFirstCorner.remove(player.getUUID());
+        int minX = Math.min(first.getX(), pick.getX());
+        int minY = Math.min(first.getY(), pick.getY());
+        int minZ = Math.min(first.getZ(), pick.getZ());
+        int maxX = Math.max(first.getX(), pick.getX());
+        int maxY = Math.max(first.getY(), pick.getY());
+        int maxZ = Math.max(first.getZ(), pick.getZ());
+        if (maxY - minY < 2) {
+            maxY = minY + 3;
+        }
+        net.minecraft.world.phys.AABB zone = net.minecraft.world.phys.AABB.encapsulatingFullBlocks(
+                new BlockPos(minX, minY, minZ), new BlockPos(maxX, maxY, maxZ));
+        map.setReadyArea(zone);
+        TrainNetwork.arenaGuide(player, data, data.editor.activePlanFor(player), null, 20 * 30);
+        boolean overlap = map.getPlayArea().intersects(zone);
+        return "✓ 已设准备区 " + LaunchSetup.span(zone) + (overlap ? "（⚠ 与列车活动区重叠，请调整）" : "");
+    }
+
+    static String cycleWorkshopMode(ServerPlayer player, int delta) {
+        Selection current = selection(player);
+        ToolMode[] order = {ToolMode.SELECT, ToolMode.ANCHOR, ToolMode.SPAWN, ToolMode.MARKER};
+        int idx = 0;
+        for (int i = 0; i < order.length; i++) {
+            if (order[i] == current.mode) {
+                idx = i;
+                break;
+            }
+        }
+        ToolMode next = order[Math.floorMod(idx + (delta >= 0 ? 1 : -1), order.length)];
+        select(player, new Selection(null, null, next, "", 0, null));
+        return "工地标定杖模式 → 【" + workshopModeLabel(next) + "】";
     }
 
     static String use(ServerPlayer player, BlockPos pos) {
@@ -299,8 +385,11 @@ public final class Workshop {
         TrainData data = TrainData.get(player.serverLevel());
         if (!data.available()) throw new IllegalStateException("列车存档处于只读保护状态");
         if (player.isShiftKeyDown()) {
-            select(player, Selection.empty());
-            return "已取消选择 · 右键方块重新选第 1 角";
+            if (selection.first != null || selection.second != null || selection.marker != null) {
+                select(player, Selection.empty());
+                return "已取消当前选区/标记 · 再次潜行右键空气可切换模式";
+            }
+            return cycleWorkshopMode(player, 1);
         }
         if (selection.mode == ToolMode.SELECT) {
             if (selection.first == null || selection.second != null) {
@@ -310,16 +399,32 @@ public final class Workshop {
             Selection locked = new Selection(selection.first, pos, ToolMode.SELECT, "", 0, null);
             TrainBox box = locked.box();
             select(player, locked);
-            return "② 已锁定选区 " + box.dimensions() + " · 右键空气保存为车厢模板";
+            return "② 已锁定选区 " + box.dimensions() + " · 右键空气打开总控台保存为车厢";
         }
-        TrainTemplate template = data.templates.get(selection.template);
-        if (template == null || selection.revision != template.revision()) throw new IllegalArgumentException("模板已被修改，请重新选择标记模式");
+        // Auto-detect saved car template when in ANCHOR, SPAWN, or MARKER mode without pre-bound template.
+        TrainTemplate template = selection.template.isEmpty() ? null : data.templates.get(selection.template);
+        if (template == null || (selection.marker == null && !template.box().contains(pos))) {
+            template = data.templates.values().stream()
+                    .filter(t -> t.isCar() && t.box().contains(pos)).findFirst().orElse(null);
+        }
+        if (template == null) {
+            throw new IllegalArgumentException("此处不属于已保存的车厢模板 · 先切到【框选车厢】保存模板，或右键空气打开总控台");
+        }
+        if (selection.mode == ToolMode.MARKER && selection.marker == null) {
+            mark(player, template, ToolMode.MARKER, null);
+            data.editor.focusTemplate(player, template.name());
+            TrainConsole.openTool(player, "markers", false, net.minecraft.world.item.ItemStack.EMPTY);
+            return "已选中模板 " + template.name() + " · 打开组件标记页";
+        }
+        if (!selection.template.isEmpty() && selection.revision != 0 && selection.revision != template.revision()) {
+            throw new IllegalArgumentException("模板已被修改，请重新操作");
+        }
         BlockPos local = template.box().local(pos);
         if (!template.box().contains(pos)) throw new IllegalArgumentException("标记越界 " + pos.toShortString());
         TrainTemplate changed;
         if (selection.mode == ToolMode.SPAWN) {
             if (!template.box().contains(pos.above(2)) || !TemplateSnapshot.safe(player.serverLevel(), pos.above())) {
-                throw new IllegalArgumentException("出生点不安全 " + pos.above().toShortString());
+                throw new IllegalArgumentException("出生点不安全（需地板上方留 2 格空气） " + pos.above().toShortString());
             }
             List<TrainTemplate.Spawn> spawns = new ArrayList<>(template.spawns());
             spawns.removeIf(s -> s.feet().equals(local.above()));
@@ -335,12 +440,14 @@ public final class Workshop {
         }
         data.templates.put(template.name(), changed);
         data.setDirty();
+        data.editor.focusTemplate(player, changed.name());
         if (selection.mode == ToolMode.SPAWN) mark(player, changed, ToolMode.SPAWN, null);
+        else if (selection.mode == ToolMode.ANCHOR) mark(player, changed, ToolMode.ANCHOR, null);
         else select(player, Selection.empty());
-        return template.name() + " · " + switch (selection.mode) {
-            case ANCHOR -> "已设地板基准，回到组件标记添加出生点";
-            case SPAWN -> "已保存 " + changed.spawns().size() + " 个出生点，可继续右键地板或潜行右键结束";
-            default -> "已保存标记 @" + local.toShortString();
+        return changed.name() + " · " + switch (selection.mode) {
+            case ANCHOR -> "✓ 已设地板基准 Y=" + local.getY() + "（潜行滚轮切【点出生点】继续）";
+            case SPAWN -> "✓ 已保存第 " + changed.spawns().size() + " 个出生点（可继续点地板添加）";
+            default -> "✓ 已保存标记 @" + local.toShortString();
         };
     }
 

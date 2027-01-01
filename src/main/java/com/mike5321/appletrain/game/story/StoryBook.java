@@ -47,6 +47,18 @@ public record StoryBook(Map<String,String> actions, List<Chapter> chapters) {
             int mask = masks.get(rng.nextInt(masks.size()));
             return cards.stream().filter(c -> (mask & (1 << (c.scene - 1))) != 0).toList();
         }
+
+        /** Deals 1-40 cards for solo/low-player test rounds. Uses normal deal for 6+, or scene 2 (+ scene 3) for 1-5. */
+        public List<Card> dealPractice(int count, Random rng) {
+            if (count < 1 || count > 40) throw new IllegalArgumentException("Expected 1–40 players");
+            if (count >= 6) return deal(count, rng);
+            List<Card> result = new ArrayList<>();
+            cards.stream().filter(c -> c.scene == 2).forEach(result::add);
+            if (count > result.size()) {
+                cards.stream().filter(c -> c.scene == 3).limit(count - result.size()).forEach(result::add);
+            }
+            return List.copyOf(result.subList(0, count));
+        }
     }
     public record Rehearsal(int chapter, int scene) {
         public List<Card> cast() {

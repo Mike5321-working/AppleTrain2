@@ -1003,4 +1003,55 @@ public final class BaiyuGameTests {
             trip.requestRehearsal(null);
         }
     }
+
+    @GameTest(template = "empty", batch = "baiyu_practice", timeoutTicks = 400)
+    public static void soloPracticeRoundAndLowPlayerDecks(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        var game = level.getData(ModAttachments.GAME_STATE);
+        var trip = level.getData(ModAttachments.JOURNEY);
+        int nextBefore = trip.nextChapter();
+        List<TestClient> clients = new ArrayList<>();
+        try (ModularTestFixture fixture = new ModularTestFixture(level, helper.absolutePos(new BlockPos(1, 1, 1)))) {
+            for (var chapter : StoryBook.BOOK.chapters()) {
+                for (int n = 1; n <= 5; n++) {
+                    var cards = chapter.dealPractice(n, new java.util.Random(42L + n));
+                    helper.assertTrue(cards.size() == n && new HashSet<>(cards).size() == n,
+                            "Practice deal size " + n + " for " + chapter.code());
+                }
+            }
+            Vec3 readyPos = fixture.readyPos();
+            clients.add(connectTestClient(level, UUID.randomUUID(), "SoloTester", readyPos, GameType.ADVENTURE, true));
+            var solo = clients.getFirst().player();
+            var dispatcher = level.getServer().getCommands().getDispatcher();
+            var source = solo.createCommandSourceStack();
+            helper.assertTrue(dispatcher.execute("appletrain:start test", source) == 1,
+                    "/appletrain:start test must accept 1 ready player");
+            fixture.waitStarting();
+            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.STARTING, "Solo test enters STARTING");
+            GameFunctions.initializeGame(level);
+            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.ACTIVE, "Solo test enters ACTIVE");
+            helper.assertTrue(trip.practice() && !trip.rehearsal() && trip.size() == 1,
+                    "JourneyState records 1-player practice round");
+            helper.assertTrue(trip.nextChapter() == nextBefore, "Practice round must not consume formal chapter order");
+            var card = trip.card(solo.getUUID());
+            helper.assertTrue(card != null && card.scene() == 2, "Solo card dealt from scene 2 ScriptedCase");
+            var view = trip.liveView(solo);
+            helper.assertTrue(view.getBoolean("practice") && view.getCompound("case").getInt("count") > 0,
+                    "Solo player receives playable first-step choices");
+            String firstCmd = view.getCompound("case").getString("cmd0");
+            equip(helper, trip, solo);
+            helper.assertTrue(trip.act(solo, firstCmd), "Solo player can perform first story action");
+            GameFunctions.finalizeGame(level);
+            fixture.waitIdle();
+            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.INACTIVE, "Solo test finalizes cleanly");
+            helper.succeed();
+        } catch (Exception e) {
+            helper.fail("Solo practice test threw: " + e.getMessage());
+        } finally {
+            Phase5MultiplayerGameTests.disconnectTestClients(level, clients);
+            resetWorldState(level);
+            trip.setNext(nextBefore);
+            trip.requestRehearsal(null);
+        }
+    }
 }

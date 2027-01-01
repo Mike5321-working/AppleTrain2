@@ -90,6 +90,13 @@ public final class ClientStateCache {
             "category." + AppleTrainMod.MOD_ID + ".keybinds"
     );
 
+    public static final KeyMapping CONSOLE_KEY = new KeyMapping(
+            "key." + AppleTrainMod.MOD_ID + ".console",
+            InputConstants.Type.KEYSYM,
+            GLFW.GLFW_KEY_K,
+            "category." + AppleTrainMod.MOD_ID + ".keybinds"
+    );
+
     public static CompoundTag story = new CompoundTag();
     // G opens the card unless the player is interacting with a downed passenger.
     public static final KeyMapping STORY_KEY = DRAG_KEY;

@@ -13,6 +13,10 @@ public final class TrainConsole {
     private TrainConsole() {}
 
     public static void openTool(ServerPlayer player, String toolId, boolean sneaking) {
+        openTool(player, toolId, sneaking, net.minecraft.world.item.ItemStack.EMPTY);
+    }
+
+    public static void openTool(ServerPlayer player, String toolId, boolean sneaking, net.minecraft.world.item.ItemStack stack) {
         try {
             TrainData data = TrainData.get(player.serverLevel());
             if (!data.available()) throw new IllegalStateException("列车存档处于只读保护状态");
@@ -20,38 +24,82 @@ public final class TrainConsole {
             if (!admin) {
                 throw new IllegalStateException("此工具需要管理员权限 (OP 2)");
             }
-            if ("workshop".equals(toolId) && sneaking) {
+            if ("console".equals(toolId) && sneaking) {
                 if (Workshop.is(player.level())) {
                     Workshop.leave(player);
                     player.displayClientMessage(Component.literal("已返回出发世界"), true);
                 } else {
                     Workshop.enter(player);
-                    TrainEditor.ensureTool(player, false);
-                    player.displayClientMessage(Component.literal("已进入建造区 · 潜行右键【工地通行证】可快速返回"), true);
+                    TrainEditor.ensureWand(player, null);
+                    player.displayClientMessage(Component.literal("已进入建造世界 · 潜行右键【列车总控台】可快速返回"), true);
                 }
                 return;
             }
-            if (("templates".equals(toolId) || "markers".equals(toolId)) && sneaking && Workshop.is(player.level())) {
-                Workshop.select(player, Workshop.Selection.empty());
-                player.displayClientMessage(Component.literal("已取消当前选区与标记模式"), true);
+            if ("wand".equals(toolId) && sneaking) {
+                if (Workshop.is(player.level())) {
+                    Workshop.Selection sel = Workshop.selection(player);
+                    if (sel.first() != null || sel.second() != null || sel.marker() != null) {
+                        Workshop.select(player, Workshop.Selection.empty());
+                        player.displayClientMessage(Component.literal("已取消当前选区与标记模式"), true);
+                    } else {
+                        player.displayClientMessage(Component.literal(Workshop.cycleWorkshopMode(player, 1)), true);
+                    }
+                } else if (player.level().dimension() == Level.OVERWORLD) {
+                    if (data.arenaFirstCorner.remove(player.getUUID()) != null) {
+                        TrainNetwork.arenaGuide(player, data, data.editor.activePlanFor(player), null, 20 * 15);
+                        player.displayClientMessage(Component.literal("已取消准备区第 1 角"), true);
+                    } else if (!stack.isEmpty()) {
+                        String next = com.mike5321.appletrain.item.TrainToolItem.cycleOverworldMode(stack, 1);
+                        TrainNetwork.arenaGuide(player, data, data.editor.activePlanFor(player), null, 20 * 15);
+                        player.displayClientMessage(Component.literal("标定杖模式 → 【" + Workshop.overworldModeLabel(next) + "】"), true);
+                    }
+                }
                 return;
             }
+            String defaultTab = resolveDefaultTab(player, data, toolId);
             CompoundTag header = new CompoundTag();
-            header.putString("Tool", toolId);
+            header.putString("Tool", "console");
+            header.putString("DefaultTab", defaultTab);
             header.putBoolean("Admin", true);
             TrainControl.reply(player, "Console", header);
             status(player, data, "", false, false);
-            if (needsEditor(toolId)) data.editor.open(player);
+            data.editor.open(player);
+            if (player.level().dimension() == Level.OVERWORLD) {
+                TrainNetwork.arenaGuide(player, data, data.editor.activePlanFor(player),
+                        data.arenaFirstCorner.get(player.getUUID()), 0);
+            }
         } catch (IllegalArgumentException | IllegalStateException e) {
             player.displayClientMessage(Component.literal("§c" + TrainControl.message(e)), true);
         }
     }
 
-    private static boolean needsEditor(String toolId) {
-        return switch (toolId) {
-            case "workshop", "templates", "markers", "blueprint", "route", "dispatch", "match", "events" -> true;
-            default -> false;
-        };
+    private static String resolveDefaultTab(ServerPlayer player, TrainData data, String toolId) {
+        if ("markers".equals(toolId)) return "markers";
+        if (Workshop.is(player.level())) {
+            Workshop.Selection sel = Workshop.selection(player);
+            if ("wand".equals(toolId) && sel.mode() != Workshop.ToolMode.SELECT) return "markers";
+            return "templates";
+        }
+        if (data.active != null && data.active.mode != Journey.Mode.GAME) return "dispatch";
+        return "launch";
+    }
+
+    public static void cycleWand(ServerPlayer player, int delta) {
+        TrainData data = TrainData.get(player.serverLevel());
+        if (!data.available() || !Workshop.allowed(player)) return;
+        net.minecraft.world.item.ItemStack wand = com.mike5321.appletrain.registry.ModItems.isTrainWand(player.getMainHandItem())
+                ? player.getMainHandItem()
+                : com.mike5321.appletrain.registry.ModItems.isTrainWand(player.getOffhandItem())
+                ? player.getOffhandItem() : net.minecraft.world.item.ItemStack.EMPTY;
+        if (wand.isEmpty()) return;
+        if (Workshop.is(player.level())) {
+            player.displayClientMessage(Component.literal(Workshop.cycleWorkshopMode(player, delta)), true);
+        } else if (player.level().dimension() == Level.OVERWORLD) {
+            data.arenaFirstCorner.remove(player.getUUID());
+            String next = com.mike5321.appletrain.item.TrainToolItem.cycleOverworldMode(wand, delta);
+            TrainNetwork.arenaGuide(player, data, data.editor.activePlanFor(player), null, 20 * 15);
+            player.displayClientMessage(Component.literal("标定杖模式 → 【" + Workshop.overworldModeLabel(next) + "】"), true);
+        }
     }
 
     static void action(ServerPlayer p, TrainData data, String op, List<String> args) {
@@ -113,6 +161,10 @@ public final class TrainConsole {
         }
         p.sendSystemMessage(Component.literal(text));
         status(p, data, text, text.startsWith("列车操作失败"), false);
+    }
+
+    static void refreshStatus(ServerPlayer p, TrainData data) {
+        status(p, data, "", false, true);
     }
 
     private static void status(ServerPlayer p, TrainData data, String message, boolean failed, boolean refresh) {

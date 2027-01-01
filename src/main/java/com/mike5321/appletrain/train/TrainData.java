@@ -1,6 +1,7 @@
 package com.mike5321.appletrain.train;
 
 import com.mike5321.appletrain.AppleTrainMod;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtUtils;
@@ -41,6 +42,7 @@ public final class TrainData extends SavedData {
 
     // Transient resources have the same lifetime as this server, never the lifetime of the JVM.
     final Map<UUID, Workshop.Selection> selections = new HashMap<>();
+    final Map<UUID, BlockPos> arenaFirstCorner = new HashMap<>();
     final TrainService service;
     final TrainEditor editor = new TrainEditor(this);
     private @Nullable CompoundTag unreadable;

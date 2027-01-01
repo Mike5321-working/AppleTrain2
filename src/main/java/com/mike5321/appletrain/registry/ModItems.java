@@ -36,23 +36,11 @@ public final class ModItems {
     public static final List<Supplier<? extends Item>> TOOLS_TAB_ITEMS = new ArrayList<>();
     public static final List<Supplier<? extends Item>> OPERATOR_TAB_ITEMS = new ArrayList<>();
 
-    // Categorized train & mapmaking tools (bound to dedicated stage/category UIs on right-click)
-    public static final DeferredItem<TrainToolItem> WORKSHOP_PASS = registerTool("workshop_pass",
-            () -> new TrainToolItem("workshop", false, new Item.Properties().stacksTo(1)));
-    public static final DeferredItem<TrainToolItem> TRAIN_CONTROLLER = registerTool("train_controller",
-            () -> new TrainToolItem("templates", true, new Item.Properties().stacksTo(1)));
-    public static final DeferredItem<TrainToolItem> COMPONENT_MARKER = registerTool("component_marker",
-            () -> new TrainToolItem("markers", true, new Item.Properties().stacksTo(1)));
-    public static final DeferredItem<TrainToolItem> TRAIN_BLUEPRINT = registerTool("train_blueprint",
-            () -> new TrainToolItem("blueprint", false, new Item.Properties().stacksTo(1)));
-    public static final DeferredItem<TrainToolItem> ROUTE_PLANNER = registerTool("route_planner",
-            () -> new TrainToolItem("route", false, new Item.Properties().stacksTo(1)));
-    public static final DeferredItem<TrainToolItem> TRAIN_REMOTE = registerTool("train_remote",
-            () -> new TrainToolItem("dispatch", false, new Item.Properties().stacksTo(1)));
-    public static final DeferredItem<TrainToolItem> EVENT_DIRECTOR = registerTool("event_director",
-            () -> new TrainToolItem("events", false, new Item.Properties().stacksTo(1)));
-    public static final DeferredItem<TrainToolItem> MATCH_FLAG = registerTool("match_flag",
-            () -> new TrainToolItem("match", false, new Item.Properties().stacksTo(1)));
+    // Unified train & arena authoring tools: 1 Console UI + 1 In-world Wand
+    public static final DeferredItem<TrainToolItem> TRAIN_CONSOLE = registerTool("train_console",
+            () -> new TrainToolItem("console", false, new Item.Properties().stacksTo(1)));
+    public static final DeferredItem<TrainToolItem> TRAIN_WAND = registerTool("train_wand",
+            () -> new TrainToolItem("wand", true, new Item.Properties().stacksTo(1)));
 
     public static final DeferredItem<Item> KEY = registerEquipment("key", () -> new KeyItem(new Item.Properties().stacksTo(1)));
     public static final DeferredItem<Item> LOCKPICK = registerEquipment("lockpick", () -> new LockpickItem(new Item.Properties().stacksTo(1)));
@@ -83,6 +71,7 @@ public final class ModItems {
     public static final DeferredItem<Item> NOTE = registerEquipment("note", () -> new NoteItem(new Item.Properties().stacksTo(4)));
 
     static {
+        TOOLS_TAB_ITEMS.add(HOST_BOOK);
         OPERATOR_TAB_ITEMS.add(HOST_BOOK);
         ITEMS.addAlias(AppleTrainMod.id("small_train_door"), AppleTrainMod.id("navy_steel_door"));
     }
@@ -106,8 +95,8 @@ public final class ModItems {
         return item;
     }
 
-    public static boolean isWorkshopSelectionTool(ItemStack stack) {
-        return stack.is(TRAIN_CONTROLLER.get()) || stack.is(COMPONENT_MARKER.get());
+    public static boolean isTrainWand(ItemStack stack) {
+        return stack.is(TRAIN_WAND.get());
     }
 
     public static void register(IEventBus modEventBus) {

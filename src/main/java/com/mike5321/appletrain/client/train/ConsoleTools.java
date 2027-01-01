@@ -73,7 +73,7 @@ final class ConsoleTools {
         }
     }
 
-    /** Commands for WORKSHOP_PASS (工地通行证): demo creation/expansion, rollback, status. */
+    /** Demo creation/expansion, rollback, and train status commands (Rules & Tools tab). */
     void workshopDemo(GuiGraphics g) {
         p.section(g, "演示工程与工地维护", "提交后在聊天栏查看结果");
         p.row(g, info("列车与存档状态", "train status"),
@@ -87,21 +87,21 @@ final class ConsoleTools {
                 apply("重试回收列车", "回收卡住的独立运行列车，请确认全员已撤离。", "train end"));
     }
 
-    /** Commands for TRAIN_CONTROLLER (列车选区与模板器). */
+    /** Template query commands (Templates tab). */
     void templateCommands(GuiGraphics g, List<String> cars) {
         p.section(g, "模板后台查询", "在聊天栏输出列表或引用关系");
         p.row(g, info("车厢模板列表", "train car list"),
                 form("查车厢引用", "查看车厢模板被哪些方案引用。", "train car refs", pickId("车厢 ID", cars)));
     }
 
-    /** Command for COMPONENT_MARKER (车厢组件标记器). */
+    /** Template parameter lookup (Markers tab). */
     void markerInfoCommand(GuiGraphics g, TrainTemplate focus) {
         if (focus == null) return;
         p.gap();
         p.row(g, info("在聊天栏查看模板完整参数", "train car info " + focus.name()));
     }
 
-    /** Commands for TRAIN_BLUEPRINT (列车编组蓝图). */
+    /** Published plan commands (Formation tab). */
     void planCommands(GuiGraphics g, List<String> plans) {
         p.section(g, "方案后台命令", "查询或清理已发布方案");
         p.row(g, info("全部已发布方案", "train plan list"),
@@ -110,7 +110,7 @@ final class ConsoleTools {
                 apply("取消模块化选图", "清除当前选定的模块化列车方案，不影响已发布方案。", "train unselect"));
     }
 
-    /** Commands for TRAIN_REMOTE (行车与观景遥控器): visuals, timer, status. */
+    /** Visuals, timer, and status commands (Dispatch tab). */
     void visualCommands(GuiGraphics g) {
         p.section(g, "画面、天气与计时", "提交后在聊天栏显示结果");
         if (!inOverworld()) {
@@ -129,14 +129,14 @@ final class ConsoleTools {
                 apply("重试回收列车", "回收异常卡住的独立运行列车。", "train end"));
     }
 
-    /** Commands for EVENT_DIRECTOR (副车与事件导演杖): side train & event zones. */
+    /** Side-train docking & event zone commands (Dispatch tab). */
     void eventDirector(GuiGraphics g) {
         if (!inOverworld()) {
             p.paragraph(g, "副车接驳与事件分区作用于主世界列车，请先返回主世界。", GOLD);
             p.row(g, info("列车状态", "train status"));
             return;
         }
-        p.section(g, "接驳调试指令", "随机配对请用「NPC 列车与接驳」页");
+        p.section(g, "接驳调试指令", "随机配对请用上方「NPC 列车库」");
         p.row(g, info("副车状态", "train side status"),
                 form("演示副车进场", "需要扩展示例 (freight) 和运行中的主车。", "train side start", Field.number("偏差 -8…8", 0)),
                 form("指定副车接近", "调试已发布方案。两车的指定侧门下均须有对接方块。", "train side approach",
@@ -165,9 +165,9 @@ final class ConsoleTools {
                 new Field("水平角", me.getYRot()), new Field("俯仰角", me.getXRot()));
     }
 
-    /** Manual map coordinate commands for MATCH_FLAG Tab 0. */
+    /** Manual map coordinate commands (Setup & Launch advanced collapsible). */
     void mapCoordCommands(GuiGraphics g) {
-        p.section(g, "手动场地坐标", "常规建图推荐上方一键预览场地");
+        p.section(g, "手动场地坐标", "推荐用【标定杖】在主世界直接点选");
         p.row(g, info("查看地图设置", "mapVariables info"),
                 apply("取消模块化选图", "清除当前选定的模块化列车方案，开局前需重新选定。", "train unselect"),
                 warn("强制结算", () -> confirmCommand("强制结束", "仅在正常结算失败时使用。所有参赛者将被强制结算。", "stop force")));
@@ -183,7 +183,7 @@ final class ConsoleTools {
         p.row(g, area("准备区", "readyArea"), area("活动区", "playArea"));
     }
 
-    /** Game rules, manual start & player commands for MATCH_FLAG Tab 1. */
+    /** Game rules, manual start & player commands (Rules & Tools tab). */
     void rulesAndPlayersCommands(GuiGraphics g) {
         if (!inOverworld()) {
             p.paragraph(g, "游戏规则与玩家操控作用于主世界，请先返回主世界。", GOLD);
@@ -199,10 +199,13 @@ final class ConsoleTools {
         p.row(g, form("活动边界", "切换玩家边界限制。", "gameSettings set bounds", onOff()),
                 form("玩法限制", "更改服务器玩法限制。", "gameSettings set restrictions", onOff()));
 
-        p.section(g, "玩家操控与手动开局", "对局测试与房间门管理");
+        p.section(g, "玩家操控与命令行开局", "对局测试与房间门管理");
         p.row(g, fields("给自己客房钥匙", "输入完整锁名。", a -> "giveRoomKey \"" + a[0] + "\"", new Field("锁名", "")),
                 apply("切换附近小门", "翻转附近 250 格水平、上下 10 格内已加载的小门。", "updateDoors"));
-        p.row(g, fields("命令行直接开局", "使用已选模块化列车方案启动白榆线正式局（6–40 人）。",
+        p.row(g, fields("命令开单人/测试局", "使用已选列车启动 1–40 人测试局。",
+                        a -> "start test appletrain:harpy_express_" + a[0] + " " + a[1],
+                        time(), Field.number("分钟", 10)),
+                fields("命令开正式局", "使用已选模块化列车方案启动白榆线正式局（6–40 人）。",
                         a -> "start appletrain:" + a[0] + " appletrain:harpy_express_" + a[1] + " " + a[2],
                         Field.options("玩法", "journey", "journey"),
                         time(), Field.number("分钟", 10)),

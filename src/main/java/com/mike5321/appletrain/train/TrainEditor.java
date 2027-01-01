@@ -124,27 +124,87 @@ final class TrainEditor {
                 case "mapPreview", "mapApply", "mapStart" -> {
                     if (p.level() != world) throw new IllegalStateException("请先回到主世界");
                     LaunchSetup.idle(world);
-                    require(d).validate(data);
-                    if (!d.matchesRelease(data)) throw new IllegalStateException("请先发布当前方案");
-                    if (!LaunchSetup.read(world, data).equals(s.map)) {
+                    TrainPlan activePlan = d != null && d.matchesRelease(data)
+                            ? d.plan : (!data.selected.isEmpty() ? data.plans.get(data.selected) : null);
+                    if (activePlan == null) throw new IllegalStateException("请先发布并选定列车方案，或点击「一键初始化体验环境」");
+                    LaunchSetup currentMap = LaunchSetup.read(world, data);
+                    if (s.map != null && !currentMap.equals(s.map)) {
                         s.proposal = null;
                         throw new IllegalStateException("其他管理员已更改地图设置，请重新核对");
                     }
+                    s.map = currentMap;
                     if (op.equals("mapPreview")) {
-                        s.proposal = LaunchSetup.suggest(data, d.plan, p.blockPosition(), p.getYRot());
+                        s.proposal = LaunchSetup.suggest(data, activePlan, p.blockPosition(), p.getYRot());
                         s.result = "已预览推荐范围，尚未修改地图";
                     } else if (op.equals("mapApply")) {
-                        if (s.proposal == null || !s.current.equals(s.proposal.selected()))
+                        if (s.proposal == null || !activePlan.name().equals(s.proposal.selected()))
                             throw new IllegalStateException("请先预览地图设置");
                         if (world.getData(ModAttachments.AUTO_START).isAutoStartActive())
                             throw new IllegalStateException("请先关闭自动开局，以免换图时触发倒计时");
-                        s.proposal.apply(world, data, d.plan);
+                        s.proposal.apply(world, data, activePlan);
                         s.proposal = null;
-                        s.result = "地图已保存，下一局使用 " + s.current;
+                        TrainNetwork.arenaGuide(p, data, activePlan, null, 20 * 30);
+                        s.result = "✓ 地图已保存，下一局使用 " + activePlan.name();
                     } else {
-                        s.map.start(world, data, d.plan, args);
-                        s.result = "正在检查和拼装正式列车。请留在准备区，等待上车。";
+                        s.map.start(world, data, activePlan, args);
+                        s.result = "正在检查和拼装列车，请留在准备区等待上车…";
                     }
+                }
+                case "quickInit" -> {
+                    if (p.level() != world) throw new IllegalStateException("请先返回主世界大厅平地再执行一键初始化");
+                    quickInit(p, s, world);
+                }
+                case "syncPlayArea" -> {
+                    if (p.level() != world) throw new IllegalStateException("请先回到主世界");
+                    LaunchSetup.idle(world);
+                    TrainPlan activePlan = !data.selected.isEmpty() ? data.plans.get(data.selected)
+                            : (d != null && d.matchesRelease(data) ? d.plan : null);
+                    if (activePlan == null) throw new IllegalStateException("请先发布并选定列车方案");
+                    LaunchSetup.syncArenaForPlan(world, data, activePlan);
+                    s.proposal = null;
+                    TrainNetwork.arenaGuide(p, data, activePlan, null, 20 * 30);
+                    s.result = "✓ 已按列车 " + activePlan.name() + " 自动同步活动区与旁观点";
+                }
+                case "selectPublished" -> {
+                    LaunchSetup.idle(world);
+                    String name = args.getFirst();
+                    TrainPlan chosen = data.plan(name);
+                    data.selected = chosen.name();
+                    if (!mine.containsKey(name)) mine.put(name, PlanDraft.open(data, name));
+                    mine.putFirst(name, mine.get(name));
+                    s.current = name;
+                    s.reset();
+                    LaunchSetup.syncArenaForPlan(world, data, chosen);
+                    TrainNetwork.arenaGuide(p, data, chosen, null, 20 * 20);
+                    s.result = "✓ 已选定列车 " + name + " 并自动同步活动区";
+                }
+                case "readyToAdventure" -> {
+                    if (p.level() != world) throw new IllegalStateException("请先回到主世界");
+                    LaunchSetup.idle(world);
+                    if (world.getData(ModAttachments.AUTO_START).isAutoStartActive())
+                        throw new IllegalStateException("请先关闭自动开局，以免切模式后立即触发倒计时");
+                    var readyBox = world.getData(ModAttachments.MAP_VARIABLES).getReadyArea();
+                    int switched = 0;
+                    for (ServerPlayer candidate : world.players()) {
+                        if (candidate.isCreative() && readyBox.contains(candidate.position())) {
+                            candidate.setGameMode(net.minecraft.world.level.GameType.ADVENTURE);
+                            candidate.displayClientMessage(Component.literal("管理员已将你切换为冒险模式，已计入准备人数"), true);
+                            switched++;
+                        }
+                    }
+                    if (switched == 0) throw new IllegalStateException("准备区内没有处于创造模式的玩家");
+                    s.result = "✓ 已将准备区内 " + switched + " 名创造玩家切换为冒险模式";
+                }
+                case "giveWand" -> {
+                    String wantMode = args.isEmpty() ? "" : args.getFirst();
+                    giveWandMode(p, wantMode);
+                    return;
+                }
+                case "showArena" -> {
+                    if (p.level() != world) throw new IllegalStateException("请先回到主世界查看场地线框");
+                    TrainNetwork.arenaGuide(p, data, activePlanFor(p), data.arenaFirstCorner.get(owner), 20 * 30);
+                    TrainControl.reply(p, "Dismiss", new CompoundTag());
+                    return;
                 }
                 case "mapCancel" -> s.proposal = null;
                 case "buildMode" -> {
@@ -155,8 +215,8 @@ final class TrainEditor {
                     s.result = "已恢复创造模式。可进入建造世界继续编辑。";
                 }
                 case "playMode" -> {
-                    if (p.level() != world || !p.isCreative() || !s.current.equals(data.selected) || data.selected.isEmpty())
-                        throw new IllegalStateException("请先回到主世界，确认下一局方案");
+                    if (p.level() != world || !p.isCreative())
+                        throw new IllegalStateException("请先回到主世界并使用创造模式");
                     LaunchSetup.idle(world);
                     if (world.getData(ModAttachments.AUTO_START).isAutoStartActive())
                         throw new IllegalStateException("请先关闭自动开局，以免切换到冒险时立即触发倒计时");
@@ -267,7 +327,7 @@ final class TrainEditor {
                     s.checked = old.versions;
                     s.result = "已恢复上版到草稿。请检查当前工地与历史版本的差异";
                 }
-                case "check", "seams", "publish" -> {
+                case "check", "seams", "publish", "publishAndSelect" -> {
                     s.checkedAll = false;
                     require(d);
                     d.validate(data);
@@ -305,7 +365,8 @@ final class TrainEditor {
                         throw new IllegalStateException("请先发布草稿");
                     }
                     data.selected = s.current;
-                    s.result = "下一局使用 " + s.current;
+                    LaunchSetup.syncArenaForPlan(world, data, data.plan(s.current));
+                    s.result = "✓ 下一局使用 " + s.current + "（活动区已同步）";
                 }
                 default -> {
                     require(d);
@@ -317,6 +378,7 @@ final class TrainEditor {
         } catch (RuntimeException e) {
             problem(s, e);
         }
+        TrainConsole.refreshStatus(p, data);
         send(p, s, false);
     }
 
@@ -368,6 +430,7 @@ final class TrainEditor {
             s.target = "";
             s.targetBlock = null;
             boolean partial = task.operation.equals("seams");
+            boolean publishing = task.operation.equals("publish") || task.operation.equals("publishAndSelect");
             Map<String, Long> versions = task.assembly.versions();
             List<String> changes = versions.keySet().stream().filter(k -> task.expected.containsKey(k)
                     && !Objects.equals(versions.get(k), task.expected.get(k))).toList();
@@ -377,18 +440,34 @@ final class TrainEditor {
             }
             if (!changes.isEmpty()) {
                 task.report.add("原作与上次记录不同 " + changes);
-                if (task.operation.equals("publish")) throw new IllegalStateException("原建筑发生变化，请核对 "
+                if (publishing) throw new IllegalStateException("原建筑发生变化，请核对 "
                         + String.join("、", changes) + "，点「检查全部」后再发布");
             }
             if (partial) {
                 s.result = "相邻接缝检查通过 · 未检查整列、线路与场地";
-            } else if (task.operation.equals("publish")) {
+            } else if (publishing) {
                 publish(task.draft, versions);
                 PlanDraft fresh = PlanDraft.open(data, s.current);
                 fresh.seed = task.draft.seed;
                 fresh.picks.putAll(task.draft.picks);
                 owned(task.author).put(s.current, fresh);
-                s.result = "已发布 " + s.current + " v" + fresh.plan.revision() + " · 当前行程保持原版";
+                if (task.operation.equals("publishAndSelect")) {
+                    boolean idle = world.getData(ModAttachments.GAME_STATE).getGameStatus() == com.mike5321.appletrain.state.world.GameState.GameStatus.INACTIVE
+                            && !TrainService.occupied(world);
+                    if (idle) {
+                        data.selected = s.current;
+                        LaunchSetup.syncArenaForPlan(world, data, fresh.plan);
+                        data.setDirty();
+                        if (player.level() == world) {
+                            TrainNetwork.arenaGuide(player, data, fresh.plan, null, 20 * 20);
+                        }
+                        s.result = "✓ 已发布并选定 " + s.current + " v" + fresh.plan.revision() + "，活动区已自动同步";
+                    } else {
+                        s.result = "已发布 " + s.current + " v" + fresh.plan.revision() + "（当前行程结束后请选为下一局）";
+                    }
+                } else {
+                    s.result = "已发布 " + s.current + " v" + fresh.plan.revision() + " · 当前行程保持原版";
+                }
             } else {
                 s.checkedAll = true;
                 s.result = changes.isEmpty() ? "检查通过 · 已复核所有候选与线路" : "检查通过 · 原作有改建 " + changes;
@@ -468,26 +547,215 @@ final class TrainEditor {
         focus(p, s, name);
     }
 
-    static void ensureTool(ServerPlayer p, boolean marker) {
-        if (p.getInventory().contains(ModItems::isWorkshopSelectionTool)) return;
-        ItemStack stack = new ItemStack(marker ? ModItems.COMPONENT_MARKER.get() : ModItems.TRAIN_CONTROLLER.get());
-        if (!p.addItem(stack)) {
-            p.sendSystemMessage(Component.literal("背包已满，请腾出一格后从创造分页【列车与创作工具】领取工具。"));
+    @Nullable TrainPlan activePlanFor(ServerPlayer p) {
+        if (!data.selected.isEmpty() && data.plans.containsKey(data.selected)) {
+            return data.plans.get(data.selected);
         }
+        Session s = sessions.get(p.getUUID());
+        if (s != null && !s.current.isEmpty()) {
+            PlanDraft draft = owned(p.getUUID()).get(s.current);
+            if (draft != null) return draft.plan;
+        }
+        return data.plans.isEmpty() ? null : data.plans.values().iterator().next();
+    }
+
+    TrainPlan setOriginFromWand(ServerPlayer p, BlockPos origin) {
+        ServerLevel world = p.server.overworld();
+        new TrainBox(origin, origin).checkWorld(world, "origin");
+        TrainPlan target = activePlanFor(p);
+        if (target == null) {
+            throw new IllegalStateException("尚无列车方案。请先打开【列车总控台】新建列车或点击「一键初始化体验环境」");
+        }
+        TrainPlan updated = target;
+        if (data.plans.containsKey(target.name())) {
+            TrainPlan pub = data.plans.get(target.name());
+            updated = new TrainPlan(pub.name(), pub.revision() + 1, origin, pub.slots(), pub.route());
+            data.plans.put(updated.name(), updated);
+        }
+        PlanDraft draft = owned(p.getUUID()).get(target.name());
+        if (draft != null) {
+            draft.plan = new TrainPlan(draft.plan.name(), draft.plan.revision(), origin, draft.plan.slots(), draft.plan.route());
+            if (!data.plans.containsKey(target.name())) updated = draft.plan;
+        }
+        data.setDirty();
+        return updated;
+    }
+
+    private void quickInit(ServerPlayer p, Session s, ServerLevel world) {
+        LaunchSetup.idle(world);
+        if (world.getData(ModAttachments.AUTO_START).isAutoStartActive()) {
+            world.getData(ModAttachments.AUTO_START).setStartTime(0);
+        }
+        BlockPos lobby = findSafeLobbyFloor(world, p.blockPosition());
+        if (lobby == null) {
+            throw new IllegalStateException("请先站到稳固平地上（脚下有方块、头顶留 2 格空气）再执行一键初始化");
+        }
+        TrainPlan chosenPlan;
+        if (data.plans.isEmpty()) {
+            ServerLevel workshop = data.service.source(world);
+            String headId = uniqueName("starter_head", data.templates.keySet());
+            String coachId = uniqueName("starter_coach", data.templates.keySet());
+            String planId = uniqueName("starter_train", data.plans.keySet());
+            WorkshopGuide.buildInLevel(workshop, data, new BlockPos(0, 80, 0), "car", headId, 16, true);
+            WorkshopGuide.buildInLevel(workshop, data, new BlockPos(24, 80, 0), "car", coachId, 16, true);
+            BlockPos origin = findClearOverworldOrigin(world, lobby, 32, 7, 9);
+            chosenPlan = new TrainPlan(planId, 1, origin, List.of(
+                    new TrainPlan.Slot(List.of(headId)),
+                    new TrainPlan.Slot(List.of(coachId))), "");
+            install(chosenPlan, null, Map.of());
+            data.selected = chosenPlan.name();
+            var mine = owned(p.getUUID());
+            mine.putFirst(planId, PlanDraft.open(data, planId));
+            s.current = planId;
+            s.reset();
+        } else {
+            String pickName = !data.selected.isEmpty() && data.plans.containsKey(data.selected)
+                    ? data.selected
+                    : (!s.current.isEmpty() && data.plans.containsKey(s.current) ? s.current : data.plans.keySet().iterator().next());
+            data.selected = pickName;
+            chosenPlan = data.plan(pickName);
+            var mine = owned(p.getUUID());
+            if (!mine.containsKey(pickName)) mine.putFirst(pickName, PlanDraft.open(data, pickName));
+            s.current = pickName;
+        }
+        LaunchSetup.syncArenaForPlan(world, data, chosenPlan);
+        var map = world.getData(ModAttachments.MAP_VARIABLES);
+        var playArea = map.getPlayArea();
+        if (playArea.contains(net.minecraft.world.phys.Vec3.atBottomCenterOf(lobby))) {
+            // Shift the train origin safely above the lobby if an existing plan overlapped the player's ground.
+            BlockPos shifted = findClearOverworldOrigin(world, lobby, 32, 7, 9);
+            chosenPlan = new TrainPlan(chosenPlan.name(), chosenPlan.revision() + 1, shifted, chosenPlan.slots(), chosenPlan.route());
+            data.plans.put(chosenPlan.name(), chosenPlan);
+            LaunchSetup.syncArenaForPlan(world, data, chosenPlan);
+            playArea = map.getPlayArea();
+        }
+        map.setSpawnPos(new com.mike5321.appletrain.state.world.MapVariablesState.PosWithOrientation(
+                net.minecraft.world.phys.Vec3.atBottomCenterOf(lobby), p.getYRot(), 0));
+        net.minecraft.world.phys.AABB readyZone = pickNonOverlappingReadyZone(lobby, playArea);
+        map.setReadyArea(readyZone);
+        data.setDirty();
+        s.proposal = null;
+        ensureWand(p, com.mike5321.appletrain.item.TrainToolItem.MODE_READY_AREA);
+        TrainNetwork.arenaGuide(p, data, chosenPlan, null, 20 * 30);
+        s.result = "✓ 一键初始化完成！列车 " + chosenPlan.name() + " 与大厅/准备区已就绪，现在可直接试车或开单人测试局";
+    }
+
+    private static String uniqueName(String base, Set<String> existing) {
+        if (!existing.contains(base)) return base;
+        for (int i = 2; i < 999; i++) {
+            String candidate = base + "_" + i;
+            if (!existing.contains(candidate)) return candidate;
+        }
+        return base + "_" + System.currentTimeMillis() % 1000;
+    }
+
+    private static @Nullable BlockPos findSafeLobbyFloor(ServerLevel world, BlockPos around) {
+        if (TemplateSnapshot.safe(world, around)) return around.immutable();
+        // If flying in creative, drop straight down to solid ground.
+        for (int dy = 1; dy <= 24; dy++) {
+            BlockPos below = around.below(dy);
+            if (!world.isInWorldBounds(below)) break;
+            if (TemplateSnapshot.safe(world, below)) return below.immutable();
+        }
+        for (BlockPos candidate : BlockPos.withinManhattan(around, 4, 4, 4)) {
+            if (world.isInWorldBounds(candidate) && TemplateSnapshot.safe(world, candidate)) return candidate.immutable();
+        }
+        return null;
+    }
+
+    private static BlockPos findClearOverworldOrigin(ServerLevel world, BlockPos lobby, int length, int height, int width) {
+        int baseY = Math.max(lobby.getY() + 24, 100);
+        int maxY = world.getMaxBuildHeight() - height - 6;
+        int halfW = width / 2;
+        for (int y = baseY; y <= maxY; y += 8) {
+            BlockPos origin = new BlockPos(lobby.getX(), y, lobby.getZ() + 20);
+            TrainBox check = new TrainBox(origin.offset(0, -2, -halfW), origin.offset(length - 1, height - 2, halfW));
+            if (!world.isInWorldBounds(check.min()) || !world.isInWorldBounds(check.max())) continue;
+            boolean clear = true;
+            for (BlockPos pos : check.positions()) {
+                if (!world.getBlockState(pos).isAir()) {
+                    clear = false;
+                    break;
+                }
+            }
+            if (clear) return origin;
+        }
+        return new BlockPos(lobby.getX(), Math.min(baseY, maxY), lobby.getZ() + 20);
+    }
+
+    private static net.minecraft.world.phys.AABB pickNonOverlappingReadyZone(BlockPos lobby, net.minecraft.world.phys.AABB playArea) {
+        Direction[] dirs = {Direction.EAST, Direction.WEST, Direction.NORTH, Direction.SOUTH};
+        for (Direction d : dirs) {
+            BlockPos centre = lobby.relative(d, 4);
+            var candidate = net.minecraft.world.phys.AABB.encapsulatingFullBlocks(centre.offset(-2, 0, -2), centre.offset(2, 3, 2));
+            if (!playArea.intersects(candidate)) return candidate;
+        }
+        BlockPos fallback = lobby.east(4);
+        return net.minecraft.world.phys.AABB.encapsulatingFullBlocks(fallback.offset(-2, 0, -2), fallback.offset(2, 3, 2));
+    }
+
+    static ItemStack ensureWand(ServerPlayer p, @Nullable String overworldMode) {
+        ItemStack found = ItemStack.EMPTY;
+        if (ModItems.isTrainWand(p.getMainHandItem())) found = p.getMainHandItem();
+        else if (ModItems.isTrainWand(p.getOffhandItem())) found = p.getOffhandItem();
+        else {
+            for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
+                ItemStack candidate = p.getInventory().getItem(i);
+                if (ModItems.isTrainWand(candidate)) {
+                    found = candidate;
+                    break;
+                }
+            }
+        }
+        if (found.isEmpty()) {
+            found = new ItemStack(ModItems.TRAIN_WAND.get());
+            if (!p.addItem(found)) {
+                p.sendSystemMessage(Component.literal("背包已满，请腾出一格后从创造分页【列车与创作工具】领取【场地与车厢标定杖】。"));
+                return ItemStack.EMPTY;
+            }
+        }
+        if (overworldMode != null && !overworldMode.isEmpty()) {
+            com.mike5321.appletrain.item.TrainToolItem.setOverworldMode(found, overworldMode);
+        }
+        return found;
+    }
+
+    private void giveWandMode(ServerPlayer p, String wantMode) {
+        if (Workshop.is(p.level())) {
+            ensureWand(p, null);
+            Workshop.ToolMode wm = switch (wantMode) {
+                case "anchor" -> Workshop.ToolMode.ANCHOR;
+                case "spawn" -> Workshop.ToolMode.SPAWN;
+                case "marker" -> Workshop.ToolMode.MARKER;
+                default -> Workshop.ToolMode.SELECT;
+            };
+            Workshop.select(p, new Workshop.Selection(null, null, wm, "", 0, null));
+            p.displayClientMessage(Component.literal("工地标定杖已切换为【" + Workshop.workshopModeLabel(wm) + "】"), true);
+        } else {
+            String owMode = switch (wantMode) {
+                case com.mike5321.appletrain.item.TrainToolItem.MODE_LOBBY -> com.mike5321.appletrain.item.TrainToolItem.MODE_LOBBY;
+                case com.mike5321.appletrain.item.TrainToolItem.MODE_TRAIN_ORIGIN -> com.mike5321.appletrain.item.TrainToolItem.MODE_TRAIN_ORIGIN;
+                default -> com.mike5321.appletrain.item.TrainToolItem.MODE_READY_AREA;
+            };
+            ensureWand(p, owMode);
+            data.arenaFirstCorner.remove(p.getUUID());
+            TrainNetwork.arenaGuide(p, data, activePlanFor(p), null, 20 * 30);
+            p.displayClientMessage(Component.literal("标定杖已切换为【" + Workshop.overworldModeLabel(owMode) + "】· 潜行+滚轮可切模式"), true);
+        }
+        TrainControl.reply(p, "Dismiss", new CompoundTag());
     }
 
     private void executeInWorld(ServerPlayer p, Session s, String op, List<String> a) {
         switch (op) {
             case "enter" -> {
                 Workshop.enter(p);
-                ensureTool(p, false);
-                p.sendSystemMessage(Component.literal("已进入建造区 · 右键【列车选区与模板器】生成骨架或右键方块选两角保存模板。"));
+                ensureWand(p, null);
+                p.sendSystemMessage(Component.literal("已进入建造世界 · 手持【场地与车厢标定杖】右键方块选两角，右键空气打开总控台。"));
             }
             case "return" -> Workshop.leave(p);
             case "tool" -> {
                 Workshop.selection(p);
-                if (!p.getInventory().contains(ModItems::isWorkshopSelectionTool)
-                        && !p.addItem(new ItemStack(ModItems.TRAIN_CONTROLLER.get()))) throw new IllegalStateException("背包已满");
+                if (ensureWand(p, null).isEmpty()) throw new IllegalStateException("背包已满");
                 Workshop.select(p, Workshop.Selection.empty());
             }
             case "leave" -> Workshop.leaveTrain(p);
@@ -511,11 +779,11 @@ final class TrainEditor {
                         if (mark >= 0) pos = t.box().world(t.markers().get(mark).pos());
                     }
                     if (!Workshop.is(p.level())) Workshop.enter(p);
-                    ensureTool(p, false);
+                    ensureWand(p, null);
                     Workshop.locate(p, t, pos);
                 } else {
                     Workshop.selection(p);
-                    ensureTool(p, true);
+                    ensureWand(p, null);
                     if (!t.isCar()) throw new IllegalArgumentException("请选择车厢");
                     {
                         Workshop.ToolMode mode = op.equals("anchor") ? Workshop.ToolMode.ANCHOR :
@@ -525,9 +793,9 @@ final class TrainEditor {
                                 Integer.parseInt(a.get(4)), Integer.parseInt(a.get(5)), Integer.parseInt(a.get(6)));
                         Workshop.mark(p, t, mode, marker);
                         String hint = switch (mode) {
-                            case ANCHOR -> "请手持模板器/标记器右键【走廊地板】设定基准，潜行右键取消";
-                            case SPAWN -> "请手持模板器/标记器依次右键【可站立地板】添加出生点，潜行右键结束";
-                            default -> "请手持模板器/标记器右键目标方块放置标记，潜行右键取消";
+                            case ANCHOR -> "请手持标定杖右键【走廊地板】设定基准，潜行右键取消";
+                            case SPAWN -> "请手持标定杖依次右键【可站立地板】添加出生点，潜行右键结束";
+                            default -> "请手持标定杖右键目标方块放置标记，潜行右键取消";
                         };
                         p.displayClientMessage(Component.literal(hint), true);
                     }
@@ -702,26 +970,32 @@ final class TrainEditor {
             packet.putString("Live", run.plan.name() + " v" + run.plan.revision() + " · " + run.mode + " · " + run.phase());
             packet.putInt("Preview", run.mode == Journey.Mode.PREVIEW && run.journey.accessible() ? run.cars.size() : 0);
         }
+        if (p.level() == p.server.overworld()) {
+            ServerLevel world = p.server.overworld();
+            var currentMap = LaunchSetup.read(world, data);
+            if (!currentMap.equals(s.map)) s.proposal = null;
+            s.map = currentMap;
+            var shownMap = s.proposal == null ? s.map : s.proposal;
+            packet.putBoolean("Proposed", s.proposal != null);
+            TrainPlan activePlan = !data.selected.isEmpty() ? data.plans.get(data.selected)
+                    : (d != null && d.matchesRelease(data) ? d.plan : null);
+            shownMap.writeChecklist(world, data, activePlan, packet);
+            if (activePlan != null) {
+                packet.putString("ActivePlanName", activePlan.name());
+                packet.putString("ActivePlanOrigin", activePlan.origin().toShortString());
+                try {
+                    packet.putString("MapIssue", shownMap.problem(world, data, activePlan));
+                } catch (IllegalStateException | IllegalArgumentException ex) {
+                    packet.putString("MapIssue", TrainControl.message(ex));
+                }
+            }
+        }
         if (d != null) {
             packet.put("Draft", d.save());
             var changed = d.changedTemplates(data);
             packet.put("ChangedTemplates", TrainTags.strings(changed));
             boolean released = changed.isEmpty() && d.matchesRelease(data);
             packet.putBoolean("Released", released);
-            if (released && p.level() == p.server.overworld()) {
-                ServerLevel world = p.server.overworld();
-                var currentMap = LaunchSetup.read(world, data);
-                if (!currentMap.equals(s.map)) s.proposal = null;
-                s.map = currentMap;
-                var shownMap = s.proposal == null ? s.map : s.proposal;
-                packet.putBoolean("Proposed", s.proposal != null);
-                shownMap.describe(packet);
-                try {
-                    packet.putString("MapIssue", shownMap.problem(world, data, d.plan));
-                } catch (IllegalStateException | IllegalArgumentException ex) {
-                    packet.putString("MapIssue", TrainControl.message(ex));
-                }
-            }
             packet.putBoolean("CheckedAll", changed.isEmpty() && s.checkedAll);
             CompoundTag rooms = new CompoundTag();
             s.rooms.forEach(rooms::putInt);

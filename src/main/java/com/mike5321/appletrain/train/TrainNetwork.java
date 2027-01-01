@@ -90,6 +90,31 @@ public final class TrainNetwork {
         PacketDistributor.sendToPlayer(player, new Update(tag));
     }
 
+    /** Sends Overworld wand state: pending ready-area corner + preview train dimensions & origin. */
+    static void arenaGuide(ServerPlayer player, TrainData data, @org.jetbrains.annotations.Nullable TrainPlan plan,
+                           @org.jetbrains.annotations.Nullable BlockPos firstCorner, int showTicks) {
+        CompoundTag tag = new CompoundTag();
+        tag.putString("Kind", "ArenaGuide");
+        if (firstCorner != null) tag.putLong("First", firstCorner.asLong());
+        if (showTicks > 0) tag.putInt("ShowTicks", showTicks);
+        if (plan != null && !plan.slots().isEmpty()) {
+            try {
+                net.minecraft.world.phys.AABB env = LaunchSetup.envelope(data, plan);
+                tag.putString("PlanName", plan.name());
+                tag.putLong("Origin", plan.origin().asLong());
+                tag.putDouble("MinX", env.minX - plan.origin().getX());
+                tag.putDouble("MinY", env.minY - plan.origin().getY());
+                tag.putDouble("MinZ", env.minZ - plan.origin().getZ());
+                tag.putDouble("MaxX", env.maxX - plan.origin().getX());
+                tag.putDouble("MaxY", env.maxY - plan.origin().getY());
+                tag.putDouble("MaxZ", env.maxZ - plan.origin().getZ());
+            } catch (RuntimeException ignored) {
+                // Template may be incomplete; client falls back to default 16x7x9 outline.
+            }
+        }
+        PacketDistributor.sendToPlayer(player, new Update(tag));
+    }
+
     private static final class Viewer {
         Map<String, List<Long>> visible = Map.of();
         final LinkedHashMap<String, Integer> pending = new LinkedHashMap<>();

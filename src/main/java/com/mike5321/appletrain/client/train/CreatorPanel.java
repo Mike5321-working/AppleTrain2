@@ -1,87 +1,60 @@
 package com.mike5321.appletrain.client.train;
 
-import com.mike5321.appletrain.train.TrainPlan;
+import com.mike5321.appletrain.game.story.StoryBook;
+import com.mike5321.appletrain.item.TrainToolItem;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.nbt.CompoundTag;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static com.mike5321.appletrain.client.train.ControlScreen.*;
 
-/** Dedicated tool pages for WORKSHOP_PASS (workshop) and MATCH_FLAG (launch & rules). */
+/** Unified Setup & Launch Checklist home page (tab 0) and Rules & Tools page (tab 1). */
 final class CreatorPanel extends ControlPanel {
     private final EditorPanel edit;
     private final ConsoleTools tools;
+    private boolean showAdvancedCoords;
 
     CreatorPanel(ControlScreen screen, EditorPanel editor) {
-        super(screen, "create", new CompoundTag(), "workshop", "launch", "rules");
+        super(screen, "create", new CompoundTag(), "launch", "rules");
         edit = editor;
         tools = new ConsoleTools(this);
     }
 
     @Override String subtitle() {
         return switch (tab) {
-            case 0 -> edit.data.getBoolean("Workshop") ? "当前在建造世界" : "当前在出发世界";
-            case 2 -> "全服对局规则与玩家操控";
-            default -> edit.subtitle();
+            case 1 -> "全服规则 · 钥匙与门 · 演示工程";
+            default -> {
+                String sel = edit.data.getString("Selected");
+                yield sel.isEmpty() ? "按四步清单快速开局" : "当前列车 · " + sel;
+            }
         };
     }
 
     @Override void send(String op, String... values) { edit.send(op, values); }
 
-    private void openPlanDialog(boolean releasedOnly) {
-        List<String> list = releasedOnly ? strings(edit.data, "Plans") : edit.allPlans();
+    private void choosePublishedPlan() {
+        List<String> list = strings(edit.data, "Plans");
         if (list.isEmpty()) return;
-        form(releasedOnly ? "选择已发布方案" : "打开已有方案",
-                releasedOnly ? "仅列出已发布方案，选中后即可配置场地或开局。" : "优先继续同名私人草稿，无草稿则从发布版载入。",
-                a -> send("load", a[0]),
-                new Field("方案 ID", list.getFirst(), list));
+        String current = edit.data.getString("Selected");
+        String initial = list.contains(current) ? current : list.getFirst();
+        form("切换当前列车方案",
+                "仅列出已发布方案。切换后将自动同步列车活动区与旁观点。",
+                a -> send("selectPublished", a[0]),
+                new Field("已发布方案", initial, list));
     }
 
     @Override void body(GuiGraphics g) {
         data = edit.data;
         if (data.getBoolean("Failed")) paragraph(g, data.getString("Status"), RED);
-        switch (tab) {
-            case 0 -> workshop(g);
-            case 1 -> launch(g);
-            default -> tools.rulesAndPlayersCommands(g);
-        }
+        if (tab == 0) launch(g);
+        else rules(g);
     }
 
-    private void workshop(GuiGraphics g) {
-        boolean inside = data.getBoolean("Workshop");
-        boolean boarded = screen.dispatch() != null && screen.dispatch().data.getBoolean("Boarded");
-        section(g, "建造世界传送", inside ? "当前位于 appletrain:workshop" : "虚空工地 · 保存原建筑模板");
-        paragraph(g, "潜行右键【建造工地通行证】可不打开界面直接进出建造世界。进入时若背包未带选区工具会自动发放。", DIM);
-        if (inside) {
-            row(g, good(data.getBoolean("BackHome") ? "返回主世界" : "返回出发世界", edit::leaveWorkshop));
-        } else if (boarded) {
-            row(g, warn("先离车并返回", screen::leaveTrain));
-        } else {
-            row(g, good("进入建造世界", () -> send("enter")));
-        }
-
-        TrainPlan plan = edit.plan();
-        List<String> allPlans = edit.allPlans();
-        section(g, "当前列车草稿", plan == null ? "尚未打开方案" : plan.name() + " · " + plan.slots().size() + " 节车");
-        Action create = good("新建我的列车", () -> edit.position(true));
-        if (plan == null) {
-            if (allPlans.isEmpty()) row(g, create);
-            else row(g, create, act("打开已有方案", () -> openPlanDialog(false)));
-            paragraph(g, "建好车厢后，用【列车编组蓝图】编组发布。沿途地形随行车里程自动生成。", DIM);
-        } else {
-            row(g, create, act("切换方案", () -> openPlanDialog(false)),
-                    act("调整主世界起点", () -> edit.position(false)));
-            paragraph(g, "当前起点 " + plan.origin().toShortString() + " · 线路 "
-                    + (plan.route().isEmpty() ? "自动线路" : plan.route()), MINT);
-        }
-
-        if (strings(data, "Plans").contains("demo")) {
-            section(g, "分区演示草稿", "循环行驶 → 过渡段 → 车站");
-            row(g, act("基于 demo 创建分区草稿", () ->
-                    form("创建分区草稿 · 保留原雪线", a -> screen.tour(a[0]), Field.id("方案与线路 ID", "tour"))));
-        }
-
+    private void rules(GuiGraphics g) {
+        tools.rulesAndPlayersCommands(g);
+        gap();
         tools.workshopDemo(g);
     }
 
@@ -89,94 +62,232 @@ final class CreatorPanel extends ControlPanel {
         var draft = edit.data;
         var live = screen.dispatch().data;
         if (!live.getBoolean("Overworld")) {
-            section(g, "请先返回主世界", "场地与开局配置仅在主世界生效");
-            paragraph(g, "请站到大厅安全地面后再右键【场地与对局旗帜】。原建筑留在建造世界。", DIM);
-            if (draft.getBoolean("Workshop")) row(g, good("离开建造世界", edit::leaveWorkshop));
-            tools.mapCoordCommands(g);
+            section(g, "当前位于建造世界", "场地设置与开局请在主世界操作");
+            paragraph(g, "在建造世界建好车厢并完成编组发布后，返回主世界即可设置大厅与准备区并开局。", DIM);
+            row(g, good("返回主世界", edit::leaveWorkshop),
+                    act("去编辑车厢模板 ›", () -> screen.jump("edit", 0)),
+                    act("去编组与发布 ›", () -> screen.jump("edit", 2)));
             return;
         }
         if (screen.running() || !"INACTIVE".equals(live.getString("Round"))) {
-            section(g, "场地占用中", "请先结束行程或对局");
-            paragraph(g, "结束本局或用【行车与观景遥控器】回收列车后，再调整场地与开局。", GOLD);
+            section(g, "列车或对局运行中", "请先查看行车控制或结束本局");
+            paragraph(g, "当前主世界正在运行列车或对局。可前往「行车控制」调速/离车，或直接结束本局回收场地。", GOLD);
+            row(g, good("前往行车控制 ›", () -> screen.jump("dispatch", 0)));
             tools.stop(g);
-            tools.mapCoordCommands(g);
             return;
         }
-        if (!draft.getBoolean("Released")) {
-            List<String> publishedPlans = strings(draft, "Plans");
-            section(g, "先选择已发布方案", publishedPlans.isEmpty() ? "暂无已发布方案" : publishedPlans.size() + " 个已发布方案");
-            paragraph(g, publishedPlans.isEmpty()
-                    ? "请先用【列车编组蓝图】检查并发布列车方案，再回来布置大厅与开局。"
-                    : "请选择一个已发布方案，或先用【列车编组蓝图】发布当前草稿。", GOLD);
-            if (!publishedPlans.isEmpty()) row(g, good("选择已发布方案", () -> openPlanDialog(true)));
-            tools.mapCoordCommands(g);
-            return;
-        }
-        boolean preview = draft.getBoolean("Proposed");
-        String issue = draft.getString("MapIssue");
-        boolean ready = !preview && issue.isEmpty();
-        String id = edit.plan().name();
-        section(g, ready ? "核对玩家并开局 · " + id : preview ? "核对推荐场地范围 · " + id : "布置大厅与准备区 · " + id,
-                ready ? "就绪" : preview ? "尚未保存" : "按脚下生成");
-        paragraph(g, ready
-                ? "下一局使用 " + id + "。让玩家以冒险模式站进准备区并保持不动直到上车。"
-                : preview
-                ? "以下为推荐主世界坐标，确认后覆盖全服四项地图设置并选用 " + id + "（不会放置方块）。"
-                : "站到大厅安全地面：脚下为返回点，向东 4 格为准备区中心（留 5×5 平地），活动区按编组自动计算。", DIM);
-        if (!issue.isEmpty()) paragraph(g, issue, GOLD);
-        if (live.getInt("AutoStart") > 0) {
-            paragraph(g, "已启用自动开局，人数足够时会自动倒计时。改地图前请先关闭。", RED);
-            row(g, warn("关闭自动开局", () -> tools.confirmCommand("关闭自动开局", "全服将改为手动开局。", "gameSettings set autoStart 0")));
-        }
-        if (preview) {
-            if (issue.isEmpty() && live.getInt("AutoStart") == 0) {
-                row(g, good("保存场地并选为下一局", () -> confirm("更新全服地图",
-                        "覆盖大厅、准备区、活动区、旁观点，并将下一局改为 " + id + "。请已建图的团队先备份原坐标。", () -> send("mapApply"))));
-            }
-            row(g, call("重新取脚下位置", "mapPreview"), call("取消预览", "mapCancel"));
-        } else if (!ready) {
-            row(g, 0, call("按脚下位置预览地图", "mapPreview"),
-                    act("保留原场地，只选图", () -> confirm("下一局选用 " + id, "保留全服现有地图坐标。选图后请核对活动区。", () -> send("select"))),
-                    act("切换已发布方案", () -> openPlanDialog(true)));
-        } else {
-            int waiting = live.getInt("Waiting");
-            section(g, "准备区内 " + waiting + " 人", live.getBoolean("InZone")
-                    ? (live.getBoolean("Eligible") ? "你已计入人数" : "你在区内，创造和旁观不计入人数")
-                    : "你在准备区外");
-            paragraph(g, "准备范围   " + draft.getString("ReadyArea") + "   ·   你在 " + draft.getString("Feet"), MINT);
-            Action show = good("显示准备区 30 秒", TrainClient::showReadyZone);
-            if (live.getBoolean("Creative")) {
-                row(g, show, act("仅我切换到冒险模式", () -> confirm("切换自己的游戏模式",
-                        "请先落地。你会失去创造飞行能力，进入准备区后将计入开局人数。", () -> send("playMode"))));
-            } else {
-                row(g, show, act("仅我恢复创造模式", () -> confirm("恢复自己的创造模式",
-                        "退出准备人数统计，恢复建造能力。请在对局结束后使用。", () -> send("buildMode"))));
-            }
-            if (waiting > 0) row(g, 0, good("开局设置", () -> start(id)), call("刷新场地", "refresh"));
-            else paragraph(g, "白榆线正式局需要 6–40 人（试演请使用主持人手册）。站进准备区后再右键【场地与对局旗帜】刷新人数。", GOLD);
-            row(g, call("重新预览场地", "mapPreview"), act("切换已发布方案", () -> openPlanDialog(true)), call("刷新", "refresh"));
-        }
-        section(g, preview ? "待保存的地图坐标" : "当前全服地图坐标",
-                preview ? "尚未应用" : "下一局  " + (draft.getString("Selected").isEmpty() ? "未选定" : draft.getString("Selected")));
-        paragraph(g, "大厅  " + draft.getString("Lobby") + "     旁观  " + draft.getString("Observer"), TEXT);
-        if (!ready) paragraph(g, "准备区  " + draft.getString("ReadyArea"), TEXT);
-        paragraph(g, "活动区  " + draft.getString("PlayArea"), TEXT);
 
-        tools.mapCoordCommands(g);
+        boolean step1 = draft.getBoolean("Step1Ok");
+        boolean step2 = draft.getBoolean("Step2Ok");
+        boolean step3 = draft.getBoolean("Step3Ok");
+        boolean step4 = draft.getBoolean("Step4Ok");
+        boolean arenaReady = step1 && step2 && step3;
+        List<String> published = strings(draft, "Plans");
+        String selectedId = draft.getString("Selected");
+
+        // Top hero action: zero-config one-click quick setup
+        if (!arenaReady) {
+            section(g, "⚡ 新手/新存档快速起步", "一键建车 + 设大厅 + 划准备区");
+            paragraph(g, "不想逐项配置？站到主世界平地上点下方按钮，自动生成可运行列车、大厅返回点、准备区与活动区，并自动发放【标定杖】。", MINT);
+            row(g, good("⚡ 一键初始化体验环境", () -> confirm("一键初始化体验环境",
+                    published.isEmpty()
+                            ? "将自动在建造世界生成 2 节标准体验车厢并发布方案，同时以你脚下为大厅、前方 4 格为准备区、上方空域为列车起点（不放置大厅方块）。确认继续？"
+                            : "将选用已发布方案并把你脚下设为大厅、前方设为准备区，自动同步活动区。确认继续？",
+                    () -> send("quickInit"))),
+                    act("进入建造世界自建车厢 ›", () -> send("enter")));
+            gap();
+        }
+
+        // Step 1: Train Plan
+        section(g, (step1 ? "✓  ① 列车方案" : "✗  ① 列车方案"), draft.getString("Step1Text"));
+        List<Action> s1 = new ArrayList<>();
+        if (!published.isEmpty()) {
+            s1.add(act(selectedId.isEmpty() ? "选择已发布列车" : "切换列车 · " + selectedId, this::choosePublishedPlan));
+        }
+        s1.add(act("去编组与发布 ›", () -> screen.jump("edit", 2)));
+        s1.add(act("进入建造世界", () -> send("enter")));
+        row(g, s1.toArray(Action[]::new));
+
+        // Step 2: Train Origin & Auto PlayArea
+        section(g, (step2 ? "✓  ② 列车起点与活动区" : "✗  ② 列车起点与活动区"), draft.getString("Step2Text"));
+        List<Action> s2 = new ArrayList<>();
+        s2.add(good("拿标定杖放起点", () -> send("giveWand", TrainToolItem.MODE_TRAIN_ORIGIN)));
+        if (!selectedId.isEmpty()) {
+            s2.add(act("一键同步活动区", () -> send("syncPlayArea")));
+        }
+        s2.add(act("显示场地线框 30 秒", () -> send("showArena")));
+        row(g, s2.toArray(Action[]::new));
+
+        // Step 3: Lobby & Ready Area
+        section(g, (step3 ? "✓  ③ 大厅与准备区" : "✗  ③ 大厅与准备区"), draft.getString("Step3Text"));
+        boolean preview = draft.getBoolean("Proposed");
+        if (preview) {
+            paragraph(g, "已按脚下生成推荐坐标（尚未保存）：大厅 " + draft.getString("Lobby")
+                    + " · 准备区 " + draft.getString("ReadyArea"), GOLD);
+            if (!draft.getString("MapIssue").isEmpty()) paragraph(g, draft.getString("MapIssue"), RED);
+            row(g, good("保存推荐场地", () -> send("mapApply")),
+                    call("重取脚下位置", "mapPreview"),
+                    call("取消预览", "mapCancel"));
+        } else {
+            row(g, good("拿标定杖圈准备区", () -> send("giveWand", TrainToolItem.MODE_READY_AREA)),
+                    good("拿标定杖设大厅点", () -> send("giveWand", TrainToolItem.MODE_LOBBY)),
+                    act("按脚下预览布置", () -> send("mapPreview")));
+        }
+        if (live.getInt("AutoStart") > 0) {
+            paragraph(g, "⚠ 当前已开启自动开局倒计时（" + live.getInt("AutoStart") + "s），改图或单人测试前建议先关闭。", RED);
+            row(g, warn("关闭自动开局", () -> tools.confirmCommand("关闭自动开局", "全服改为手动开局。", "gameSettings set autoStart 0")));
+        }
+
+        // Step 4: Players & Unified Start
+        int waiting = live.getInt("Waiting");
+        int ignored = live.getInt("WaitingIgnored");
+        section(g, (step4 ? "✓  ④ 准备区玩家与开局" : "✗  ④ 准备区玩家与开局"), draft.getString("Step4Text"));
+        String selfState = live.getBoolean("InZone")
+                ? (live.getBoolean("Eligible") ? "你在准备区内（已计入）" : "你在准备区内，但创造/旁观不计入人数")
+                : "你在准备区外";
+        paragraph(g, "准备区  " + draft.getString("ReadyArea") + "  ·  " + selfState,
+                live.getBoolean("InZone") && !live.getBoolean("Eligible") ? GOLD : MINT);
+        if (ignored > 0) {
+            paragraph(g, "⚠ 检测到准备区内有 " + ignored + " 名创造/旁观玩家未计入人数，可点击下方一键切换为冒险模式。", GOLD);
+        }
+        List<Action> modeRow = new ArrayList<>();
+        if (ignored > 0) {
+            modeRow.add(good("把区内创造切冒险 (" + ignored + "人)", () -> send("readyToAdventure")));
+        }
+        if (live.getBoolean("Creative")) {
+            modeRow.add(act("仅我切冒险模式", () -> confirm("切换为冒险模式",
+                    "请先落地。你会失去创造飞行能力，站进准备区后即可计入开局人数。", () -> send("playMode"))));
+        } else {
+            modeRow.add(act("仅我恢复创造模式", () -> confirm("恢复创造模式",
+                    "退出准备人数统计，恢复建造能力。", () -> send("buildMode"))));
+        }
+        modeRow.add(call("刷新状态", "refresh"));
+        row(g, modeRow.toArray(Action[]::new));
+
+        // Unified Start Buttons (Solo/Test + Rehearsal + Official + Free Ride)
+        section(g, "选择模式并开局", arenaReady ? "所有模式共用当前列车：" + selectedId : "请先完成上方 ①②③ 项（或点一键初始化）");
+        if (!draft.getString("MapIssue").isEmpty() && !preview) {
+            paragraph(g, "⚠ " + draft.getString("MapIssue"), GOLD);
+        }
+        if (arenaReady) {
+            row(g, good("▶ 单人/测试局 (1–40人)", () -> openPracticeDialog(selectedId, live.getInt("NextChapter"))),
+                    act("▶ 单案试演 (3–4人)", () -> openRehearsalDialog(selectedId)),
+                    good("▶ 正式局 (6–40人)", () -> openOfficialDialog(selectedId, live.getInt("NextChapter"))));
+            row(g, act("自由试车（不限人数、不清背包）›", () -> screen.jump("dispatch", 0)),
+                    act("⚡ 重新一键初始化", () -> confirm("重新初始化场地",
+                            "以当前脚下重设大厅与准备区并同步活动区。", () -> send("quickInit"))));
+        } else {
+            row(g, act("自由试车（无需场地配置）›", () -> screen.jump("dispatch", 0)));
+        }
+
+        // Collapsible advanced manual coordinate editor
+        gap();
+        if (!showAdvancedCoords) {
+            row(g, act("展开高级坐标与手动设置 ▾", () -> showAdvancedCoords = true));
+        } else {
+            section(g, "当前全服坐标明细", "下一局：" + (selectedId.isEmpty() ? "未选定" : selectedId));
+            paragraph(g, "大厅  " + draft.getString("Lobby") + "   ·   旁观  " + draft.getString("Observer"), TEXT);
+            paragraph(g, "准备区  " + draft.getString("ReadyArea"), TEXT);
+            paragraph(g, "活动区  " + draft.getString("PlayArea"), TEXT);
+            tools.mapCoordCommands(g);
+            row(g, act("收起高级坐标 ▴", () -> showAdvancedCoords = false));
+        }
     }
 
-    private void start(String id) {
-        form("正式开局 · " + id, "白榆线正式局需要 6–40 名准备区玩家。请先备份背包和世界。", a -> {
-            int count = screen.dispatch().data.getInt("Waiting");
-            int min = com.mike5321.appletrain.api.ModGameModes.BAIYU.minPlayerCount;
-            if (count < min || count > 40 || Integer.parseInt(a[2]) < 1) {
-                form("尚不能开局", "白榆线正式局需要 " + min + "–40 人，当前 " + count + " 人。时长至少 1 分钟。确认后重新选择。", unused -> start(id));
-                return;
+    private void openPracticeDialog(String id, int defaultChapter) {
+        int count = screen.dispatch().data.getInt("Waiting");
+        if (count < 1 || count > 40) {
+            form("准备区暂无有效玩家",
+                    "单人/测试局需要准备区内至少 1 名冒险或生存模式玩家（当前 " + count + " 人）。"
+                            + "若你在准备区内但处于创造模式，请先点「把区内创造切冒险」或「仅我切冒险模式」。",
+                    unused -> {});
+            return;
+        }
+        String chDefault = chapterLabel(defaultChapter);
+        form("单人/低人数测试局 · " + id,
+                "当前准备区 " + count + " 人。完整体验上车、发钥匙、发人物卡、行动与行车，不消耗正式章节进度。",
+                a -> {
+                    int minutes = Integer.parseInt(a[2]);
+                    if (minutes < 1) {
+                        form("局时无效", "请输入至少 1 分钟的正整数。", unused -> openPracticeDialog(id, defaultChapter));
+                        return;
+                    }
+                    int chIdx = chapterIndex(a[0]);
+                    confirm("确认开启测试局 · " + id,
+                            a[0] + " · " + option(a[1]) + " · " + minutes + " 分钟 · 当前 " + count + " 人。请留在准备区等待上车。",
+                            () -> send("mapStart", "practice", a[1], "" + minutes, "" + count, "" + chIdx));
+                },
+                new Field("章节", chDefault, "A · 第一章", "B · 第二章", "C · 第三章"),
+                Field.options("时段", "night", "day", "sundown", "night"),
+                Field.number("分钟", 10));
+    }
+
+    private void openRehearsalDialog(String id) {
+        int count = screen.dispatch().data.getInt("Waiting");
+        List<String> cases = new ArrayList<>();
+        for (int c = 0; c < 3; c++) {
+            for (int n = 1; n <= 12; n++) {
+                var r = new StoryBook.Rehearsal(c, n);
+                cases.add(r.code() + " (" + r.cast().size() + "人)");
             }
-            confirm("确认正式开局 · " + id, option(a[0]) + " · " + option(a[1]) + " · " + a[2] + " 分钟 · 当前 " + count
-                    + " 人。将拼车、传送准备区玩家并按规则分发人物卡。请留在准备区直到上车。",
-                    () -> send("mapStart", a[0], a[1], a[2], "" + count));
-        }, Field.options("玩法", "journey", "journey"),
-                Field.options("时段", "night", "day", "sundown", "night"), Field.number("分钟", 10));
+        }
+        String preferred = count == 3 ? "A04 (3人)" : "B02 (4人)";
+        form("白榆线单案试演 · " + id,
+                "当前准备区 " + count + " 人。准备区人数需与所选案件人数（3 或 4 人）完全一致。",
+                a -> {
+                    String code = a[0].substring(0, 3);
+                    var trial = StoryBook.Rehearsal.parse(code);
+                    int need = trial == null ? 4 : trial.cast().size();
+                    if (count != need) {
+                        form("试演人数不符", code + " 需要恰好 " + need + " 人，当前准备区 " + count + " 人。", unused -> openRehearsalDialog(id));
+                        return;
+                    }
+                    confirm("确认开启试演 · " + code,
+                            "列车 " + id + " · 案件 " + code + " · 当前 " + count + " 人。将清空参演者背包并发放试演人物卡。",
+                            () -> send("mapStart", "rehearsal", code, "" + count));
+                },
+                new Field("试演案号", preferred, cases));
+    }
+
+    private void openOfficialDialog(String id, int defaultChapter) {
+        int count = screen.dispatch().data.getInt("Waiting");
+        int min = com.mike5321.appletrain.api.ModGameModes.BAIYU.minPlayerCount;
+        if (count < min || count > 40) {
+            form("正式局人数不足",
+                    "白榆线正式局需要 " + min + "–40 人，当前准备区 " + count + " 人。人数不足 6 人请点「单人/测试局」或「单案试演」。",
+                    unused -> {});
+            return;
+        }
+        String chDefault = chapterLabel(defaultChapter);
+        form("白榆线正式局 · " + id,
+                "当前准备区 " + count + " 人。将拼车、传送准备区玩家并按规则清空背包分发人物卡。",
+                a -> {
+                    int minutes = Integer.parseInt(a[2]);
+                    if (minutes < 1) {
+                        form("局时无效", "请输入至少 1 分钟的正整数。", unused -> openOfficialDialog(id, defaultChapter));
+                        return;
+                    }
+                    int chIdx = chapterIndex(a[0]);
+                    confirm("确认开启正式局 · " + id,
+                            a[0] + " · " + option(a[1]) + " · " + minutes + " 分钟 · 当前 " + count + " 人。请留在准备区直到上车。",
+                            () -> send("mapStart", "journey", a[1], "" + minutes, "" + count, "" + chIdx));
+                },
+                new Field("章节", chDefault, "A · 第一章", "B · 第二章", "C · 第三章"),
+                Field.options("时段", "night", "day", "sundown", "night"),
+                Field.number("分钟", 10));
+    }
+
+    private static String chapterLabel(int idx) {
+        return switch (Math.floorMod(idx, 3)) {
+            case 1 -> "B · 第二章";
+            case 2 -> "C · 第三章";
+            default -> "A · 第一章";
+        };
+    }
+
+    private static int chapterIndex(String label) {
+        if (label.startsWith("B")) return 1;
+        if (label.startsWith("C")) return 2;
+        return 0;
     }
 }

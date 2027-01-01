@@ -162,7 +162,7 @@ final class EditorPanel extends ControlPanel {
             section(g, prompt, options.size() + " 项");
             row(g, act("‹ 返回", () -> { cancelPicker(); home(); }));
             if (options.isEmpty()) {
-                paragraph(g, "本页没有符合条件的模板。请先用【列车选区与模板器】在建造世界生成骨架或框选保存。", GOLD);
+                paragraph(g, "本页没有符合条件的模板。请先切到「模板管理」在建造世界生成骨架或框选保存。", GOLD);
             }
             for (String id : options) {
                 String rightText = optionLabel.apply(id);
@@ -180,73 +180,73 @@ final class EditorPanel extends ControlPanel {
             case 1 -> markers(g);
             case 2 -> formation(g);
             case 3 -> timeline(g);
-            case 5 -> npc(g);
+            case 5 -> renderNpcInline(g, this);
             case 4 -> review(g);
         }
     }
 
-    private void npc(GuiGraphics g) {
+    void renderNpcInline(GuiGraphics g, ControlPanel host) {
         var live = screen.dispatch().data;
         var names = npcPlans.stream().map(TrainPlan::name).toList();
         var cars = templateChoices().stream().filter(id -> !authors.containsKey(id)).toList();
         boolean inside = data.getBoolean("Workshop");
-        section(g, "制作接驳车厢", inside ? "建造世界 · 自动登记为模板" : "在建造世界搭建原车");
+        host.section(g, "制作接驳车厢", inside ? "建造世界 · 自动登记为模板" : "在建造世界搭建原车");
         if (inside) {
-            row(g, good("生成 NPC 车厢", () -> form("生成 NPC 车厢 · 南门",
+            host.row(g, good("生成 NPC 车厢", () -> host.form("生成 NPC 车厢 · 南门",
                             "自带对接方块、地板基准和出生点。生成后在下方新建或追加到 NPC 列车。",
                             a -> send("guide", "npc", a[0], a[1], "true"), Field.id("车厢 ID", suggestId("npc_car")),
                             new Field("长度", "16", "16", "20", "24"))),
                     act("生成主车车厢", this::carFrame), act("离开建造区", this::leaveWorkshop));
         } else if (!live.getBoolean("Boarded")) {
-            row(g, act("进入建造世界", () -> send("enter")));
+            host.row(g, act("进入建造世界", () -> send("enter")));
         }
-        paragraph(g, "手搭时把列车外门正下方的地板换成【车厢对接方块】，两车门朝向相反。NPC 接驳厢要有地板基准和出生点。", DIM);
-        section(g, "NPC 列车库", "独立保存 · 最多 8 节、112 米");
+        host.paragraph(g, "手搭时把列车外门正下方的地板换成【车厢对接方块】，两车门朝向相反。NPC 接驳厢要有地板基准和出生点。", DIM);
+        host.section(g, "NPC 列车库", "独立保存 · 最多 8 节、112 米");
         int page = data.getInt("Page");
-        if (data.getInt("Last") > 0) row(g, call("上一页模板", "library", "" + (page - 1)),
-                call("下一页模板", "library", "" + (page + 1)));
+        if (data.getInt("Last") > 0) host.row(g, act("上一页模板", () -> send("library", "" + (page - 1))),
+                act("下一页模板", () -> send("library", "" + (page + 1))));
         if (!cars.isEmpty()) {
-            row(g, good("新建 NPC 列车", () -> form("新建 NPC 列车", "保存后可追加更多车厢。同一模板可重复使用。",
+            host.row(g, good("新建 NPC 列车", () -> host.form("新建 NPC 列车", "保存后可追加更多车厢。同一模板可重复使用。",
                     a -> { selectedNpc = a[0]; send("npcNew", a); },
                     Field.id("列车 ID", unusedId("npc_", names)),
                     new Field("第 1 节", focus != null && cars.contains(focus.name()) ? focus.name() : cars.getFirst(), cars))));
-        } else paragraph(g, "本页暂无可用模板。请先生成 NPC 车厢或保存手搭车厢。", GOLD);
+        } else host.paragraph(g, "本页暂无可用模板。请先生成 NPC 车厢或保存手搭车厢。", GOLD);
         if (npcPlans.isEmpty()) return;
         if (!names.contains(selectedNpc)) selectedNpc = names.contains(live.getString("SideName"))
                 ? live.getString("SideName") : names.getFirst();
         var plan = npcPlans.get(names.indexOf(selectedNpc));
         String name = plan.name();
-        row(g, act("选择列车 · " + name, () -> form("切换 NPC 列车", a -> selectedNpc = a[0],
-                new Field("列车", name, names))), warn("删除编组", () -> confirm("删除 " + name,
+        host.row(g, act("选择列车 · " + name, () -> host.form("切换 NPC 列车", a -> selectedNpc = a[0],
+                new Field("列车", name, names))), warn("删除编组", () -> host.confirm("删除 " + name,
                 "保留工地上的所有原作和模板。", () -> send("npcDelete", name))));
         var slots = plan.draw(0);
-        paragraph(g, "车头   " + String.join("  →  ", slots) + "   车尾", MINT);
-        if (!cars.isEmpty() && slots.size() < 8) row(g, act("追加车厢", () ->
-                form("追加到 " + name, a -> send("npcAppend", name, a[0]), new Field("车厢", cars.getFirst(), cars))));
-        if (slots.size() > 1) row(g, act("调整顺序", () -> form("移动一节车厢",
+        host.paragraph(g, "车头   " + String.join("  →  ", slots) + "   车尾", MINT);
+        if (!cars.isEmpty() && slots.size() < 8) host.row(g, act("追加车厢", () ->
+                host.form("追加到 " + name, a -> send("npcAppend", name, a[0]), new Field("车厢", cars.getFirst(), cars))));
+        if (slots.size() > 1) host.row(g, act("调整顺序", () -> host.form("移动一节车厢",
                 a -> send("npcMove", name, a[0], a[1]), Field.number("原车号", 1), Field.number("新车号", 2))),
-                act("移除一节", () -> form("移出编组 · 保留模板", a -> send("npcMove", name, a[0], "0"),
+                act("移除一节", () -> host.form("移出编组 · 保留模板", a -> send("npcMove", name, a[0], "0"),
                         Field.number("车号", slots.size()))));
-        section(g, "手动接驳测试", "随机选择一对可用的对接方块");
+        host.section(g, "手动接驳测试", "随机选择一对可用的对接方块");
         if (!live.getBoolean("Overworld") || !live.getBoolean("Ready") || live.getBoolean("Ended")
                 || "PREVIEW".equals(live.getString("Mode"))) {
-            paragraph(g, "请回主世界准备独立列车或开始正式对局。草稿预览不支持接驳。", GOLD);
+            host.paragraph(g, "请回主世界准备独立列车或开始正式对局。草稿预览不支持接驳。", GOLD);
             return;
         }
         String run = live.getString("Run");
         String phase = live.getString("SidePhase");
-        if (!live.getString("SideProblem").isEmpty()) paragraph(g, live.getString("SideProblem"), RED);
-        if (live.contains("SideStatus")) paragraph(g, live.getString("SideStatus"), MINT);
+        if (!live.getString("SideProblem").isEmpty()) host.paragraph(g, live.getString("SideProblem"), RED);
+        if (live.contains("SideStatus")) host.paragraph(g, live.getString("SideStatus"), MINT);
         if (live.getBoolean("PreparingSide")) {
-            row(g, warn("取消匹配", () -> screen.dispatch().send("sideCancel", run)));
+            host.row(g, warn("取消匹配", () -> screen.dispatch().send("sideCancel", run)));
         } else if (phase.isEmpty() || phase.equals("AWAY") && name.equals(live.getString("SideName"))) {
-            row(g, good("触发接驳 · " + name, () -> confirm("接驳 " + name,
+            host.row(g, good("触发接驳 · " + name, () -> host.confirm("接驳 " + name,
                     "自动追齐、架桥并开门。请等到可通行再过桥。同一趟再次接驳会保留副车物资和损伤。",
                     () -> send("npcTest", name, run))));
         } else if (phase.equals("AWAY")) {
-            paragraph(g, "本趟只能再次接驳 " + live.getString("SideName") + "，更换列车请开启新行程。", GOLD);
+            host.paragraph(g, "本趟只能再次接驳 " + live.getString("SideName") + "，更换列车请开启新行程。", GOLD);
         } else if (!List.of("DEPARTING", "REMOVING", "EVACUATING").contains(phase)) {
-            row(g, warn(phase.equals("OPEN") ? "通知撤离并收桥" : "取消接驳", () -> screen.dispatch().send("sideCancel", run)));
+            host.row(g, warn(phase.equals("OPEN") ? "通知撤离并收桥" : "取消接驳", () -> screen.dispatch().send("sideCancel", run)));
         }
     }
 
@@ -278,7 +278,7 @@ final class EditorPanel extends ControlPanel {
                 "在附近空地生成可装修的车厢。自动登记会同时设好地板、出生点、北侧门和对接方块。", "car");
     }
 
-    void saveCar() { form("保存车厢 · 车头朝西", "保存后请用【车厢组件标记器】设置地板基准和出生点。",
+    void saveCar() { form("保存车厢 · 车头朝西", "保存后可切到「组件标记」页或用标定杖设地板基准和出生点。",
             a -> send("saveCar", a), Field.id("车厢 ID", suggestId("car"))); }
     void appendCar() {
         chooseTemplate(plan.slots().size() + 1, "选择要加到车尾的车厢", id -> {
@@ -382,21 +382,23 @@ final class EditorPanel extends ControlPanel {
         String firstCorner = data.getString("FirstCorner");
         String statusText = data.contains("Viewing") ? "查看中 · " + data.getString("Viewing") : box != null ? "已锁定 " + box.dimensions() + "  @" + box.min().toShortString()
                 : !firstCorner.isEmpty() ? "已定第 1 角 @" + firstCorner + " · 请选第 2 角"
-                : inside ? "右键方块选两角，或在下方生成骨架" : "请先进入建造世界选区与建模板";
-        section(g, "建造区与选区", statusText);
+                : inside ? "手持【标定杖】右键方块选两角，或在下方生成车厢" : "先进入建造世界即可制作车厢模板";
+        section(g, "建造世界与选区", statusText);
         if (!inside) {
-            if (data.contains("Frame")) paragraph(g, "建造区里还有你的羊毛边框。进入后可继续搭建或清理。", GOLD);
-            row(g, good("进入建造区（自动领工具）", () -> send("enter")));
+            if (data.contains("Frame")) paragraph(g, "建造世界里还有你的羊毛边框。进入后可继续搭建或清理。", GOLD);
+            row(g, good("进入建造世界（自动领标定杖）", () -> send("enter")),
+                    act("前往编组与发布 ›", () -> change(2)));
         } else {
-            row(g, act("清空选区并重置模式", () -> confirm("重置选区", "清除当前选区和标记模式，已保存的内容不变。", () -> send("tool"))),
-                    good(firstCorner.isEmpty() || box != null ? "以脚下定第 1 角" : "以脚下定第 2 角", () -> send("corner")),
-                    act("离开建造区", this::leaveWorkshop));
+            row(g, good("生成标准车厢（推荐）", this::carFrame),
+                    act("领标定杖 / 清选区", () -> send("tool")),
+                    act("离开建造世界", this::leaveWorkshop));
+            row(g, good(firstCorner.isEmpty() || box != null ? "以脚下定第 1 角" : "以脚下定第 2 角", () -> send("corner")),
+                    act("前往组件标记 ›", () -> change(1)),
+                    act("前往编组与发布 ›", () -> change(2)));
             if (box != null) {
-                row(g, good("保存为车厢", this::saveCar));
+                row(g, good("保存选区为车厢模板", this::saveCar));
             }
             woolFrame(this, g, box);
-            section(g, "生成可改建的建筑", "默认自动登记为模板");
-            row(g, good("生成车厢", this::carFrame));
         }
         drawSpecs(g);
         if (focus != null) {
@@ -419,10 +421,10 @@ final class EditorPanel extends ControlPanel {
             drawHealth(g);
             line(g, "引用   " + String.join("   ", strings(data, "References")), DIM);
             row(g, call("定位原建筑", "locate", id, "-1"),
-                    call("刷新体检", "focus", id),
+                    act("去标地板/出生点 ›", () -> change(1)),
                     act("复制模板", () -> form("复制引用 · 保留相同原建筑", a -> send("copyTemplate", id, a[0]), Field.id("新 ID", ""))));
             if (focus.isCar() && (focus.anchor() == null || focus.spawns().isEmpty())) {
-                paragraph(g, "提示：请使用【车厢组件标记器】右键该建筑，设定地板基准与玩家出生点。", GOLD);
+                paragraph(g, "提示：请切到「组件标记」页或用【标定杖】设好地板基准与玩家出生点。", GOLD);
             }
             Action delete = warn("删除模板", () -> confirm("删除 " + id, "有引用时拒绝删除。原建筑会保留。", () -> send("deleteTemplate", id)));
             if (box != null) row(g, act("用选区更新模板", () -> confirm("更新共用模板", "将移动选框，标记保持原世界位置。请核对关联方案。", () -> send("reselect", id))), delete);
@@ -445,20 +447,22 @@ final class EditorPanel extends ControlPanel {
     private void markers(GuiGraphics g) {
         if (focus == null) {
             section(g, "车厢组件定位", "尚未选中模板");
-            paragraph(g, "在建造世界手持【车厢组件标记器】直接右键已保存的建筑即可自动选中，或从下方列表挑选。", DIM);
-            row(g, good("选择车厢模板", this::chooseFocus));
+            paragraph(g, "在建造世界手持【标定杖】潜行+滚轮切到【点地板基准 / 点出生点 / 查组件】，直接右键已保存车厢即可生效；也可从下方列表选择。", DIM);
+            row(g, good("选择车厢模板", this::chooseFocus),
+                    act("切标定杖到点出生点", () -> send("giveWand", "spawn")),
+                    act("返回模板管理", () -> change(0)));
             return;
         }
         String id = focus.name();
-        row(g, act("切换模板 · 当前：" + id, this::chooseFocus), call("刷新体检", "focus", id));
+        row(g, act("切换模板 · 当前：" + id, this::chooseFocus), call("刷新体检", "focus", id), act("去编组与发布 ›", () -> change(2)));
         section(g, "车厢标记 · " + id, "地板基准 " + (focus.anchor() == null ? "最低点(含车轮)" : focus.anchor().toShortString()) + "   " + focus.box());
         if (!data.getBoolean("Workshop")) {
-            paragraph(g, "先前往原建筑，再手持标记器右键点选地板基准、出生点或端口标记。", DIM);
+            paragraph(g, "先前往建造世界原建筑，再手持【标定杖】右键点选地板基准、出生点或端口标记。", DIM);
             row(g, good("前往原建筑", () -> send("locate", id, "-1")));
             tools.markerInfoCommand(g, focus);
             return;
         }
-        paragraph(g, "点按钮后手持标记器右键地板。基准决定车厢拼接高度。出生点记录你的朝向，可连续添加，潜行右键结束。", DIM);
+        paragraph(g, "点按钮后手持【标定杖】右键地板。基准决定拼接高度，出生点记录你的朝向，可连续添加。", DIM);
         row(g, good("① 点选地板基准", () -> send("anchor", id)),
                 call("恢复最低点基准", "clearAnchor", id),
                 good("② 点选出生点", () -> send("spawn", id)));
@@ -539,7 +543,7 @@ final class EditorPanel extends ControlPanel {
     private void formation(GuiGraphics g) {
         plans(g);
         if (plan == null) {
-            line(g, "新建或打开方案后即可按顺序添加车厢", DIM);
+            paragraph(g, "新建或打开方案后即可按顺序添加车厢，并在此直接检查、发布和设为当前列车。", DIM);
             gap();
             tools.planCommands(g, strings(data, "Plans"));
             return;
@@ -549,7 +553,8 @@ final class EditorPanel extends ControlPanel {
         line(g, "长度 " + range(this::length) + " m    出生 " + range(id -> places.getOrDefault(id, -1))
                 + "    房间 " + range(id -> rooms.contains(id) ? rooms.getInt(id) : -1), MINT);
         cars(g);
-        row(g, good("+ 追加车厢", this::appendCar), act("检查与发布 ›", () -> change(4)));
+        row(g, good("+ 追加车厢", this::appendCar),
+                act("拿标定杖放主世界起点", () -> send("giveWand", com.mike5321.appletrain.item.TrainToolItem.MODE_TRAIN_ORIGIN)));
         if (!plan.slots().isEmpty()) {
             var selected = plan.slots().get(slot);
             String n = "" + (slot + 1);
@@ -580,6 +585,8 @@ final class EditorPanel extends ControlPanel {
             }
         }
         gap();
+        review(g);
+        gap();
         tools.planCommands(g, strings(data, "Plans"));
     }
 
@@ -592,8 +599,7 @@ final class EditorPanel extends ControlPanel {
         paragraph(g, "发车后自动生成山谷、林地、隧道和水电站。同一趟车的乘客共享路线，停车后从原地继续。", TEXT);
         if (plan != null) {
             line(g, "行车安排   " + (plan.route().isEmpty() ? "无限行驶" : plan.route()), MINT);
-            paragraph(g, "站台按行车时刻表停靠。更换车厢无需制作或拼接窗景。", DIM);
-            row(g, good("检查与试车", () -> change(4)));
+            row(g, good("返回列车编组", () -> change(2)));
         } else row(g, good("打开方案", this::openPlan));
     }
 
@@ -601,73 +607,57 @@ final class EditorPanel extends ControlPanel {
         confirm("刷新模板", "请先核对原建筑。确认后草稿会采用最新模板，需重新检查车厢与线路。", () -> send("refreshSources"));
     }
 
-    void publish() {
+    void publish(boolean andSelect) {
         var draft = data.getCompound("Draft");
         var refs = strings(data, "LineRefs");
         boolean shared = !refs.isEmpty() && !Objects.equals(draft.get("BaseLine"), draft.get("Line"));
-        confirm("发布 " + plan.name(), (shared ? "共用线路会同步影响 " + String.join("、", refs) + "。" : "")
-                + "服务器会重新检查并保存正式方案。当前行程保持不变。试车时指定的候选不会写入正式方案。", () -> send("publish"));
+        confirm(andSelect ? "检查、发布并选用 " + plan.name() : "发布 " + plan.name(),
+                (shared ? "共用线路会同步影响 " + String.join("、", refs) + "。" : "")
+                        + (andSelect ? "将自动复核整列车、发布正式版、选为当前列车并同步活动区。" : "服务器会重新检查并保存正式方案。"),
+                () -> send(andSelect ? "publishAndSelect" : "publish"));
     }
 
     private void review(GuiGraphics g) {
-        if (plan == null) { row(g, good("前往列车编组，新建或打开方案", () -> change(2))); return; }
+        if (plan == null) return;
         var draft = data.getCompound("Draft");
         String seed = "" + draft.getLong("Seed");
         boolean running = screen.running();
         boolean ready = !plan.slots().isEmpty();
-        section(g, "1  检查整列车", plan.slots().size() + " 节  ·  " + (plan.route().isEmpty() ? "自动线路" : plan.route()));
+        section(g, "检查、试车与一键发布", data.getBoolean("Released") ? "✓ 已发布（下一局：" + data.getString("Selected") + "）" : "未发布草稿");
         if (data.getBoolean("Failed")) paragraph(g, data.getString("Status"), RED);
-        else if (data.getBoolean("CheckedAll")) paragraph(g, "整列检查已通过。修改原建筑后，请重新检查。", MINT);
+        else if (data.getBoolean("CheckedAll")) paragraph(g, "✓ 整列检查已通过。修改原建筑后请重新检查。", MINT);
         if (!chosen.isEmpty() && chosen.stream().noneMatch(id -> places.getOrDefault(id, 0) > 0)) {
-            paragraph(g, "当前编组没有出生点，无法上车。请用【车厢组件标记器】为一节车厢添加出生点。", GOLD);
+            paragraph(g, "⚠ 当前编组没有出生点，无法上车。请切到「组件标记」页添加出生点。", GOLD);
         }
-        if (plan.slots().isEmpty()) row(g, good("先添加车厢", this::appendCar));
-        else if (!data.getBoolean("Busy")) {
-            row(g, good("检查全部", () -> send("check")),
-                    call("只查 #" + (slot + 1) + " 接缝", "seams", Integer.toString(slot + 1)),
-                    act("试车种子 " + seed, () -> form("设置随机种子", "同一种子可复现随机车厢。", a -> send("seed", a), new Field("种子", seed))));
-        } else paragraph(g, "正在复核，请稍候…", GOLD);
-        if (!data.getString("Target").isEmpty() && !authors.containsKey(data.getString("Target"))) {
-            row(g, call("定位错误   " + data.getString("Target"), "locateFault", data.getString("Target")));
-        }
-        section(g, "2  试车", running ? "运行区占用中" : "试完离车并回收，草稿会保留");
-        if (running) {
-            paragraph(g, "主世界已有列车准备/运行中。请右键【行车与观景遥控器】上车、调速、离车或回收。", GOLD);
-        } else if (ready && !data.getBoolean("Busy")) {
-            if (data.getBoolean("Workshop")) {
-                paragraph(g, "先离开建造区回到主世界，再右键【列车编组蓝图】启动草稿试车。", DIM);
-                row(g, good("离开建造区", this::leaveWorkshop));
+        if (ready && !data.getBoolean("Busy")) {
+            if (!data.getBoolean("Released")) {
+                row(g, good("★ 一键检查、发布并选用", () -> publish(true)),
+                        act("仅检查全部", () -> send("check")),
+                        act("仅发布", () -> publish(false)));
             } else {
-                paragraph(g, "点击启动后，右键【行车与观景遥控器】上车并发车。检查出生点、车厢连接和窗景。", DIM);
-                row(g, good("启动草稿试车", screen::preview));
+                row(g, good("前往向导与开局 ›", () -> screen.jump("create", 0)),
+                        good("设为当前列车", () -> send("select")),
+                        act("重新检查全部", () -> send("check")));
             }
-        }
-        section(g, "3  发布与使用", "发布后可自由运行，开推理局需另选地图");
-        if (data.getBoolean("Released")) {
-            paragraph(g, "方案已发布！自由试车请用【行车与观景遥控器】，布置大厅与正式开局请用【场地与对局旗帜】。", MINT);
-            row(g, good("选为下一局", () -> confirm("下一局使用 " + plan.name(),
-                    "请先用【场地与对局旗帜】核对大厅、准备区和活动范围。此操作只切换选图，不会立即开局。", () -> send("select"))));
-        } else if (ready && !data.getBoolean("Busy")) {
-            row(g, good("发布草稿", this::publish));
-        }
-        row(g, act("刷新模板", this::refreshSources), call("刷新状态", "refresh"));
-        section(g, "本次试车编组", draft.getCompound("Picks").isEmpty() ? "按种子" : "含指定候选 · 仅用于试车");
-        cars(g);
-        line(g, String.join("   ›   ", chosen), TEXT);
-        if (published == null) line(g, "新方案   " + plan.name(), MINT);
-        else {
-            int changed = Math.abs(published.slots().size() - plan.slots().size());
-            for (int i = 0; i < Math.min(published.slots().size(), plan.slots().size()); i++) {
-                if (!published.slots().get(i).equals(plan.slots().get(i))) changed++;
+            List<Action> testRow = new ArrayList<>();
+            if (running) {
+                testRow.add(good("前往行车控制 ›", () -> screen.jump("dispatch", 0)));
+            } else if (data.getBoolean("Workshop")) {
+                testRow.add(act("返回主世界试车", this::leaveWorkshop));
+            } else {
+                testRow.add(act("启动草稿试车", screen::preview));
             }
-            line(g, "发布版 v" + published.revision() + "   ·   变动 " + changed + " 处   ·   " + published.route() + " → " + plan.route(), DIM);
-            if (!published.origin().equals(plan.origin())) line(g, "起点   " + published.origin().toShortString() + " → " + plan.origin().toShortString(), GOLD);
+            testRow.add(call("只查 #" + (slot + 1) + " 接缝", "seams", Integer.toString(slot + 1)));
+            testRow.add(act("试车种子 " + seed, () -> form("设置随机种子", "同一种子可复现随机车厢。", a -> send("seed", a), new Field("种子", seed))));
+            row(g, testRow.toArray(Action[]::new));
+        } else if (data.getBoolean("Busy")) {
+            paragraph(g, "正在复核，请稍候…", GOLD);
         }
-        boolean changedLine = !Objects.equals(draft.get("BaseLine"), draft.get("Line"));
-        if (changedLine) paragraph(g, strings(data, "LineRefs").isEmpty() ? "新线路会随方案一起发布" : "共用线路将同步影响 " + strings(data, "LineRefs"), GOLD);
-        section(g, "草稿与历史", "下一局   " + (data.getString("Selected").isEmpty() ? "未选定" : data.getString("Selected")));
+        if (!data.getString("Target").isEmpty() && !authors.containsKey(data.getString("Target"))) {
+            row(g, warn("定位错误原建筑 · " + data.getString("Target"), () -> send("locateFault", data.getString("Target"))));
+        }
         List<Action> history = new ArrayList<>();
-        history.add(act("另存草稿", () -> name("保留草稿另存", "fork")));
+        history.add(act("刷新模板", this::refreshSources));
         if (published != null) history.add(act("还原正式版", () -> confirm("还原正式版",
                 "将替换本人的当前草稿。保留改动请先另存。", () -> send("reload", plan.name()))));
         if (data.getBoolean("History")) history.add(act("恢复上一版", () -> confirm("恢复到草稿",

@@ -1,12 +1,13 @@
 package com.mike5321.appletrain.client.train;
 
 import com.mike5321.appletrain.client.state.ClientStateCache;
+import com.mike5321.appletrain.item.TrainToolItem;
 import com.mike5321.appletrain.registry.ModItems;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.train.Journey;
 import com.mike5321.appletrain.train.TrainBox;
-import com.mike5321.appletrain.train.TrainNetwork;
 import com.mike5321.appletrain.train.TrainControl;
+import com.mike5321.appletrain.train.TrainNetwork;
 import com.mike5321.appletrain.train.TrainTemplate;
 import com.mike5321.appletrain.train.TrainView;
 import com.mike5321.appletrain.train.Workshop;
@@ -18,6 +19,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
@@ -39,6 +41,8 @@ import java.util.Locale;
 
 /** Client-only hooks. The server owns the selection, the odometer and the station interlock. */
 public final class TrainClient {
+    private static final AABB DEFAULT_TRAIN_REL = new AABB(0, -2, -4, 16, 5, 5);
+
     private @Nullable TrainTemplate marked;
     private final SideRenderer side = new SideRenderer();
     private final SceneRenderer scenery = new SceneRenderer();
@@ -46,6 +50,12 @@ public final class TrainClient {
     private String mode = "SELECT";
     private boolean placing;
     private static int readyGuideTicks;
+
+    // Overworld wand live preview state synced via ArenaGuide
+    private @Nullable BlockPos arenaFirst;
+    private String previewPlanName = "";
+    private @Nullable BlockPos previewOrigin;
+    private AABB previewRelBox = DEFAULT_TRAIN_REL;
 
     static void showReadyZone() {
         readyGuideTicks = 20 * 30;
@@ -57,6 +67,7 @@ public final class TrainClient {
     public static void register(IEventBus modBus) {
         TrainClient client = new TrainClient();
         NeoForge.EVENT_BUS.addListener(client::build);
+        NeoForge.EVENT_BUS.addListener(client::onScroll);
         TrainNetwork.installClient(client::receive);
         modBus.addListener((RegisterClientReloadListenersEvent event) -> event.registerReloadListener(
                 (ResourceManagerReloadListener) manager -> { client.scenery.clear(); client.side.release(); }));
@@ -75,6 +86,10 @@ public final class TrainClient {
         placing = false;
         readyGuideTicks = 0;
         mode = "SELECT";
+        arenaFirst = null;
+        previewPlanName = "";
+        previewOrigin = null;
+        previewRelBox = DEFAULT_TRAIN_REL;
         scenery.clear();
         side.clear();
     }
@@ -97,11 +112,28 @@ public final class TrainClient {
             if (mc.screen instanceof ControlScreen console) console.receive(kind, packet);
             return;
         }
-        if (packet.getString("Kind").equals("Dismiss")) {
+        if (kind.equals("Dismiss")) {
             if (mc.screen instanceof ControlScreen) mc.setScreen(null);
             return;
         }
-        if (Workshop.is(level) && packet.getString("Kind").equals("Selection")) {
+        if (kind.equals("ArenaGuide")) {
+            arenaFirst = packet.contains("First") ? BlockPos.of(packet.getLong("First")) : null;
+            int ticks = packet.getInt("ShowTicks");
+            if (ticks > 0) readyGuideTicks = Math.max(readyGuideTicks, ticks);
+            if (packet.contains("PlanName") && packet.contains("Origin")) {
+                previewPlanName = packet.getString("PlanName");
+                previewOrigin = BlockPos.of(packet.getLong("Origin"));
+                previewRelBox = new AABB(
+                        packet.getDouble("MinX"), packet.getDouble("MinY"), packet.getDouble("MinZ"),
+                        packet.getDouble("MaxX"), packet.getDouble("MaxY"), packet.getDouble("MaxZ"));
+            } else {
+                previewPlanName = "";
+                previewOrigin = null;
+                previewRelBox = DEFAULT_TRAIN_REL;
+            }
+            return;
+        }
+        if (Workshop.is(level) && kind.equals("Selection")) {
             marked = packet.contains("Template") ? TrainTemplate.load(packet.getCompound("Template")) : null;
             first = packet.contains("First") ? BlockPos.of(packet.getLong("First")) : null;
             second = packet.contains("Second") ? BlockPos.of(packet.getLong("Second")) : null;
@@ -111,9 +143,9 @@ public final class TrainClient {
         TrainView view = view();
         if (level.dimension() != Level.OVERWORLD || view == null || !packet.hasUUID("Run")
                 || !view.run().equals(packet.getUUID("Run"))) return;
-        if (packet.getString("Kind").equals("Side")) {
+        if (kind.equals("Side")) {
             side.accept(level, view, packet);
-        } else if (packet.getString("Kind").equals("Manifest")) {
+        } else if (kind.equals("Manifest")) {
             scenery.manifest(level, view, packet);
             if (!packet.contains("Landing") || view.platform() == null || view.stationEnd() != packet.getLong("StationEnd")) return;
             BlockPos feet = BlockPos.of(packet.getLong("Landing"));
@@ -123,16 +155,28 @@ public final class TrainClient {
                     && level.getBlockState(feet.above()).getCollisionShape(level, feet.above()).isEmpty()) {
                 PacketDistributor.sendToServer(new TrainNetwork.Request(view.run(), "", view.stationEnd()));
             }
-        } else if (packet.getString("Kind").equals("Blocks")) {
+        } else if (kind.equals("Blocks")) {
             scenery.receive(packet);
         }
+    }
+
+    private void onScroll(InputEvent.MouseScrollingEvent event) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.screen != null || mc.player == null || mc.level == null) return;
+        if (!mc.player.isShiftKeyDown()) return;
+        ItemStack held = heldWand(mc);
+        if (held.isEmpty()) return;
+        double delta = event.getScrollDeltaY();
+        if (Math.abs(delta) < 0.01) return;
+        event.setCanceled(true);
+        TrainControl.send("wand.cycle", 0, delta > 0 ? "-1" : "1");
     }
 
     private void build(InputEvent.InteractionKeyMappingTriggered event) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null || !event.isUseItem()) return;
-        if (Workshop.is(mc.level)
-                && ModItems.isWorkshopSelectionTool(mc.player.getItemInHand(event.getHand()))) {
+        boolean inWandDim = Workshop.is(mc.level) || mc.level.dimension() == Level.OVERWORLD;
+        if (inWandDim && ModItems.isTrainWand(mc.player.getItemInHand(event.getHand()))) {
             // Keep the vanilla hit packet for the first click, suppress its repeats until release.
             if (placing) {
                 event.setCanceled(true);
@@ -146,14 +190,28 @@ public final class TrainClient {
         Minecraft mc = Minecraft.getInstance();
         if (readyGuideTicks > 0) readyGuideTicks--;
         if (!mc.options.keyUse.isDown()) placing = false;
+        while (ClientStateCache.CONSOLE_KEY.consumeClick()) {
+            if (mc.screen == null && mc.player != null && mc.level != null) {
+                TrainControl.send("console.open", 0);
+            }
+        }
         scenery.tick(view());
         side.update(mc.level, view());
     }
 
-    private static boolean editing(Minecraft mc) {
-        return mc.level != null && mc.player != null && Workshop.is(mc.level)
-                && (ModItems.isWorkshopSelectionTool(mc.player.getMainHandItem())
-                || ModItems.isWorkshopSelectionTool(mc.player.getOffhandItem()));
+    private static ItemStack heldWand(Minecraft mc) {
+        if (mc.player == null) return ItemStack.EMPTY;
+        if (ModItems.isTrainWand(mc.player.getMainHandItem())) return mc.player.getMainHandItem();
+        if (ModItems.isTrainWand(mc.player.getOffhandItem())) return mc.player.getOffhandItem();
+        return ItemStack.EMPTY;
+    }
+
+    private static boolean editingWorkshop(Minecraft mc) {
+        return mc.level != null && mc.player != null && Workshop.is(mc.level) && !heldWand(mc).isEmpty();
+    }
+
+    private static boolean editingOverworld(Minecraft mc) {
+        return mc.level != null && mc.player != null && mc.level.dimension() == Level.OVERWORLD && !heldWand(mc).isEmpty();
     }
 
     private @Nullable TrainBox selection(Minecraft mc) {
@@ -165,10 +223,19 @@ public final class TrainClient {
         return new TrainBox(first, end == null ? first : end);
     }
 
+    private static @Nullable BlockPos aimedOverworldPick(Minecraft mc) {
+        if (mc.level == null || !(mc.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) {
+            return null;
+        }
+        BlockPos clicked = hit.getBlockPos();
+        return mc.level.getBlockState(clicked).getCollisionShape(mc.level, clicked).isEmpty()
+                ? clicked : clicked.relative(hit.getDirection());
+    }
+
     private void render(RenderLevelStageEvent event) {
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES) return;
         Minecraft mc = Minecraft.getInstance();
-        if (editing(mc)) {
+        if (editingWorkshop(mc)) {
             TrainBox box = selection(mc);
             if (box == null) return;
             Vec3 eye = event.getCamera().getPosition();
@@ -182,14 +249,68 @@ public final class TrainClient {
         } else if (mc.level != null && mc.level.dimension() == Level.OVERWORLD) {
             TrainView view = view();
             var map = ClientStateCache.getMapVariables();
-            if (readyGuideTicks > 0 && view == null && map != null) {
+            ItemStack wand = heldWand(mc);
+            boolean showOverlays = view == null && map != null && (!wand.isEmpty() || readyGuideTicks > 0);
+            if (showOverlays) {
                 Vec3 eye = event.getCamera().getPosition();
-                var box = map.getReadyArea();
                 var buffers = mc.renderBuffers().bufferSource();
-                LevelRenderer.renderLineBox(event.getPoseStack(), buffers.getBuffer(RenderType.lines()),
-                        box.move(eye.scale(-1)), .45f, 1f, .75f, 1f);
+                var pose = event.getPoseStack();
+                var lines = buffers.getBuffer(RenderType.lines());
+
+                // 1. Saved Ready Area (mint green)
+                var readyBox = map.getReadyArea();
+                LevelRenderer.renderLineBox(pose, lines, readyBox.move(eye.scale(-1)), .45f, 1f, .75f, 1f);
+
+                // 2. Saved Lobby Spawn Point (gold 1x2 pillar)
+                BlockPos lobbyPos = BlockPos.containing(map.getSpawnPos().pos);
+                AABB lobbyPillar = new AABB(lobbyPos).expandTowards(0, 1, 0).deflate(.05);
+                LevelRenderer.renderLineBox(pose, lines, lobbyPillar.move(eye.scale(-1)), 1f, .80f, .35f, 1f);
+
+                // 3. Saved Play Area (soft cyan)
+                var playBox = map.getPlayArea();
+                LevelRenderer.renderLineBox(pose, lines, playBox.move(eye.scale(-1)), .35f, .75f, 1f, .7f);
+
+                // 4. Live Wand Cursor Preview
+                BlockPos pick = !wand.isEmpty() ? aimedOverworldPick(mc) : null;
+                String owMode = !wand.isEmpty() ? TrainToolItem.overworldMode(wand) : "";
+                AABB ghostTrain = null;
+                if (pick != null) {
+                    if (TrainToolItem.MODE_READY_AREA.equals(owMode)) {
+                        if (arenaFirst != null) {
+                            int minX = Math.min(arenaFirst.getX(), pick.getX());
+                            int minY = Math.min(arenaFirst.getY(), pick.getY());
+                            int minZ = Math.min(arenaFirst.getZ(), pick.getZ());
+                            int maxX = Math.max(arenaFirst.getX(), pick.getX());
+                            int maxY = Math.max(arenaFirst.getY(), pick.getY());
+                            int maxZ = Math.max(arenaFirst.getZ(), pick.getZ());
+                            if (maxY - minY < 2) maxY = minY + 3;
+                            AABB preview = AABB.encapsulatingFullBlocks(new BlockPos(minX, minY, minZ), new BlockPos(maxX, maxY, maxZ));
+                            LevelRenderer.renderLineBox(pose, lines, preview.inflate(.02).move(eye.scale(-1)), .2f, 1f, .45f, 1f);
+                        } else {
+                            LevelRenderer.renderLineBox(pose, lines, new AABB(pick).inflate(.02).move(eye.scale(-1)), .2f, 1f, .55f, 1f);
+                        }
+                    } else if (TrainToolItem.MODE_LOBBY.equals(owMode)) {
+                        AABB preview = new AABB(pick).expandTowards(0, 1, 0).inflate(.02);
+                        LevelRenderer.renderLineBox(pose, lines, preview.move(eye.scale(-1)), 1f, .9f, .3f, 1f);
+                    } else if (TrainToolItem.MODE_TRAIN_ORIGIN.equals(owMode)) {
+                        ghostTrain = previewRelBox.move(pick.getX(), pick.getY(), pick.getZ());
+                        LevelRenderer.renderLineBox(pose, lines, ghostTrain.inflate(.02).move(eye.scale(-1)), .25f, .95f, 1f, 1f);
+                    }
+                }
                 buffers.endBatch(RenderType.lines());
-                drawLabel(mc, event, box.getCenter(), eye, "准备区 · 冒险模式站进绿框", 0xff78dfbe);
+
+                drawLabel(mc, event, readyBox.getCenter(), eye, "准备区 · 冒险模式站进绿框", 0xff78dfbe);
+                drawLabel(mc, event, lobbyPillar.getCenter().add(0, 1.1, 0), eye, "大厅返回点", 0xffffcd7b);
+                if (previewOrigin != null) {
+                    drawLabel(mc, event, Vec3.atCenterOf(previewOrigin).add(0, 2.2, 0), eye,
+                            "当前列车起点 · " + previewPlanName, 0xff58bde9);
+                }
+                if (ghostTrain != null) {
+                    double midY = ghostTrain.maxY + 1.0;
+                    double midZ = (ghostTrain.minZ + ghostTrain.maxZ) * 0.5;
+                    drawLabel(mc, event, new Vec3(ghostTrain.minX, midY, midZ), eye, "← 预览车头 (-X)", 0xff78dfbe);
+                    drawLabel(mc, event, new Vec3(ghostTrain.maxX, midY, midZ), eye, "预览车尾 (+X) →", 0xffffcd7b);
+                }
             }
             if (view != null && view.nearby(event.getCamera().getPosition(), 96)) scenery.render(event, mc.level, view, side);
         }
@@ -211,8 +332,8 @@ public final class TrainClient {
     private void drawWorkshopGuides(Minecraft mc, RenderLevelStageEvent event, TrainBox box, Vec3 eye) {
         double midY = box.max().getY() + 1.35;
         double midZ = (box.min().getZ() + box.max().getZ() + 1) * 0.5;
-            drawLabel(mc, event, new Vec3(box.min().getX(), midY, midZ), eye, "← 车头 (-X)", 0xff78dfbe);
-            drawLabel(mc, event, new Vec3(box.max().getX() + 1, midY, midZ), eye, "车尾 (+X) →", 0xffffcd7b);
+        drawLabel(mc, event, new Vec3(box.min().getX(), midY, midZ), eye, "← 车头 (-X)", 0xff78dfbe);
+        drawLabel(mc, event, new Vec3(box.max().getX() + 1, midY, midZ), eye, "车尾 (+X) →", 0xffffcd7b);
     }
 
     private void drawMarkers(Minecraft mc, RenderLevelStageEvent event, TrainTemplate template, Vec3 eye) {
@@ -256,51 +377,49 @@ public final class TrainClient {
         Minecraft mc = Minecraft.getInstance();
         if (mc.options.hideGui || mc.player == null || mc.level == null) return;
         var gui = event.getGuiGraphics();
-        if (editing(mc)) {
+        if (editingOverworld(mc)) {
+            ItemStack wand = heldWand(mc);
+            String owMode = TrainToolItem.overworldMode(wand);
+            String modesBar = (TrainToolItem.MODE_READY_AREA.equals(owMode) ? "【圈选准备区】" : "圈选准备区")
+                    + "  |  " + (TrainToolItem.MODE_LOBBY.equals(owMode) ? "【设大厅返回点】" : "设大厅返回点")
+                    + "  |  " + (TrainToolItem.MODE_TRAIN_ORIGIN.equals(owMode) ? "【放列车起点】" : "放列车起点");
+            String stepLine = switch (owMode) {
+                case TrainToolItem.MODE_LOBBY -> "右键地面方块设为大厅返回点（局结束回到此处）";
+                case TrainToolItem.MODE_TRAIN_ORIGIN -> "瞄准空域右键设置列车车头起点，并自动同步活动区与旁观点";
+                default -> arenaFirst == null
+                        ? "① 右键方块定准备区第 1 角（自动延展至 4 格高）"
+                        : "② 已定第 1 角 @" + arenaFirst.toShortString() + " · 右键对角完成圈选（潜行右键取消）";
+            };
+            String tipLine = "潜行+滚轮 / 潜行右键空气切模式  ·  右键空气或按 K 打开【列车总控台】";
+            drawWandHudBox(mc, gui, modesBar, stepLine, tipLine);
+            return;
+        }
+        if (editingWorkshop(mc)) {
             TrainBox box = selection(mc);
             BlockPos aimed = mc.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK
                     ? hit.getBlockPos() : null;
-            boolean holdingMarker = mc.player.getMainHandItem().is(ModItems.COMPONENT_MARKER.get());
+            String modesBar = ("SELECT".equals(mode) ? "【框选车厢】" : "框选车厢")
+                    + "  |  " + ("ANCHOR".equals(mode) ? "【点地板基准】" : "点地板基准")
+                    + "  |  " + ("SPAWN".equals(mode) ? "【点出生点】" : "点出生点")
+                    + "  |  " + ("MARKER".equals(mode) ? "【查/标组件】" : "查/标组件");
             String stepLine;
-            String detailLine = "";
-            if (mode.equals("SELECT")) {
-                if (holdingMarker) {
-                    stepLine = marked == null
-                            ? "右键已保存模板的方块自动选中并标注  ·  右键空气切换模板"
-                            : "当前模板 " + marked.name() + " · 右键空气打开【车厢组件标记器】";
-                    detailLine = "潜行右键取消高亮  ·  支持车厢地板/出生点/端口";
-                } else if (first == null) {
-                    stepLine = "① 右键方块定第 1 角  ·  右键空气打开【列车选区与模板器】";
-                    detailLine = "虚空中可在模板器内新建空白羊毛框、生成骨架，或用脚下位置定角";
-                } else if (second == null) {
-                    stepLine = "② 移动准星查看范围，右键对角方块定第 2 角  ·  潜行右键取消";
-                    detailLine = box == null ? "" : "当前预览 " + box.dimensions();
-                } else {
-                    stepLine = marked == null ? "③ 已锁定选区 " + (box == null ? "" : box.dimensions()) + "  ·  右键空气保存为车厢"
-                            : "正在查看 " + marked.name() + " · " + marked.box().dimensions();
-                    detailLine = marked != null ? "右键重新选角 · 右键空气打开模板器可放置羊毛边框" : "潜行右键取消 · 右键空气打开模板器保存或加羊毛边框";
-                }
+            if ("SELECT".equals(mode)) {
+                if (first == null) stepLine = "① 右键方块定第 1 角 · 右键空气打开【列车总控台】生成车厢或羊毛框";
+                else if (second == null) stepLine = "② 右键对角定第 2 角" + (box == null ? "" : " · 当前 " + box.dimensions()) + " · 潜行右键取消";
+                else stepLine = "③ 已锁定选区 " + (box == null ? "" : box.dimensions()) + " · 右键空气打开总控台保存为车厢";
             } else {
-                stepLine = Component.translatable("appletrain.controller." + mode.toLowerCase(Locale.ROOT)).getString();
+                stepLine = switch (mode) {
+                    case "ANCHOR" -> "右键已保存车厢的【走廊地板】设定拼接高度基准";
+                    case "SPAWN" -> "依次右键已保存车厢内的【可站立地板】添加玩家出生点";
+                    default -> "右键已保存车厢打开组件标记页（或点选目标方块放置标记）";
+                };
                 if (marked != null && aimed != null) {
                     BlockPos local = marked.box().local(aimed);
-                        detailLine = "局部坐标 (" + local.toShortString() + ")  ·  潜行右键取消";
-                } else {
-                    detailLine = "右键目标方块确认  ·  潜行右键取消";
+                    stepLine += " · 局部 (" + local.toShortString() + ")";
                 }
             }
-            String axisLine = "车厢方向：-X(西) 车头 ←→ +X(东) 车尾  |  北侧门 -Z · 南侧门 +Z";
-            int boxW = Math.max(mc.font.width(stepLine), Math.max(mc.font.width(detailLine), mc.font.width(axisLine))) + 14;
-            int boxH = detailLine.isEmpty() ? 32 : 44;
-            gui.fill(4, 4, 4 + boxW, 4 + boxH, 0xb80b1c22);
-            gui.fill(4, 4, 6, 4 + boxH, 0xff78dfbe);
-            gui.drawString(mc.font, stepLine, 10, 8, 0xff78dfbe);
-            int nextY = 21;
-            if (!detailLine.isEmpty()) {
-                gui.drawString(mc.font, detailLine, 10, nextY, 0xffe9f2ee);
-                nextY += 12;
-            }
-            gui.drawString(mc.font, axisLine, 10, nextY, 0xffa2bdc2);
+            String axisLine = "潜行+滚轮切模式 · 车厢方向：-X(西) 车头 ←→ +X(东) 车尾 · 右键空气/按 K 开总控台";
+            drawWandHudBox(mc, gui, modesBar, stepLine, axisLine);
             return;
         }
         TrainView view = view();
@@ -313,5 +432,16 @@ public final class TrainClient {
         var diagnostic = scenery.diagnostic();
         if (!side.status().isEmpty()) gui.drawString(mc.font, side.status(), 6, diagnostic != null ? 31 : 19, 0xffdd88);
         if (diagnostic != null) gui.drawString(mc.font, diagnostic, 6, 19, 0xffdd88);
+    }
+
+    private static void drawWandHudBox(Minecraft mc, net.minecraft.client.gui.GuiGraphics gui,
+                                       String line1, String line2, String line3) {
+        int boxW = Math.max(mc.font.width(line1), Math.max(mc.font.width(line2), mc.font.width(line3))) + 16;
+        int boxH = 44;
+        gui.fill(4, 4, 4 + boxW, 4 + boxH, 0xc00b1c22);
+        gui.fill(4, 4, 6, 4 + boxH, 0xff78dfbe);
+        gui.drawString(mc.font, line1, 10, 8, 0xffffcd7b);
+        gui.drawString(mc.font, line2, 10, 21, 0xff78dfbe);
+        gui.drawString(mc.font, line3, 10, 34, 0xffa2bdc2);
     }
 }

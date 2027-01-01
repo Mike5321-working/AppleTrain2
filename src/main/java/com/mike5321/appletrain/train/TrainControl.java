@@ -51,7 +51,12 @@ public record TrainControl(String action, long revision, String input) implement
         List<String> args = List.of(input.split("\t", -1));
         if (args.size() > 40) return;
         try {
-            if (action.startsWith("dispatch.")) {
+            if (action.equals("console.open")) {
+                TrainConsole.openTool(player, "console", false, net.minecraft.world.item.ItemStack.EMPTY);
+            } else if (action.equals("wand.cycle") && Workshop.allowed(player)) {
+                int delta = args.isEmpty() || args.getFirst().isEmpty() ? 1 : Integer.parseInt(args.getFirst());
+                TrainConsole.cycleWand(player, delta);
+            } else if (action.startsWith("dispatch.")) {
                 TrainConsole.action(player, data, action.substring(9), args);
             } else if (action.equals("side.ready")) {
                 SidePackets.acknowledge(player, revision, input);

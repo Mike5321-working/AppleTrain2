@@ -54,6 +54,9 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
     private JourneyLedger ledger;
     private Rehearsal requested;
     private boolean rehearsal;
+    private boolean practiceRequested;
+    private int practiceChapter;
+    private boolean practice;
     private int trialPoll, trialDeadline;
     private int chapter, next, duration, resolved, slowMask, restoreTicks, priorSpeed;
     private boolean voting, repaired, concluded, substitute;
@@ -67,7 +70,15 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
 
     private Set<UUID> expectedReady;
     private int hostChapter;
-    public void requestRehearsal(Rehearsal trial) { requested = trial; expectedReady=null; }
+    public void requestRehearsal(Rehearsal trial) { requested = trial; practiceRequested = false; expectedReady = null; }
+    public void requestPractice(boolean enable, int chapterIndex) {
+        practiceRequested = enable;
+        if (enable) {
+            requested = null;
+            practiceChapter = Math.floorMod(chapterIndex, BOOK.chapters().size());
+        }
+        expectedReady = null;
+    }
 
     void confirmHostRoster(List<ServerPlayer> ready,int selectedChapter) {
         expectedReady=new HashSet<>();
@@ -81,11 +92,13 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         var expected=expectedReady;
         expectedReady=null;
         if (ready.size()!=expected.size() || !ready.stream().allMatch(p->expected.contains(p.getUUID()))) return false;
-        if (requested==null) setNext(hostChapter);
+        if (requested==null && !practiceRequested) setNext(hostChapter);
         return true;
     }
     public Rehearsal requested() { return requested; }
     public boolean rehearsal() { return rehearsal; }
+    public boolean practiceRequested() { return practiceRequested; }
+    public boolean practice() { return practice; }
 
     private CaseSlot slot(Entry e) { return cases.get(e.card.scene()); }
     private boolean hasTask(Entry e) { return slot(e) != null; }
@@ -141,7 +154,7 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         out.putLong("revision",hostRevision);
         out.putInt("remaining",(remaining+19)/20);
         out.putInt("delays",delays());
-        out.putString("title",book().code()+" · "+book().title()+(rehearsal ? "　试演" : "　正式局"));
+        out.putString("title",book().code()+" · "+book().title()+(practice ? "　测试局" : rehearsal ? "　试演" : "　正式局"));
         if (voting) {
             out.putInt("poll",pollNumber());
             out.putInt("voted",(int)seats.values().stream().filter(e -> e.vote!=0).count());
@@ -177,13 +190,18 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
                 var bill=ledger==null ? null : ledger.bill(id);
                 if (bill!=null) {
                     boolean sender=bill.rule.actor()==id;
-                    String text=!bill.sent ? "待本人核单" : sender ? "等 "+find(bill.rule.peer()).card.job()+" 签收"
-                            : "待签 · "+find(bill.rule.actor()).card.job();
+                    Entry peerEntry = find(bill.rule.peer());
+                    Entry actorEntry = find(bill.rule.actor());
+                    String text=!bill.sent ? "待本人核单" : sender ? "等 "+(peerEntry == null ? "对方" : peerEntry.card.job())+" 签收"
+                            : "待签 · "+(actorEntry == null ? "对方" : actorEntry.card.job());
                     row.putString("bill",text+" "+seconds(bill.expires,now)+"s");
                 }
                 var invite=contacts.nextFor(id);
-                if (invite!=null) row.putString("invite",invite.kind().label+(invite.to()==id ? "待回应" : "已发出")
-                        +" · "+find(invite.other(id)).card.job()+" "+seconds(invite.expires(),now)+"s");
+                if (invite!=null) {
+                    Entry otherEntry = find(invite.other(id));
+                    row.putString("invite",invite.kind().label+(invite.to()==id ? "待回应" : "已发出")
+                            +" · "+(otherEntry == null ? "乘客" : otherEntry.card.job())+" "+seconds(invite.expires(),now)+"s");
+                }
                 if (lostFriend(e)) row.putBoolean("transfer",true);
             }
             rows.add(row);
@@ -195,11 +213,13 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
     public void begin(ServerLevel level, GameState game, List<ServerPlayer> players) {
         resetHost();
         Rehearsal trial = requested;
-        rehearsal = trial != null;
+        practice = practiceRequested;
+        practiceRequested = false;
+        rehearsal = !practice && trial != null;
         requested = null;
         trialPoll = trialDeadline = 0;
-        chapter = rehearsal ? trial.chapter() : next;
-        if (!rehearsal) setNext(next + 1);
+        chapter = practice ? practiceChapter : rehearsal ? trial.chapter() : next;
+        if (!rehearsal && !practice) setNext(next + 1);
         ledger = new JourneyLedger(book());
         duration = Math.max(1, level.getData(ModAttachments.GAME_TIME).getTime());
         resolved = slowMask = restoreTicks = 0;
@@ -211,7 +231,8 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         seats.clear();
         checkPresence = false;
         Random rng = new Random(level.random.nextLong());
-        var cards = new ArrayList<>(rehearsal ? trial.cast() : book().deal(players.size(), rng));
+        var cards = new ArrayList<>(practice ? book().dealPractice(players.size(), rng)
+                : rehearsal ? trial.cast() : book().deal(players.size(), rng));
         var shuffled = new ArrayList<>(players);
         Collections.shuffle(shuffled, rng);
         Collections.shuffle(cards, rng);
@@ -447,8 +468,9 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
             var wallet = ledger.view(c.id());
             int other = wallet.getInt("other");
             if (wallet.contains("bill")) {
-                wallet.putString("partner",other == 0 ? "站务柜台" : describe(find(other)));
-                wallet.putString("party",other == 0 ? "站务柜台" : find(other).card.job()+" "+find(other).player);
+                Entry otherEntry = other == 0 ? null : find(other);
+                wallet.putString("partner",other == 0 ? "站务柜台" : otherEntry == null ? "同行乘客" : describe(otherEntry));
+                wallet.putString("party",other == 0 ? "站务柜台" : otherEntry == null ? "同行乘客" : otherEntry.card.job()+" "+otherEntry.player);
                 wallet.putBoolean("received",ledger.bill(c.id()).rule.actor()!=c.id());
             }
             wallet.remove("other");
@@ -470,16 +492,18 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         boolean oldFriend = e.secondary != null;
         boolean travel = !rehearsal && preference(c);
         int score = (personal ? 1 : 0) + (oldFriend ? 1 : 0) + (travel ? 1 : 0);
-        boolean success = rehearsal ? personal : score >= 2 && (!hasTask(e) || personal);
+        boolean success = (rehearsal || (practice && seats.size() < 6)) ? personal : score >= 2 && (!hasTask(e) || personal);
         tag.putBoolean("personal", personal);
-        if (!concluded && !rehearsal && hasTask(e) && personal && !success)
+        if (!concluded && !rehearsal && !practice && hasTask(e) && personal && !success)
             tag.putString("remaining", resolved >= c.event() ? "还差故交见证 · "+tag.getString("friend")
                     : "还需故交见证，或等行车表决符合你的期望。");
         if (!concluded && personal && lostFriend(e) && !success)
             tag.putString("remaining","故交缺席，可与其他案件的乘客互相见证。");
         tag.putBoolean("success", success);
         tag.putBoolean("rehearsal", rehearsal);
-        tag.putString("result", (personal ? "✓" : "○") + " 心愿" + (rehearsal ? " · 单案试演" :
+        tag.putBoolean("practice", practice);
+        tag.putString("result", (personal ? "✓" : "○") + " 心愿" + (practice ? " · 测试局（" + seats.size() + "人）"
+                : rehearsal ? " · 单案试演" :
                 "   " + (oldFriend ? "✓" : "○") + " 故交   " + (travel ? "✓" : "○") +
                 " 行车   误点 " + delays() + " 格" + (repaired ? " · 已抢修" : "")));
         tag.putInt("score", score);
@@ -487,7 +511,7 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         tag.putBoolean("substitute", substitute);
         tag.putBoolean("repair", !rehearsal && !repaired && delays()>0 && (c.action().equals("担保")||c.action().equals("抢修")));
         tag.putBoolean("finished", concluded);
-        if (concluded) tag.putString("end", (rehearsal ? "试演结束" : ending() + " · " + score + "/3") +
+        if (concluded) tag.putString("end", (practice ? "测试局结束" : rehearsal ? "试演结束" : ending() + " · " + score + "/3") +
                 (success ? " · 此行如愿" : " · 未完待续"));
         if (rehearsal) {
             tag.remove("wish");
@@ -955,6 +979,7 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         CompoundTag t=new CompoundTag();
         if (ledger!=null) t.put("ledger",ledger.save());
         t.putBoolean("rehearsal", rehearsal);
+        t.putBoolean("practice", practice);
         if (requested != null) t.putString("trial",requested.code());
         t.putInt("trialDeadline",trialDeadline);
         var saved = new CompoundTag();
@@ -1000,6 +1025,8 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         cases.clear();
         checkPresence = true;
         rehearsal = t.getBoolean("rehearsal");
+        practice = t.getBoolean("practice");
+        practiceRequested = false;
         requested = Rehearsal.parse(t.getString("trial"));
         if (t.getBoolean("rehearsalRequested")) requested = new Rehearsal(0,1);
         trialPoll = 0;

@@ -95,6 +95,7 @@ public class AppleTrainClient {
     private void onRegisterKeyMappings(final RegisterKeyMappingsEvent event) {
         event.register(ClientStateCache.REVIVE_KEY);
         event.register(ClientStateCache.DRAG_KEY);
+        event.register(ClientStateCache.CONSOLE_KEY);
     }
 
     private void onRegisterParticleProviders(final RegisterParticleProvidersEvent event) {

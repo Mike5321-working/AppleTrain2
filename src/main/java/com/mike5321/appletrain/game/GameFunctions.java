@@ -62,27 +62,39 @@ public final class GameFunctions {
 
     public static boolean startRehearsal(ServerLevel level, Rehearsal trial) {
         return startBaiyu(level, ModMapEffects.HARPY_EXPRESS_NIGHT,
-                GameConstants.getInTicks(ModGameModes.BAIYU.defaultStartTime, 0), trial);
+                GameConstants.getInTicks(ModGameModes.BAIYU.defaultStartTime, 0), trial, false, 0);
+    }
+
+    /** Starts a solo or low-player-count test round (1–40 players) using the selected modular train. */
+    public static boolean startPractice(@NotNull ServerLevel level, @NotNull MapEffect effect, int timeTicks, int chapterIndex) {
+        return startBaiyu(level, effect, timeTicks, null, true, chapterIndex);
     }
 
     public static boolean validBaiyuCast(@NotNull ServerLevel level, int count) {
-        return validCast(count, level.getData(ModAttachments.JOURNEY).requested());
+        var trip = level.getData(ModAttachments.JOURNEY);
+        return validCast(count, trip.requested(), trip.practiceRequested());
     }
 
-    private static boolean validCast(int count, @Nullable Rehearsal trial) {
+    private static boolean validCast(int count, @Nullable Rehearsal trial, boolean practice) {
+        if (practice) return count >= 1 && count <= 40;
         return trial != null ? count == trial.cast().size() : count >= ModGameModes.BAIYU.minPlayerCount && count <= 40;
     }
 
     /** Dispatches the Baiyu occupation story campaign exclusively onto the selected modular train plan. */
-    private static boolean startBaiyu(ServerLevel level, MapEffect effect, int ticks, @Nullable Rehearsal trial) {
+    private static boolean startBaiyu(ServerLevel level, MapEffect effect, int ticks, @Nullable Rehearsal trial,
+                                      boolean practice, int practiceChapter) {
         GameState game = level.getData(ModAttachments.GAME_STATE);
         if (level != level.getServer().overworld() || game.getGameStatus() != GameState.GameStatus.INACTIVE
                 || TrainService.occupied(level)) {
             return false;
         }
         int readyCount = getReadyPlayerCount(level);
-        if (!validCast(readyCount, trial)) {
-            if (trial == null && readyCount < ModGameModes.BAIYU.minPlayerCount) {
+        if (!validCast(readyCount, trial, practice)) {
+            if (practice) {
+                for (ServerPlayer player : level.players()) {
+                    player.displayClientMessage(Component.literal("准备区人数为 " + readyCount + "（测试局需要 1–40 名冒险/生存模式玩家）"), true);
+                }
+            } else if (trial == null && readyCount < ModGameModes.BAIYU.minPlayerCount) {
                 notifyNotReady(level, ModGameModes.BAIYU);
             }
             return false;
@@ -90,14 +102,18 @@ public final class GameFunctions {
         if (!TrainGame.selected(level)) {
             for (ServerPlayer player : level.players()) {
                 if (player.hasPermissions(2)) {
-                    player.sendSystemMessage(Component.literal("请先选择模块化列车方案，例如 /appletrain:train select demo"));
+                    player.sendSystemMessage(Component.literal("请先在【列车总控台】选定或初始化列车方案（或执行 /appletrain:train select <方案>）"));
                 }
             }
             level.getData(ModAttachments.AUTO_START).reset();
             return false;
         }
         var trip = level.getData(ModAttachments.JOURNEY);
-        trip.requestRehearsal(trial);
+        if (practice) {
+            trip.requestPractice(true, practiceChapter);
+        } else {
+            trip.requestRehearsal(trial);
+        }
         try {
             TrainService.get(level).prepareGame(level);
         } catch (IllegalArgumentException | IllegalStateException error) {
@@ -116,7 +132,7 @@ public final class GameFunctions {
     }
 
     public static boolean startGame(@NotNull ServerLevel level, @NotNull GameMode gameMode, @NotNull MapEffect mapEffect, int timeTicks) {
-        return startBaiyu(level, mapEffect, timeTicks, null);
+        return startBaiyu(level, mapEffect, timeTicks, null, false, 0);
     }
 
     /** Called by TrainService once the modular train assembly and scenery chunks are ready. */
@@ -165,7 +181,7 @@ public final class GameFunctions {
         }
         List<ServerPlayer> readyPlayers = getReadyPlayerList(serverLevel);
         var trip = serverLevel.getData(ModAttachments.JOURNEY);
-        if (!validCast(readyPlayers.size(), trip.requested())) {
+        if (!validCast(readyPlayers.size(), trip.requested(), trip.practiceRequested())) {
             cancelStart(serverLevel, gameState);
             serverLevel.players().forEach(p -> p.displayClientMessage(Component.literal("准备区人数已变，白榆线未发车。"), true));
             return;

@@ -262,16 +262,17 @@ final class ScriptedCase implements PersonalTask {
             if (!allowed(id,option,false)) continue;
             var rule = JourneyLedger.rule(prefix+value);
             if (rule == null || rule.peer() == 0) needsCounterparty = false;
-            else if (absent.contains(rule.peer())) {
+            else if (absent.contains(rule.peer()) || !includes(rule.peer())) {
                 unavailable = job(rule.peer());
                 continue;
             }
             p.add(prefix+value,option.label,() -> answers.put(s.id,value));
         }
         if (!unavailable.isEmpty())
-            p.hint(unavailable+"缺席，相关交接暂停。可等候重连，或选择下方的收尾方式。");
-        if ((late || !unavailable.isEmpty()) && needsCounterparty && started(id))
-            p.add(prefix+"seal","对方未签，留存未决", () -> sealed.add(id));
+            p.hint(unavailable+"缺席或未参演，相关交接暂停。可等候重连，或选择下方的收尾方式。");
+        if (((late || !unavailable.isEmpty()) && needsCounterparty && started(id))
+                || (p.empty() && started(id)))
+            p.add(prefix+"seal", p.empty() ? "留存未决，收尾本步" : "对方未签，留存未决", () -> sealed.add(id));
         return p;
     }
 

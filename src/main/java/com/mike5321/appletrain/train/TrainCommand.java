@@ -118,18 +118,22 @@ public final class TrainCommand {
         root.executes(action(TrainCommand::status));
         root.then(literal("status").executes(action(TrainCommand::status)));
         root.then(side());
-        root.then(literal("editor").executes(action(i -> TrainConsole.openTool(i.player(), "templates", false))));
+        root.then(literal("editor").executes(action(i -> TrainConsole.openTool(i.player(), "console", false, ItemStack.EMPTY))));
         root.then(literal("workshop")
                 .then(literal("enter").executes(action(i -> Workshop.enter(i.player()))))
                 .then(literal("leave").executes(action(i -> Workshop.leave(i.player())))));
         root.then(literal("tool").executes(action(i -> {
             ServerPlayer p = i.player();
-            Workshop.selection(p);
-            if (!p.getInventory().contains(s -> s.is(ModItems.TRAIN_CONTROLLER)) && !p.addItem(new ItemStack(ModItems.TRAIN_CONTROLLER.get()))) {
+            if (!p.getInventory().contains(ModItems::isTrainWand) && !p.addItem(new ItemStack(ModItems.TRAIN_WAND.get()))) {
                 throw new IllegalStateException("背包已满");
             }
-            Workshop.select(p, Workshop.Selection.empty());
-            i.say("控制器右键选择两角，潜行右键取消");
+            if (Workshop.is(p.level())) {
+                Workshop.select(p, Workshop.Selection.empty());
+            } else {
+                i.data.arenaFirstCorner.remove(p.getUUID());
+                TrainNetwork.arenaGuide(p, i.data, i.data.editor.activePlanFor(p), null, 20 * 30);
+            }
+            i.say("已发放【场地与车厢标定杖】：潜行+滚轮切换模式，右键空气打开总控台");
         })));
         root.then(literal("demo")
                 .then(literal("expand").then(argument("site", BlockPosArgument.blockPos()).then(

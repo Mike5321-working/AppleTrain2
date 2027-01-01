@@ -64,7 +64,7 @@ public final class ModCreativeTabs {
             () -> CreativeModeTab.builder()
                     .title(Component.translatable("itemGroup." + AppleTrainMod.MOD_ID + ".tools"))
                     .withTabsBefore(EQUIPMENT_TAB.getId())
-                    .icon(() -> new ItemStack(ModItems.TRAIN_CONTROLLER.get()))
+                    .icon(() -> new ItemStack(ModItems.TRAIN_CONSOLE.get()))
                     .displayItems((params, output) -> {
                         for (Supplier<? extends Item> item : ModItems.TOOLS_TAB_ITEMS) {
                             output.accept(item.get());

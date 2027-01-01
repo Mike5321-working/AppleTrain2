@@ -475,4 +475,78 @@ public final class ModularTrainGameTests {
         }
         test.succeed();
     }
+
+    @GameTest(template = "empty", batch = "phase7_to_13")
+    public static void unifiedWandAndChecklistWorkflow(GameTestHelper test) {
+        // Verify consolidated 2-tool registration (Console + Wand) and wand mode cycling
+        var wand = new net.minecraft.world.item.ItemStack(com.mike5321.appletrain.registry.ModItems.TRAIN_WAND.get());
+        var console = new net.minecraft.world.item.ItemStack(com.mike5321.appletrain.registry.ModItems.TRAIN_CONSOLE.get());
+        test.assertTrue(com.mike5321.appletrain.registry.ModItems.isTrainWand(wand)
+                && !com.mike5321.appletrain.registry.ModItems.isTrainWand(console), "Wand predicate matches only TRAIN_WAND");
+        test.assertTrue(com.mike5321.appletrain.item.TrainToolItem.overworldMode(wand)
+                .equals(com.mike5321.appletrain.item.TrainToolItem.MODE_READY_AREA), "Default wand mode is ready_area");
+        String m1 = com.mike5321.appletrain.item.TrainToolItem.cycleOverworldMode(wand, 1);
+        String m2 = com.mike5321.appletrain.item.TrainToolItem.cycleOverworldMode(wand, 1);
+        String m3 = com.mike5321.appletrain.item.TrainToolItem.cycleOverworldMode(wand, 1);
+        test.assertTrue(com.mike5321.appletrain.item.TrainToolItem.MODE_LOBBY.equals(m1)
+                && com.mike5321.appletrain.item.TrainToolItem.MODE_TRAIN_ORIGIN.equals(m2)
+                && com.mike5321.appletrain.item.TrainToolItem.MODE_READY_AREA.equals(m3), "Wand mode cycles cleanly");
+
+        // Verify /appletrain:start test and /appletrain:story test commands parse cleanly
+        var dispatcher = test.getLevel().getServer().getCommands().getDispatcher();
+        var op = test.getLevel().getServer().createCommandSourceStack();
+        for (String cmd : List.of(
+                "appletrain:start test",
+                "appletrain:start test appletrain:harpy_express_day 5",
+                "appletrain:story test",
+                "appletrain:story test 2 15")) {
+            var parsed = dispatcher.parse(cmd, op);
+            test.assertTrue(parsed.getExceptions().isEmpty() && !parsed.getReader().canRead()
+                    && parsed.getContext().getCommand() != null, "Command failed to parse: " + cmd);
+        }
+
+        // Verify syncArenaForPlan + writeChecklist report all arena steps healthy when configured
+        var world = test.getLevel().getServer().overworld();
+        TrainData data = new TrainData(l -> l);
+        TrainTemplate car = TrainTemplate.car("c1", new TrainBox(new BlockPos(0, 80, 0), new BlockPos(15, 86, 8)))
+                .edit(new BlockPos(1, 2, 4), List.of(new TrainTemplate.Spawn(new BlockPos(3, 3, 4), 0)), List.of());
+        data.templates.put("c1", car);
+        TrainPlan plan = new TrainPlan("p1", 1, new BlockPos(0, 140, 64), List.of(new TrainPlan.Slot(List.of("c1"))), "");
+        data.plans.put("p1", plan);
+        data.selected = "p1";
+
+        BlockPos lobbyBlock = new BlockPos(0, 100, 0);
+        var map = world.getData(com.mike5321.appletrain.state.ModAttachments.MAP_VARIABLES);
+        var savedSpawn = map.getSpawnPos();
+        var savedObs = map.getSpectatorSpawnPos();
+        var savedReady = map.getReadyArea();
+        var savedPlay = map.getPlayArea();
+        var prevFloor = world.getBlockState(lobbyBlock.below());
+        var prevFeet = world.getBlockState(lobbyBlock);
+        var prevHead = world.getBlockState(lobbyBlock.above());
+        try {
+            world.setBlock(lobbyBlock.below(), Blocks.SMOOTH_STONE.defaultBlockState(), 3);
+            world.setBlock(lobbyBlock, Blocks.AIR.defaultBlockState(), 3);
+            world.setBlock(lobbyBlock.above(), Blocks.AIR.defaultBlockState(), 3);
+            LaunchSetup.syncArenaForPlan(world, data, plan);
+            map.setSpawnPos(new com.mike5321.appletrain.state.world.MapVariablesState.PosWithOrientation(
+                    Vec3.atBottomCenterOf(lobbyBlock), 0, 0));
+            map.setReadyArea(net.minecraft.world.phys.AABB.encapsulatingFullBlocks(
+                    lobbyBlock.offset(2, 0, -2), lobbyBlock.offset(6, 3, 2)));
+            CompoundTag check = new CompoundTag();
+            LaunchSetup.read(world, data).writeChecklist(world, data, plan, check);
+            test.assertTrue(check.getBoolean("Step1Ok") && check.getBoolean("Step2Ok") && check.getBoolean("Step3Ok"),
+                    "Checklist steps 1-3 must pass after syncArenaForPlan: "
+                            + check.getString("Step1Text") + " | " + check.getString("Step2Text") + " | " + check.getString("Step3Text"));
+        } finally {
+            world.setBlock(lobbyBlock.below(), prevFloor, 3);
+            world.setBlock(lobbyBlock, prevFeet, 3);
+            world.setBlock(lobbyBlock.above(), prevHead, 3);
+            map.setSpawnPos(savedSpawn);
+            map.setSpectatorSpawnPos(savedObs);
+            map.setReadyArea(savedReady);
+            map.setPlayArea(savedPlay);
+        }
+        test.succeed();
+    }
 }

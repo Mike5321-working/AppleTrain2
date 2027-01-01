@@ -34,20 +34,6 @@ final class ControlScreen extends Screen {
     private DispatchPanel dispatch;
     private EditorPanel editor;
     private CreatorPanel creator;
-    private final ControlPanel eventsPanel = new ControlPanel(this, "events", new CompoundTag(), "events") {
-        private final ConsoleTools tools = new ConsoleTools(this);
-        @Override String subtitle() {
-            return dispatch == null ? "" : dispatch.summary();
-        }
-        @Override void body(GuiGraphics g) {
-            if (dispatch != null && dispatch.data.contains("Run") && dispatch.data.contains("Zones")
-                    && dispatch.data.getBoolean("Ready") && !dispatch.data.getBoolean("Ended")) {
-                dispatch.renderZones(g, this);
-                gap();
-            }
-            tools.eventDirector(g);
-        }
-    };
     private ControlPanel submitting;
     private Runnable afterEdit;
     private int top, bottom, mx, my, drawingPage, ticks;
@@ -109,13 +95,25 @@ final class ControlScreen extends Screen {
 
     private static String toolKey(CompoundTag header) {
         String t = header.getString("Tool");
-        return t.isEmpty() ? "workshop" : t;
+        return t.isEmpty() ? "console" : t;
     }
 
     ControlScreen(CompoundTag header) {
         super(Component.translatable("gui.appletrain.tool." + toolKey(header)));
         tool = toolKey(header);
         admin = header.getBoolean("Admin");
+        applyDefaultTab(header.getString("DefaultTab"));
+    }
+
+    private void applyDefaultTab(String defaultTab) {
+        switch (defaultTab) {
+            case "templates" -> { requested = "edit"; requestedPage = 0; }
+            case "markers" -> { requested = "edit"; requestedPage = 1; }
+            case "formation" -> { requested = "edit"; requestedPage = 2; }
+            case "dispatch" -> { requested = "dispatch"; requestedPage = 0; }
+            case "rules" -> { requested = "create"; requestedPage = 1; }
+            default -> { requested = "create"; requestedPage = 0; }
+        }
     }
 
     boolean isAdmin() { return admin; }
@@ -202,42 +200,14 @@ final class ControlScreen extends Screen {
 
     private List<Page> buildPages() {
         var pages = new ArrayList<Page>();
-        switch (tool) {
-            case "workshop" -> {
-                if (creator != null) pages.add(new Page(creator, 0));
-            }
-            case "templates" -> {
-                if (editor != null) pages.add(new Page(editor, 0));
-            }
-            case "markers" -> {
-                if (editor != null) pages.add(new Page(editor, 1));
-            }
-            case "blueprint" -> {
-                if (editor != null) {
-                    pages.add(new Page(editor, 2));
-                    pages.add(new Page(editor, 4));
-                }
-            }
-            case "route" -> {
-                if (editor != null) pages.add(new Page(editor, 3));
-            }
-            case "dispatch" -> {
-                if (dispatch != null) pages.add(new Page(dispatch, 0));
-            }
-            case "events" -> {
-                if (editor != null && dispatch != null) pages.add(new Page(editor, 5));
-                if (dispatch != null) pages.add(new Page(eventsPanel, 0));
-            }
-            case "match" -> {
-                if (creator != null && dispatch != null) {
-                    pages.add(new Page(creator, 1));
-                    pages.add(new Page(creator, 2));
-                }
-            }
-            default -> {
-                if (creator != null) pages.add(new Page(creator, 0));
-            }
+        if (creator != null && dispatch != null) pages.add(new Page(creator, 0)); // 向导与开局
+        if (editor != null) {
+            pages.add(new Page(editor, 0)); // 模板管理
+            pages.add(new Page(editor, 1)); // 组件标记
+            pages.add(new Page(editor, 2)); // 列车编组（含一键发布与试车）
         }
+        if (dispatch != null) pages.add(new Page(dispatch, 0)); // 行车控制（含 NPC 副车与事件）
+        if (creator != null && dispatch != null) pages.add(new Page(creator, 1)); // 规则与工具
         return pages;
     }
 
