@@ -137,6 +137,31 @@ final class ScriptedCase implements PersonalTask {
         return true;
     }
 
+    @Override public Progress progress(int id) {
+        Step s=next(id);
+        if (s==null) return Progress.waitFor("心愿已收尾");
+        if (!started(id)) return Progress.first();
+        String blocker=blockedBy(s);
+        if (!blocker.isEmpty()) return Progress.waitFor(blocker+" · 可备案");
+        var expected=s==paths.get(id).getLast() ? contacts.get(id) : s.meet;
+        List<String> missing=new ArrayList<>();
+        for (int peer:expected)
+            if (includes(peer) && !pairs.contains(pair(id,peer))) missing.add(job(peer));
+        if (!missing.isEmpty()) return Progress.waitFor("待会面 · "+String.join("、",missing));
+        for (String ref:s.after) {
+            int peer=byKey.get(ref).actor;
+            if (includes(peer) && !answers.containsKey(ref)) return Progress.waitFor("待答复 · "+job(peer));
+        }
+        if (s.witness && !witnessed.contains(id)) return Progress.waitFor(rehearsal ? "待额外见证" : "待案外见证");
+        if (s.poll && vote==0) return new Progress(true,"等待行车表决",true);
+        for (int i=0;i<s.choices.size();i++) {
+            if (!allowed(id,s.choices.get(i),false)) continue;
+            var rule=JourneyLedger.rule(code+"_"+s.id+"_"+(i+1));
+            if (rule!=null && absent.contains(rule.peer())) return Progress.waitFor("交接暂停 · "+job(rule.peer())+"缺席");
+        }
+        return Progress.ready();
+    }
+
     private String waiting(Step s) {
         int id = s.actor;
         // A role cannot leave while someone else's required meeting with it is outstanding.

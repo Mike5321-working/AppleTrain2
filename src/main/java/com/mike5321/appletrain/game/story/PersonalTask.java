@@ -50,6 +50,13 @@ interface PersonalTask {
 
     /** Recomputed from presence after the reconnection window, never an authorisation. */
     default void absent(java.util.Set<Integer> ids) {}
+    /** Operational state only. Never copy a private prompt, reply or option into a host report. */
+    record Progress(boolean started, String step, boolean waitingPoll) {
+        static Progress ready() { return new Progress(true,"可继续行动",false); }
+        static Progress first() { return new Progress(false,"未发起",false); }
+        static Progress waitFor(String text) { return new Progress(true,text,false); }
+    }
+    Progress progress(int card);
     boolean includes(int card);
     boolean meet(int first, int second);
     Prompt prompt(int card, boolean late);

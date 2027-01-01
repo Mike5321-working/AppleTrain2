@@ -11,6 +11,8 @@ import com.mike5321.appletrain.entity.PlayerBodyEntity;
 import com.mike5321.appletrain.entity.SeatEntity;
 import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.game.GameFunctions;
+import com.mike5321.appletrain.game.story.HostDesk;
+import com.mike5321.appletrain.item.HostBookItem;
 import com.mike5321.appletrain.network.GunDropPayload;
 import com.mike5321.appletrain.network.PoisonOverlayPayload;
 import com.mike5321.appletrain.network.ShootMuzzleS2CPayload;
@@ -112,6 +114,10 @@ public final class Phase5MultiplayerGameTests {
     }
 
     private static TestClient connectTestClient(ServerLevel level, UUID uuid, String name, Vec3 pos, GameType mode) {
+        return connectTestClient(level,uuid,name,pos,mode,false);
+    }
+
+    private static TestClient connectTestClient(ServerLevel level, UUID uuid, String name, Vec3 pos, GameType mode, boolean operator) {
         CommonListenerCookie cookie = new CommonListenerCookie(
                 new GameProfile(uuid, name),
                 0,
@@ -119,7 +125,9 @@ public final class Phase5MultiplayerGameTests {
                 false,
                 ConnectionType.NEOFORGE
         );
-        ServerPlayer player = new ServerPlayer(level.getServer(), level, cookie.gameProfile(), cookie.clientInformation());
+        ServerPlayer player = operator ? new ServerPlayer(level.getServer(), level, cookie.gameProfile(), cookie.clientInformation()) {
+            @Override public int getPermissionLevel() { return 2; }
+        } : new ServerPlayer(level.getServer(), level, cookie.gameProfile(), cookie.clientInformation());
         Connection connection = new Connection(PacketFlow.SERVERBOUND);
         EmbeddedChannel channel = new EmbeddedChannel(connection);
         ChannelAttributes.setConnectionType(connection, ConnectionType.NEOFORGE);
@@ -1393,6 +1401,102 @@ public final class Phase5MultiplayerGameTests {
             helper.succeed();
         } finally {
             clock.setGameTime(start);
+            disconnectTestClients(level,clients);
+            resetWorldState(level);
+            trip.setNext(next);
+            trip.requestRehearsal(null);
+        }
+    }
+
+    @GameTest(template = "empty", batch = "baiyu_host", timeoutTicks = 400)
+    public static void hostBookIsPrivateAndCannotActForPassengers(GameTestHelper helper) {
+        var level=helper.getLevel();
+        var game=level.getData(ModAttachments.GAME_STATE);
+        var map=level.getData(ModAttachments.MAP_VARIABLES);
+        var trip=level.getData(ModAttachments.JOURNEY);
+        var clients=new ArrayList<TestClient>();
+        var at=Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(2,3,2)));
+        int next=trip.nextChapter();
+        var ready=map.getReadyArea();
+        var offset=map.getPlayAreaOffset();
+        var spec=map.getSpectatorSpawnPos();
+        try {
+            map.setReadyArea(new AABB(at.subtract(2,1,2),at.add(2,3,2)));
+            map.setPlayAreaOffset(Vec3i.ZERO);
+            map.setSpectatorSpawnPos(new MapVariablesState.PosWithOrientation(at,0,0));
+            clients.add(connectTestClient(level,UUID.randomUUID(),"Manager",at.add(5,0,0),GameType.ADVENTURE,true));
+            var host=clients.getFirst().player();
+            helper.assertTrue(HostDesk.request(host,0,0,0).contains("denied"),"Even a host needs the book");
+            host.getInventory().setItem(0,new ItemStack(ModItems.KEY.get()));
+            helper.assertTrue(HostBookItem.equip(host)==1 && HostBookItem.equip(host)==1
+                    && host.getInventory().countItem(ModItems.KEY.get())==1
+                    && host.getInventory().countItem(ModItems.HOST_BOOK.get())==1,"Re-equip without overwriting or duplicating");
+            long oldKey=HostDesk.request(host,0,0,0).getLong("revision");
+            for (int i=0;i<4;i++) clients.add(connectTestClient(level,UUID.randomUUID(),"Guest"+i,at,GameType.ADVENTURE,i==0));
+            var ordinary=clients.get(2).player();
+            ordinary.getInventory().setItem(0,new ItemStack(ModItems.HOST_BOOK.get()));
+            helper.assertTrue(HostDesk.request(ordinary,0,0,0).contains("denied"),"A book cannot grant permission");
+            HostDesk.request(host,HostDesk.START,202,oldKey);
+            helper.assertTrue(game.getGameStatus()==GameState.GameStatus.INACTIVE,"Stale cast cannot start");
+            var lobby=HostDesk.request(host,0,0,0);
+            helper.assertTrue(lobby.getInt("ready")==4 && !lobby.getBoolean("inside"),"Ready count excludes host");
+            HostDesk.request(host,HostDesk.START,202,lobby.getLong("revision"));
+            helper.assertTrue(game.getGameStatus()==GameState.GameStatus.STARTING,"Host starts B02");
+            host.teleportTo(at.x,at.y,at.z);
+            GameFunctions.initializeGame(level);
+            helper.assertTrue(game.getGameStatus()==GameState.GameStatus.INACTIVE && host.getMainHandItem().is(ModItems.HOST_BOOK.get()),
+                    "Moving into the cast during fade cancels launch before clearing inventories");
+            host.teleportTo(at.x+5,at.y,at.z);
+            HostDesk.request(host,HostDesk.START,202,lobby.getLong("revision"));
+            GameFunctions.initializeGame(level);
+            helper.assertTrue(host.isSpectator() && trip.size()==4 && trip.card(host.getUUID())==null,"Operator stays outside the cast");
+            var cast=new TreeMap<Integer,ServerPlayer>();
+            for (var c:clients.subList(1,5)) {
+                var p=c.player();
+                int id=trip.card(p.getUUID()).id();
+                cast.put(id,p);
+                equip(helper,trip,p);
+                helper.assertTrue(trip.act(p,"B02_"+id+"a_1"),"First step");
+            }
+            var first=clients.get(1).player();
+            var saved=first.getMainHandItem();
+            first.getInventory().setItem(first.getInventory().selected,new ItemStack(ModItems.HOST_BOOK.get()));
+            helper.assertTrue(HostDesk.request(first,0,0,0).contains("denied"),"Playing operators cannot inspect the case");
+            first.getInventory().setItem(first.getInventory().selected,saved);
+            var clerk=cast.get(7);
+            var buyer=cast.get(5);
+            trip.meet(buyer,clerk,false);
+            trip.meet(clerk,buyer,false);
+            helper.assertTrue(trip.act(clerk,"B02_7b_1"),"Preview");
+            String token=wallet(trip,clerk).getString("bill");
+            helper.assertTrue(trip.trade(clerk,token,true),"Send");
+            trip.locate(cast.get(6),8);
+            var panel=HostDesk.request(host,0,0,0);
+            long key=panel.getLong("revision");
+            var rows=panel.getList("rows",10);
+            helper.assertTrue(rows.size()==4 && rows.getCompound(0).getString("bill").contains("待签")
+                    && rows.getCompound(3).getString("invite").contains("待回应"),"Pending work and audience");
+            helper.assertFalse(panel.toString().contains(token) || panel.toString().contains("coins")
+                    || panel.toString().contains("token") || panel.toString().contains("history"),"No private data");
+            HostDesk.request(host,HostDesk.REMIND,5,key+1);
+            helper.assertFalse(trip.liveView(buyer).getString("notice").contains("主持人"),"Reject stale reminder");
+            HostDesk.request(host,HostDesk.REMIND,5,key);
+            helper.assertTrue(trip.liveView(buyer).getString("notice").contains("主持人")
+                    && !trip.liveView(clerk).getString("notice").contains("主持人")
+                    && HostDesk.request(host,HostDesk.REMIND,5,key).getString("feedback").contains("稍候")
+                    && wallet(trip,buyer).getString("bill").equals(token),"One private reminder, no signature");
+            level.getServer().getPlayerList().remove(clerk);
+            var after=HostDesk.request(host,HostDesk.READ,0,0).getList("rows",10);
+            helper.assertTrue(after.getCompound(2).getBoolean("offline") && after.getCompound(2).getInt("grace")==30
+                    && !after.getCompound(0).contains("bill"),"Offline grace and trade cancellation");
+            GameFunctions.finalizeGame(level);
+            helper.assertTrue(host.getMainHandItem().is(ModItems.HOST_BOOK.get())
+                    && !HostDesk.request(host,0,0,0).contains("rows"),"Handbook returns to a clean lobby");
+            helper.succeed();
+        } finally {
+            map.setReadyArea(ready);
+            map.setPlayAreaOffset(offset);
+            map.setSpectatorSpawnPos(spec);
             disconnectTestClients(level,clients);
             resetWorldState(level);
             trip.setNext(next);

@@ -146,7 +146,7 @@ public final class StateEventHandler {
                 // Late joiner (or reconnect into a new round they aren't part of): clean stale state & spectate
                 if (GameFunctions.isPlayerAliveAndSurvival(serverPlayer)) {
                     serverPlayer.setGameMode(net.minecraft.world.level.GameType.SPECTATOR);
-                    serverPlayer.getInventory().clearContent();
+                    com.mike5321.appletrain.item.HostBookItem.clearForLobby(serverPlayer);
                     serverPlayer.getData(ModAttachments.PLAYER_MOOD).reset();
                     serverPlayer.getData(ModAttachments.PLAYER_SHOP).reset();
                     serverPlayer.getData(ModAttachments.PLAYER_POISON).reset();

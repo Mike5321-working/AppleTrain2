@@ -1,4 +1,6 @@
 {
+  "item.appletrain.host_book": "主持人手册",
+  "item.appletrain.host_book.usage": "管理员专用 · 主手右键打开白榆线主持面板",
   "item.appletrain.story_prop": "职业道具",
   "item.appletrain.story_purse": "白榆钱袋",
   "announcement.goal.civilian": "保持安全，坚持到旅程结束。",

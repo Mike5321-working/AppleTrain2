@@ -40,6 +40,8 @@ public final class StoryCommand {
             if (view.contains("question")) tell(p,"slow · " + view.getString("slow") + "    go · " + view.getString("go"));
             return tell(p, "/appletrain:story meet <玩家>" + (view.getBoolean("rehearsal") ? "" : " · repair <玩家> · slow / go"));
         });
+        root.then(Commands.literal("host").requires(source -> source.hasPermission(2))
+                .executes(ctx -> com.mike5321.appletrain.item.HostBookItem.equip(ctx.getSource().getPlayerOrException())));
         root.then(Commands.literal("rehearsal").requires(source -> source.hasPermission(2))
                 .executes(ctx -> rehearse(ctx.getSource(), "A01"))
                 .then(Commands.argument("case", StringArgumentType.word())

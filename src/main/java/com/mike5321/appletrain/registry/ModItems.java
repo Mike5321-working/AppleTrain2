@@ -34,6 +34,7 @@ public final class ModItems {
     public static final List<Supplier<? extends Item>> EQUIPMENT_TAB_ITEMS = new ArrayList<>();
     public static final List<Supplier<? extends Item>> OPERATOR_TAB_ITEMS = new ArrayList<>();
 
+    public static final DeferredItem<Item> HOST_BOOK = ITEMS.register("host_book", com.mike5321.appletrain.item.HostBookItem::new);
     public static final DeferredItem<Item> STORY_PROP = register("story_prop", () -> new Item(new Item.Properties().stacksTo(10)));
     public static final DeferredItem<Item> STORY_PURSE = register("story_purse", () -> new Item(new Item.Properties().stacksTo(1)));
     public static final DeferredItem<Item> KEY = registerEquipment("key", () -> new KeyItem(new Item.Properties().stacksTo(1)));
@@ -62,6 +63,7 @@ public final class ModItems {
     public static final DeferredItem<Item> NOTE = registerEquipment("note", () -> new NoteItem(new Item.Properties().stacksTo(4)));
 
     static {
+        OPERATOR_TAB_ITEMS.add(HOST_BOOK);
         ResourceLocation navyDoorId = AppleTrainMod.id("navy_steel_door");
         ITEMS.addAlias(AppleTrainMod.id("small_train_door"), navyDoorId);
         ITEMS.addAlias(ResourceLocation.fromNamespaceAndPath("wathe", "small_train_door"), navyDoorId);

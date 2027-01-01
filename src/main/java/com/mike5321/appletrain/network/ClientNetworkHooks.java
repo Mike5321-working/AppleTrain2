@@ -54,7 +54,12 @@ public final class ClientNetworkHooks {
         handler.onTaskComplete();
     }
 
+    public static void onHostReport(CompoundTag data) {
+        handler.onHostReport(data);
+    }
+
     public interface Handler {
+        default void onHostReport(CompoundTag data) {}
         Handler NO_OP = new Handler() {};
 
         default void onSyncWorldState(@NotNull WorldStateKind kind, @NotNull CompoundTag data) {

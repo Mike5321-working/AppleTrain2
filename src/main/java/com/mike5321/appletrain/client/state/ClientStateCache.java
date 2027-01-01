@@ -341,7 +341,7 @@ public final class ClientStateCache {
         LocalPlayer localPlayer = minecraft.player;
         if (!prevGameRunning && gameState.isRunning() && localPlayer != null) {
             boolean isPsycho = localPlayer.getData(ModAttachments.PLAYER_PSYCHO).getPsychoTicks() > 0;
-            if (!isPsycho && gameState.getFade() > 0) {
+            if (!isPsycho && gameState.getFade() > 0 && !localPlayer.getMainHandItem().is(com.mike5321.appletrain.registry.ModItems.HOST_BOOK.get())) {
                 localPlayer.getInventory().selected = 8;
             }
         }
@@ -406,6 +406,11 @@ public final class ClientStateCache {
     }
 
     private static final class NetworkHandler implements ClientNetworkHooks.Handler {
+        @Override public void onHostReport(CompoundTag data) {
+            if (Minecraft.getInstance().screen instanceof com.mike5321.appletrain.client.gui.HostScreen screen)
+                screen.update(data);
+        }
+
         @Override
         public void onSyncWorldState(@NotNull WorldStateKind kind, @NotNull CompoundTag data) {
             ClientLevel level = getClientLevel();

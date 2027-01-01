@@ -14,7 +14,7 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
  * via NeoForge {@link RegisterPayloadHandlersEvent}.
  */
 public final class ModNetwork {
-    public static final String PROTOCOL_VERSION = "5";
+    public static final String PROTOCOL_VERSION = "6";
 
     private ModNetwork() {
     }
@@ -26,6 +26,8 @@ public final class ModNetwork {
     private static void onRegisterPayloads(final RegisterPayloadHandlersEvent event) {
         final PayloadRegistrar registrar = event.registrar(PROTOCOL_VERSION);
 
+        registrar.playToServer(HostRequest.TYPE, HostRequest.CODEC, HostRequest::handle);
+        registrar.playToClient(HostReport.TYPE, HostReport.CODEC, HostReport::handle);
         // ---- State, Skin & Server Config Sync Payloads ----
         registrar.playToClient(
                 SyncWorldStatePayload.TYPE,

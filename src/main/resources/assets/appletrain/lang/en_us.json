@@ -1,4 +1,6 @@
 {
+  "item.appletrain.host_book": "Host Ledger",
+  "item.appletrain.host_book.usage": "Operators only · Use in main hand to manage the journey",
   "item.appletrain.story_prop": "Journey prop",
   "item.appletrain.story_purse": "Baiyu purse",
   "announcement.goal.civilian": "Stay safe and survive till the end of the ride.",

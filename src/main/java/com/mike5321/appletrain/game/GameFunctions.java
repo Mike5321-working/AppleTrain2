@@ -125,6 +125,12 @@ public final class GameFunctions {
         List<ServerPlayer> readyPlayers = getReadyPlayerList(serverLevel);
 
         var journey = serverLevel.getData(ModAttachments.JOURNEY);
+        if (!journey.acceptHostRoster(readyPlayers)) {
+            journey.requestRehearsal(null);
+            gameState.setGameStatus(GameState.GameStatus.INACTIVE);
+            for (var p : serverLevel.players()) p.sendSystemMessage(Component.literal("准备名单变化，发车已取消。请主持人重新确认。"));
+            return;
+        }
         if (gameState.getGameMode() == ModGameModes.JOURNEY && (journey.requested() != null
                 ? readyPlayers.size() != journey.requested().cast().size() : readyPlayers.size() < 6 || readyPlayers.size() > 40)) {
             if (journey.requested() != null) {
@@ -272,7 +278,7 @@ public final class GameFunctions {
 
     public static void resetPlayer(@NotNull ServerPlayer player) {
         player.stopRiding();
-        player.getInventory().clearContent();
+        com.mike5321.appletrain.item.HostBookItem.clearForLobby(player);
         player.getData(ModAttachments.PLAYER_MOOD).reset();
         player.getData(ModAttachments.PLAYER_SHOP).reset();
         player.getData(ModAttachments.PLAYER_POISON).reset();

@@ -75,6 +75,7 @@ public final class ClientCompatVerifier {
             Class.forName("net.minecraft.client.renderer.LevelRenderer");
 
             verifyStoryControls();
+            verifyHostControls();
             if (sodiumLoaded) {
                 SodiumVerifier.verify();
             }
@@ -216,7 +217,51 @@ public final class ClientCompatVerifier {
         }
     }
 
-    private static Button storyButton(StoryScreen screen, String label) {
+    private static void verifyHostControls() {
+        var client=Minecraft.getInstance();
+        var book=client.getItemRenderer().getModel(new ItemStack(ModItems.HOST_BOOK.get()),null,null,0);
+        if (book==client.getModelManager().getMissingModel()) throw new AssertionError("Missing handbook");
+        var screen=new com.mike5321.appletrain.client.gui.HostScreen();
+        screen.init(client,320,240);
+        var lobby=new CompoundTag();
+        lobby.putBoolean("lobby",true);
+        lobby.putInt("ready",4);
+        screen.update(lobby);
+        storyButton(screen,"试演 A01").onPress();
+        storyButton(screen,"确认开局");
+        lobby=lobby.copy(); // Decode the next reply into its own tag.
+        lobby.putLong("revision",1);
+        screen.update(lobby);
+        if (storyButton(screen,"正式发车 · A").active) throw new AssertionError("Four cannot start a formal game");
+        var report=new CompoundTag();
+        var rows=new net.minecraft.nbt.ListTag();
+        for (int i=1;i<=40;i++) {
+            var r=new CompoundTag();
+            r.putInt("id",i);
+            r.putString("case","B"+(1+(i-1)%12));
+            r.putString("player","P"+i);
+            r.putString("job","职业");
+            r.putString("scene","案件");
+            r.putBoolean("offline",i==2);
+            rows.add(r);
+        }
+        report.put("rows",rows);
+        screen.update(report);
+        storyButton(screen,"案件总览 12");
+        storyButton(screen,"下一页").onPress();
+        storyButton(screen,"B12  案件").onPress();
+        storyButton(screen,"B12  职业 P12").onPress();
+        storyButton(screen,"提醒本人");
+        storyButton(screen,"需关注 1").onPress();
+        storyButton(screen,"B2  职业 P2").onPress();
+        if (storyButton(screen,"乘客离线").active) throw new AssertionError("Offline reminder");
+        storyButton(screen,"全部乘客 40").onPress();
+        for (var item:screen.children()) if (item instanceof Button b &&
+                (b.getX()<0 || b.getY()<0 || b.getRight()>320 || b.getBottom()>240)) throw new AssertionError("Host layout");
+        AppleTrainMod.LOGGER.info("[CompatVerify] Host handbook, launch confirmation, paging, case detail and reminders passed");
+    }
+
+    private static Button storyButton(net.minecraft.client.gui.screens.Screen screen, String label) {
         return screen.children().stream().filter(Button.class::isInstance).map(Button.class::cast)
                 .filter(b -> label.equals(b.getMessage().getString())).findFirst()
                 .orElseThrow(() -> new AssertionError("Missing button: "+label));

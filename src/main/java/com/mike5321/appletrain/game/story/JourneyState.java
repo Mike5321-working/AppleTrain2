@@ -21,7 +21,7 @@ import org.jetbrains.annotations.NotNull;
 import java.util.*;
 import static com.mike5321.appletrain.game.story.StoryBook.BOOK;
 
-/** Server-only ledger. Only view(owner) may leave the server. */
+/** Server-only ledger. Only filtered passenger and host projections leave the server. */
 public final class JourneyState implements INBTSerializable<CompoundTag> {
     private static final class Entry {
         final Card card;
@@ -62,7 +62,25 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
     public Card card(UUID id) { return seats.containsKey(id) ? seats.get(id).card : null; }
     public void setNext(int index) { next = Math.floorMod(index, BOOK.chapters().size()); }
 
-    public void requestRehearsal(Rehearsal trial) { requested = trial; }
+    private Set<UUID> expectedReady;
+    private int hostChapter;
+    public void requestRehearsal(Rehearsal trial) { requested = trial; expectedReady=null; }
+
+    void confirmHostRoster(List<ServerPlayer> ready,int selectedChapter) {
+        expectedReady=new HashSet<>();
+        ready.forEach(p->expectedReady.add(p.getUUID()));
+        hostChapter=selectedChapter;
+    }
+
+    /** A player can enter or leave the ready area during the three-second fade. */
+    public boolean acceptHostRoster(List<ServerPlayer> ready) {
+        if (expectedReady==null) return true;
+        var expected=expectedReady;
+        expectedReady=null;
+        if (ready.size()!=expected.size() || !ready.stream().allMatch(p->expected.contains(p.getUUID()))) return false;
+        if (requested==null) setNext(hostChapter);
+        return true;
+    }
     public Rehearsal requested() { return requested; }
     public boolean rehearsal() { return rehearsal; }
 
@@ -88,7 +106,91 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         }
     }
 
+    // Invalidates old clicks after a new deal or server restart, even if card numbers repeat.
+    private long hostRevision = UUID.randomUUID().getLeastSignificantBits();
+    private final Map<Integer,Long> remindedUntil=new HashMap<>();
+
+    long hostRevision() { return hostRevision; }
+    private void resetHost() {
+        hostRevision=UUID.randomUUID().getLeastSignificantBits();
+        remindedUntil.clear();
+        expectedReady=null;
+    }
+
+    String remind(ServerLevel level,int id,long revision) {
+        if (concluded || revision!=hostRevision) return "本趟已更换，请重新选择。";
+        ServerPlayer player=participant(level,id);
+        if (offline.containsKey(id) || !active(player)) return "对方不在线，未发送。";
+        long now=level.getGameTime();
+        if (remindedUntil.getOrDefault(id,0L)>now) return "刚提醒过这位乘客，请稍候。";
+        remindedUntil.put(id,now+300);
+        String text="主持人提醒 · 请按 G 查看行动、提醒和待签单据。";
+        contacts.notice(id,text,now);
+        flush(level);
+        player.sendSystemMessage(Component.literal("§6"+text));
+        return "已单独提醒 "+find(id).player;
+    }
+
+    /** Whitelist operational facts. Never forward a player's private view, answers or trade tokens. */
+    void writeHostReport(ServerLevel level,CompoundTag out) {
+        long now=level.getGameTime();
+        int remaining=level.getData(ModAttachments.GAME_TIME).getTime();
+        out.putLong("revision",hostRevision);
+        out.putInt("remaining",(remaining+19)/20);
+        out.putInt("delays",delays());
+        out.putString("title",book().code()+" · "+book().title()+(rehearsal ? "　试演" : "　正式局"));
+        if (voting) {
+            out.putInt("poll",pollNumber());
+            out.putInt("voted",(int)seats.values().stream().filter(e -> e.vote!=0).count());
+        }
+        var rows=new ListTag();
+        for (Entry e:seats.values().stream().sorted(Comparator.comparingInt(entry -> entry.card.id())).toList()) {
+            Card card=e.card;
+            int id=card.id();
+            CaseSlot slot=slot(e);
+            boolean done=complete(e);
+            var progress=slot!=null ? slot.task.progress(id) : PersonalTask.Progress.waitFor("查看人物卡");
+            var row=new CompoundTag();
+            row.putInt("id",id);
+            row.putString("case",new Rehearsal(chapter,card.scene()).code());
+            row.putString("scene",book().scenes().get(card.scene()-1));
+            row.putString("player",e.player);
+            row.putString("job",card.job());
+            row.putString("name",card.name());
+            row.putInt("room",card.room());
+            row.putBoolean("done",done);
+            row.putBoolean("started",progress.started());
+            row.putString("step",progress.step());
+            int idle=slot==null ? 0 : Math.max(0,slot.waitingSince-remaining)/20;
+            row.putInt("idle",idle);
+            row.putBoolean("stalled",!done && !progress.waitingPoll() && idle>=60);
+            if (slot!=null && slot.lateClose && !done) row.putBoolean("late",true);
+            if (remindedUntil.getOrDefault(id,0L)>now)
+                row.putInt("cooldown",seconds(remindedUntil.get(id),now));
+            if (offline.containsKey(id) || participant(level,id)==null) {
+                row.putBoolean("offline",true);
+                row.putInt("grace",seconds(offline.getOrDefault(id,now+600),now));
+            } else {
+                var bill=ledger==null ? null : ledger.bill(id);
+                if (bill!=null) {
+                    boolean sender=bill.rule.actor()==id;
+                    String text=!bill.sent ? "待本人核单" : sender ? "等 "+find(bill.rule.peer()).card.job()+" 签收"
+                            : "待签 · "+find(bill.rule.actor()).card.job();
+                    row.putString("bill",text+" "+seconds(bill.expires,now)+"s");
+                }
+                var invite=contacts.nextFor(id);
+                if (invite!=null) row.putString("invite",invite.kind().label+(invite.to()==id ? "待回应" : "已发出")
+                        +" · "+find(invite.other(id)).card.job()+" "+seconds(invite.expires(),now)+"s");
+                if (lostFriend(e)) row.putBoolean("transfer",true);
+            }
+            rows.add(row);
+        }
+        out.put("rows",rows);
+    }
+    private static int seconds(long until,long now) { return (int)Math.max(0,(until-now+19)/20); }
+
     public void begin(ServerLevel level, GameState game, List<ServerPlayer> players) {
+        resetHost();
         Rehearsal trial = requested;
         rehearsal = trial != null;
         requested = null;
@@ -879,6 +981,7 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
     }
 
     @Override public void deserializeNBT(@NotNull HolderLookup.Provider provider,@NotNull CompoundTag t) {
+        resetHost();
         seats.clear();
         contacts.clear();
         offline.clear();

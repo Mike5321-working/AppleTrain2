@@ -142,6 +142,11 @@ final class JourneyContacts {
         }
     }
 
+    Invite nextFor(int id) {
+        return pending.stream().filter(i -> i.to==id).findFirst()
+                .orElseGet(() -> pending.stream().filter(i -> i.from==id).findFirst().orElse(null));
+    }
+
     void project(int id, CompoundTag view, IntFunction<String> display) {
         var list=new ListTag();
         // Incoming first, then outgoing. Only either participant can see an invitation.

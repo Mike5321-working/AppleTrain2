@@ -203,6 +203,47 @@ final class ReunionCase implements PersonalTask {
         }
     }
 
+    @Override public Progress progress(int card) {
+        if (complete(card)) return Progress.waitFor("心愿已收尾");
+        if (blocked(card)) return Progress.waitFor("有人缺席 · 查看寻亲行动");
+        // Deliberately omit the meeting place, passphrase, answer, and publication scope.
+        return switch (card) {
+            case CLOCK -> {
+                if (place==Place.NONE) yield Progress.first();
+                if (permission!=Notice.OPEN || answer==Answer.WINDOW || answer==Answer.COUNTER) yield Progress.ready();
+                if (!arrived && route==Route.RELAY) yield Progress.waitFor("待会面 · 剧团领队");
+                if (!arrived && route==Route.BROTHER) yield Progress.waitFor("待会面 · 歌手");
+                yield Progress.waitFor("待答复 · 歌手");
+            }
+            case SINGER -> {
+                if (place==Place.NONE && !archived) yield new Progress(false,"待邀请 · 钟表匠",false);
+                if (archived || decision!=Decision.PENDING) yield Progress.ready();
+                if (route==Route.WAITING) yield Progress.first();
+                if (arrived) yield answer==Answer.WINDOW || answer==Answer.COUNTER
+                        ? Progress.waitFor("待核对 · 钟表匠") : Progress.ready();
+                yield Progress.waitFor(switch (route) {
+                    case RELAY -> service==Service.ESCORT ? "待转达 · 剧团领队" : "待会面 · 剧团领队";
+                    case EDITOR -> "待会面 · 报馆编辑";
+                    default -> "待会面 · 钟表匠";
+                });
+            }
+            case LEADER -> {
+                if (archived || route==Route.REFUSED || (arrived && service==Service.NONE)) yield Progress.ready();
+                if (!offered && service==Service.NONE) yield Progress.first();
+                if (route==Route.WAITING) yield Progress.waitFor("待答复 · 歌手");
+                if (service==Service.NONE || arrived) yield Progress.waitFor("待会面 · 歌手");
+                yield Progress.waitFor(route==Route.RELAY ? "待会面 · 钟表匠" : "等候陪同交接");
+            }
+            case EDITOR -> {
+                if (!consulted) yield Progress.first();
+                if (archived || instruction!=Notice.OPEN) yield Progress.ready();
+                if (route==Route.EDITOR && !arrived) yield Progress.waitFor("待会面 · 歌手");
+                yield Progress.waitFor("等待当事人答复");
+            }
+            default -> throw new IllegalArgumentException("Unknown card");
+        };
+    }
+
     private String reply() {
         return switch (decision) {
             case FAMILY -> "她愿意私下相认";

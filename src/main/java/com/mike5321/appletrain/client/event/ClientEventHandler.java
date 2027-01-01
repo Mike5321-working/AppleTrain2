@@ -237,6 +237,14 @@ public final class ClientEventHandler {
 
     private static void onInteractionKeyTriggered(InputEvent.InteractionKeyMappingTriggered event) {
         Minecraft minecraft = Minecraft.getInstance();
+        if (event.isUseItem() && minecraft.player!=null && minecraft.screen==null
+                && minecraft.player.getMainHandItem().is(ModItems.HOST_BOOK.get())) {
+            minecraft.setScreen(new com.mike5321.appletrain.client.gui.HostScreen());
+            minecraft.options.keyUse.setDown(false);
+            event.setSwingHand(false);
+            event.setCanceled(true);
+            return;
+        }
         if (event.isUseItem() && minecraft.player!=null && minecraft.screen==null && ClientStateCache.story.contains("wallet")) {
             var stack=minecraft.player.getMainHandItem();
             boolean purse=stack.is(ModItems.STORY_PURSE.get());

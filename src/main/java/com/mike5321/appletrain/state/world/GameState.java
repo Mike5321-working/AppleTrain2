@@ -300,7 +300,7 @@ public class GameState implements INBTSerializable<CompoundTag> {
 
                         if (this.getRole(player) == null) {
                             player.setGameMode(GameType.SPECTATOR);
-                            player.getInventory().clearContent();
+                            com.mike5321.appletrain.item.HostBookItem.clearForLobby(player);
                             player.getData(ModAttachments.PLAYER_MOOD).reset();
                             player.getData(ModAttachments.PLAYER_SHOP).reset();
                             player.getData(ModAttachments.PLAYER_POISON).reset();
