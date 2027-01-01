@@ -1,5 +1,6 @@
 package com.mike5321.appletrain.mixin.client;
 
+import com.mike5321.appletrain.client.cold.ColdClientController;
 import com.mike5321.appletrain.client.downed.DownedPoseMath;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.player.PlayerDownedState;
@@ -90,6 +91,21 @@ public class DownedPlayerRendererMixin {
             float stepPhase = downed.getActorDragStepPhase(partialTick);
             float stepBob = Math.abs(Mth.sin(stepPhase)) * 0.034f * Mth.clamp(crouch * 1.4f, 0f, 1f);
             poseStack.translate(0.0F, -0.14F * crouch + stepBob, 0.0F);
+        } else if (!downed.isDowned() && !downed.isRising()) {
+            boolean shovingOrHit = player.hasData(ModAttachments.PLAYER_SHOVE)
+                    && (player.getData(ModAttachments.PLAYER_SHOVE).isPushing()
+                    || player.getData(ModAttachments.PLAYER_SHOVE).isHitStaggering());
+            if (!shovingOrHit) {
+                float shiver = ColdClientController.getPlayerShiverIntensity(player, partialTick);
+                if (shiver > 0.02f) {
+                    float ph = (player.tickCount + partialTick) * 1.85f;
+                    float yawVib = (Mth.cos(ph * 1.75f) * 2.1f + Mth.sin(ph * 2.9f) * 0.9f) * shiver;
+                    float latVib = Mth.sin(ph * 2.3f) * 0.014f * shiver;
+                    poseStack.translate(latVib, 0.0F, 0.0F);
+                    poseStack.mulPose(Axis.YP.rotationDegrees(yawVib));
+                    poseStack.mulPose(Axis.XP.rotationDegrees(Math.min(6.5f, shiver * 3.8f)));
+                }
+            }
         }
 
         // Shove 3P body transforms (pusher forward weight-drive & victim directional recoil/stagger)

@@ -3,6 +3,7 @@ package com.mike5321.appletrain.client.event;
 import com.mike5321.appletrain.client.gui.StoryScreen;
 import com.mike5321.appletrain.registry.ModItems;
 import com.mike5321.appletrain.AppleTrainMod;
+import com.mike5321.appletrain.client.cold.ColdClientController;
 import com.mike5321.appletrain.client.downed.DownedClientController;
 import com.mike5321.appletrain.client.downed.DownedOverlayRenderer;
 import com.mike5321.appletrain.client.downed.DownedWorldEffects;
@@ -254,6 +255,7 @@ public final class ClientEventHandler {
             DownedClientController.tick(minecraft);
             DownedWorldEffects.tick(minecraft.level);
             StaminaClientController.tick(minecraft);
+            ColdClientController.tick(minecraft.player);
             ColdRenderer.tick(minecraft.player);
             if (minecraft.player != null) {
                 TimeRenderer.tick();
@@ -271,6 +273,7 @@ public final class ClientEventHandler {
         DownedClientController.clear();
         DownedWorldEffects.clear();
         StaminaClientController.clear();
+        ColdClientController.clear();
         ColdRenderer.clear();
         RoleNameRenderer.reset();
         TimeRenderer.reset();
@@ -348,6 +351,7 @@ public final class ClientEventHandler {
             mult *= DownedClientController.computeFovMultiplier(local);
             mult *= StaminaClientController.computeFovMultiplier();
             mult *= com.mike5321.appletrain.client.shove.ShoveClientController.computeFovMultiplier(local, partialTick);
+            mult *= ColdClientController.computeFovMultiplier(local, partialTick);
         }
         if (mult != 1f) {
             event.setNewFovModifier(event.getNewFovModifier() * mult);
@@ -381,17 +385,20 @@ public final class ClientEventHandler {
         }
         float partialTick = (float) event.getPartialTick();
 
-        // 1. V8 Downed / Drag / Rescue / Rising / Weakness + Low-Stamina Vertigo + Shove choreography
+        // 1. V8 Downed / Drag / Rescue / Rising / Weakness + Low-Stamina Vertigo + Shove + Cold Tremor & Shudder
         if (Minecraft.getInstance().options.getCameraType().isFirstPerson()) {
             float yawOff = DownedClientController.computeCameraYawOffsetDegrees(player, partialTick)
                     + StaminaClientController.computeCameraYawOffsetDegrees(partialTick)
-                    + com.mike5321.appletrain.client.shove.ShoveClientController.computeCameraYawOffsetDegrees(player, partialTick);
+                    + com.mike5321.appletrain.client.shove.ShoveClientController.computeCameraYawOffsetDegrees(player, partialTick)
+                    + ColdClientController.computeCameraYawOffsetDegrees(player, partialTick);
             float roll = DownedClientController.computeCameraRollDegrees(player, partialTick)
                     + StaminaClientController.computeCameraRollDegrees(partialTick)
-                    + com.mike5321.appletrain.client.shove.ShoveClientController.computeCameraRollDegrees(player, partialTick);
+                    + com.mike5321.appletrain.client.shove.ShoveClientController.computeCameraRollDegrees(player, partialTick)
+                    + ColdClientController.computeCameraRollDegrees(player, partialTick);
             float pitchOff = DownedClientController.computeCameraPitchOffsetDegrees(player, partialTick)
                     + StaminaClientController.computeCameraPitchOffsetDegrees(partialTick)
-                    + com.mike5321.appletrain.client.shove.ShoveClientController.computeCameraPitchOffsetDegrees(player, partialTick);
+                    + com.mike5321.appletrain.client.shove.ShoveClientController.computeCameraPitchOffsetDegrees(player, partialTick)
+                    + ColdClientController.computeCameraPitchOffsetDegrees(player, partialTick);
             if (yawOff != 0f) {
                 event.setYaw(event.getYaw() + yawOff);
             }

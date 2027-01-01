@@ -52,12 +52,38 @@ public final class ColdSystem {
             if (vars.advanceFreezing(before == ColdExposure.MAX && !state.isIncapacitated() && !state.isWeak())) {
                 player.hurt(new ExposureDamage(player), ColdExposure.DAMAGE);
             }
-            int interval = vars.getCold() >= ColdExposure.SEVERE ? 60 : vars.getCold() >= ColdExposure.SHIVER ? 30 : 40;
-            if (vars.getCold() >= ColdExposure.BREATH && (level.getGameTime() + player.getId() * 10L) % interval == 0) {
-                Vec3 mouth = player.getEyePosition().add(player.getLookAngle().scale(0.46)).add(0, -0.14, 0);
-                level.sendParticles(ModParticles.COLD_BREATH.get(), mouth.x, mouth.y, mouth.z,
-                        vars.getCold() >= ColdExposure.FROST && !vars.isWarming() ? 4 : 2, 0.04, 0.02, 0.04, 0.009);
+            float after = vars.getCold();
+            if (after > ColdExposure.BREATH && !vars.isWarming() && !player.isInvisible()) {
+                int interval = after >= ColdExposure.SEVERE ? 50 : after >= ColdExposure.SHIVER ? 30 : 40;
+                boolean justEnteredCold = before <= ColdExposure.BREATH;
+                if (justEnteredCold || (level.getGameTime() + player.getId() * 10L) % interval == 0) {
+                    emitColdBreath(level, player, after);
+                }
             }
+        }
+    }
+
+    private static void emitColdBreath(ServerLevel level, ServerPlayer player, float cold) {
+        Vec3 look = player.getLookAngle();
+        Vec3 mouth = player.getEyePosition().add(look.scale(0.40)).add(0, -0.16, 0);
+        Vec3 carry = player.getDeltaMovement();
+        double carryX = Math.clamp(carry.x * 0.35, -0.08, 0.08);
+        double carryY = Math.clamp(carry.y * 0.15, -0.02, 0.04);
+        double carryZ = Math.clamp(carry.z * 0.35, -0.08, 0.08);
+        int puffs = cold >= ColdExposure.SEVERE ? 5
+                : cold >= ColdExposure.SHIVER ? 4
+                : cold >= ColdExposure.FROST ? 3 : 2;
+        var rand = player.getRandom();
+        for (int i = 0; i < puffs; i++) {
+            double stagger = i * 0.045;
+            double px = mouth.x + look.x * stagger + (rand.nextDouble() - 0.5) * 0.05;
+            double py = mouth.y + look.y * stagger + (rand.nextDouble() - 0.5) * 0.035;
+            double pz = mouth.z + look.z * stagger + (rand.nextDouble() - 0.5) * 0.05;
+            double speed = 0.045 + rand.nextDouble() * 0.028;
+            double vx = look.x * speed + (rand.nextDouble() - 0.5) * 0.014 + carryX;
+            double vy = look.y * speed + 0.008 + rand.nextDouble() * 0.012 + carryY;
+            double vz = look.z * speed + (rand.nextDouble() - 0.5) * 0.014 + carryZ;
+            level.sendParticles(ModParticles.COLD_BREATH.get(), px, py, pz, 0, vx, vy, vz, 1.0);
         }
     }
 

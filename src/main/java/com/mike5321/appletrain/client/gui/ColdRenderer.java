@@ -1,5 +1,6 @@
 package com.mike5321.appletrain.client.gui;
 
+import com.mike5321.appletrain.client.cold.ColdClientController;
 import com.mike5321.appletrain.config.ClientConfig;
 import com.mike5321.appletrain.game.ColdExposure;
 import com.mike5321.appletrain.registry.ModSounds;
@@ -46,7 +47,7 @@ public final class ColdRenderer {
         float cold = vars.getCold();
         if (soundDelay > 0) soundDelay--;
         if (reliefDelay > 0) reliefDelay--;
-        if (vars.isWarming() && !warming && cold >= ColdExposure.BREATH - 3 && reliefDelay == 0) {
+        if (vars.isWarming() && !warming && cold >= ColdExposure.RELIEF && reliefDelay == 0) {
             reliefTicks = 55;
             reliefDelay = 100;
             player.playSound(ModSounds.COLD_RELIEF.get(), 0.75f, 1f);
@@ -55,6 +56,7 @@ public final class ColdRenderer {
         if (!warming && cold >= ColdExposure.SHIVER && !player.getData(ModAttachments.PLAYER_DOWNED).isIncapacitated()
                 && soundDelay == 0) {
             player.playSound(ModSounds.COLD_CHILL.get(), 0.72f, 0.92f + player.getRandom().nextFloat() * 0.15f);
+            ColdClientController.triggerChillShudder(cold >= ColdExposure.SEVERE ? 1.0f : 0.68f, player.getRandom());
             soundDelay = (cold >= ColdExposure.SEVERE ? 240 : 140) + player.getRandom().nextInt(60);
         }
         if (!warming) reliefTicks = 0;
@@ -79,10 +81,12 @@ public final class ColdRenderer {
         float alpha = Mth.lerp(pt, previousFrost, frost);
         if (alpha > 0.005f) {
             float danger = Mth.clamp((cold - ColdExposure.SEVERE) / 20f, 0f, 1f);
+            float shudder = warming ? 0f : ColdClientController.getShudderEnvelope(pt);
             if (downed.isIncapacitated()) alpha *= 0.85f;
-            if (!warming && danger > 0) {
+            if (!warming && (danger > 0 || shudder > 0.05f)) {
                 float breath = 0.5f + 0.5f * Mth.cos((player.tickCount + pt) * Mth.TWO_PI / 60f);
-                int edge = ((int) (danger * (80 + breath * 40)) << 24) | 0x143555;
+                int edgeAlpha = Mth.clamp((int) (danger * (80 + breath * 40) + shudder * 34f), 0, 145);
+                int edge = (edgeAlpha << 24) | 0x143555;
                 graphics.fillGradient(0, 0, w, h / 2, edge, 0x00143555);
                 graphics.fillGradient(0, h / 2, w, h, 0x00143555, edge);
             }

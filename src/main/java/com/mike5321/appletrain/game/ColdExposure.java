@@ -3,7 +3,8 @@ package com.mike5321.appletrain.game;
 /** Gameplay units per half-second sample, not degrees Celsius. */
 public final class ColdExposure {
     public static final int SAMPLE_TICKS = 10;
-    public static final int BREATH = 20;
+    public static final int BREATH = 0;
+    public static final int RELIEF = 17;
     public static final int FROST = 40;
     public static final int SHIVER = 60;
     public static final int SEVERE = 80;

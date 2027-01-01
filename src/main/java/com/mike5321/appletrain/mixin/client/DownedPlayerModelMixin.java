@@ -1,5 +1,6 @@
 package com.mike5321.appletrain.mixin.client;
 
+import com.mike5321.appletrain.client.cold.ColdClientController;
 import com.mike5321.appletrain.client.downed.DownedPoseMath;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.player.PlayerDownedState;
@@ -338,107 +339,142 @@ public abstract class DownedPlayerModelMixin<T extends LivingEntity> extends Hum
             }
         }
         // =========================================================================
-        // 5. IN-GAME SHOVE 3P (Two-handed shove thrust + directional victim hit stagger)
+        // 5. IN-GAME SHOVE 3P & COLD EXPOSURE 3P / F5
         // =========================================================================
-        else if (player.hasData(ModAttachments.PLAYER_SHOVE)) {
-            var shove = player.getData(ModAttachments.PLAYER_SHOVE);
-            if (shove.isPushing()) {
-                modified = true;
-                float p = shove.getPushProgress(pt);
-                // Crisp fast wind-up (0..0.09) -> explosive thrust peaking at tick 2.5..5 (0.06..0.22) -> smooth recovery (0.44..1.0)
-                float coil = DownedPoseMath.smoothstep(0.0f, 0.08f, p)
-                        * (1.0f - DownedPoseMath.smoothstep(0.08f, 0.16f, p));
-                float thrust = DownedPoseMath.smoothstep(0.06f, 0.21f, p)
-                        * (1.0f - DownedPoseMath.smoothstep(0.44f, 1.0f, p));
-                float poseW = Mth.clamp(coil + thrust * 1.15f, 0.0f, 1.0f);
+        else {
+            boolean shoveHandled = false;
+            if (player.hasData(ModAttachments.PLAYER_SHOVE)) {
+                var shove = player.getData(ModAttachments.PLAYER_SHOVE);
+                if (shove.isPushing()) {
+                    shoveHandled = true;
+                    modified = true;
+                    float p = shove.getPushProgress(pt);
+                    // Crisp fast wind-up (0..0.09) -> explosive thrust peaking at tick 2.5..5 (0.06..0.22) -> smooth recovery (0.44..1.0)
+                    float coil = DownedPoseMath.smoothstep(0.0f, 0.08f, p)
+                            * (1.0f - DownedPoseMath.smoothstep(0.08f, 0.16f, p));
+                    float thrust = DownedPoseMath.smoothstep(0.06f, 0.21f, p)
+                            * (1.0f - DownedPoseMath.smoothstep(0.44f, 1.0f, p));
+                    float poseW = Mth.clamp(coil + thrust * 1.15f, 0.0f, 1.0f);
 
-                // Hip-hinged forward torso lean (shifts shoulders forward/down so waist stays seamlessly connected to hips!)
-                float torsoLean = Mth.clamp(-0.06f * coil + 0.22f * thrust, -0.10f, 0.30f);
-                float hipShiftZ = 12.0f * Mth.sin(torsoLean);
-                float hipDropY = 12.0f * (1.0f - Mth.cos(torsoLean));
-                this.body.xRot = Mth.lerp(poseW, this.body.xRot, torsoLean);
-                this.body.y = hipDropY;
-                this.body.z = -hipShiftZ;
-                this.body.yRot += 0.10f * thrust;
-                this.head.y = hipDropY;
-                this.head.z = -hipShiftZ;
-                this.head.xRot = Mth.lerp(poseW, this.head.xRot, this.head.xRot - 0.10f * thrust);
+                    // Hip-hinged forward torso lean (shifts shoulders forward/down so waist stays seamlessly connected to hips!)
+                    float torsoLean = Mth.clamp(-0.06f * coil + 0.22f * thrust, -0.10f, 0.30f);
+                    float hipShiftZ = 12.0f * Mth.sin(torsoLean);
+                    float hipDropY = 12.0f * (1.0f - Mth.cos(torsoLean));
+                    this.body.xRot = Mth.lerp(poseW, this.body.xRot, torsoLean);
+                    this.body.y = hipDropY;
+                    this.body.z = -hipShiftZ;
+                    this.body.yRot += 0.10f * thrust;
+                    this.head.y = hipDropY;
+                    this.head.z = -hipShiftZ;
+                    this.head.xRot = Mth.lerp(poseW, this.head.xRot, this.head.xRot - 0.10f * thrust);
 
-                // Two-handed arms: snappy coil then punch straight forward with palms converging slightly
-                float armX = -0.62f * coil + (-1.58f) * thrust;
-                float leftArmTargetX = armX + 0.05f * thrust;
-                float rightArmTargetX = armX - 0.06f * thrust;
-                this.leftArm.xRot = Mth.lerp(poseW, this.leftArm.xRot, leftArmTargetX);
-                this.rightArm.xRot = Mth.lerp(poseW, this.rightArm.xRot, rightArmTargetX);
-                this.leftArm.yRot = Mth.lerp(poseW, this.leftArm.yRot, -0.16f * coil + 0.24f * thrust);
-                this.rightArm.yRot = Mth.lerp(poseW, this.rightArm.yRot, 0.16f * coil - 0.24f * thrust);
-                this.leftArm.zRot = Mth.lerp(poseW, this.leftArm.zRot, -0.24f * coil - 0.08f * thrust);
-                this.rightArm.zRot = Mth.lerp(poseW, this.rightArm.zRot, 0.24f * coil + 0.08f * thrust);
-                this.leftArm.y = 2.0f + hipDropY;
-                this.rightArm.y = 2.0f + hipDropY;
-                this.leftArm.z = -hipShiftZ + 0.4f * coil - 1.1f * thrust;
-                this.rightArm.z = -hipShiftZ + 0.4f * coil - 1.5f * thrust;
+                    // Two-handed arms: snappy coil then punch straight forward with palms converging slightly
+                    float armX = -0.62f * coil + (-1.58f) * thrust;
+                    float leftArmTargetX = armX + 0.05f * thrust;
+                    float rightArmTargetX = armX - 0.06f * thrust;
+                    this.leftArm.xRot = Mth.lerp(poseW, this.leftArm.xRot, leftArmTargetX);
+                    this.rightArm.xRot = Mth.lerp(poseW, this.rightArm.xRot, rightArmTargetX);
+                    this.leftArm.yRot = Mth.lerp(poseW, this.leftArm.yRot, -0.16f * coil + 0.24f * thrust);
+                    this.rightArm.yRot = Mth.lerp(poseW, this.rightArm.yRot, 0.16f * coil - 0.24f * thrust);
+                    this.leftArm.zRot = Mth.lerp(poseW, this.leftArm.zRot, -0.24f * coil - 0.08f * thrust);
+                    this.rightArm.zRot = Mth.lerp(poseW, this.rightArm.zRot, 0.24f * coil + 0.08f * thrust);
+                    this.leftArm.y = 2.0f + hipDropY;
+                    this.rightArm.y = 2.0f + hipDropY;
+                    this.leftArm.z = -hipShiftZ + 0.4f * coil - 1.1f * thrust;
+                    this.rightArm.z = -hipShiftZ + 0.4f * coil - 1.5f * thrust;
 
-                // Athletic braced lunge stride
-                this.leftLeg.xRot = Mth.lerp(thrust * 0.85f, this.leftLeg.xRot, -0.32f);
-                this.rightLeg.xRot = Mth.lerp(thrust * 0.85f, this.rightLeg.xRot, 0.28f);
-                this.leftLeg.z = -0.7f * thrust;
-                this.rightLeg.z = 0.7f * thrust;
-            } else if (shove.isHitStaggering()) {
-                modified = true;
-                float h = shove.getHitProgress(pt);
-                float effBodyYaw = Mth.rotLerp(pt, player.yBodyRotO, player.yBodyRot);
-                float bodyYawRad = effBodyYaw * Mth.DEG_TO_RAD;
-                float fwdX = -Mth.sin(bodyYawRad);
-                float fwdZ = Mth.cos(bodyYawRad);
-                float rightX = -Mth.cos(bodyYawRad);
-                float rightZ = -Mth.sin(bodyYawRad);
-                float front = Mth.clamp(-(shove.getHitDirX() * fwdX + shove.getHitDirZ() * fwdZ), -1.0f, 1.0f);
-                float side = Mth.clamp(shove.getHitDirX() * rightX + shove.getHitDirZ() * rightZ, -1.0f, 1.0f);
+                    // Athletic braced lunge stride
+                    this.leftLeg.xRot = Mth.lerp(thrust * 0.85f, this.leftLeg.xRot, -0.32f);
+                    this.rightLeg.xRot = Mth.lerp(thrust * 0.85f, this.rightLeg.xRot, 0.28f);
+                    this.leftLeg.z = -0.7f * thrust;
+                    this.rightLeg.z = 0.7f * thrust;
+                } else if (shove.isHitStaggering()) {
+                    shoveHandled = true;
+                    modified = true;
+                    float h = shove.getHitProgress(pt);
+                    float effBodyYaw = Mth.rotLerp(pt, player.yBodyRotO, player.yBodyRot);
+                    float bodyYawRad = effBodyYaw * Mth.DEG_TO_RAD;
+                    float fwdX = -Mth.sin(bodyYawRad);
+                    float fwdZ = Mth.cos(bodyYawRad);
+                    float rightX = -Mth.cos(bodyYawRad);
+                    float rightZ = -Mth.sin(bodyYawRad);
+                    float front = Mth.clamp(-(shove.getHitDirX() * fwdX + shove.getHitDirZ() * fwdZ), -1.0f, 1.0f);
+                    float side = Mth.clamp(shove.getHitDirX() * rightX + shove.getHitDirZ() * rightZ, -1.0f, 1.0f);
 
-                float imp = com.mike5321.appletrain.client.shove.ShoveClientController.impactImpulse(h);
-                float catchW = DownedPoseMath.smoothstep(0.18f, 0.44f, h)
-                        * (1.0f - DownedPoseMath.smoothstep(0.62f, 1.0f, h));
-                float poseW = Mth.clamp(imp * 1.15f + catchW * 0.85f, 0.0f, 1.0f);
+                    float imp = com.mike5321.appletrain.client.shove.ShoveClientController.impactImpulse(h);
+                    float catchW = DownedPoseMath.smoothstep(0.18f, 0.44f, h)
+                            * (1.0f - DownedPoseMath.smoothstep(0.62f, 1.0f, h));
+                    float poseW = Mth.clamp(imp * 1.15f + catchW * 0.85f, 0.0f, 1.0f);
 
-                // Head whip on impact, then nod forward to regain balance
-                float headKick = front >= 0f ? (-0.36f * imp + 0.18f * catchW) : (-0.24f * imp + 0.30f * catchW);
-                this.head.xRot += headKick;
-                this.head.yRot -= side * 0.28f * imp;
-                this.head.zRot -= side * 0.16f * imp;
+                    // Head whip on impact, then nod forward to regain balance
+                    float headKick = front >= 0f ? (-0.36f * imp + 0.18f * catchW) : (-0.24f * imp + 0.30f * catchW);
+                    this.head.xRot += headKick;
+                    this.head.yRot -= side * 0.28f * imp;
+                    this.head.zRot -= side * 0.16f * imp;
 
-                // Hip-hinged subtle torso recoil complementing PlayerRenderer body rotation (zero waist gap)
-                float bodyLean = -0.10f * front * imp + 0.07f * catchW;
-                float hipShiftZ = 12.0f * Mth.sin(bodyLean);
-                float hipDropY = 12.0f * (1.0f - Mth.cos(bodyLean));
-                this.body.xRot += bodyLean;
-                this.body.y = hipDropY;
-                this.body.z = -hipShiftZ;
-                this.head.y = hipDropY;
-                this.head.z = -hipShiftZ;
-                this.leftArm.y = 2.0f + hipDropY;
-                this.leftArm.z = -hipShiftZ;
-                this.rightArm.y = 2.0f + hipDropY;
-                this.rightArm.z = -hipShiftZ;
+                    // Hip-hinged subtle torso recoil complementing PlayerRenderer body rotation (zero waist gap)
+                    float bodyLean = -0.10f * front * imp + 0.07f * catchW;
+                    float hipShiftZ = 12.0f * Mth.sin(bodyLean);
+                    float hipDropY = 12.0f * (1.0f - Mth.cos(bodyLean));
+                    this.body.xRot += bodyLean;
+                    this.body.y = hipDropY;
+                    this.body.z = -hipShiftZ;
+                    this.head.y = hipDropY;
+                    this.head.z = -hipShiftZ;
+                    this.leftArm.y = 2.0f + hipDropY;
+                    this.leftArm.z = -hipShiftZ;
+                    this.rightArm.y = 2.0f + hipDropY;
+                    this.rightArm.z = -hipShiftZ;
 
-                // Arms fling outward & upward on impact, then sweep wide/down to steady balance
-                float armLift = (front >= 0f ? -1.16f : -1.32f) * imp + (-0.42f) * catchW;
-                float flare = 0.62f * imp + 0.28f * catchW;
-                float sideAsym = side * 0.22f * imp;
-                this.leftArm.xRot = Mth.lerp(poseW, this.leftArm.xRot, armLift + sideAsym);
-                this.rightArm.xRot = Mth.lerp(poseW, this.rightArm.xRot, armLift - sideAsym - 0.10f * imp);
-                this.leftArm.zRot = Mth.lerp(poseW, this.leftArm.zRot, -flare - Math.max(0f, side) * 0.25f * imp);
-                this.rightArm.zRot = Mth.lerp(poseW, this.rightArm.zRot, flare + Math.max(0f, -side) * 0.25f * imp);
-                this.leftArm.yRot = Mth.lerp(poseW, this.leftArm.yRot, -0.22f * imp);
-                this.rightArm.yRot = Mth.lerp(poseW, this.rightArm.yRot, 0.22f * imp);
+                    // Arms fling outward & upward on impact, then sweep wide/down to steady balance
+                    float armLift = (front >= 0f ? -1.16f : -1.32f) * imp + (-0.42f) * catchW;
+                    float flare = 0.62f * imp + 0.28f * catchW;
+                    float sideAsym = side * 0.22f * imp;
+                    this.leftArm.xRot = Mth.lerp(poseW, this.leftArm.xRot, armLift + sideAsym);
+                    this.rightArm.xRot = Mth.lerp(poseW, this.rightArm.xRot, armLift - sideAsym - 0.10f * imp);
+                    this.leftArm.zRot = Mth.lerp(poseW, this.leftArm.zRot, -flare - Math.max(0f, side) * 0.25f * imp);
+                    this.rightArm.zRot = Mth.lerp(poseW, this.rightArm.zRot, flare + Math.max(0f, -side) * 0.25f * imp);
+                    this.leftArm.yRot = Mth.lerp(poseW, this.leftArm.yRot, -0.22f * imp);
+                    this.rightArm.yRot = Mth.lerp(poseW, this.rightArm.yRot, 0.22f * imp);
 
-                // Quick stumbling catch-step in the legs
-                float stumble = Mth.sin(h * Mth.PI * 2.2f) * (1.0f - DownedPoseMath.smoothstep(0.55f, 1.0f, h));
-                float dirSign = front >= 0f ? 1.0f : -1.0f;
-                this.leftLeg.xRot += (0.38f * imp + 0.34f * stumble) * dirSign;
-                this.rightLeg.xRot += (-0.34f * imp - 0.34f * stumble) * dirSign;
-                this.leftLeg.zRot -= 0.11f * catchW;
-                this.rightLeg.zRot += 0.11f * catchW;
+                    // Quick stumbling catch-step in the legs
+                    float stumble = Mth.sin(h * Mth.PI * 2.2f) * (1.0f - DownedPoseMath.smoothstep(0.55f, 1.0f, h));
+                    float dirSign = front >= 0f ? 1.0f : -1.0f;
+                    this.leftLeg.xRot += (0.38f * imp + 0.34f * stumble) * dirSign;
+                    this.rightLeg.xRot += (-0.34f * imp - 0.34f * stumble) * dirSign;
+                    this.leftLeg.zRot -= 0.11f * catchW;
+                    this.rightLeg.zRot += 0.11f * catchW;
+                }
+            }
+            if (!shoveHandled) {
+                float shiver = ColdClientController.getPlayerShiverIntensity(player, pt);
+                boolean rubbing = ColdClientController.isLocalPlayerRubbing(player, pt);
+                if ((shiver > 0.02f || rubbing) && this.attackTime <= 0.01f && !player.isUsingItem()) {
+                    modified = true;
+                    float rubBlend = rubbing ? ColdClientController.getRubBlend(pt) : 0f;
+                    if (rubBlend > 0.02f) {
+                        float rubStroke = Mth.sin(ColdClientController.getRubPhase(pt)) * 0.14f * rubBlend;
+                        this.leftArm.xRot = Mth.lerp(rubBlend, this.leftArm.xRot, -0.82f - rubStroke);
+                        this.leftArm.yRot = Mth.lerp(rubBlend, this.leftArm.yRot, 0.44f);
+                        this.leftArm.zRot = Mth.lerp(rubBlend, this.leftArm.zRot, -0.10f);
+                        this.rightArm.xRot = Mth.lerp(rubBlend, this.rightArm.xRot, -0.82f + rubStroke);
+                        this.rightArm.yRot = Mth.lerp(rubBlend, this.rightArm.yRot, -0.44f);
+                        this.rightArm.zRot = Mth.lerp(rubBlend, this.rightArm.zRot, 0.10f);
+                    }
+                    if (shiver > 0.02f) {
+                        float ph = ageInTicks * 1.9f;
+                        float armJitterX = Mth.sin(ph * 1.8f) * 0.055f * shiver;
+                        float armJitterZ = Mth.cos(ph * 2.3f) * 0.045f * shiver;
+                        float headJitter = Mth.sin(ph * 2.1f + 0.7f) * 0.032f * shiver;
+                        float hunch = Math.min(0.18f, shiver * 0.11f);
+                        this.head.xRot += hunch * 0.6f;
+                        this.head.yRot += headJitter;
+                        this.leftArm.xRot += armJitterX - hunch * 0.5f;
+                        this.leftArm.zRot += armJitterZ - hunch * 0.35f;
+                        this.rightArm.xRot -= armJitterX + hunch * 0.5f;
+                        this.rightArm.zRot -= armJitterZ - hunch * 0.35f;
+                    }
+                }
             }
         }
 

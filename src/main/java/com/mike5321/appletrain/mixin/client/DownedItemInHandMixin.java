@@ -1,9 +1,9 @@
 package com.mike5321.appletrain.mixin.client;
 
+import com.mike5321.appletrain.client.cold.ColdClientController;
 import com.mike5321.appletrain.client.downed.DownedClientController;
 import com.mike5321.appletrain.client.downed.DownedPoseMath;
 import com.mike5321.appletrain.client.downed.DownedWorldEffects;
-import com.mike5321.appletrain.config.ClientConfig;
 import com.mike5321.appletrain.game.ColdExposure;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.player.PlayerDownedState;
@@ -445,33 +445,40 @@ public abstract class DownedItemInHandMixin {
             }
         }
 
-        // Keep shivers out of the camera. Idle hands meet, rub and drop back below the frame.
-        var vars = player.getData(ModAttachments.PLAYER_VARS);
-        if (vars.getCold() >= ColdExposure.FROST && !vars.isWarming() && !downed.isWeak()
-                && !player.swinging && !player.isUsingItem() && !player.isSprinting() && !player.isInvisible()
-                && !player.isSpectator() && !player.isCreative() && !ClientConfig.isScreenShakeDisabled()) {
-            boolean severe = vars.getCold() >= ColdExposure.SEVERE;
-            boolean shivering = vars.getCold() >= ColdExposure.SHIVER;
-            float cycle = t % (shivering ? 4.5f : 8f);
-            float shake = shivering ? Mth.sin(40f * t) * (severe ? 0.004f : 0.009f)
-                    * Math.max(0, 1 - Math.abs(cycle - 1) * 1.6f) : 0;
-            if (cycle < 2.3f && player.getMainHandItem().isEmpty() && player.getOffhandItem().isEmpty()
-                    && player.getDeltaMovement().horizontalDistanceSqr() < 0.001 && mc.screen == null) {
-                float lift = DownedPoseMath.smoothstep(0, 0.48f, cycle)
-                        * (1 - DownedPoseMath.smoothstep(1.77f, 2.3f, cycle));
-                float rub = Mth.sin(cycle * (severe ? 7f : 14f)) * 0.042f * lift;
-                float x = Mth.lerp(lift, 0.38f, 0.081f);
-                float y = Mth.lerp(lift, -0.52f, severe ? -0.22f : -0.16f) + shake;
-                for (int side = -1; side <= 1; side += 2) {
-                    appletrain$renderFixedVanillaArm(poseStack, buffer, packedLight, player, side < 0,
-                            new Vector3f(side * 0.40f, -0.39f, -0.04f),
-                            new Vector3f(side * x + shake, y + side * rub, -0.54f + side * rub * 0.6f), 0.155f);
-                }
-                buffer.endBatch();
-                ci.cancel();
-            } else if (shake != 0) {
-                poseStack.translate(shake, shake * 0.55f, 0);
-            }
+        // =========================================================================
+        // 5. COLD EXPOSURE 1P: Smooth sprint-safe hand rubbing + progressive tremor & chill shudders
+        // =========================================================================
+        float rubBlend = ColdClientController.getRubBlend(partialTick);
+        Vector3f coldShake = new Vector3f();
+        ColdClientController.computeHandShakeOffset(player, partialTick, coldShake);
+        float coldRoll = ColdClientController.computeHandShakeRollDegrees(player, partialTick);
+
+        if (rubBlend > 0.005f) {
+            var vars = player.getData(ModAttachments.PLAYER_VARS);
+            float severeT = Mth.clamp((vars.getCold() - ColdExposure.SEVERE) / (float) (ColdExposure.MAX - ColdExposure.SEVERE), 0f, 1f);
+            float rubPhase = ColdClientController.getRubPhase(partialTick);
+            float rub = Mth.sin(rubPhase) * (0.042f + severeT * 0.008f) * rubBlend;
+            float pressZ = Mth.cos(rubPhase) * 0.024f * rubBlend;
+
+            float targetX = Mth.lerp(severeT, 0.081f, 0.068f);
+            float targetY = Mth.lerp(severeT, -0.165f, -0.205f);
+            float rightX = Mth.lerp(rubBlend, 0.36f, targetX);
+            float leftX = Mth.lerp(rubBlend, -0.38f, -targetX);
+            float rightY = Mth.lerp(rubBlend, -0.44f, targetY) + coldShake.y;
+            float leftY = Mth.lerp(rubBlend, -0.56f, targetY) + coldShake.y;
+            float zBase = -0.54f + coldShake.z;
+
+            appletrain$renderFixedVanillaArm(poseStack, buffer, packedLight, player, true,
+                    new Vector3f(-0.40f, -0.39f, -0.04f),
+                    new Vector3f(leftX + coldShake.x, leftY - rub, zBase - pressZ), 0.155f);
+            appletrain$renderFixedVanillaArm(poseStack, buffer, packedLight, player, false,
+                    new Vector3f(0.40f, -0.39f, -0.04f),
+                    new Vector3f(rightX + coldShake.x, rightY + rub, zBase + pressZ), 0.155f);
+            buffer.endBatch();
+            ci.cancel();
+        } else if (coldShake.lengthSquared() > 1e-8f || Math.abs(coldRoll) > 0.01f) {
+            poseStack.translate(coldShake.x, coldShake.y, coldShake.z);
+            poseStack.mulPose(Axis.ZP.rotationDegrees(coldRoll));
         }
     }
 
