@@ -190,7 +190,7 @@ final class TrainEditor {
                             next = prior.move(Integer.parseInt(args.get(1)), Integer.parseInt(args.get(2)));
                         } else {
                             String car = args.get(1);
-                            if (data.yard.reserved(car) || !data.template(car, true).equals(s.templates.get(car)))
+                            if (!data.template(car, true).equals(s.templates.get(car)))
                                 throw new IllegalStateException("请选择有效的建造区模板");
                             next = prior.set(prior.slots().size() + 1, List.of(car));
                         }
@@ -453,7 +453,6 @@ final class TrainEditor {
             WorkshopFrame.place(level, data, owner, box);
         } else {
             box = args.getFirst().isEmpty() ? selection.box() : current(s, args.getFirst()).box();
-            if (!args.getFirst().isEmpty()) data.yard.editable(args.getFirst());
             WorkshopFrame.place(level, data, owner, box);
             s.result = "已放置羊毛边框，范围内不含羊毛 @" + box.min().toShortString();
             return;
@@ -502,7 +501,6 @@ final class TrainEditor {
             }
             default -> {
                 TrainTemplate t = current(s, a.getFirst());
-                data.yard.editable(t.name());
                 if (op.equals("locate") || op.equals("locateFault")) {
                     BlockPos pos = t.box().min();
                     if (op.equals("locateFault")) {
@@ -541,7 +539,6 @@ final class TrainEditor {
 
     private void template(ServerPlayer p, Session s, String op, List<String> a) {
         String id = TrainTemplate.id(a.getFirst());
-        data.yard.editable(id);
         TrainTemplate changed;
         if (op.startsWith("save")) {
             if (data.templates.containsKey(id)) throw new IllegalArgumentException("已有模板 " + id);
@@ -578,7 +575,6 @@ final class TrainEditor {
                 default -> throw new IllegalArgumentException("未知模板操作");
             }
         }
-        data.yard.editable(changed.name());
         changed.box().checkWorld(data.service.source(p.server.overworld()), changed.name());
         WorkshopFrame.checkSelection(data, changed.box());
         data.templates.put(changed.name(), changed);
@@ -597,40 +593,38 @@ final class TrainEditor {
         s.caption = "定位到原作后刷新缩略图";
         ServerLevel source = data.service.source(p.server.overworld());
         TrainBox box = t.box();
-        var edition = data.yard.editions.get(name);
-        if (edition == null && (!source.hasChunksAt(box.min(), box.max()) || box.volume() > 65_536)) {
+        if (!source.hasChunksAt(box.min(), box.max()) || box.volume() > 65_536) {
             if (box.volume() > 65_536) s.caption = "大模板请使用世界预览";
-            s.health = basicHealth(t, edition != null, box.volume() > 65_536);
+            s.health = basicHealth(t, box.volume() > 65_536);
             return;
         }
         int[] pixels = new int[box.length() * box.height()];
         for (BlockPos pos : box.positions()) {
-            var block = edition == null ? source.getBlockState(pos) : edition.snapshot.getBlockState(box.local(pos));
+            var block = source.getBlockState(pos);
             if (block.isAir()) continue;
             int x = pos.getX() - box.min().getX();
             int y = box.max().getY() - pos.getY();
-            int colour = (edition == null ? block.getMapColor(source, pos) : block.getMapColor(edition.snapshot, box.local(pos))).col;
+            int colour = block.getMapColor(source, pos).col;
             pixels[x + y * box.length()] = 0xff000000 | (colour == 0 ? 0x9bced3 : colour);
         }
         s.thumbnail = pixels;
-        s.caption = edition == null ? "工地侧视 · " + box.dimensions() : "审核副本 · " + edition.summary();
-        s.health = inspect(source, t, edition);
+        s.caption = "工地侧视 · " + box.dimensions();
+        s.health = inspect(source, t);
     }
 
-    private static List<String> basicHealth(TrainTemplate t, boolean readOnly, boolean tooLarge) {
+    private static List<String> basicHealth(TrainTemplate t, boolean tooLarge) {
         List<String> lines = new ArrayList<>();
         if (t.isCar()) {
             lines.add(t.anchor() != null ? "+已设地板基准 Y=" + t.anchor().getY() : "!未设地板基准（默认取最低非空气方块，含车轮）");
             lines.add(t.spawns().isEmpty() ? "-尚未设置出生点（上车和对局必需）" : "+已设 " + t.spawns().size() + " 个出生点");
         }
-        if (!readOnly) lines.add(tooLarge ? "i模板体积超过 65,536 格，请用“检查全部”完整体检" : "i定位到原建筑后可自动扫描方块体检");
+        lines.add(tooLarge ? "i模板体积超过 65,536 格，请用“检查全部”完整体检" : "i定位到原建筑后可自动扫描方块体检");
         return List.copyOf(lines);
     }
 
-    static List<String> inspect(ServerLevel source, TrainTemplate t, @Nullable YardBook.Edition edition) {
+    static List<String> inspect(ServerLevel source, TrainTemplate t) {
         List<String> lines = new ArrayList<>();
         TrainBox box = t.box();
-        BlockGetter getter = edition == null ? source : edition.snapshot;
         if (t.isCar()) {
             lines.add(t.anchor() != null ? "+地板基准已设（局部 Y=" + t.anchor().getY() + "）" : "!未设地板基准（默认取最低方块，若有车轮建议点选走廊地板）");
             lines.add(t.spawns().isEmpty() ? "-尚未设置出生点（试车上车与对局必需）" : "+已设 " + t.spawns().size() + " 个出生点");
@@ -639,28 +633,25 @@ final class TrainEditor {
             int len = box.length(), h = box.height(), w = box.width();
             for (int y = 0; y < h; y++) {
                 for (int z = 0; z < w; z++) {
-                    BlockPos frontLocal = new BlockPos(0, y, z);
-                    BlockPos rearLocal = new BlockPos(len - 1, y, z);
-                    BlockPos fQuery = edition == null ? box.world(frontLocal) : frontLocal;
-                    BlockPos rQuery = edition == null ? box.world(rearLocal) : rearLocal;
-                    if (!getter.getBlockState(fQuery).isAir()) frontAny = true;
-                    if (!getter.getBlockState(rQuery).isAir()) rearAny = true;
+                    BlockPos fQuery = box.world(new BlockPos(0, y, z));
+                    BlockPos rQuery = box.world(new BlockPos(len - 1, y, z));
+                    if (!source.getBlockState(fQuery).isAir()) frontAny = true;
+                    if (!source.getBlockState(rQuery).isAir()) rearAny = true;
                     if (y >= 1 && y < h - 1) {
-                        if (TemplateSnapshot.safe(getter, fQuery)) frontOpen++;
-                        if (TemplateSnapshot.safe(getter, rQuery)) rearOpen++;
+                        if (TemplateSnapshot.safe(source, fQuery)) frontOpen++;
+                        if (TemplateSnapshot.safe(source, rQuery)) rearOpen++;
                     }
                 }
             }
             for (BlockPos pos : box.positions()) {
                 BlockPos local = box.local(pos);
-                BlockPos query = edition == null ? pos : local;
-                BlockState state = getter.getBlockState(query);
+                BlockState state = source.getBlockState(pos);
                 if (!(state.getBlock() instanceof SmallDoorBlock) || state.getValue(SmallDoorBlock.HALF) != DoubleBlockHalf.LOWER) continue;
                 if (state.getBlock() instanceof TrainDoorBlock) {
                     Direction face = state.getValue(SmallDoorBlock.FACING);
                     if (face == Direction.NORTH && local.getZ() == 0) northDoors++;
                     else if (face == Direction.SOUTH && local.getZ() == w - 1) southDoors++;
-                } else if (edition == null && source.getBlockEntity(pos) instanceof SmallDoorBlockEntity be && !be.getKeyName().isBlank()) {
+                } else if (source.getBlockEntity(pos) instanceof SmallDoorBlockEntity be && !be.getKeyName().isBlank()) {
                     roomDoors++;
                 }
             }
@@ -771,18 +762,11 @@ final class TrainEditor {
             box.putString("Name", t.name());
             box.putInt("Revision", t.revision());
             box.putInt("Places", t.spawns().size());
-            var edition = data.yard.editions.get(t.name());
-            if (edition != null) {
-                box.putString("Author", edition.author);
-                box.putIntArray("Allowed", edition.positions(s.current));
-            }
             return box;
         }));
         TrainTemplate t = data.templates.get(s.focus);
         if (t != null) {
             packet.put("Focus", t.save());
-            var edition = data.yard.editions.get(s.focus);
-            if (edition != null) packet.putString("Edition", edition.summary());
             packet.putIntArray("Image", s.thumbnail);
             packet.putString("Caption", s.caption);
             packet.put("Health", TrainTags.strings(s.health));

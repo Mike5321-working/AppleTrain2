@@ -48,12 +48,10 @@ public final class TrainCommand {
         void say(String message) { source().sendSuccess(() -> Component.literal(message), false); }
         void changed(String message) { data.setDirty(); say(message); }
         void plan(TrainPlan plan) {
-            data.yard.validateEdit(plan);
             data.plans.put(plan.name(), plan);
             changed(plan.name() + " v" + plan.revision() + " " + plan.origin().toShortString() + " " + plan.slots() + " 线路 " + plan.route());
         }
         void template(TrainTemplate t) {
-            data.yard.editable(t.name());
             WorkshopFrame.checkSelection(data, t.box());
             data.templates.put(t.name(), t);
             changed(t.name() + " v" + t.revision() + " " + t.box() + " " + t.box().dimensions());
@@ -119,11 +117,7 @@ public final class TrainCommand {
         var root = literal("appletrain:train").requires(source -> source.hasPermission(2));
         root.executes(action(TrainCommand::status));
         root.then(literal("status").executes(action(TrainCommand::status)));
-        root.then(YardCommands.register(dispatcher));
-        root.then(compat());
-        root.then(combat());
         root.then(side());
-        root.then(power());
         root.then(literal("editor").executes(action(i -> TrainConsole.openTool(i.player(), "templates", false))));
         root.then(literal("workshop")
                 .then(literal("enter").executes(action(i -> Workshop.enter(i.player()))))
@@ -153,11 +147,11 @@ public final class TrainCommand {
         root.then(routes());
         root.then(literal("select").then(id(Kind.PLAN).executes(action(i -> {
             i.data.selected = i.data.plan(i.id()).name();
-            i.changed("下次推理局使用 " + i.id());
+            i.changed("下次对局使用 " + i.id());
         }))));
         root.then(literal("unselect").executes(action(i -> {
             i.data.selected = "";
-            i.changed("下次推理局使用旧地图");
+            i.changed("已取消当前列车方案选择，开局前请重新执行 select");
         })));
         for (String name : List.of("check", "preview", "run")) {
             root.then(literal(name).then(id(Kind.PLAN)
@@ -182,100 +176,6 @@ public final class TrainCommand {
                 .executes(action(i -> board(i, i.number("car"))))));
         root.then(literal("leave").executes(action(i -> Workshop.leaveTrain(i.player()))));
         dispatcher.register(root);
-    }
-
-    private static LiteralArgumentBuilder<CommandSourceStack> compat() {
-        var root = literal("compat");
-        root.then(literal("status").executes(action(i -> {
-            i.say(CreateDrive.feature());
-            i.say(SableBridge.FEATURE.status());
-        })));
-        var motor = literal("motor");
-        for (String op : List.of("fit", "remove", "status")) {
-            motor.then(literal(op).executes(action(i -> {
-                TrainRun run = SideService.live(i.data);
-                if (op.equals("status")) i.say(CreateDrive.status(run));
-                else if (op.equals("remove")) i.changed(CreateDrive.remove(i.world, run));
-                else {
-                    CreateDrive.fit(i.world, run, i.source());
-                    i.changed(CreateDrive.status(run));
-                }
-            })));
-        }
-        root.then(motor);
-        var air = literal("air");
-        for (String op : List.of("status", "launch", "match", "pass", "trail", "climb", "dock", "cancel", "leave", "disable")) {
-            air.then(literal(op).executes(action(i -> {
-                var run = SideService.live(i.data);
-                if (!op.equals("status")) {
-                    i.data.service.air.command(i.world, run, op);
-                    i.data.setDirty();
-                }
-                i.say(run.air == null ? "没有空邮" : run.air.status());
-            })));
-        }
-        root.then(air);
-        return root;
-    }
-
-    private static LiteralArgumentBuilder<CommandSourceStack> combat() {
-        var root = literal("combat");
-        for (var name : List.of("peace", "drill", "hostile")) {
-            root.then(literal(name).executes(action(i -> {
-                var run = SideService.live(i.data);
-                TrainCombat.mode(run, name);
-                i.changed("独立运行 · " + run.damage.mode + " · G 键瞄准射击，和平状态禁用");
-            })));
-        }
-        root.then(literal("log").executes(action(i -> {
-            var run = SideService.live(i.data);
-            i.say("运行 " + run.id + " · " + run.damage.mode + " · 待修 " + run.damage.holes.size() + " · 变更 " + run.damage.sequence);
-            run.damage.log.stream().skip(Math.max(0, run.damage.log.size() - 12)).forEach(e -> i.say(e.summary()));
-        })));
-        var position = argument("x", IntegerArgumentType.integer(0, 255)).then(argument("y", IntegerArgumentType.integer(0, 95))
-                .then(argument("z", IntegerArgumentType.integer(0, 255)).executes(action(i -> {
-                    TrainRun run = SideService.live(i.data);
-                    var hull = switch (i.text("side")) {
-                        case "main", "guest" -> TrainDamage.hull(run, i.text("side").equals("guest"), i.number("car"));
-                        case "air" -> TrainRay.Hull.air(run);
-                        default -> throw new IllegalArgumentException("请指定 main、guest 或 air");
-                    };
-                    if (i.number("car") != hull.car().number()) throw new IllegalArgumentException("没有该车厢");
-                    BlockPos local = new BlockPos(i.number("x"), i.number("y"), i.number("z"));
-                    i.changed(TrainDamage.repair(i.world, hull, local));
-                }))));
-        root.then(literal("repair").then(choice("side", "main", "guest", "air").then(argument("car", IntegerArgumentType.integer(1, 32))
-                .then(position))));
-        return root;
-    }
-
-    private static LiteralArgumentBuilder<CommandSourceStack> power() {
-        var root = literal("power");
-        root.then(literal("panel").executes(action(i -> TrainConsole.openTool(i.player(), "power", false))));
-        root.then(literal("status").executes(action(i -> i.say(PowerService.status(SideService.live(i.data))))));
-        root.then(literal("enable").executes(action(i -> setPower(i, "enable", ""))));
-        root.then(literal("preset").then(choice("value", "travel", "all", "unload", "fast", "off")
-                .executes(action(i -> setPower(i, "preset", i.text("value"))))));
-        for (String name : List.of("passengers", "reserve", "outage")) {
-            root.then(literal(name).then(choice("value", "true", "false")
-                    .executes(action(i -> setPower(i, name, i.text("value"))))));
-        }
-        root.then(literal("device").then(argument("car", IntegerArgumentType.integer(1, 32))
-                .then(argument("device", TrainIdArgumentType.trainId()).then(choice("op", "cut", "connect", "fail", "fix")
-                        .executes(action(i -> {
-                            TrainRun run = SideService.live(i.data);
-                            PowerGrid g = PowerService.grid(run);
-                            g.configure(g.index(i.number("car"), i.text("device")), i.text("op"));
-                            PowerService.update(i.world, run);
-                            i.say(PowerService.status(run));
-                        }))))));
-        return root;
-    }
-
-    private static void setPower(Input i, String name, String value) {
-        TrainRun run = SideService.live(i.data);
-        PowerService.configure(i.world, run, name, value);
-        i.say(PowerService.status(run));
     }
 
     private static LiteralArgumentBuilder<CommandSourceStack> side() {
@@ -349,7 +249,7 @@ public final class TrainCommand {
 
     private static void status(Input i) {
         TrainRun run = i.data.active;
-        i.say("选中 " + (i.data.selected.isEmpty() ? "旧地图" : i.data.selected) + " · 方案 " + i.data.plans.keySet()
+        i.say("选中 " + (i.data.selected.isEmpty() ? "未选定" : i.data.selected) + " · 方案 " + i.data.plans.keySet()
                 + " · 线路 " + i.data.routes.keySet());
         if (run == null) {
             if (i.data.unfinishedDemo != null) {
@@ -363,10 +263,6 @@ public final class TrainCommand {
                 view.route(), view.segment(), view.lap(), run.station, run.stationId));
         i.say("运行 " + run.id + " · 种子 " + run.seed + " · 事件 " + run.vehicle.sequence()
                 + " · 编组 " + run.cars.stream().map(c -> c.number() + " " + c.template() + " " + c.box()).toList());
-        for (var car : run.cars) {
-            var edition = i.data.yard.editions.get(car.template());
-            if (edition != null) i.say("#" + car.number() + " 锁定 " + edition.summary());
-        }
         if (view.segment() > 0) {
             long at = Math.min(view.units() / 72, run.route.terminus() - 1);
             var current = run.route.window(at, at).getFirst();
@@ -396,8 +292,6 @@ public final class TrainCommand {
             TrainTemplate t = i.data.template(i.id(), true);
             i.say(t.name() + " v" + t.revision() + " " + t.box() + " " + t.box().dimensions()
                     + " · 引用 " + i.data.references(i.id()));
-            var edition = i.data.yard.editions.get(i.id());
-            if (edition != null) i.say(edition.summary());
             i.say("基准 " + (t.anchor() == null ? "最低点" : t.anchor()) + " · 出生 " + t.spawns());
             if (!t.markers().isEmpty()) i.say(t.markers().toString());
         }))));
@@ -406,7 +300,6 @@ public final class TrainCommand {
             i.data.template(i.id(), true);
             List<String> refs = i.data.references(i.id());
             if (!refs.isEmpty()) throw new IllegalStateException("仍被引用 " + refs);
-            i.data.yard.editable(i.id());
             i.data.templates.remove(i.id());
             i.changed("已删除登记，工地建筑保留 " + i.id());
         }))));
@@ -491,7 +384,6 @@ public final class TrainCommand {
         root.then(literal("delete").then(id(Kind.PLAN).executes(action(i -> {
             if (i.id().equals(i.data.selected)) throw new IllegalStateException("请先 unselect");
             if (i.data.plans.remove(i.id()) == null) throw new IllegalArgumentException("方案不存在");
-            i.data.yard.forgetMap(i.id());
             i.changed("已删除方案 " + i.id());
         }))));
         return root;

@@ -107,7 +107,7 @@ final class ConsoleTools {
         p.row(g, info("全部已发布方案", "train plan list"),
                 form("查看方案详情", "在聊天栏显示已发布方案的编组与坐标。", "train plan info", pickId("方案 ID", plans)),
                 form("删除已发布方案", "若该方案被选为下一局需先取消选图。", "train plan delete", pickId("方案 ID", plans)),
-                apply("取消模块化选图", "下一局改回旧地图复制规则，不影响已发布方案。", "train unselect"));
+                apply("取消模块化选图", "清除当前选定的模块化列车方案，不影响已发布方案。", "train unselect"));
     }
 
     /** Commands for TRAIN_REMOTE (行车与观景遥控器): visuals, timer, status. */
@@ -126,34 +126,14 @@ final class ConsoleTools {
                 form("雾效", "修改全服视觉效果。", "setVisual fog", onOff()),
                 form("显示仪表", "切换列车 HUD。", "setVisual hud", onOff()));
         p.row(g, apply("重置画面预设", "恢复当前地图预设的视觉效果。", "setVisual resetMapEffects"),
-                form("旧图视觉速度", "仅用于非模块化旧图，模块化列车请用上方调速。", "setVisual trainSpeed", Field.number("速度", 72)),
                 apply("重试回收列车", "回收异常卡住的独立运行列车。", "train end"));
     }
 
-    private Action fault(String label, String action) {
-        return fields(label, "输入车厢号和设备标记名。只修改故障状态，不重建损坏的方块。",
-                a -> "train power device " + a[0] + " " + a[1] + " " + action,
-                Field.number("车号", 1), Field.id("设备标记名", ""));
-    }
-
-    /** Commands for POWER_TABLET (列车能源调度器, OP 2). */
-    void powerCommands(GuiGraphics g) {
-        p.section(g, "管理员供电命令", "作用于主世界当前运行中的列车");
-        p.row(g, info("查看供电状态", "train power status"),
-                apply("启用本趟能源调度", "要求车头标有发电和牵引设备。", "train power enable"),
-                form("应用供电预设", "快速切换全车电力分配方案。", "train power preset",
-                        Field.options("预设", "travel", "travel", "all", "unload", "fast", "off")));
-        p.row(g, form("乘客调度权限", "开启后车内乘客可自行修改供电分配。", "train power passengers", onOff()),
-                form("模拟照明停电", "影响本趟受控灯具，关闭后恢复正常供电。", "train power outage", onOff()),
-                form("备用电池放电", "切换是否允许备用电池向电网放电。", "train power reserve", onOff()));
-        p.row(g, fault("模拟设备故障", "fail"), fault("解除设备故障", "fix"));
-    }
-
-    /** Commands for EVENT_DIRECTOR (副车与事件导演杖): side train, combat, zones, external compat. */
+    /** Commands for EVENT_DIRECTOR (副车与事件导演杖): side train & event zones. */
     void eventDirector(GuiGraphics g) {
         if (!inOverworld()) {
-            p.paragraph(g, "副车接驳、交战与外设调度均作用于主世界列车，请先返回主世界。", GOLD);
-            p.row(g, info("列车状态", "train status"), info("检查兼容模组", "train compat status"));
+            p.paragraph(g, "副车接驳与事件分区作用于主世界列车，请先返回主世界。", GOLD);
+            p.row(g, info("列车状态", "train status"));
             return;
         }
         p.section(g, "接驳调试指令", "随机配对请用「NPC 列车与接驳」页");
@@ -165,23 +145,8 @@ final class ConsoleTools {
         p.row(g, form("副车接驳动作", "对齐、对接、离去、取消或归还乘客。", "train side",
                 Field.options("动作", "align", "align", "dock", "leave", "cancel", "return")));
 
-        p.section(g, "交战、损伤与事件分区", "G 键瞄准射击（非和平模式）");
-        p.row(g, info("损伤日志", "train combat log"),
-                form("交战模式", "仅限独立运行，实战 (hostile) 会造成车体破坏。", "train combat",
-                        Field.options("模式", "peace", "peace", "drill", "hostile")),
-                form("切换事件分区", "要求当前运行的是事件分区模式线路。", "train zone", Field.id("分区 ID", "")));
-        p.row(g, form("按日志修复损伤", "填写损伤日志中的车号与局部坐标。", "train combat repair",
-                Field.options("位置", "main", "main", "guest", "air"),
-                Field.number("车号", 1), Field.number("X", 0), Field.number("Y", 0), Field.number("Z", 0)));
-
-        p.section(g, "外设与空邮兼容", "Create 电机与飞行模组");
-        p.row(g, info("检查兼容模组", "train compat status"),
-                info("电机状态", "train compat motor status"),
-                info("空邮状态", "train compat air status"));
-        p.row(g, apply("安装电机", "需要 Create 与兼容车体。", "train compat motor fit"),
-                apply("拆除电机", "拆除本趟安装的电机。", "train compat motor remove"),
-                form("空邮调度", "需已安装兼容飞行模组，请先检查空邮状态。", "train compat air",
-                        Field.options("动作", "launch", "launch", "match", "pass", "trail", "climb", "dock", "cancel", "leave", "disable")));
+        p.section(g, "事件分区", "要求当前运行的是事件分区模式线路");
+        p.row(g, form("切换事件分区", "要求当前运行的是事件分区模式线路。", "train zone", Field.id("分区 ID", "")));
     }
 
     private Action area(String label, String key) {
@@ -200,11 +165,11 @@ final class ConsoleTools {
                 new Field("水平角", me.getYRot()), new Field("俯仰角", me.getXRot()));
     }
 
-    /** Manual map coordinate & reset commands for MATCH_FLAG Tab 0. */
+    /** Manual map coordinate commands for MATCH_FLAG Tab 0. */
     void mapCoordCommands(GuiGraphics g) {
-        p.section(g, "手动坐标与旧图重置", "常规建图推荐上方一键预览场地");
+        p.section(g, "手动场地坐标", "常规建图推荐上方一键预览场地");
         p.row(g, info("查看地图设置", "mapVariables info"),
-                apply("取消模块化选图", "下一局改用旧地图复制规则，请先备份。", "train unselect"),
+                apply("取消模块化选图", "清除当前选定的模块化列车方案，开局前需重新选定。", "train unselect"),
                 warn("强制结算", () -> confirmCommand("强制结束", "仅在正常结算失败时使用。所有参赛者将被强制结算。", "stop force")));
         if (!inOverworld()) {
             p.paragraph(g, "手动修改场地坐标需回到主世界。", GOLD);
@@ -216,11 +181,6 @@ final class ConsoleTools {
         }
         p.row(g, point("大厅返回点", "spawnPosition"), point("旁观点", "spectatorSpawnPosition"));
         p.row(g, area("准备区", "readyArea"), area("活动区", "playArea"));
-        p.row(g, area("旧图重置模板范围", "resetTemplateArea"),
-                form("活动区偏移", "旧图坐标偏移会影响后续整图重置。", "mapVariables set playAreaOffset",
-                        Field.number("X", 0), Field.number("Y", 0), Field.number("Z", 0)),
-                form("重置粘贴偏移", "旧图坐标偏移会影响后续整图重置。", "mapVariables set resetPasteOffset",
-                        Field.number("X", 0), Field.number("Y", 0), Field.number("Z", 0)));
     }
 
     /** Game rules, manual start & player commands for MATCH_FLAG Tab 1. */
@@ -234,37 +194,18 @@ final class ConsoleTools {
         p.row(g, info("当前游戏规则", "gameSettings info"));
         p.row(g, fields("默认玩法与时段", "用于自动开局，立即更新地图效果。",
                         a -> "mapVariables set gameModeAndMapEffect appletrain:" + a[0] + " appletrain:harpy_express_" + a[1],
-                        Field.options("玩法", "harpy_journey", "harpy_journey"), time()),
-                form("自动开局倒计时", "0 关闭，1–60 秒。人数足够会自动开局并处理背包。", "gameSettings set autoStart", Field.number("秒", 0)));
+                        Field.options("玩法", "journey", "journey"), time()),
+                form("自动开局倒计时", "0 关闭，1–60 秒。人数足够会自动开局并分发人物卡。", "gameSettings set autoStart", Field.number("秒", 0)));
         p.row(g, form("活动边界", "切换玩家边界限制。", "gameSettings set bounds", onOff()),
                 form("玩法限制", "更改服务器玩法限制。", "gameSettings set restrictions", onOff()));
 
         p.section(g, "玩家操控与手动开局", "对局测试与房间门管理");
         p.row(g, fields("给自己客房钥匙", "输入完整锁名。", a -> "giveRoomKey \"" + a[0] + "\"", new Field("锁名", "")),
                 apply("切换附近小门", "翻转附近 250 格水平、上下 10 格内已加载的小门。", "updateDoors"));
-        p.row(g, fields("命令行直接开局", "使用有终点的列车线路启动个人旅程（至少 2 人）。",
+        p.row(g, fields("命令行直接开局", "使用已选模块化列车方案启动白榆线正式局（6–40 人）。",
                         a -> "start appletrain:" + a[0] + " appletrain:harpy_express_" + a[1] + " " + a[2],
-                        Field.options("玩法", "harpy_journey", "harpy_journey"),
-                        time(), Field.number("分钟", 5)),
+                        Field.options("玩法", "journey", "journey"),
+                        time(), Field.number("分钟", 10)),
                 warn("强制结算", () -> confirmCommand("强制结束", "仅在正常结算失败时使用。所有参赛者将被强制结算。", "stop force")));
-    }
-
-    /** Personal yard authorization and submission review commands for YARD_PASS admin tab. */
-    void yardAdminCommands(GuiGraphics g, List<String> plans) {
-        p.section(g, "个人车间授权", "不授予玩家 OP 权限");
-        p.row(g, form("授权个人车间", "允许该玩家进入隔离个人车间建车与试跑。", "train yard grant", player()),
-                form("收回造车资格", "收回入口权限，保留玩家原作。", "train yard revoke", player()));
-        p.section(g, "玩家投稿审核与管理", "审核后可将车厢加入正式方案随机池");
-        var edition = Field.id("作品版本 ID", "");
-        var plan = pickId("正式方案", plans);
-        var slot = Field.number("车号", 1);
-        var revision = Field.number("方案版本号", 1);
-        p.row(g, info("作品列表", "train yard list"),
-                form("查看作品影响", "查看作品被哪些方案引用。", "train yard impact", edition));
-        p.row(g, form("复核作品", "先看作品列表，核对绑定位置与方案版本号。", "train yard review", edition, plan, slot),
-                form("批准加入候选", "检查通过后自动更新正式方案。", "train yard approve", edition, plan, slot, revision),
-                form("回退候选版本", "使用旧版作品重新检查并发布。", "train yard rollback", edition, plan, slot, revision));
-        p.row(g, form("撤回投稿", "先核对影响。已引用的编组需更新候选。", "train yard withdraw", edition),
-                form("删除投稿副本", "清除共享副本，保留作者原作。", "train yard delete", edition));
     }
 }

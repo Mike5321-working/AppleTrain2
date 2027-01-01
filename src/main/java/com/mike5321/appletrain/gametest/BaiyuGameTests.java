@@ -18,10 +18,10 @@ import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.sync.PlayerStateKind;
 import com.mike5321.appletrain.state.sync.SyncPlayerStatePayload;
 import com.mike5321.appletrain.state.world.GameState;
-import com.mike5321.appletrain.state.world.MapVariablesState;
+import com.mike5321.appletrain.train.ModularTestFixture;
+import com.mike5321.appletrain.train.TrainService;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.Vec3i;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
@@ -38,7 +38,6 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -76,13 +75,10 @@ public final class BaiyuGameTests {
 
     private static void resetWorldState(ServerLevel level) {
         GameState game = level.getData(ModAttachments.GAME_STATE);
-        game.cancelPendingMapReset();
-        game.setGameMode(ModGameModes.JOURNEY);
+        game.setGameMode(ModGameModes.BAIYU);
         level.getData(ModAttachments.BLACKOUT_STATE).reset();
         game.clearRoleMap();
         game.setGameStatus(GameState.GameStatus.INACTIVE);
-        level.getData(ModAttachments.TRAIN_STATE).setSpeed(0);
-        level.getData(ModAttachments.TRAIN_STATE).setTime(0);
         level.getData(ModAttachments.GAME_TIME).setResetTime(0);
         level.getData(ModAttachments.GAME_TIME).setTime(0);
         for (PlayerBodyEntity e : level.getEntities(ModEntities.PLAYER_BODY.get(), x -> true)) e.discard();
@@ -120,9 +116,9 @@ public final class BaiyuGameTests {
         }
         helper.assertTrue(names.size() == 120, "Three full decks");
         helper.assertTrue(ModGameModes.fromId(AppleTrainMod.id("journey")) == ModGameModes.BAIYU
-                && ModGameModes.fromId(AppleTrainMod.id("harpy_journey")) == ModGameModes.JOURNEY, "Independent modes");
-        for (String id : List.of("murder","secret_murder","loose_ends")) {
-            helper.assertFalse(ModGameModes.GAME_MODES.containsKey(AppleTrainMod.id(id)), "Retired mode listed");
+                && ModGameModes.GAME_MODES.size() == 1, "Only Baiyu campaign mode remains registered");
+        for (String id : List.of("murder", "secret_murder", "loose_ends", "harpy_journey")) {
+            helper.assertFalse(ModGameModes.GAME_MODES.containsKey(AppleTrainMod.id(id)), "Retired mode listed: " + id);
         }
         helper.succeed();
     }
@@ -136,18 +132,18 @@ public final class BaiyuGameTests {
         var time = level.getData(ModAttachments.GAME_TIME);
         var train = level.getData(ModAttachments.TRAIN_STATE);
         int next = trip.nextChapter();
-        try {
-            Vec3 at = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(2, 3, 2)));
+        try (ModularTestFixture fixture = new ModularTestFixture(level, helper.absolutePos(new BlockPos(1, 1, 1)))) {
+            Vec3 at = fixture.readyPos();
             for (int i = 0; i < 40; i++) clients.add(connectTestClient(level, "Trip" + i, at, GameType.ADVENTURE));
             trip.setNext(0);
             for (int chapter = 0; chapter < 3; chapter++) {
                 game.setGameMode(ModGameModes.BAIYU);
                 game.setMapEffect(ModMapEffects.HARPY_EXPRESS_DAY);
                 game.setGameStatus(GameState.GameStatus.ACTIVE);
-                clients.forEach(TestClient::clearOutbound);
                 var players = clients.stream().map(TestClient::player).toList();
+                fixture.mountActiveRun(130, players.stream().map(ServerPlayer::getUUID).toList());
+                clients.forEach(TestClient::clearOutbound);
                 time.setTime(12000);
-                train.setSpeed(130);
                 ModGameModes.BAIYU.initializeGame(level,game,players);
                 helper.assertTrue(trip.size()==40 && trip.chapter()==chapter,"40 assignments in chapter "+chapter);
                 var byId = new java.util.HashMap<Integer,ServerPlayer>();
@@ -156,11 +152,8 @@ public final class BaiyuGameTests {
                     var c = trip.card(p.getUUID());
                     helper.assertFalse(com.mike5321.appletrain.game.PassengerInventory.active(p), "Baiyu keeps all inventory slots");
                     helper.assertTrue(byId.put(c.id(),p)==null,"Duplicate assignment");
-                    var key=p.getInventory().getItem(0);
                     equip(helper,trip,p);
-                    helper.assertTrue(key.is(ModItems.KEY.get()) && key.get(net.minecraft.core.component.DataComponents.LORE)
-                            .lines().getFirst().getString().equals("Room "+c.room()),"Key matches card");
-                    helper.assertTrue(p.getInventory().countItem(ModItems.LETTER.get())==0 && !game.canUseKillerFeatures(p),"No letter or shop");
+                    helper.assertTrue(p.getInventory().countItem(ModItems.LETTER.get())==0,"No welcome letter");
                     helper.assertFalse(client.channel().outboundMessages().stream().anyMatch(packet ->
                             packet instanceof ClientboundSetTitleTextPacket || packet instanceof ClientboundSetSubtitleTextPacket
                             || packet instanceof ClientboundSetActionBarTextPacket || packet instanceof ClientboundSystemChatPacket
@@ -281,40 +274,32 @@ public final class BaiyuGameTests {
     @GameTest(template = "empty", batch = "baiyu_reunion", timeoutTicks = 400)
     public static void fourPlayerReunionBranches(GameTestHelper helper) throws Exception {
         var level = helper.getLevel();
-        var game = level.getData(ModAttachments.GAME_STATE);
         var trip = level.getData(ModAttachments.JOURNEY);
         var time = level.getData(ModAttachments.GAME_TIME);
-        var vars = level.getData(ModAttachments.MAP_VARIABLES);
-        var ready = vars.getReadyArea();
-        var offset = vars.getPlayAreaOffset();
-        var oldTemplate = vars.getResetTemplateArea();
-        var oldPaste = vars.getResetPasteOffset();
-        var oldPlay = vars.getPlayArea();
-        var spawn = vars.getSpawnPos();
         var dispatcher = level.getServer().getCommands().getDispatcher();
         var source = level.getServer().createCommandSourceStack();
         int original = trip.nextChapter();
         var clients = new ArrayList<TestClient>();
-        var at = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(2, 3, 2)));
-        try {
-            vars.setReadyArea(new AABB(at.subtract(2, 1, 2), at.add(2, 3, 2)));
-            vars.setPlayAreaOffset(Vec3i.ZERO);
-            vars.setResetTemplateArea(new AABB(at, at));
-            vars.setResetPasteOffset(new Vec3i(3, 0, 0));
-            vars.setPlayArea(new AABB(at.subtract(6, 2, 6), at.add(6, 3, 6)));
-            vars.setSpawnPos(new MapVariablesState.PosWithOrientation(at, 0, 0));
+        try (ModularTestFixture fixture = new ModularTestFixture(level, helper.absolutePos(new BlockPos(1, 1, 1)), true, true)) {
+            var at = fixture.readyPos();
             trip.setNext(2);
             for (int i=0; i<3; i++) clients.add(connectTestClient(level,"Cast"+i,at,GameType.ADVENTURE));
             helper.assertFalse(GameFunctions.startRehearsal(level), "Reject wrong cast size");
             clients.add(connectTestClient(level,"Cast3",at,GameType.ADVENTURE));
             for (int path=0; path<5; path++) {
-                for (var c : clients) c.player().teleportTo(at.x,at.y,at.z);
+                for (var c : clients) {
+                    c.player().setGameMode(GameType.ADVENTURE);
+                    c.player().teleportTo(at.x,at.y,at.z);
+                }
                 helper.assertTrue(dispatcher.execute("appletrain:story rehearsal",source)==1, "Rehearsal starts");
+                fixture.waitStarting();
                 GameFunctions.initializeGame(level);
                 helper.assertTrue(trip.rehearsal() && trip.size()==4 && trip.nextChapter()==2, "No chapter consumed");
+                Vec3 huddle = Vec3.atBottomCenterOf(fixture.interiorPos());
                 var cast = new java.util.HashMap<Integer,ServerPlayer>();
                 for (var c : clients) {
                     var player = c.player();
+                    player.teleportTo(huddle.x, huddle.y, huddle.z);
                     var view = trip.view(player.getUUID());
                     cast.put(trip.card(player.getUUID()).id(),player);
                     equip(helper,trip,player);
@@ -378,6 +363,7 @@ public final class BaiyuGameTests {
                     int index = clients.indexOf(clients.stream().filter(c->c.player()==singer).findFirst().orElseThrow());
                     var uuid = singer.getUUID();
                     var profile = singer.getGameProfile().getName();
+                    var singerPos = singer.position();
                     level.getServer().getPlayerList().remove(singer);
                     helper.assertFalse(trip.act(clock,"archive") || trip.act(editor,"hold"), "Wait until late stage");
                     time.setTime(3000);
@@ -386,7 +372,7 @@ public final class BaiyuGameTests {
                     helper.assertTrue(trip.act(clock,"archive") && !trip.act(editor,"print") && trip.act(editor,"hold")
                             && trip.act(leader,"standdown"),"Seal unanswered invitation");
                     helper.assertFalse(trip.view(uuid).getBoolean("personal"), "Absence cannot sign for the singer");
-                    var back = connectTestClient(level,uuid,profile,at,GameType.ADVENTURE);
+                    var back = connectTestClient(level,uuid,profile,singerPos,GameType.ADVENTURE);
                     clients.set(index,back);
                     equip(helper,trip,back.player());
                     helper.assertTrue(trip.act(back.player(),"decline"),"Only returning singer can sign her own decision");
@@ -400,17 +386,12 @@ public final class BaiyuGameTests {
                 }
                 helper.assertFalse(trip.act(clock,"door"), "No actions after settlement");
                 GameFunctions.finalizeGame(level);
+                fixture.waitIdle();
             }
             helper.succeed();
         } finally {
             Phase5MultiplayerGameTests.disconnectTestClients(level,clients);
             resetWorldState(level);
-            vars.setReadyArea(ready);
-            vars.setPlayAreaOffset(offset);
-            vars.setResetTemplateArea(oldTemplate);
-            vars.setResetPasteOffset(oldPaste);
-            vars.setPlayArea(oldPlay);
-            vars.setSpawnPos(spawn);
             trip.requestRehearsal(null);
             trip.setNext(original);
         }
@@ -545,15 +526,13 @@ public final class BaiyuGameTests {
         var game = level.getData(ModAttachments.GAME_STATE);
         var trip = level.getData(ModAttachments.JOURNEY);
         var time = level.getData(ModAttachments.GAME_TIME);
-        var vars = level.getData(ModAttachments.MAP_VARIABLES);
-        var ready = vars.getReadyArea();
-        var at = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(2, 3, 2)));
         var clients = new ArrayList<TestClient>();
         int next = trip.nextChapter();
         int completed = 0;
         var trades = new HashSet<String>();
-        try {
-            vars.setReadyArea(new AABB(at.subtract(2, 1, 2), at.add(2, 3, 2)));
+        try (ModularTestFixture fixture = new ModularTestFixture(level, helper.absolutePos(new BlockPos(1, 1, 1)))) {
+            var at = fixture.readyPos();
+            var outside = fixture.outsideReadyPos();
             for (int i=0; i<4; i++) clients.add(connectTestClient(level,"Actor"+i,at,GameType.ADVENTURE));
             for (int chapter=0; chapter<3; chapter++) for (int scene=1; scene<=12; scene++) {
                 if (chapter==0 && scene==1) continue;
@@ -566,13 +545,21 @@ public final class BaiyuGameTests {
                     for (var c : clients) {
                         var p = c.player();
                         p.getInventory().clearContent();
-                        p.teleportTo(at.x+(players.contains(p)?0:12),at.y,at.z);
+                        Vec3 pos = players.contains(p) ? at : outside;
+                        p.teleportTo(pos.x, pos.y, pos.z);
                         c.clearOutbound();
                     }
-                    var command = "appletrain:story rehearsal "+trial.code();
-                    helper.assertTrue(level.getServer().getCommands().getDispatcher().execute(command,
-                            level.getServer().createCommandSourceStack())==1,command);
+                    if (route == 0 && (scene == 1 || (chapter == 0 && scene == 2))) {
+                        var command = "appletrain:story rehearsal " + trial.code();
+                        helper.assertTrue(level.getServer().getCommands().getDispatcher().execute(command,
+                                level.getServer().createCommandSourceStack()) == 1, command);
+                        fixture.waitStarting();
+                        GameFunctions.stopGame(level);
+                        fixture.waitIdle();
+                    }
+                    trip.requestRehearsal(trial);
                     time.setTime(12000);
+                    game.setGameMode(ModGameModes.BAIYU);
                     game.setGameStatus(GameState.GameStatus.ACTIVE);
                     ModGameModes.BAIYU.initializeGame(level,game,players);
                     var cast = new TreeMap<Integer,ServerPlayer>();
@@ -636,7 +623,6 @@ public final class BaiyuGameTests {
         } finally {
             Phase5MultiplayerGameTests.disconnectTestClients(level,clients);
             resetWorldState(level);
-            vars.setReadyArea(ready);
             trip.setNext(next);
             trip.requestRehearsal(null);
         }
@@ -655,6 +641,8 @@ public final class BaiyuGameTests {
             for (int i=0;i<4;i++) clients.add(connectTestClient(level,"Cash"+i,at,GameType.ADVENTURE));
             var cast=new TreeMap<Integer,ServerPlayer>();
             var players=clients.stream().map(TestClient::player).toList();
+            // Simulate a room key already occupying hotbar slot 0 (as modular TrainGame.distribute provides)
+            for (var p : players) p.getInventory().setItem(0, new ItemStack(ModItems.KEY.get()));
             game.setGameMode(ModGameModes.BAIYU);
             game.setMapEffect(ModMapEffects.HARPY_EXPRESS_DAY);
             trip.requestRehearsal(new StoryBook.Rehearsal(1,2));
@@ -923,25 +911,13 @@ public final class BaiyuGameTests {
     public static void hostBookIsPrivateAndCannotActForPassengers(GameTestHelper helper) {
         var level=helper.getLevel();
         var game=level.getData(ModAttachments.GAME_STATE);
-        var map=level.getData(ModAttachments.MAP_VARIABLES);
         var trip=level.getData(ModAttachments.JOURNEY);
         var clients=new ArrayList<TestClient>();
-        var at=Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(2,3,2)));
         int next=trip.nextChapter();
-        var ready=map.getReadyArea();
-        var offset=map.getPlayAreaOffset();
-        var oldTemplate = map.getResetTemplateArea();
-        var oldPaste = map.getResetPasteOffset();
-        var oldPlay = map.getPlayArea();
-        var spec=map.getSpectatorSpawnPos();
-        try {
-            map.setReadyArea(new AABB(at.subtract(2,1,2),at.add(2,3,2)));
-            map.setPlayAreaOffset(Vec3i.ZERO);
-            map.setResetTemplateArea(new AABB(at, at));
-            map.setResetPasteOffset(new Vec3i(3, 0, 0));
-            map.setPlayArea(new AABB(at.subtract(6, 2, 6), at.add(6, 3, 6)));
-            map.setSpectatorSpawnPos(new MapVariablesState.PosWithOrientation(at,0,0));
-            clients.add(connectTestClient(level,UUID.randomUUID(),"Manager",at.add(5,0,0),GameType.ADVENTURE,true));
+        try (ModularTestFixture fixture = new ModularTestFixture(level, helper.absolutePos(new BlockPos(1, 1, 1)))) {
+            var at = fixture.readyPos();
+            var outside = fixture.outsideReadyPos();
+            clients.add(connectTestClient(level,UUID.randomUUID(),"Manager",outside,GameType.ADVENTURE,true));
             var host=clients.getFirst().player();
             helper.assertTrue(HostDesk.request(host,0,0,0).contains("denied"),"Even a host needs the book");
             host.getInventory().setItem(0,new ItemStack(ModItems.KEY.get()));
@@ -954,24 +930,31 @@ public final class BaiyuGameTests {
             ordinary.getInventory().setItem(0,new ItemStack(ModItems.HOST_BOOK.get()));
             helper.assertTrue(HostDesk.request(ordinary,0,0,0).contains("denied"),"A book cannot grant permission");
             HostDesk.request(host,HostDesk.START,202,oldKey);
-            helper.assertTrue(game.getGameStatus()==GameState.GameStatus.INACTIVE,"Stale cast cannot start");
+            helper.assertTrue(game.getGameStatus()==GameState.GameStatus.INACTIVE && !TrainService.occupied(level),
+                    "Stale cast cannot start");
             var lobby=HostDesk.request(host,0,0,0);
             helper.assertTrue(lobby.getInt("ready")==4 && !lobby.getBoolean("inside"),"Ready count excludes host");
             HostDesk.request(host,HostDesk.START,202,lobby.getLong("revision"));
+            helper.assertTrue(TrainService.occupied(level),"Host starts modular B02 preparation");
+            fixture.waitStarting();
             helper.assertTrue(game.getGameStatus()==GameState.GameStatus.STARTING,"Host starts B02");
             host.teleportTo(at.x,at.y,at.z);
             GameFunctions.initializeGame(level);
+            fixture.waitIdle();
             helper.assertTrue(game.getGameStatus()==GameState.GameStatus.INACTIVE && host.getMainHandItem().is(ModItems.HOST_BOOK.get()),
                     "Moving into the cast during fade cancels launch before clearing inventories");
-            host.teleportTo(at.x+5,at.y,at.z);
+            host.teleportTo(outside.x,outside.y,outside.z);
             HostDesk.request(host,HostDesk.START,202,lobby.getLong("revision"));
+            fixture.waitStarting();
             GameFunctions.initializeGame(level);
             helper.assertTrue(host.isSpectator() && trip.size()==4 && trip.card(host.getUUID())==null,"Operator stays outside the cast");
             helper.assertTrue(game.getGameMode()==ModGameModes.BAIYU && game.boarding().ticks()==0
                     && ordinary.getInventory().countItem(ModItems.LETTER.get())==0, "Baiyu bypasses luggage and welcome letters");
+            Vec3 huddle = Vec3.atBottomCenterOf(fixture.interiorPos());
             var cast=new TreeMap<Integer,ServerPlayer>();
             for (var c:clients.subList(1,5)) {
                 var p=c.player();
+                p.teleportTo(huddle.x, huddle.y, huddle.z);
                 int id=trip.card(p.getUUID()).id();
                 cast.put(id,p);
                 equip(helper,trip,p);
@@ -1009,16 +992,11 @@ public final class BaiyuGameTests {
             helper.assertTrue(after.getCompound(2).getBoolean("offline") && after.getCompound(2).getInt("grace")==30
                     && !after.getCompound(0).contains("bill"),"Offline grace and trade cancellation");
             GameFunctions.finalizeGame(level);
+            fixture.waitIdle();
             helper.assertTrue(host.getMainHandItem().is(ModItems.HOST_BOOK.get())
                     && !HostDesk.request(host,0,0,0).contains("rows"),"Handbook returns to a clean lobby");
             helper.succeed();
         } finally {
-            map.setReadyArea(ready);
-            map.setPlayAreaOffset(offset);
-            map.setResetTemplateArea(oldTemplate);
-            map.setResetPasteOffset(oldPaste);
-            map.setPlayArea(oldPlay);
-            map.setSpectatorSpawnPos(spec);
             Phase5MultiplayerGameTests.disconnectTestClients(level,clients);
             resetWorldState(level);
             trip.setNext(next);

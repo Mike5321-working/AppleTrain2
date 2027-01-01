@@ -16,7 +16,6 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.ItemLore;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.function.UnaryOperator;
 
@@ -31,26 +30,9 @@ public abstract class HarpyExpressTrainMapEffect extends MapEffect {
         trainState.setSnow(true);
         trainState.setFog(true);
         trainState.setHud(true);
-        trainState.setSpeed(130);
-        trainState.setTime(0);
     }
 
-    /** Called once after the mode has issued its loadout, never by /setVisual. */
-    public static void distributeLegacyRooms(List<ServerPlayer> players) {
-        List<ServerPlayer> shuffled = new ArrayList<>(players);
-        Collections.shuffle(shuffled);
-        int roomNumber = 0;
-        for (ServerPlayer player : shuffled) {
-            roomNumber = roomNumber % 7 + 1;
-            giveRoom(player, "Room " + roomNumber, roomNumber);
-        }
-    }
-
-    public static void giveKey(ServerPlayer player, int roomNumber) {
-        giveKey(player, "Room " + roomNumber);
-    }
-
-    private static void giveKey(ServerPlayer player, String room) {
+    public static void giveKey(ServerPlayer player, String room) {
         player.serverLevel().getData(ModAttachments.TRUNKS).assign(player.getUUID(), room);
         ItemStack keyStack = new ItemStack(ModItems.KEY.get());
         keyStack.update(DataComponents.LORE, ItemLore.EMPTY,

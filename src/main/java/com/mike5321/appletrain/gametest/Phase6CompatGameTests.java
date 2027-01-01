@@ -304,12 +304,9 @@ public final class Phase6CompatGameTests {
                 com.mike5321.appletrain.state.sync.SyncServerConfigPayload.TYPE.id(),
                 com.mike5321.appletrain.network.ShootMuzzleS2CPayload.TYPE.id(),
                 com.mike5321.appletrain.network.PoisonOverlayPayload.TYPE.id(),
-                com.mike5321.appletrain.network.GunDropPayload.TYPE.id(),
-                com.mike5321.appletrain.network.AnnounceWelcomePayload.TYPE.id(),
                 com.mike5321.appletrain.network.LuggagePayload.TYPE.id(),
                 OpenTelephonePayload.TYPE.id(),
-                com.mike5321.appletrain.network.TrunkView.TYPE.id(),
-                com.mike5321.appletrain.network.AnnounceEndingPayload.TYPE.id()
+                com.mike5321.appletrain.network.TrunkView.TYPE.id()
         ));
         level.getServer().getPlayerList().placeNewPlayer(connection, player, cookie);
         player.setGameMode(GameType.ADVENTURE);
@@ -347,18 +344,15 @@ public final class Phase6CompatGameTests {
             // 3. Real end-to-end verification through GameFunctions (initializeGame -> killPlayer -> finalizeGame)
             //    inspecting Simple Voice Chat's live PlayerStateManager VoicechatConnection instances.
             GameState gameState = level.getData(ModAttachments.GAME_STATE);
-            MapVariablesState mapVars = level.getData(ModAttachments.MAP_VARIABLES);
-            var savedMap = mapVars.serializeNBT(level.registryAccess());
             java.util.List<ServerPlayer> readyPlayers = new java.util.ArrayList<>();
             ServerPlayer nonReadySpectator = null;
-            try {
-                mapVars.setReadyArea(new AABB(-10, 50, -10, 10, 80, 10));
+            try (var fixture = new com.mike5321.appletrain.train.ModularTestFixture(level, helper.absolutePos(new net.minecraft.core.BlockPos(1, 1, 1)))) {
                 for (int i = 0; i < 6; i++) {
-                    readyPlayers.add(connectDummyPlayer(level, "P6VoiceReady" + i, new Vec3(i, 64, 0)));
+                    readyPlayers.add(connectDummyPlayer(level, "P6VoiceReady" + i, fixture.readyPos()));
                 }
                 ServerPlayer readyA = readyPlayers.get(0);
                 ServerPlayer readyB = readyPlayers.get(1);
-                nonReadySpectator = connectDummyPlayer(level, "P6VoiceSpec", new Vec3(50, 64, 50));
+                nonReadySpectator = connectDummyPlayer(level, "P6VoiceSpec", fixture.outsideReadyPos());
 
                 VoicechatConnection initialConnA = realApi.getConnectionOf(readyA.getUUID());
                 assertTrue(helper, initialConnA != null
@@ -372,12 +366,10 @@ public final class Phase6CompatGameTests {
                 assertTrue(helper, preGroupA != null && TrainVoicePlugin.GROUP_ID.equals(preGroupA.getId()),
                         "Precondition: readyA starts in spectator group");
 
-                // Initialize a round: ready players must be removed from spectator group; non-ready isolated
-                var template = helper.absolutePos(new net.minecraft.core.BlockPos(1, 1, 1));
-                mapVars.setResetTemplateArea(new AABB(template.getCenter(), template.getCenter()));
-                mapVars.setResetPasteOffset(new net.minecraft.core.Vec3i(2, 0, 0));
-                mapVars.setPlayArea(new AABB(template.east(2)));
-                GameFunctions.startGame(level, ModGameModes.MURDER, ModMapEffects.HARPY_EXPRESS_DAY, 1200);
+                // Initialize a modular Baiyu round: ready players must be removed from spectator group; non-ready isolated
+                assertTrue(helper, GameFunctions.startGame(level, ModGameModes.BAIYU, ModMapEffects.HARPY_EXPRESS_DAY, 1200),
+                        "Modular voice test round must start");
+                fixture.waitStarting();
                 GameFunctions.initializeGame(level);
                 assertTrue(helper, gameState.isRunning(), "Voice test round must be active");
 
@@ -419,13 +411,12 @@ public final class Phase6CompatGameTests {
 
                 // Finalize round: all players must be removed from spectator voice group
                 GameFunctions.finalizeGame(level);
+                fixture.waitIdle();
                 assertTrue(helper, realApi.getConnectionOf(readyA.getUUID()).getGroup() == null,
                         "Killed player must be removed from spectator voice group when round ends");
                 assertTrue(helper, realApi.getConnectionOf(nonReadySpectator.getUUID()).getGroup() == null,
                         "Non-ready spectator must be removed from spectator voice group when round ends");
             } finally {
-                gameState.cancelPendingMapReset();
-                mapVars.deserializeNBT(level.registryAccess(), savedMap);
                 for (ServerPlayer p : readyPlayers) {
                     if (p != null && !p.isRemoved()) {
                         level.getServer().getPlayerList().remove(p);

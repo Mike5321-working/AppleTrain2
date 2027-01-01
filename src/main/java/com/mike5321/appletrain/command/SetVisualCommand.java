@@ -5,7 +5,6 @@ import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.world.TrainState;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.BoolArgumentType;
-import com.mojang.brigadier.arguments.IntegerArgumentType;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
@@ -32,10 +31,6 @@ public final class SetVisualCommand {
                                 .then(Commands.argument("enabled", BoolArgumentType.bool())
                                         .executes(context -> execute(context.getSource(), "hud", TrainState::setHud,
                                                 BoolArgumentType.getBool(context, "enabled")))))
-                        .then(Commands.literal("trainSpeed")
-                                .then(Commands.argument("speed", IntegerArgumentType.integer(0))
-                                        .executes(context -> execute(context.getSource(), "trainSpeed", TrainState::setSpeed,
-                                                IntegerArgumentType.getInteger(context, "speed")))))
                         .then(Commands.literal("time")
                                 .then(Commands.argument("timeOfDay", TimeOfDayArgumentType.timeOfDay())
                                         .executes(context -> execute(context.getSource(), "time", TrainState::setTimeOfDay,
@@ -69,10 +64,6 @@ public final class SetVisualCommand {
 
     private static <T> int execute(CommandSourceStack source, String label, BiConsumer<TrainState, T> consumer, T value) {
         TrainState train = source.getLevel().getData(ModAttachments.TRAIN_STATE);
-        if (label.equals("trainSpeed") && train.modular()) {
-            source.sendFailure(Component.literal("请用 /appletrain:train speed <km/h> 调整模块化列车速度"));
-            return 0;
-        }
         consumer.accept(train, value);
         source.sendSuccess(() -> Component.literal("Set visual " + label + " = " + value), true);
         return 1;

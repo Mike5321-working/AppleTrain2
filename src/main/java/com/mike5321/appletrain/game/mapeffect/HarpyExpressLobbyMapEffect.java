@@ -20,8 +20,6 @@ public class HarpyExpressLobbyMapEffect extends MapEffect {
         trainState.setSnow(false);
         trainState.setFog(true);
         trainState.setHud(true);
-        trainState.setSpeed(0);
-        trainState.setTime(0);
     }
 
     @Override

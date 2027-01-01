@@ -24,7 +24,7 @@ public final class ColdSystem {
         }
         GameState game = level.getData(ModAttachments.GAME_STATE);
         var area = level.getData(ModAttachments.MAP_VARIABLES).getPlayArea();
-        boolean active = game.getGameStatus() == GameState.GameStatus.ACTIVE && !game.isMapResetPending();
+        boolean active = game.getGameStatus() == GameState.GameStatus.ACTIVE;
         HeatField field = null;
         for (ServerPlayer player : level.players()) {
             var vars = player.getData(ModAttachments.PLAYER_VARS);
@@ -37,7 +37,7 @@ public final class ColdSystem {
                 field = HeatField.sample(level, area);
             }
             if (!field.enabled()) {
-                // Legacy maps without any heaters have no way to recover.
+                // Maps without any heaters have no way to recover.
                 vars.setCold(0, false);
                 continue;
             }
@@ -84,7 +84,7 @@ public final class ColdSystem {
                 || !player.hasData(ModAttachments.PLAYER_VARS)
                 || player.getData(ModAttachments.PLAYER_VARS).getCold() < ColdExposure.MAX) return;
         var game = player.level().getData(ModAttachments.GAME_STATE);
-        if (game.getGameStatus() == GameState.GameStatus.ACTIVE && !game.isMapResetPending()
+        if (game.getGameStatus() == GameState.GameStatus.ACTIVE
                 && game.getRole(player) != null && player.level().getData(ModAttachments.MAP_VARIABLES)
                 .getPlayArea().contains(player.position())) {
             event.setCanceled(true);

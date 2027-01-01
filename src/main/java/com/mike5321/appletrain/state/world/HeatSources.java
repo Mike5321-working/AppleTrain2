@@ -60,7 +60,7 @@ public final class HeatSources implements INBTSerializable<CompoundTag> {
         sources.put(pos.immutable(), new Source(BuiltInRegistries.BLOCK.getKey(state.getBlock()), face));
     }
 
-    // Take a snapshot before the train reset replaces its destination with temporary barriers.
+    // Capture embedded heat sources within a workshop template bounding box.
     public Map<BlockPos, Source> copyEmbedded(ServerLevel level, BoundingBox from, BlockPos offset) {
         Map<BlockPos, Source> copy = new HashMap<>();
         sources.forEach((pos, source) -> {
@@ -69,15 +69,6 @@ public final class HeatSources implements INBTSerializable<CompoundTag> {
             }
         });
         return copy;
-    }
-
-    public void restoreEmbedded(ServerLevel level, BoundingBox destination, Map<BlockPos, Source> copy) {
-        sources.entrySet().removeIf(entry -> entry.getValue().face != null && destination.isInside(entry.getKey()));
-        copy.forEach((pos, source) -> {
-            if (source.matches(level, pos)) {
-                sources.put(pos, source);
-            }
-        });
     }
 
     @Override

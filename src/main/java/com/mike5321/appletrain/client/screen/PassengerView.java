@@ -4,7 +4,6 @@ import com.mike5321.appletrain.AppleTrainMod;
 import com.mike5321.appletrain.game.Boarding;
 import com.mike5321.appletrain.game.Luggage;
 import com.mike5321.appletrain.game.PassengerInventory;
-import com.mike5321.appletrain.journey.PersonalCard;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.math.Axis;
 import net.minecraft.ChatFormatting;
@@ -16,10 +15,8 @@ import net.minecraft.client.renderer.RenderType;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FormattedCharSequence;
-import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.UseAnim;
-import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL33C;
 
@@ -68,13 +65,13 @@ final class PassengerView {
     }
 
     void render(GuiGraphics graphics, int mx, int my, long time, List<ItemStack> items, int selected,
-                @Nullable PersonalCard card, Boarding boarding, double meters, long terminus, int speed) {
+                Boarding boarding, double meters, long terminus, int speed) {
         g = graphics;
         now = time;
         vignette(motion.focus(now));
         filterText();
         try {
-            panels(mx, my, items, selected, card, boarding, meters, terminus, speed);
+            panels(mx, my, items, selected, boarding, meters, terminus, speed);
             g.flush();
         } finally {
             if (sampler != 0) GL33C.glBindSampler(0, originalSampler);
@@ -82,7 +79,7 @@ final class PassengerView {
         }
     }
 
-    private void panels(int mx, int my, List<ItemStack> items, int selected, @Nullable PersonalCard card,
+    private void panels(int mx, int my, List<ItemStack> items, int selected,
                         Boarding boarding, double meters, long terminus, int speed) {
         scale = Math.min(g.guiWidth() / 640f, g.guiHeight() / 360f);
         x0 = (g.guiWidth() - scale * 640) / 2;
@@ -99,7 +96,7 @@ final class PassengerView {
         motion.hover(now, hover, hover < 0 ? ItemStack.EMPTY : items.get(hover));
 
         push(LEFT - 24 * (1 - goals), 0, 1);
-        goals(card, goals);
+        goals(goals);
         g.pose().popPose();
         push(bagX, 194, 1);
         luggage(items, selected, boarding.localPacked(), bag);
@@ -155,54 +152,9 @@ final class PassengerView {
         return (int)(focus * (166 + 80 * r * r * (2 - r))) << 24;
     }
 
-    private void goals(@Nullable PersonalCard card, float a) {
-        if (card == null) {
-            text("个人目标", 0, 52, 1.45f, a);
-            text("等待目标同步", 0, 82, 1, .72f * a);
-            return;
-        }
-        var rows = card.goals().stream().map(goal -> wrap(goal.text(), 159)).toList();
-        String noteText = card.note().replaceFirst("^与旅客互相空手右键。", "");
-        var note = wrap(noteText, WIDTH);
-        boolean extra = !noteText.isBlank();
-        int lines = rows.stream().mapToInt(List::size).sum();
-        int gap = Math.clamp((102 - 11 * (lines + (extra ? note.size() : 0))) / rows.size(), 4, 13);
-        int y = Math.min(52, 182 - 48 - lines * 11 - (rows.size() - 1) * gap - (extra ? note.size() * 11 : 0));
-        float title = fit(card.title(), 1.45f, 112);
-        text(card.title(), 0, y, title, a);
-        text("个人目标", Math.round((font.width(card.title()) + card.title().length()) * title) + 9, y + 3, 1, a * .84f);
-        amount(card.score(), "/ " + PersonalCard.TOTAL, WIDTH, y, a);
-        line(0, y + 22, Math.round(WIDTH * motion.enter(now, 90, 420)), 2, .32f * a);
-        float fill = motion.enter(now, 85, 430) * card.score() / PersonalCard.TOTAL;
-        line(0, y + 22, Math.round(WIDTH * fill), 2, a);
-        line(WIDTH * PersonalCard.THRESHOLD / PersonalCard.TOTAL, y + 20, 1, 6, a);
-        text("按时到站 · 存活 · 超过 " + PersonalCard.THRESHOLD + " 分", 0, y + 32, 1, .85f * a);
-        y += 54;
-        if (extra) {
-            for (var row : note) {
-                if (a > .03f) g.drawString(font, row, 0, y - 5, white(.8f * a), false);
-                y += 11;
-            }
-        }
-        boolean next = true;
-        for (int i = 0; i < rows.size(); i++) {
-            var goal = card.goals().get(i);
-            boolean done = goal.earned() == goal.max();
-            float alpha = (done || next ? 1 : .73f) * a;
-            int height = rows.get(i).size() * 11 + gap;
-            if (i < rows.size() - 1) line(6, y + 11, 1, height - 14, .56f * a);
-            marker(6, y + 4, done, next && !done, alpha);
-            if (!done) next = false;
-            right(goal.earned() + " / " + goal.max(), WIDTH, y, .9f, alpha);
-            if (alpha > .02f) {
-                int dy = 0;
-                for (var row : rows.get(i)) {
-                    g.drawString(font, row, 18, y + dy, white(alpha), false);
-                    dy += 11;
-                }
-            }
-            y += height;
-        }
+    private void goals(float a) {
+        text("随身行程", 0, 52, 1.45f, a);
+        text("按 G 查看白榆人物卡", 0, 82, 1, .72f * a);
     }
 
     private void luggage(List<ItemStack> items, int selected, int packed, float a) {

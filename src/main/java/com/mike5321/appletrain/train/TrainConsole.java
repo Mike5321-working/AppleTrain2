@@ -16,20 +16,11 @@ public final class TrainConsole {
         try {
             TrainData data = TrainData.get(player.serverLevel());
             if (!data.available()) throw new IllegalStateException("列车存档处于只读保护状态");
-            boolean isolated = Yard.isolated(player.level());
-            if (isolated) {
-                if (!"dispatch".equals(toolId) && !"yard".equals(toolId)) return;
-                CompoundTag header = new CompoundTag();
-                header.putString("Tool", toolId);
-                header.putBoolean("Admin", false);
-                header.putBoolean("Private", true);
-                TrainControl.reply(player, "Console", header);
-                YardPanel.open(player);
-                return;
-            }
             boolean admin = Workshop.allowed(player);
+            if (!admin) {
+                throw new IllegalStateException("此工具需要管理员权限 (OP 2)");
+            }
             if ("workshop".equals(toolId) && sneaking) {
-                if (!admin) throw new IllegalStateException("此工具需要管理员权限 (OP 2)");
                 if (Workshop.is(player.level())) {
                     Workshop.leave(player);
                     player.displayClientMessage(Component.literal("已返回出发世界"), true);
@@ -41,33 +32,16 @@ public final class TrainConsole {
                 return;
             }
             if (("templates".equals(toolId) || "markers".equals(toolId)) && sneaking && Workshop.is(player.level())) {
-                if (!admin) throw new IllegalStateException("此工具需要管理员权限 (OP 2)");
                 Workshop.select(player, Workshop.Selection.empty());
                 player.displayClientMessage(Component.literal("已取消当前选区与标记模式"), true);
                 return;
             }
-            boolean powerVisible = PowerService.visible(player, data);
-            if (!"yard".equals(toolId) && !"power".equals(toolId) && !admin) {
-                throw new IllegalStateException("此工具需要管理员权限 (OP 2)");
-            }
-            if ("power".equals(toolId) && !admin && !powerVisible) {
-                throw new IllegalStateException("当前未乘坐运行中的列车，无法打开能源调度");
-            }
             CompoundTag header = new CompoundTag();
             header.putString("Tool", toolId);
-            header.putBoolean("Admin", admin);
-            header.putBoolean("Private", false);
+            header.putBoolean("Admin", true);
             TrainControl.reply(player, "Console", header);
-            if (admin) {
-                if (!"yard".equals(toolId)) status(player, data, "", false, false);
-                if (needsEditor(toolId)) data.editor.open(player);
-            }
-            if ("power".equals(toolId) && powerVisible) {
-                PowerService.action(player, data, "", 0, List.of());
-            }
-            if ("yard".equals(toolId)) {
-                YardPanel.open(player);
-            }
+            status(player, data, "", false, false);
+            if (needsEditor(toolId)) data.editor.open(player);
         } catch (IllegalArgumentException | IllegalStateException e) {
             player.displayClientMessage(Component.literal("§c" + TrainControl.message(e)), true);
         }
@@ -81,7 +55,7 @@ public final class TrainConsole {
     }
 
     static void action(ServerPlayer p, TrainData data, String op, List<String> args) {
-        if (Yard.isolated(p.level()) || !Workshop.allowed(p)) {
+        if (!Workshop.allowed(p)) {
             TrainControl.reply(p, "Dismiss", new CompoundTag());
             return;
         }
@@ -89,11 +63,7 @@ public final class TrainConsole {
             ServerLevel level = p.server.overworld();
             TrainRun run = data.active;
             String message = "";
-            if (op.equals("sample")) {
-                if (run != null || TrainService.occupied(level)) throw new IllegalStateException("请等主世界列车空闲后再试车");
-                YardTrial.sample(p, args.getFirst());
-                message = "正在生成观景车，准备好后自动上车…";
-            } else if (op.equals("run")) {
+            if (op.equals("run")) {
                 String plan = data.plan(args.getFirst()).name();
                 long seed = args.get(1).isBlank() ? level.random.nextLong() : Long.parseLong(args.get(1));
                 data.service.prepare(level, plan, Journey.Mode.STANDALONE, false, seed, text -> progress(p, data, text));
@@ -131,7 +101,7 @@ public final class TrainConsole {
     }
 
     private static void progress(ServerPlayer p, TrainData data, String text) {
-        if (p.hasDisconnected() || !Workshop.allowed(p) || Yard.isolated(p.level())) return;
+        if (p.hasDisconnected() || !Workshop.allowed(p)) return;
         if (text.startsWith("已创建 demo")) {
             data.editor.open(p);
             text = "演示车已创建。可准备列车，或创建分区草稿。";
@@ -151,15 +121,8 @@ public final class TrainConsole {
         tag.putBoolean("Failed", failed);
         tag.putBoolean("Refresh", refresh);
         LaunchSetup.status(p, tag);
-        tag.putBoolean("Power", PowerService.visible(p, data));
         tag.putBoolean("Boarded", data.boarding.containsKey(p.getUUID()));
         tag.putBoolean("Overworld", p.level().dimension() == Level.OVERWORLD);
-        var trial = p.server.getLevel(Yard.TRIAL);
-        if (trial != null) {
-            var test = TrainData.get(trial);
-            tag.putBoolean("WaitingForSample", test.yard.waitingForSample == p);
-            tag.putBoolean("TrialBusy", test.yard.pilot != null || test.active != null || test.service.constructing());
-        }
         TrainRun run = data.active;
         if (run == null) {
             tag.putBoolean("Busy", TrainService.occupied(p.server.overworld()));
@@ -184,7 +147,7 @@ public final class TrainConsole {
             tag.putString("Problem", run.problem);
             tag.putInt("Cars", run.cars.size());
             tag.putInt("Speed", run.speed());
-            tag.putInt("Target", run.grid != null ? run.grid.requested : run.speed());
+            tag.putInt("Target", run.speed());
             tag.putInt("Cruise", run.cruiseSpeed);
             long metres = run.journey.units() / 72;
             tag.putLong("Metres", metres);

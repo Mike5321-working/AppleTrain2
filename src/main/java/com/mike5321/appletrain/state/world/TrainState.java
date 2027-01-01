@@ -10,7 +10,6 @@ import com.mike5321.appletrain.state.sync.WorldStateKind;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.StringRepresentable;
 import net.minecraft.world.level.Level;
 import net.neoforged.neoforge.common.util.INBTSerializable;
@@ -39,13 +38,10 @@ public class TrainState implements INBTSerializable<CompoundTag> {
 
     public @Nullable TrainView view() { return view; }
     public boolean modular() { return view != null; }
-    public boolean legacyScrolling() { return view == null && speed > 0; }
 
     public void publish(@Nullable TrainView view) {
         // Send one coherent transition. A standalone /setVisual override must not survive retirement.
         if (view == null || view.phase() == Journey.Phase.PREPARING) {
-            speed = time = 0;
-            travelUnits = 0;
             snow = fog = hud = false;
             timeOfDay = TimeOfDay.DAY;
         }
@@ -59,24 +55,14 @@ public class TrainState implements INBTSerializable<CompoundTag> {
         return result;
     }
 
-    private int speed = 0; // km/h
-    private int time = 0;
-    private long travelUnits;
-    private long landscapeSeed = 82761;
-
     public long landscapeSeed() {
-        if (view == null) return landscapeSeed;
+        if (view == null) return 82761L;
         // Public run identity is stable on rejoin. Never send the private car draw seed.
         return view.run().getMostSignificantBits() ^ view.run().getLeastSignificantBits();
     }
 
-    public void setLandscapeSeed(long seed) {
-        this.landscapeSeed = seed;
-        this.sync();
-    }
-
     public double landscapeDistance(float partial) {
-        return modular() ? displayDistance(partial) : (travelUnits + speed * (double) partial) / 72.0;
+        return view != null ? displayDistance(partial) : 0.0;
     }
     private boolean snow = false;
     private boolean fog = false;
@@ -92,25 +78,7 @@ public class TrainState implements INBTSerializable<CompoundTag> {
     }
 
     public int getSpeed() {
-        return view != null ? view.speed() : this.speed;
-    }
-
-    public void setSpeed(int speed) {
-        if (modular()) return;
-        this.speed = Math.max(0, speed);
-        this.sync();
-    }
-
-    public float getTime() {
-        return this.time;
-    }
-
-    public void setTime(int time) {
-        if (modular()) return;
-        this.time = time;
-        travelUnits = (long) speed * time;
-        if (time == 0 && !level.isClientSide) landscapeSeed = java.util.concurrent.ThreadLocalRandom.current().nextLong();
-        this.sync();
+        return view != null ? view.speed() : 0;
     }
 
     public boolean hasLocalEffects() {
@@ -158,36 +126,15 @@ public class TrainState implements INBTSerializable<CompoundTag> {
         this.sync();
     }
 
-    private void tickTime() {
-        if (modular()) return;
-        if (this.speed > 0) {
-            this.time++;
-            travelUnits += speed;
-        } else {
-            this.time = 0;
-        }
-    }
-
     public void clientTick() {
-        this.tickTime();
     }
 
     public void serverTick() {
-        this.tickTime();
-        if (!modular() && this.level instanceof ServerLevel serverLevel
-                && (serverLevel.getData(ModAttachments.GAME_STATE).isRunning() || legacyScrolling())
-                && serverLevel.getData(ModAttachments.GAME_STATE).getMapEffect() instanceof HarpyExpressTrainMapEffect) {
-            serverLevel.setDayTime(this.timeOfDay.getDayTime());
-        }
     }
 
     @Override
     public @NotNull CompoundTag serializeNBT(HolderLookup.@NotNull Provider provider) {
         CompoundTag tag = new CompoundTag();
-        tag.putInt("Speed", this.speed);
-        tag.putInt("Time", this.time);
-        tag.putLong("TravelUnits", travelUnits);
-        tag.putLong("LandscapeSeed", landscapeSeed);
         tag.putBoolean("Snow", this.snow);
         tag.putBoolean("Fog", this.fog);
         tag.putBoolean("Hud", this.hud);
@@ -199,14 +146,6 @@ public class TrainState implements INBTSerializable<CompoundTag> {
     public void deserializeNBT(HolderLookup.@NotNull Provider provider, @NotNull CompoundTag tag) {
         this.view = tag.contains("Scene") ? TrainView.load(tag.getCompound("Scene")) : null;
         if (level.isClientSide()) playback.sync(view, level.getGameTime());
-        if (tag.contains("Speed")) {
-            this.speed = tag.getInt("Speed");
-        }
-        if (tag.contains("Time")) {
-            this.time = tag.getInt("Time");
-        }
-        travelUnits = tag.contains("TravelUnits") ? tag.getLong("TravelUnits") : (long) time * speed;
-        if (tag.contains("LandscapeSeed")) landscapeSeed = tag.getLong("LandscapeSeed");
         if (tag.contains("Snow")) {
             this.snow = tag.getBoolean("Snow");
         }

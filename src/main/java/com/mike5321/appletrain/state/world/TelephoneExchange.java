@@ -104,9 +104,7 @@ public final class TelephoneExchange implements INBTSerializable<CompoundTag> {
     }
 
     private boolean available(BlockPos pos) {
-        return level.hasChunkAt(pos) && level.getBlockState(pos).is(ModBlocks.TELEPHONE.get())
-                && (!level.getData(ModAttachments.GAME_STATE).isRunning()
-                || !level.getData(ModAttachments.MAP_VARIABLES).getResetTemplateArea().contains(pos.getCenter()));
+        return level.hasChunkAt(pos) && level.getBlockState(pos).is(ModBlocks.TELEPHONE.get());
     }
 
     private boolean nearby(ServerPlayer player, BlockPos pos) {

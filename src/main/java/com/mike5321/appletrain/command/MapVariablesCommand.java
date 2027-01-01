@@ -14,7 +14,6 @@ import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.coordinates.Coordinates;
 import net.minecraft.commands.arguments.coordinates.RotationArgument;
 import net.minecraft.commands.arguments.coordinates.Vec3Argument;
-import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec2;
@@ -85,15 +84,6 @@ public final class MapVariablesCommand {
                                                 )
                                         )
                                 )
-                                .then(Commands.literal("playAreaOffset")
-                                        .then(Commands.argument("offset", Vec3Argument.vec3(true))
-                                                .executes(context -> setValue(
-                                                        context.getSource(), "playAreaOffset",
-                                                        BlockPos.containing(Vec3Argument.getVec3(context, "offset")),
-                                                        offset -> getMapVars(context).setPlayAreaOffset(offset)
-                                                ))
-                                        )
-                                )
                                 .then(Commands.literal("playArea")
                                         .then(Commands.argument("from", Vec3Argument.vec3())
                                                 .then(Commands.argument("to", Vec3Argument.vec3())
@@ -104,27 +94,6 @@ public final class MapVariablesCommand {
                                                                 box -> getMapVars(context).setPlayArea(box)
                                                         ))
                                                 )
-                                        )
-                                )
-                                .then(Commands.literal("resetTemplateArea")
-                                        .then(Commands.argument("from", Vec3Argument.vec3())
-                                                .then(Commands.argument("to", Vec3Argument.vec3())
-                                                        .executes(context -> setBox(
-                                                                context.getSource(), "resetTemplateArea",
-                                                                Vec3Argument.getCoordinates(context, "from"),
-                                                                Vec3Argument.getCoordinates(context, "to"),
-                                                                box -> getMapVars(context).setResetTemplateArea(box)
-                                                        ))
-                                                )
-                                        )
-                                )
-                                .then(Commands.literal("resetPasteOffset")
-                                        .then(Commands.argument("offset", Vec3Argument.vec3(true))
-                                                .executes(context -> setValue(
-                                                        context.getSource(), "resetPasteOffset",
-                                                        BlockPos.containing(Vec3Argument.getVec3(context, "offset")),
-                                                        offset -> getMapVars(context).setResetPasteOffset(offset)
-                                                ))
                                         )
                                 )
                         )
@@ -150,10 +119,7 @@ public final class MapVariablesCommand {
                         + "\n  spawnPos=" + vars.getSpawnPos()
                         + "\n  spectatorSpawnPos=" + vars.getSpectatorSpawnPos()
                         + "\n  readyArea=" + vars.getReadyArea()
-                        + "\n  playAreaOffset=" + vars.getPlayAreaOffset().toShortString()
                         + "\n  playArea=" + vars.getPlayArea()
-                        + "\n  resetTemplateArea=" + vars.getResetTemplateArea()
-                        + "\n  resetPasteOffset=" + vars.getResetPasteOffset().toShortString()
         ), false);
         return 1;
     }

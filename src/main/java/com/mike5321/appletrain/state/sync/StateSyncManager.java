@@ -133,7 +133,6 @@ public final class StateSyncManager {
             case BLACKOUT -> level.getData(ModAttachments.BLACKOUT_STATE).writeSyncTag();
             case GAME_TIME -> level.getData(ModAttachments.GAME_TIME).serializeNBT(provider);
             case AUTO_START -> level.getData(ModAttachments.AUTO_START).serializeNBT(provider);
-            case ROUND_END -> level.getData(ModAttachments.ROUND_END).serializeNBT(provider);
         };
     }
 

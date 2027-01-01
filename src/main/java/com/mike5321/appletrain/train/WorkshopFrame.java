@@ -52,7 +52,7 @@ record WorkshopFrame(TrainBox interior, BlockJournal wool) {
         checkSelection(data, outer);
         var blocks = outline(box);
         for (var template : data.templates.values()) {
-            if (!data.yard.reserved(template.name()) && template.box().bounds().intersects(outer.bounds())
+            if (template.box().bounds().intersects(outer.bounds())
                     && blocks.keySet().stream().anyMatch(template.box()::contains)) {
                 throw new IllegalStateException("边框将进入模板 " + template.name() + "，请调整范围");
             }

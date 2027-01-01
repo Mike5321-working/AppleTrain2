@@ -15,12 +15,11 @@ import org.jetbrains.annotations.NotNull;
 
 /**
  * Replaces Wathe's PlayerVariablesComponent.
- * Private per-round state for revolver backfires and cold exposure.
+ * Private per-round state for cold exposure.
  */
 public class PlayerVarsState implements INBTSerializable<CompoundTag> {
     private static final ResourceLocation COLD_SLOWDOWN = AppleTrainMod.id("cold_slowdown");
     private final Player player;
-    public int innocentKills = 0;
     private float cold;
     private boolean warming;
     private int freezingTicks;
@@ -38,7 +37,7 @@ public class PlayerVarsState implements INBTSerializable<CompoundTag> {
         this.warming = false;
         this.freezingTicks = 0;
         updateSpeed();
-        this.setInnocentKills(0);
+        this.sync();
     }
 
     public float getCold() {
@@ -97,23 +96,9 @@ public class PlayerVarsState implements INBTSerializable<CompoundTag> {
         }
     }
 
-    public int getInnocentKills() {
-        return this.innocentKills;
-    }
-
-    public void incrementInnocentKills() {
-        this.setInnocentKills(this.innocentKills + 1);
-    }
-
-    public void setInnocentKills(int innocentKills) {
-        this.innocentKills = Math.max(0, innocentKills);
-        this.sync();
-    }
-
     @Override
     public @NotNull CompoundTag serializeNBT(HolderLookup.@NotNull Provider provider) {
         CompoundTag tag = new CompoundTag();
-        tag.putInt("InnocentKills", this.innocentKills);
         tag.putFloat("Cold", cold);
         tag.putBoolean("Warming", warming);
         tag.putInt("FreezingTicks", freezingTicks);
@@ -122,7 +107,6 @@ public class PlayerVarsState implements INBTSerializable<CompoundTag> {
 
     @Override
     public void deserializeNBT(HolderLookup.@NotNull Provider provider, @NotNull CompoundTag tag) {
-        this.innocentKills = tag.contains("InnocentKills") ? tag.getInt("InnocentKills") : 0;
         cold = Math.clamp(tag.getFloat("Cold"), 0f, (float) ColdExposure.MAX);
         warming = tag.getBoolean("Warming");
         freezingTicks = cold == ColdExposure.MAX && !warming

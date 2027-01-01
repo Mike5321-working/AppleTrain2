@@ -86,7 +86,7 @@ public final class PassengerScreen extends Screen implements MenuAccess<Inventor
         var game = player.level().getData(ModAttachments.GAME_STATE);
         var train = player.level().getData(ModAttachments.TRAIN_STATE);
         var inventory = player.getInventory();
-        view.render(g, mouseX, mouseY, now, inventory.items, inventory.selected, game.privateCard(), game.boarding(),
+        view.render(g, mouseX, mouseY, now, inventory.items, inventory.selected, game.boarding(),
                 train.landscapeDistance(partialTick), train.view() == null ? 0 : train.view().terminus(), train.getSpeed());
         if (dragging && !motion.closing()) g.renderItem(source, mouseX - 8, mouseY - 8);
     }

@@ -61,7 +61,6 @@ final class SideRun {
 
     final String name;
     final VehicleState vehicle;
-    PowerGrid grid;
     final List<CarInstance> cars;
     final List<TemplateSnapshot> copies;
     final Port main, guest;
@@ -141,7 +140,6 @@ final class SideRun {
             result.health = previous.health;
             result.generation = previous.generation + 1;
             result.visual = previous.visual + 1;
-            if (previous.grid != null) result.grid = PowerGrid.load(shifted, previous.grid.save());
         }
         return result;
     }
@@ -226,7 +224,6 @@ final class SideRun {
         CompoundTag t = new CompoundTag();
         t.putString("Name", name);
         t.put("Vehicle", vehicle.save());
-        if (grid != null) t.put("Power", grid.save());
         t.put("Copies", TrainTags.write(copies, TemplateSnapshot::save));
         t.put("Main", main.save());
         t.put("Guest", guest.save());
@@ -261,7 +258,6 @@ final class SideRun {
                 TrainTags.read(t, "Copies", TemplateSnapshot::load), Port.load(t.getCompound("Main")),
                 Port.load(t.getCompound("Guest")), t.getUUID("Crew"),
                 BlockJournal.load(t.getCompound("Body")), BlockJournal.load(t.getCompound("Deck")));
-        if (t.contains("Power")) side.grid = PowerGrid.load(side.vehicle, t.getCompound("Power"));
         side.phase = Phase.valueOf(t.getString("Phase"));
         side.warning = t.getString("Warning");
         side.offset = t.getInt("Offset");

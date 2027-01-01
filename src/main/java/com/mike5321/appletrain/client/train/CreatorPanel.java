@@ -153,11 +153,11 @@ final class CreatorPanel extends ControlPanel {
                         "退出准备人数统计，恢复建造能力。请在对局结束后使用。", () -> send("buildMode"))));
             }
             if (waiting > 0) row(g, 0, good("开局设置", () -> start(id)), call("刷新场地", "refresh"));
-            else paragraph(g, "个人旅程至少需要 2 人。站进准备区后再右键【场地与对局旗帜】刷新人数。", GOLD);
+            else paragraph(g, "白榆线正式局需要 6–40 人（试演请使用主持人手册）。站进准备区后再右键【场地与对局旗帜】刷新人数。", GOLD);
             row(g, call("重新预览场地", "mapPreview"), act("切换已发布方案", () -> openPlanDialog(true)), call("刷新", "refresh"));
         }
         section(g, preview ? "待保存的地图坐标" : "当前全服地图坐标",
-                preview ? "尚未应用" : "下一局  " + (draft.getString("Selected").isEmpty() ? "默认地图" : draft.getString("Selected")));
+                preview ? "尚未应用" : "下一局  " + (draft.getString("Selected").isEmpty() ? "未选定" : draft.getString("Selected")));
         paragraph(g, "大厅  " + draft.getString("Lobby") + "     旁观  " + draft.getString("Observer"), TEXT);
         if (!ready) paragraph(g, "准备区  " + draft.getString("ReadyArea"), TEXT);
         paragraph(g, "活动区  " + draft.getString("PlayArea"), TEXT);
@@ -166,17 +166,17 @@ final class CreatorPanel extends ControlPanel {
     }
 
     private void start(String id) {
-        form("正式开局 · " + id, "个人旅程至少需要 2 名准备区玩家。请先备份背包和世界。", a -> {
+        form("正式开局 · " + id, "白榆线正式局需要 6–40 名准备区玩家。请先备份背包和世界。", a -> {
             int count = screen.dispatch().data.getInt("Waiting");
-            int min = com.mike5321.appletrain.api.ModGameModes.JOURNEY.minPlayerCount;
-            if (count < min || Integer.parseInt(a[2]) < 1) {
-                form("尚不能开局", "个人旅程至少需要 " + min + " 人，当前 " + count + " 人。时长至少 1 分钟。确认后重新选择。", unused -> start(id));
+            int min = com.mike5321.appletrain.api.ModGameModes.BAIYU.minPlayerCount;
+            if (count < min || count > 40 || Integer.parseInt(a[2]) < 1) {
+                form("尚不能开局", "白榆线正式局需要 " + min + "–40 人，当前 " + count + " 人。时长至少 1 分钟。确认后重新选择。", unused -> start(id));
                 return;
             }
             confirm("确认正式开局 · " + id, option(a[0]) + " · " + option(a[1]) + " · " + a[2] + " 分钟 · 当前 " + count
-                    + " 人。将拼车、传送准备区玩家并按规则处理背包。请留在准备区直到上车。",
+                    + " 人。将拼车、传送准备区玩家并按规则分发人物卡。请留在准备区直到上车。",
                     () -> send("mapStart", a[0], a[1], a[2], "" + count));
-        }, Field.options("玩法", "harpy_journey", "harpy_journey"),
-                Field.options("时段", "day", "day", "sundown", "night"), Field.number("分钟", 5));
+        }, Field.options("玩法", "journey", "journey"),
+                Field.options("时段", "night", "day", "sundown", "night"), Field.number("分钟", 10));
     }
 }

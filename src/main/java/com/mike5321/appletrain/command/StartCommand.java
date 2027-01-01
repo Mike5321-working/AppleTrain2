@@ -8,6 +8,7 @@ import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.game.GameplayHooks;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.world.GameState;
+import com.mike5321.appletrain.train.TrainGame;
 import com.mike5321.appletrain.train.TrainService;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
@@ -54,6 +55,10 @@ public final class StartCommand {
         }
         if (TrainService.occupied(source.getLevel())) {
             source.sendFailure(Component.translatable("game.start_error.train_busy"));
+            return 0;
+        }
+        if (!TrainGame.selected(source.getLevel())) {
+            source.sendFailure(Component.literal("请先选择模块化列车方案，例如 /appletrain:train select demo"));
             return 0;
         }
         if (GameplayHooks.getReadyPlayerCount(source.getLevel()) < gameMode.minPlayerCount) {

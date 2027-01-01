@@ -130,6 +130,14 @@ public final class StoryCommand {
             source.sendFailure(Component.literal("请输入 A01 至 C12 的案件编号。"));
             return 0;
         }
+        if (!com.mike5321.appletrain.train.TrainGame.selected(source.getLevel())) {
+            source.sendFailure(Component.literal("请先选择模块化列车方案，例如 /appletrain:train select demo"));
+            return 0;
+        }
+        if (com.mike5321.appletrain.train.TrainService.occupied(source.getLevel())) {
+            source.sendFailure(Component.literal("列车运行区正忙，请稍候再试。"));
+            return 0;
+        }
         if (GameFunctions.startRehearsal(source.getLevel(),trial)) return 1;
         source.sendFailure(Component.literal("请回到大厅。" + trial.code() + " 的准备区需要恰好 " + trial.cast().size() + " 人。"));
         return 0;

@@ -68,11 +68,11 @@ public final class TrainNetwork {
                 context.enqueueWork(() -> receiver.accept(packet.tag())));
         registrar.playToClient(Progress.TYPE, Progress.CODEC, (packet, context) -> context.enqueueWork(() -> {
             Level level = context.player().level();
-            if (Yard.railway(level)) level.getData(ModAttachments.TRAIN_STATE)
+            if (level.dimension() == Level.OVERWORLD) level.getData(ModAttachments.TRAIN_STATE)
                     .receiveProgress(packet.run(), packet.tick(), packet.units());
         }));
         registrar.playToServer(Request.TYPE, Request.CODEC, (request, context) -> context.enqueueWork(() -> {
-            if (context.player() instanceof ServerPlayer player && Yard.railway(player.level())) {
+            if (context.player() instanceof ServerPlayer player && player.level().dimension() == Level.OVERWORLD) {
                 TrainData data = TrainData.get(player.serverLevel());
                 if (data.active != null) data.service.network.request(player, data.active, request);
             }

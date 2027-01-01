@@ -19,7 +19,6 @@ import com.mike5321.appletrain.network.GunShootPayload;
 import com.mike5321.appletrain.network.LuggagePayload;
 import com.mike5321.appletrain.network.OpenTelephonePayload;
 import com.mike5321.appletrain.registry.ModDataComponents;
-import com.mike5321.appletrain.registry.ModItemTags;
 import com.mike5321.appletrain.registry.ModParticles;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.player.PlayerNoteState;
@@ -32,7 +31,6 @@ import com.mike5321.appletrain.state.world.BlackoutState;
 import com.mike5321.appletrain.state.world.GameState;
 import com.mike5321.appletrain.state.world.GameTimeState;
 import com.mike5321.appletrain.state.world.MapVariablesState;
-import com.mike5321.appletrain.state.world.RoundEndState;
 import com.mike5321.appletrain.state.world.TrainState;
 import com.mike5321.appletrain.util.ClientHooks;
 import com.mojang.blaze3d.platform.InputConstants;
@@ -101,27 +99,14 @@ public final class ClientStateCache {
 
     private static volatile boolean enforceGameplayRestrictions = true;
 
-    private static volatile WelcomeCallback onWelcomeCallback = (role, killers, targets) -> {};
-    private static volatile Runnable onEndingCallback = () -> {};
     private static volatile Runnable openNoteScreenCallback = () -> {};
-
-    @FunctionalInterface
-    public interface WelcomeCallback {
-        void onWelcome(int roleIndex, int killers, int targets);
-    }
 
     private static @Nullable LuggagePayload pendingLuggage;
 
     private ClientStateCache() {
     }
 
-    public static void setUiCallbacks(
-            @NotNull WelcomeCallback welcome,
-            @NotNull Runnable ending,
-            @NotNull Runnable openNoteScreen
-    ) {
-        onWelcomeCallback = welcome;
-        onEndingCallback = ending;
+    public static void setOpenNoteScreenCallback(@NotNull Runnable openNoteScreen) {
         openNoteScreenCallback = openNoteScreen;
     }
 
@@ -195,11 +180,6 @@ public final class ClientStateCache {
         return level != null ? level.getData(ModAttachments.AUTO_START) : null;
     }
 
-    public static @Nullable RoundEndState getRoundEnd() {
-        ClientLevel level = getClientLevel();
-        return level != null ? level.getData(ModAttachments.ROUND_END) : null;
-    }
-
     public static @Nullable PlayerPoisonState getLocalPoison() {
         LocalPlayer player = getLocalPlayer();
         return player != null ? player.getData(ModAttachments.PLAYER_POISON) : null;
@@ -244,12 +224,6 @@ public final class ClientStateCache {
 
     public static boolean isPlayerSpectatingOrCreative() {
         return GameFunctions.isPlayerSpectatingOrCreative(getLocalPlayer());
-    }
-
-    public static boolean isKiller() {
-        GameState game = getGameState();
-        LocalPlayer player = getLocalPlayer();
-        return game != null && player != null && game.canUseKillerFeatures(player);
     }
 
     public static boolean shouldDisableHudAndDebug() {
@@ -371,7 +345,6 @@ public final class ClientStateCache {
                 case BLACKOUT -> level.getData(ModAttachments.BLACKOUT_STATE).readSyncTag(data);
                 case GAME_TIME -> level.getData(ModAttachments.GAME_TIME).deserializeNBT(provider, data);
                 case AUTO_START -> level.getData(ModAttachments.AUTO_START).deserializeNBT(provider, data);
-                case ROUND_END -> level.getData(ModAttachments.ROUND_END).deserializeNBT(provider, data);
             }
         }
 
@@ -444,28 +417,8 @@ public final class ClientStateCache {
         }
 
         @Override
-        public void onGunDrop() {
-            LocalPlayer player = getLocalPlayer();
-            if (player != null) {
-                player.getInventory().clearOrCountMatchingItems(
-                        s -> s.is(ModItemTags.GUNS), 1, player.inventoryMenu.getCraftSlots()
-                );
-            }
-        }
-
-        @Override
-        public void onAnnounceWelcome(int roleIndex, int killers, int targets) {
-            onWelcomeCallback.onWelcome(roleIndex, killers, targets);
-        }
-
-        @Override
         public void onLuggage(LuggagePayload payload) {
             pendingLuggage = payload;
-        }
-
-        @Override
-        public void onAnnounceEnding() {
-            onEndingCallback.run();
         }
     }
 
@@ -489,9 +442,8 @@ public final class ClientStateCache {
             if (player == null || Mth.nextInt(level.getRandom(), 0, 20) < 17) {
                 return;
             }
-            boolean visible = isKiller()
-                    ? marker == null || level.getData(ModAttachments.GAME_STATE).matchesPoisonMarker(marker)
-                    : CanSeePoisonEvent.check(player);
+            boolean visible = (marker != null && level.getData(ModAttachments.GAME_STATE).matchesPoisonMarker(marker))
+                    || CanSeePoisonEvent.check(player);
             if (visible) {
                 level.addParticle(ModParticles.POISON.get(), pos.getX() + 0.5, pos.getY() + height,
                         pos.getZ() + 0.5, 0.0, 0.05, 0.0);

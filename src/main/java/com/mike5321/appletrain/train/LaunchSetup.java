@@ -120,7 +120,7 @@ record LaunchSetup(String selected, PosWithOrientation lobby, AABB ready, AABB p
         String issue = problem(world, data, plan);
         if (!issue.isEmpty()) throw new IllegalStateException(issue);
         var mode = switch (args.get(0)) {
-            case "harpy_journey" -> ModGameModes.JOURNEY;
+            case "journey" -> ModGameModes.BAIYU;
             default -> throw new IllegalArgumentException("请选择有效玩法");
         };
         var effect = switch (args.get(1)) {
@@ -132,7 +132,9 @@ record LaunchSetup(String selected, PosWithOrientation lobby, AABB ready, AABB p
         int minutes = Integer.parseInt(args.get(2));
         if (minutes < 1 || minutes > Integer.MAX_VALUE / 1200) throw new IllegalArgumentException("局时请输入有效的正整数分钟数");
         int count = GameFunctions.getReadyPlayerCount(world);
-        if (count < mode.minPlayerCount) throw new IllegalStateException("准备人数 " + count + " / " + mode.minPlayerCount + "，请让玩家以冒险模式进入准备区");
+        if (count < mode.minPlayerCount || count > 40) {
+            throw new IllegalStateException("准备人数 " + count + "，白榆线需要 " + mode.minPlayerCount + "–40 人（试演请使用主持人手册或 /appletrain:story rehearsal）");
+        }
         if (count != Integer.parseInt(args.get(3))) throw new IllegalStateException("准备人数已变化，请核对后重新确认");
         if (!GameFunctions.startGame(world, mode, effect, GameConstants.getInTicks(minutes, 0)))
             throw new IllegalStateException("开局预检未通过，请查看聊天栏并重新检查列车");

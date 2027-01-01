@@ -2,7 +2,6 @@ package com.mike5321.appletrain.item;
 
 import com.mike5321.appletrain.train.TrainConsole;
 import com.mike5321.appletrain.train.Workshop;
-import com.mike5321.appletrain.train.Yard;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
@@ -36,12 +35,6 @@ public class TrainToolItem extends Item {
     @Override
     public @NotNull InteractionResultHolder<ItemStack> use(@NotNull Level level, @NotNull Player player, @NotNull InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
-        if (Yard.isolated(level)) {
-            if (!level.isClientSide && player instanceof ServerPlayer sp && ("dispatch".equals(toolId) || "yard".equals(toolId))) {
-                TrainConsole.openTool(sp, toolId, false);
-            }
-            return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);
-        }
         if (!level.isClientSide && player instanceof ServerPlayer sp) {
             TrainConsole.openTool(sp, toolId, player.isShiftKeyDown());
         }
@@ -58,12 +51,6 @@ public class TrainToolItem extends Item {
         if (workshopPicker && Workshop.is(level)) {
             // In-workshop block picking is handled directly by Workshop's RightClickBlock listener.
             return InteractionResult.SUCCESS;
-        }
-        if (Yard.isolated(level)) {
-            if (!level.isClientSide && player instanceof ServerPlayer sp && ("dispatch".equals(toolId) || "yard".equals(toolId))) {
-                TrainConsole.openTool(sp, toolId, false);
-            }
-            return InteractionResult.sidedSuccess(level.isClientSide);
         }
         if (!level.isClientSide && player instanceof ServerPlayer sp) {
             TrainConsole.openTool(sp, toolId, player.isShiftKeyDown());

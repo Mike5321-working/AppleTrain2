@@ -36,8 +36,6 @@ public final class LuggageScreen extends Screen {
     private int mask;
     private float lid;
     private boolean latched;
-    private boolean ledger;
-    private int ledgerPage;
     private DeskItem pressed;
     private float downX, downY;
     private boolean dragging;
@@ -81,10 +79,6 @@ public final class LuggageScreen extends Screen {
                 || Math.abs(x - 774) < 28 && Math.abs(y - 362) < 23;
     }
 
-    private static boolean book(float x, float y) {
-        return x > 164 && x < 331 && y > 112 && y < 273;
-    }
-
     private boolean envelope(float x, float y) {
         return data.won() && x > 229 && x < 460 && y > 273 && y < 407;
     }
@@ -126,13 +120,7 @@ public final class LuggageScreen extends Screen {
         float x = x(mx), y = y(my);
         if (data.ending()) {
             if (mailStart >= 0) mailStart = -1;
-            else if (ledger) {
-                if (y > 394 && y < 441 && (x < 300 || x > 660)) turnPage(x < 300 ? -1 : 1);
-                else ledger = false;
-            } else if (book(x, y)) {
-                ledger = true;
-                sound(SoundEvents.BOOK_PAGE_TURN, .85f, .5f);
-            } else if (envelope(x, y)) {
+            else if (envelope(x, y)) {
                 mailStart = Util.getMillis();
                 sound(SoundEvents.BOOK_PAGE_TURN, .86f, .38f);
             } else if (y > 434) onClose();
@@ -173,13 +161,8 @@ public final class LuggageScreen extends Screen {
     @Override
     public boolean keyPressed(int key, int scan, int modifiers) {
         if (data.ending()) {
-            if (key == GLFW.GLFW_KEY_ESCAPE && (ledger || mailStart >= 0)) {
-                ledger = false;
+            if (key == GLFW.GLFW_KEY_ESCAPE && mailStart >= 0) {
                 mailStart = -1;
-                return true;
-            }
-            if (ledger && (key == GLFW.GLFW_KEY_LEFT || key == GLFW.GLFW_KEY_RIGHT)) {
-                turnPage(key == GLFW.GLFW_KEY_LEFT ? -1 : 1);
                 return true;
             }
         } else if (key == GLFW.GLFW_KEY_SPACE) {
@@ -328,10 +311,6 @@ public final class LuggageScreen extends Screen {
     }
 
     private void renderEnding(GuiGraphics g, long now, float x, float y) {
-        if (ledger) {
-            renderLedger(g);
-            return;
-        }
         if (data.won()) {
             int ms = mailStart < 0 ? 0 : (int) (now - mailStart);
             Carriage.mail(g, ms);
@@ -339,7 +318,7 @@ public final class LuggageScreen extends Screen {
             if (mailStart >= 0) return;
         }
         label(g, Component.translatable(data.won() ? "boarding.won" : "boarding.lost"), 454);
-        String action = book(x, y) ? "register" : envelope(x, y) ? "read" : "exit";
+        String action = envelope(x, y) ? "read" : "exit";
         label(g, Component.translatable("boarding." + action), 478);
     }
 
@@ -358,43 +337,6 @@ public final class LuggageScreen extends Screen {
         }
         Component sign = Component.translatable("boarding.signature");
         g.drawString(font, sign, 128 - font.width(sign), 116, 0xff80412c, false);
-        pose.popPose();
-    }
-
-    private int pages() {
-        var round = ClientStateCache.getRoundEnd();
-        return round == null ? 1 : Math.max(1, (round.getPlayers().size() + 19) / 20);
-    }
-
-    private void turnPage(int delta) {
-        ledgerPage = Mth.clamp(ledgerPage + delta, 0, pages() - 1);
-        sound(SoundEvents.BOOK_PAGE_TURN, .98f, .4f);
-    }
-
-    private void renderLedger(GuiGraphics g) {
-        var round = ClientStateCache.getRoundEnd();
-        if (round == null) return;
-        g.fill(0, 0, 960, 495, 0xb5100906);
-        g.fill(92, 53, 868, 444, 0xff243c2e);
-        g.fill(102, 63, 858, 434, 0xffefdaab);
-        g.fill(478, 64, 482, 433, 0xffbc955d);
-        var pose = g.pose();
-        pose.pushPose();
-        pose.translate(0, 0, 5);
-        pose.scale(1.5f, 1.5f, 1);
-        int start = ledgerPage * 20;
-        for (int i = 0; i < 20 && start + i < round.getPlayers().size(); i++) {
-            var entry = round.getPlayers().get(start + i);
-            int x = 85 + i / 10 * 253, y = 63 + (i % 10) * 20;
-            int color = entry.wasDead() ? 0xff903327 : 0xff30372b;
-            g.drawString(font, entry.player().getName(), x, y, color, false);
-            var role = entry.role();
-            g.drawString(font, role.roleText.getString(), x + 105, y, color, false);
-            g.drawString(font, Component.translatable(entry.wasDead() ? "boarding.dead" : "boarding.alive"), x + 183, y, color, false);
-        }
-        if (ledgerPage > 0) g.drawString(font, "<", 91, 273, 0xff49321d, false);
-        if (ledgerPage + 1 < pages()) g.drawString(font, ">", 540, 273, 0xff49321d, false);
-        g.drawString(font, (ledgerPage + 1) + " / " + pages(), 267, 273, 0xff49321d, false);
         pose.popPose();
     }
 }

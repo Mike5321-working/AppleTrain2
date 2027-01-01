@@ -364,7 +364,7 @@ final class EditorPanel extends ControlPanel {
             if (selection != null) {
                 actions.add(good("给选区加边框", () -> confirm("标出选区外沿", "沿选区外一格放置两圈羊毛和四根角柱。遇到障碍会取消放置。",
                         () -> send("frame", ""))));
-            } else if (focus != null && !data.contains("Edition")) {
+            } else if (focus != null) {
                 String id = focus.name();
                 actions.add(good("给模板加边框", () -> confirm("标出 " + id + " 的范围", "在原建筑外一格放置两圈羊毛和四根角柱。不会修改模板。",
                         () -> send("frame", id))));
@@ -418,20 +418,15 @@ final class EditorPanel extends ControlPanel {
             } else line(g, data.getString("Caption"), DIM);
             drawHealth(g);
             line(g, "引用   " + String.join("   ", strings(data, "References")), DIM);
-            if (data.contains("Edition")) {
-                paragraph(g, "只读副本   " + data.getString("Edition"), GOLD);
-                row(g, call("刷新侧视", "focus", id));
-            } else {
-                row(g, call("定位原建筑", "locate", id, "-1"),
-                        call("刷新体检", "focus", id),
-                        act("复制模板", () -> form("复制引用 · 保留相同原建筑", a -> send("copyTemplate", id, a[0]), Field.id("新 ID", ""))));
-                if (focus.isCar() && (focus.anchor() == null || focus.spawns().isEmpty())) {
-                    paragraph(g, "提示：请使用【车厢组件标记器】右键该建筑，设定地板基准与玩家出生点。", GOLD);
-                }
-                Action delete = warn("删除模板", () -> confirm("删除 " + id, "有引用时拒绝删除。原建筑会保留。", () -> send("deleteTemplate", id)));
-                if (box != null) row(g, act("用选区更新模板", () -> confirm("更新共用模板", "将移动选框，标记保持原世界位置。请核对关联方案。", () -> send("reselect", id))), delete);
-                else row(g, delete);
+            row(g, call("定位原建筑", "locate", id, "-1"),
+                    call("刷新体检", "focus", id),
+                    act("复制模板", () -> form("复制引用 · 保留相同原建筑", a -> send("copyTemplate", id, a[0]), Field.id("新 ID", ""))));
+            if (focus.isCar() && (focus.anchor() == null || focus.spawns().isEmpty())) {
+                paragraph(g, "提示：请使用【车厢组件标记器】右键该建筑，设定地板基准与玩家出生点。", GOLD);
             }
+            Action delete = warn("删除模板", () -> confirm("删除 " + id, "有引用时拒绝删除。原建筑会保留。", () -> send("deleteTemplate", id)));
+            if (box != null) row(g, act("用选区更新模板", () -> confirm("更新共用模板", "将移动选框，标记保持原世界位置。请核对关联方案。", () -> send("reselect", id))), delete);
+            else row(g, delete);
         }
         section(g, "模板库", library.size() + " 项   ·   点击查看侧视、体检、接缝与位置");
         for (String id : library) {
@@ -457,16 +452,6 @@ final class EditorPanel extends ControlPanel {
         String id = focus.name();
         row(g, act("切换模板 · 当前：" + id, this::chooseFocus), call("刷新体检", "focus", id));
         section(g, "车厢标记 · " + id, "地板基准 " + (focus.anchor() == null ? "最低点(含车轮)" : focus.anchor().toShortString()) + "   " + focus.box());
-        if (data.contains("Edition")) {
-            paragraph(g, "只读副本   " + data.getString("Edition"), GOLD);
-            for (var spawn : focus.spawns()) line(g, "出生点    " + spawn.feet().toShortString(), MINT);
-            for (var m : focus.markers()) {
-                line(g, m.name() + "    " + option(m.purpose().name()) + "    " + option(m.facing().name()) + "    @" + m.pos().toShortString()
-                        + "    " + m.width() + "×" + m.height() + "    净空 " + m.clearance(), TEXT);
-            }
-            tools.markerInfoCommand(g, focus);
-            return;
-        }
         if (!data.getBoolean("Workshop")) {
             paragraph(g, "先前往原建筑，再手持标记器右键点选地板基准、出生点或端口标记。", DIM);
             row(g, good("前往原建筑", () -> send("locate", id, "-1")));
@@ -680,7 +665,7 @@ final class EditorPanel extends ControlPanel {
         }
         boolean changedLine = !Objects.equals(draft.get("BaseLine"), draft.get("Line"));
         if (changedLine) paragraph(g, strings(data, "LineRefs").isEmpty() ? "新线路会随方案一起发布" : "共用线路将同步影响 " + strings(data, "LineRefs"), GOLD);
-        section(g, "草稿与历史", "下一局   " + (data.getString("Selected").isEmpty() ? "默认地图" : data.getString("Selected")));
+        section(g, "草稿与历史", "下一局   " + (data.getString("Selected").isEmpty() ? "未选定" : data.getString("Selected")));
         List<Action> history = new ArrayList<>();
         history.add(act("另存草稿", () -> name("保留草稿另存", "fork")));
         if (published != null) history.add(act("还原正式版", () -> confirm("还原正式版",

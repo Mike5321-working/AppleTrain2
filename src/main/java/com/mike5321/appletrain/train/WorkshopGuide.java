@@ -50,7 +50,6 @@ final class WorkshopGuide {
     static Result buildInLevel(ServerLevel workshop, TrainData data, BlockPos around, String kind, String name, int length, boolean register) {
         if (register) {
             TrainTemplate.id(name);
-            data.yard.editable(name);
             if (data.templates.containsKey(name)) throw new IllegalArgumentException("已有模板 " + name);
         }
         boolean npc = "npc".equals(kind);
@@ -126,7 +125,7 @@ final class WorkshopGuide {
             if (frame.interior().bounds().intersects(box.bounds())) return true;
         }
         for (TrainTemplate other : data.templates.values()) {
-            if (!data.yard.reserved(other.name()) && box.bounds().intersects(other.box().bounds())) return true;
+            if (box.bounds().intersects(other.box().bounds())) return true;
         }
         return false;
     }

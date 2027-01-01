@@ -1,7 +1,6 @@
 package com.mike5321.appletrain.client.gui;
 
 import com.mike5321.appletrain.client.state.ClientStateCache;
-import com.mike5321.appletrain.api.ModGameModes;
 import com.mike5321.appletrain.entity.NoteEntity;
 import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.state.ModAttachments;
@@ -12,7 +11,6 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
@@ -23,7 +21,6 @@ import org.jetbrains.annotations.Nullable;
 
 public final class RoleNameRenderer {
     private static @Nullable Player target;
-    private static TrainRole targetRole = TrainRole.BYSTANDER;
     private static float nametagAlpha = 0f;
     private static float noteAlpha = 0f;
     private static Component nametag = Component.empty();
@@ -36,7 +33,6 @@ public final class RoleNameRenderer {
 
     public static void reset() {
         target = null;
-        targetRole = TrainRole.BYSTANDER;
         nametagAlpha = 0f;
         noteAlpha = 0f;
         nametag = Component.empty();
@@ -65,7 +61,6 @@ public final class RoleNameRenderer {
             if (game.isRunning() && !badge.isBlank() && !ClientStateCache.story.getBoolean("finished")) {
                 nametag = Component.literal(badge + "  /  ").append(nametag);
             }
-            targetRole = game.canUseKillerFeatures(targetPlayer) ? TrainRole.KILLER : TrainRole.BYSTANDER;
         } else {
             nametagAlpha = Mth.lerp(delta / 4f, nametagAlpha, 0f);
             if (nametagAlpha <= 0.05f || (target != null && target.isRemoved())) {
@@ -79,12 +74,6 @@ public final class RoleNameRenderer {
             guiGraphics.pose().scale(0.6f, 0.6f, 1f);
             int nameWidth = font.width(nametag);
             guiGraphics.drawString(font, nametag, -nameWidth / 2, 16, Mth.color(1f, 1f, 1f) | ((int) (nametagAlpha * 255f) << 24));
-            if (game.isRunning() && target != null) {
-                TrainRole playerRole = game.canUseKillerFeatures(player) ? TrainRole.KILLER : TrainRole.BYSTANDER;
-                if (game.getGameMode() == ModGameModes.MURDER && playerRole == TrainRole.KILLER && targetRole == TrainRole.KILLER) {
-                    displayCohortOverlay(font, guiGraphics);
-                }
-            }
             guiGraphics.pose().popPose();
         }
 
@@ -111,17 +100,5 @@ public final class RoleNameRenderer {
             }
             guiGraphics.pose().popPose();
         }
-    }
-
-    private static void displayCohortOverlay(Font font, GuiGraphics guiGraphics) {
-        guiGraphics.pose().translate(0f, 20f + font.lineHeight, 0f);
-        MutableComponent roleText = Component.translatable("game.tip.cohort");
-        int roleWidth = font.width(roleText);
-        guiGraphics.drawString(font, roleText, -roleWidth / 2, 0, Mth.color(1f, 0f, 0f) | ((int) (nametagAlpha * 255f) << 24));
-    }
-
-    private enum TrainRole {
-        KILLER,
-        BYSTANDER
     }
 }

@@ -42,9 +42,6 @@ public final class TrainData extends SavedData {
     // Transient resources have the same lifetime as this server, never the lifetime of the JVM.
     final Map<UUID, Workshop.Selection> selections = new HashMap<>();
     final TrainService service;
-    final YardBook yard = new YardBook(this);
-    // Used only in the transient catalogue that prepares a private trial.
-    final Map<String, TemplateSnapshot> prototypes = new HashMap<>();
     final TrainEditor editor = new TrainEditor(this);
     private @Nullable CompoundTag unreadable;
     // Preserve old template metadata outside the active catalogue. Workshop blocks are never erased.
@@ -57,8 +54,7 @@ public final class TrainData extends SavedData {
     }
 
     public static TrainData get(ServerLevel level) {
-        ServerLevel home = Yard.trial(level) ? level : level.getServer().overworld();
-        return home.getDataStorage().computeIfAbsent(FACTORY, STORAGE);
+        return level.getServer().overworld().getDataStorage().computeIfAbsent(FACTORY, STORAGE);
     }
 
     public boolean available() { return unreadable == null; }
@@ -107,9 +103,7 @@ public final class TrainData extends SavedData {
         tag.putInt("Version", VERSION);
         if (!retired.isEmpty()) tag.put("RetiredScenery", retired.copy());
         tag.putString("Workshop", Workshop.KEY.location().toString());
-        tag.put("Yard", yard.save());
-        tag.put("Templates", TrainTags.write(templates.values().stream()
-                .filter(t -> !yard.reserved(t.name())).toList(), TrainTemplate::save));
+        tag.put("Templates", TrainTags.write(templates.values(), TrainTemplate::save));
         tag.put("Plans", TrainTags.write(plans.values(), TrainPlan::save));
         tag.put("NpcPlans", TrainTags.write(npcPlans.values(), TrainPlan::save));
         tag.put("Routes", TrainTags.write(routes.values(), RoutePlan::save));
@@ -151,7 +145,6 @@ public final class TrainData extends SavedData {
                 result.frames.put(frame.getUUID("Owner"), WorkshopFrame.load(frame));
             }
             result.selected = tag.getString("Selected");
-            result.yard.load(tag.getCompound("Yard"));
             result.editor.load(tag.getCompound("Editor"));
             result.retired = tag.getList("RetiredScenery", Tag.TAG_COMPOUND).copy();
             result.templates.values().removeIf(t -> {

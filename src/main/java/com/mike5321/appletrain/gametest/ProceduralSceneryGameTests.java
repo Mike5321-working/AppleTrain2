@@ -12,7 +12,6 @@ import com.mike5321.appletrain.scenery.SeamlessTerrainField;
 import com.mike5321.appletrain.scenery.StructureSupportAnalyzer;
 import com.mike5321.appletrain.scenery.SupportFoundationBuilder;
 import com.mike5321.appletrain.scenery.TrainEnvelope;
-import com.mike5321.appletrain.state.world.MapVariablesState;
 import com.mike5321.appletrain.train.CarInstance;
 import com.mike5321.appletrain.train.TrainBox;
 import net.minecraft.core.BlockPos;
@@ -161,9 +160,6 @@ public final class ProceduralSceneryGameTests {
 
     @GameTest(template = "empty", batch = "procedural_scenery")
     public static void terrainFollowsTheTrainAndRespectsTheSeams(GameTestHelper helper) {
-        var legacy = TrainEnvelope.fromLegacyMap(new MapVariablesState(helper.getLevel()), true);
-        assertTrue(helper, legacy.trainWidth() == 11 && legacy.trainHeight() == 11 && legacy.railY() == 118,
-                "Expected the pasted legacy train bounds instead of the padded play area");
         var normal = TrainEnvelope.defaultAt(BlockPos.ZERO, true);
         var tall = new TrainEnvelope(BlockPos.ZERO, 96, 8, 80, -4, 4, 17, true, 12, -6, 18, 20);
         var oversized = new TrainEnvelope(BlockPos.ZERO, 96, 8, 80, -86, 86, 17, false, 0, -88, 88, 20);

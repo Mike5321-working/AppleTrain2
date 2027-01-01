@@ -6,6 +6,7 @@ import com.mike5321.appletrain.game.GameplayHooks;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.sync.StateSyncManager;
 import com.mike5321.appletrain.state.sync.WorldStateKind;
+import com.mike5321.appletrain.train.TrainService;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
@@ -36,7 +37,8 @@ public class AutoStartState implements INBTSerializable<CompoundTag> {
 
     public void tick() {
         GameState gameState = this.level.getData(ModAttachments.GAME_STATE);
-        if (gameState.getGameStatus() != GameState.GameStatus.INACTIVE || !isAutoStartActive()) {
+        if (gameState.getGameStatus() != GameState.GameStatus.INACTIVE || !isAutoStartActive()
+                || this.level instanceof ServerLevel sl && TrainService.occupied(sl)) {
             return;
         }
         GameMode gameMode = gameState.getGameMode();

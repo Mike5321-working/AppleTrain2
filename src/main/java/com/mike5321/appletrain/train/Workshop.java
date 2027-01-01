@@ -44,7 +44,6 @@ public final class Workshop {
         NeoForge.EVENT_BUS.addListener(Workshop::travel);
         NeoForge.EVENT_BUS.addListener(Workshop::click);
         TrainProtection.register();
-        Yard.register();
     }
 
     private static void travel(EntityTravelToDimensionEvent event) {
@@ -72,7 +71,7 @@ public final class Workshop {
     }
 
     static void enter(ServerPlayer player) {
-        if (!allowed(player) || is(player.level()) || Yard.isolated(player.level())) throw new IllegalArgumentException("需要 OP 2 权限，且须从工地外进入");
+        if (!allowed(player) || is(player.level())) throw new IllegalArgumentException("需要 OP 2 权限，且须从工地外进入");
         TrainData data = TrainData.get(player.serverLevel());
         if (TrainService.inRound(player)) throw new IllegalStateException("请在对局结束后进入工地");
         ServerLevel destination = level(player.serverLevel());
@@ -137,7 +136,7 @@ public final class Workshop {
         Vec3 pos = null;
         float yaw = point != null ? point.yaw : 0;
         float pitch = point != null ? point.pitch : 0;
-        if (target != null && !is(target) && !Yard.isolated(target)) {
+        if (target != null && !is(target)) {
             BlockPos safe = nearby(target, BlockPos.containing(point.pos), 3);
             if (safe != null) {
                 pos = safe.equals(BlockPos.containing(point.pos))
@@ -234,7 +233,6 @@ public final class Workshop {
     }
 
     static void locate(ServerPlayer player, TrainTemplate template, BlockPos target) {
-        TrainData.get(player.serverLevel()).yard.editable(template.name());
         if (!allowed(player) || !is(player.level()) || !template.box().contains(target)) {
             throw new IllegalArgumentException("定位越界");
         }
@@ -259,7 +257,6 @@ public final class Workshop {
     }
 
     static void mark(ServerPlayer player, TrainTemplate template, ToolMode mode, @Nullable TrainTemplate.Marker marker) {
-        TrainData.get(player.serverLevel()).yard.editable(template.name());
         select(player, new Selection(template.box().min(), template.box().max(), mode, template.name(), template.revision(), marker));
     }
 
@@ -282,7 +279,7 @@ public final class Workshop {
                 var hit = data.templates.values().stream().filter(t -> t.isCar() && t.box().contains(pos)).findFirst();
                 if (hit.isPresent()) {
                     TrainTemplate t = hit.get();
-                    if (!data.yard.editions.containsKey(t.name())) mark(player, t, ToolMode.SELECT, null);
+                    mark(player, t, ToolMode.SELECT, null);
                     data.editor.focusTemplate(player, t.name());
                     player.displayClientMessage(Component.literal("已选中模板 " + t.name()), true);
                     TrainConsole.openTool(player, "markers", false);
@@ -315,7 +312,6 @@ public final class Workshop {
             select(player, locked);
             return "② 已锁定选区 " + box.dimensions() + " · 右键空气保存为车厢模板";
         }
-        data.yard.editable(selection.template);
         TrainTemplate template = data.templates.get(selection.template);
         if (template == null || selection.revision != template.revision()) throw new IllegalArgumentException("模板已被修改，请重新选择标记模式");
         BlockPos local = template.box().local(pos);

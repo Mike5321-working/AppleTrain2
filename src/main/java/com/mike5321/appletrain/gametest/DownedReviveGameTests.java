@@ -3,14 +3,10 @@ package com.mike5321.appletrain.gametest;
 import com.mike5321.appletrain.AppleTrainMod;
 import com.mike5321.appletrain.api.ModGameModes;
 import com.mike5321.appletrain.api.ModRoles;
-import com.mike5321.appletrain.api.WinStatus;
 import com.mike5321.appletrain.entity.PlayerBodyEntity;
 import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.game.Luggage;
-import com.mike5321.appletrain.network.AnnounceEndingPayload;
-import com.mike5321.appletrain.network.AnnounceWelcomePayload;
-import com.mike5321.appletrain.network.GunDropPayload;
 import com.mike5321.appletrain.network.LuggagePayload;
 import com.mike5321.appletrain.network.PoisonOverlayPayload;
 import com.mike5321.appletrain.network.ShootMuzzleS2CPayload;
@@ -24,7 +20,6 @@ import com.mike5321.appletrain.state.sync.SyncServerConfigPayload;
 import com.mike5321.appletrain.state.sync.SyncWorldStatePayload;
 import com.mike5321.appletrain.state.world.GameState;
 import com.mike5321.appletrain.state.world.GameTimeState;
-import com.mike5321.appletrain.state.world.RoundEndState;
 import com.mojang.authlib.GameProfile;
 import io.netty.channel.embedded.EmbeddedChannel;
 import net.minecraft.core.BlockPos;
@@ -93,10 +88,7 @@ public final class DownedReviveGameTests {
                 SyncServerConfigPayload.TYPE.id(),
                 ShootMuzzleS2CPayload.TYPE.id(),
                 PoisonOverlayPayload.TYPE.id(),
-                GunDropPayload.TYPE.id(),
-                AnnounceWelcomePayload.TYPE.id(),
-                LuggagePayload.TYPE.id(),
-                AnnounceEndingPayload.TYPE.id()
+                LuggagePayload.TYPE.id()
         ));
         player.setPos(pos.x, pos.y, pos.z);
         level.getServer().getPlayerList().placeNewPlayer(connection, player, cookie);
@@ -117,7 +109,6 @@ public final class DownedReviveGameTests {
         GameState game = level.getData(ModAttachments.GAME_STATE);
         game.clearRoleMap();
         game.setGameStatus(GameState.GameStatus.INACTIVE);
-        level.getData(ModAttachments.ROUND_END).clear();
         level.getData(ModAttachments.GAME_TIME).reset();
         for (PlayerBodyEntity body : level.getEntities(ModEntities.PLAYER_BODY.get(), e -> true)) {
             body.discard();
@@ -141,9 +132,9 @@ public final class DownedReviveGameTests {
             GameState game = level.getData(ModAttachments.GAME_STATE);
             GameTimeState timeState = level.getData(ModAttachments.GAME_TIME);
             game.setGameStatus(GameState.GameStatus.ACTIVE);
-            game.addRole(killer, ModRoles.KILLER);
-            game.addRole(victim, ModRoles.CIVILIAN);
-            game.addRole(faller, ModRoles.CIVILIAN);
+            game.addRole(killer, ModRoles.TRAVELER);
+            game.addRole(victim, ModRoles.TRAVELER);
+            game.addRole(faller, ModRoles.TRAVELER);
             timeState.setTime(1000);
 
             // 1. FELL_OUT_OF_TRAIN bypasses downed state and kills immediately
@@ -151,13 +142,12 @@ public final class DownedReviveGameTests {
             helper.assertTrue(faller.isSpectator() && !GameFunctions.isPlayerDowned(faller),
                     "FELL_OUT_OF_TRAIN must bypass downed state and eliminate immediately");
 
-            // 2. Equip killer with used Derringer & victim with Revolver
+            // 2. Equip attacker with used Derringer & victim with Revolver
             ItemStack usedDerringer = new ItemStack(ModItems.DERRINGER.get());
             usedDerringer.set(ModDataComponents.USED.get(), true);
             killer.getInventory().setItem(0, usedDerringer);
             victim.getInventory().setItem(1, new ItemStack(ModItems.REVOLVER.get()));
 
-            int timeBefore = timeState.getTime();
             victim.setYRot(72.0f);
             GameFunctions.killPlayer(victim, true, killer, GameConstants.DeathReasons.KNIFE);
 
@@ -199,8 +189,6 @@ public final class DownedReviveGameTests {
             helper.assertFalse(GameFunctions.isPlayerDowned(victim), "Downed state must clear on bleedout death");
             helper.assertFalse(Boolean.TRUE.equals(usedDerringer.get(ModDataComponents.USED.get())),
                     "Bleedout death must credit original attacker and reload their Derringer");
-            helper.assertTrue(timeState.getTime() == timeBefore + GameConstants.TIME_ON_CIVILIAN_KILL,
-                    "Bleedout death of innocent must add TIME_ON_CIVILIAN_KILL");
 
             List<? extends PlayerBodyEntity> bodies = level.getEntities(ModEntities.PLAYER_BODY.get(),
                     e -> e.getPlayerUuid().equals(victim.getUUID()));
@@ -230,9 +218,9 @@ public final class DownedReviveGameTests {
 
             GameState game = level.getData(ModAttachments.GAME_STATE);
             game.setGameStatus(GameState.GameStatus.ACTIVE);
-            game.addRole(killer, ModRoles.KILLER);
-            game.addRole(victim, ModRoles.CIVILIAN);
-            game.addRole(rescuer, ModRoles.CIVILIAN);
+            game.addRole(killer, ModRoles.TRAVELER);
+            game.addRole(victim, ModRoles.TRAVELER);
+            game.addRole(rescuer, ModRoles.TRAVELER);
 
             // Down victim
             GameFunctions.killPlayer(victim, true, killer, GameConstants.DeathReasons.KNIFE);
@@ -347,102 +335,86 @@ public final class DownedReviveGameTests {
         }
     }
 
-    @GameTest(template = "empty", batch = "downed_drag_and_wipe")
-    public static void dragGripBodyBagRestrictionsAndTeamWipe(GameTestHelper helper) {
+    @GameTest(template = "empty", batch = "downed_drag_and_bag")
+    public static void dragGripBodyBagAndDownedRestrictions(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         List<ServerPlayer> players = new ArrayList<>();
         try {
             Vec3 base = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(4, 2, 4)));
             ServerPlayer killer = spawnTestPlayer(level, "DragKiller", base, GameType.ADVENTURE);
-            ServerPlayer civ1 = spawnTestPlayer(level, "DragCiv1", base.add(0, 0, 2), GameType.ADVENTURE);
-            ServerPlayer civ2 = spawnTestPlayer(level, "DragCiv2", base.add(2, 0, 2), GameType.ADVENTURE);
-            players.addAll(List.of(killer, civ1, civ2));
+            ServerPlayer victim = spawnTestPlayer(level, "DragVictim", base.add(0, 0, 2), GameType.ADVENTURE);
+            players.addAll(List.of(killer, victim));
             players.forEach(p -> p.setNoGravity(true));
 
             GameState game = level.getData(ModAttachments.GAME_STATE);
-            RoundEndState roundEnd = level.getData(ModAttachments.ROUND_END);
             level.getData(ModAttachments.GAME_TIME).setTime(1200);
-            game.setGameMode(ModGameModes.MURDER);
+            game.setGameMode(ModGameModes.BAIYU);
             game.setGameStatus(GameState.GameStatus.ACTIVE);
-            game.addRole(killer, ModRoles.KILLER);
-            game.addRole(civ1, ModRoles.CIVILIAN);
-            game.addRole(civ2, ModRoles.CIVILIAN);
+            game.addRole(killer, ModRoles.TRAVELER);
+            game.addRole(victim, ModRoles.TRAVELER);
 
-            // Down civ1 facing South (yaw = 0 -> forward +Z is head/shoulders, -Z is feet/boots)
-            civ1.setYRot(0f);
-            GameFunctions.killPlayer(civ1, true, killer, GameConstants.DeathReasons.KNIFE);
-            PlayerDownedState civ1State = civ1.getData(ModAttachments.PLAYER_DOWNED);
+            // Down victim facing South (yaw = 0 -> forward +Z is head/shoulders, -Z is feet/boots)
+            victim.setYRot(0f);
+            GameFunctions.killPlayer(victim, true, killer, GameConstants.DeathReasons.KNIFE);
+            PlayerDownedState victimState = victim.getData(ModAttachments.PLAYER_DOWNED);
             PlayerDownedState killerState = killer.getData(ModAttachments.PLAYER_DOWNED);
-            helper.assertTrue(civ1State.isDowned(), "civ1 should be downed");
+            helper.assertTrue(victimState.isDowned(), "victim should be downed");
 
             // 1. Auto-select grip: approaching from head (+Z) -> collar grip; approaching from feet (-Z) -> ankle grip
             killer.teleportTo(base.x, base.y, base.z + 3.2);
-            helper.assertTrue(PlayerDownedState.toggleDrag(killer, civ1), "Should start dragging from head end");
-            helper.assertTrue(civ1State.isBeingDragged() && civ1State.isDragCollarGrip(),
+            helper.assertTrue(PlayerDownedState.toggleDrag(killer, victim), "Should start dragging from head end");
+            helper.assertTrue(victimState.isBeingDragged() && victimState.isDragCollarGrip(),
                     "Approaching from head/shoulders end must select collar grip");
-            helper.assertFalse(PlayerDownedState.toggleDrag(killer, civ1), "Re-toggling drag must release victim");
-            helper.assertFalse(civ1State.isBeingDragged(), "Victim must be released after toggle off");
+            helper.assertFalse(PlayerDownedState.toggleDrag(killer, victim), "Re-toggling drag must release victim");
+            helper.assertFalse(victimState.isBeingDragged(), "Victim must be released after toggle off");
 
             killer.teleportTo(base.x, base.y, base.z + 0.8);
-            helper.assertTrue(PlayerDownedState.toggleDrag(killer, civ1), "Should start dragging from feet end");
-            helper.assertTrue(civ1State.isBeingDragged() && !civ1State.isDragCollarGrip(),
+            helper.assertTrue(PlayerDownedState.toggleDrag(killer, victim), "Should start dragging from feet end");
+            helper.assertTrue(victimState.isBeingDragged() && !victimState.isDragCollarGrip(),
                     "Approaching from feet end must select ankle grip");
 
             // Move dragger back and tick -> victim follows dragger
-            double zBefore = civ1.getZ();
+            double zBefore = victim.getZ();
             killer.teleportTo(base.x, base.y, base.z - 0.5);
             for (int t = 0; t < 10; t++) {
                 killerState.serverTick();
-                civ1State.serverTick();
+                victimState.serverTick();
             }
-            helper.assertTrue(civ1.getZ() < zBefore - 0.3 && civ1State.getDragDistance() > 0.2f,
+            helper.assertTrue(victim.getZ() < zBefore - 0.3 && victimState.getDragDistance() > 0.2f,
                     "Dragged victim must follow moving dragger");
             PlayerDownedState.stopDrag(killer);
-            helper.assertFalse(civ1State.isBeingDragged(), "stopDrag must release victim");
+            helper.assertFalse(victimState.isBeingDragged(), "stopDrag must release victim");
 
             // 2. Downed player restrictions (attack, pickup, item use, toss, chat all blocked)
-            AttackEntityEvent downedAttack = new AttackEntityEvent(civ1, killer);
+            AttackEntityEvent downedAttack = new AttackEntityEvent(victim, killer);
             NeoForge.EVENT_BUS.post(downedAttack);
             helper.assertTrue(downedAttack.isCanceled(), "Downed player must not be able to attack");
 
-            ItemEntity groundItem = new ItemEntity(level, civ1.getX(), civ1.getY(), civ1.getZ(), new ItemStack(ModItems.KEY.get()));
-            ItemEntityPickupEvent.Pre pickupEvent = new ItemEntityPickupEvent.Pre(civ1, groundItem);
+            ItemEntity groundItem = new ItemEntity(level, victim.getX(), victim.getY(), victim.getZ(), new ItemStack(ModItems.KEY.get()));
+            ItemEntityPickupEvent.Pre pickupEvent = new ItemEntityPickupEvent.Pre(victim, groundItem);
             NeoForge.EVENT_BUS.post(pickupEvent);
             helper.assertTrue(pickupEvent.canPickup() == TriState.FALSE, "Downed player must not pick up items");
 
-            PlayerInteractEvent.RightClickItem useItemEvent = new PlayerInteractEvent.RightClickItem(civ1, InteractionHand.MAIN_HAND);
+            PlayerInteractEvent.RightClickItem useItemEvent = new PlayerInteractEvent.RightClickItem(victim, InteractionHand.MAIN_HAND);
             NeoForge.EVENT_BUS.post(useItemEvent);
             helper.assertTrue(useItemEvent.isCanceled(), "Downed player must not use items");
 
-            ItemTossEvent tossEvent = new ItemTossEvent(groundItem, civ1);
+            ItemTossEvent tossEvent = new ItemTossEvent(groundItem, victim);
             NeoForge.EVENT_BUS.post(tossEvent);
             helper.assertTrue(tossEvent.isCanceled(), "Downed player must not toss items");
 
-            ServerChatEvent chatEvent = new ServerChatEvent(civ1, "help", Component.literal("help"));
+            ServerChatEvent chatEvent = new ServerChatEvent(victim, "help", Component.literal("help"));
             NeoForge.EVENT_BUS.post(chatEvent);
             helper.assertTrue(chatEvent.isCanceled(), "Downed player must not send chat messages");
 
-            // 3. Team-wipe win check: 1 of 2 civilians downed -> game stays ACTIVE; both downed -> KILLERS win immediately
-            ModGameModes.MURDER.tickServerGameLoop(level, game);
-            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.ACTIVE,
-                    "Game must remain ACTIVE while at least one civilian is still standing");
-
-            GameFunctions.killPlayer(civ2, true, killer, GameConstants.DeathReasons.KNIFE);
-            helper.assertTrue(GameFunctions.isPlayerDowned(civ2) && !civ2.isSpectator(), "civ2 should be downed");
-            ModGameModes.MURDER.tickServerGameLoop(level, game);
-            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.STOPPING
-                            && roundEnd.getWinStatus() == WinStatus.KILLERS,
-                    "All civilians downed must immediately trigger KILLERS team-wipe victory");
-
-            // 4. BodyBag executes a downed player immediately with zero corpse left behind
-            game.setGameStatus(GameState.GameStatus.ACTIVE);
+            // 3. BodyBag executes a downed player immediately with zero corpse left behind
             ItemStack bag = new ItemStack(ModItems.BODY_BAG.get());
             killer.setItemInHand(InteractionHand.MAIN_HAND, bag);
-            InteractionResult bagResult = bag.getItem().interactLivingEntity(bag, killer, civ1, InteractionHand.MAIN_HAND);
+            InteractionResult bagResult = bag.getItem().interactLivingEntity(bag, killer, victim, InteractionHand.MAIN_HAND);
             helper.assertTrue(bagResult == InteractionResult.SUCCESS, "BodyBag should succeed on downed player");
-            helper.assertTrue(civ1.isSpectator(), "BodyBag must execute downed player to SPECTATOR");
+            helper.assertTrue(victim.isSpectator(), "BodyBag must execute downed player to SPECTATOR");
             helper.assertTrue(killer.getMainHandItem().isEmpty(), "BodyBag must be consumed on use");
-            helper.assertTrue(level.getEntities(ModEntities.PLAYER_BODY.get(), e -> e.getPlayerUuid().equals(civ1.getUUID())).isEmpty(),
+            helper.assertTrue(level.getEntities(ModEntities.PLAYER_BODY.get(), e -> e.getPlayerUuid().equals(victim.getUUID())).isEmpty(),
                     "BodyBag execution must leave zero PlayerBodyEntity behind");
 
             helper.succeed();

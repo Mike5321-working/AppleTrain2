@@ -49,14 +49,10 @@ public final class ModItems {
             () -> new TrainToolItem("route", false, new Item.Properties().stacksTo(1)));
     public static final DeferredItem<TrainToolItem> TRAIN_REMOTE = registerTool("train_remote",
             () -> new TrainToolItem("dispatch", false, new Item.Properties().stacksTo(1)));
-    public static final DeferredItem<TrainToolItem> POWER_TABLET = registerTool("power_tablet",
-            () -> new TrainToolItem("power", false, new Item.Properties().stacksTo(1)));
     public static final DeferredItem<TrainToolItem> EVENT_DIRECTOR = registerTool("event_director",
             () -> new TrainToolItem("events", false, new Item.Properties().stacksTo(1)));
     public static final DeferredItem<TrainToolItem> MATCH_FLAG = registerTool("match_flag",
             () -> new TrainToolItem("match", false, new Item.Properties().stacksTo(1)));
-    public static final DeferredItem<TrainToolItem> YARD_PASS = registerTool("yard_pass",
-            () -> new TrainToolItem("yard", false, new Item.Properties().stacksTo(1)));
 
     public static final DeferredItem<Item> KEY = registerEquipment("key", () -> new KeyItem(new Item.Properties().stacksTo(1)));
     public static final DeferredItem<Item> LOCKPICK = registerEquipment("lockpick", () -> new LockpickItem(new Item.Properties().stacksTo(1)));

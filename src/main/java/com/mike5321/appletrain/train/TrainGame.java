@@ -1,6 +1,5 @@
 package com.mike5321.appletrain.train;
 
-import com.mike5321.appletrain.api.ModGameModes;
 import com.mike5321.appletrain.compat.VoiceChatCompat;
 import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.game.mapeffect.HarpyExpressTrainMapEffect;
@@ -35,7 +34,7 @@ public final class TrainGame {
 
     static void cancel(ServerLevel level, String message) {
         GameState game = level.getData(ModAttachments.GAME_STATE);
-        game.cancelPendingMapReset();
+        level.getData(ModAttachments.JOURNEY).requestRehearsal(null);
         game.setGameStatus(GameState.GameStatus.INACTIVE);
         game.setFade(0);
         level.getData(ModAttachments.AUTO_START).reset();
@@ -43,13 +42,9 @@ public final class TrainGame {
     }
 
     static List<TrainTemplate.Spawn> checkBoarding(ServerLevel level, TrainRun run) {
-        if (level.getData(ModAttachments.GAME_STATE).getGameMode() == ModGameModes.JOURNEY
-                && run.route.terminus() == Long.MAX_VALUE) {
-            throw new IllegalStateException("个人旅程需要有终点的线路，请选用固定线路再发车");
-        }
         int count = GameFunctions.getReadyPlayerCount(level);
-        if (count < level.getData(ModAttachments.GAME_STATE).getGameMode().minPlayerCount) {
-            throw new IllegalStateException("准备区人数不足 " + count);
+        if (!GameFunctions.validBaiyuCast(level, count)) {
+            throw new IllegalStateException("准备区人数不符 " + count);
         }
         var areas = level.getData(ModAttachments.MAP_VARIABLES);
         BlockPos lobby = BlockPos.containing(areas.getSpawnPos().pos);
@@ -130,7 +125,7 @@ public final class TrainGame {
                 ServerPlayer player = ready.get(i);
                 String room = rooms.get(i % rooms.size());
                 if (run.keys.putIfAbsent(player.getUUID(), room) == null) {
-                    HarpyExpressTrainMapEffect.giveRoom(player, room, 0);
+                    HarpyExpressTrainMapEffect.giveKey(player, room);
                 }
             }
         }

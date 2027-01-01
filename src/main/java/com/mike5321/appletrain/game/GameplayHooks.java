@@ -82,10 +82,6 @@ public final class GameplayHooks {
         handler.limitPlayerToBox(player, box);
     }
 
-    public static boolean tryResetTrain(@NotNull ServerLevel level) {
-        return handler.tryResetTrain(level);
-    }
-
     public static boolean tryStartGameFromHorn(@NotNull ServerLevel level, @NotNull Player player) {
         return handler.tryStartGameFromHorn(level, player);
     }
@@ -165,10 +161,6 @@ public final class GameplayHooks {
         }
 
         default void limitPlayerToBox(@NotNull ServerPlayer player, @NotNull AABB box) {
-        }
-
-        default boolean tryResetTrain(@NotNull ServerLevel level) {
-            return false;
         }
 
         default boolean tryStartGameFromHorn(@NotNull ServerLevel level, @NotNull Player player) {

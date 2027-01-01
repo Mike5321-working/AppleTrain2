@@ -22,7 +22,6 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
-import net.minecraft.world.phys.AABB;
 import net.neoforged.neoforge.common.util.INBTSerializable;
 import org.jetbrains.annotations.NotNull;
 
@@ -30,8 +29,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Replaces Wathe's WorldBlackoutComponent.
- * Manages train-wide light blackouts and flickers on the server and syncs active blackout ticks to clients.
+ * Manages modular train light blackouts and flickers on the server and syncs active blackout ticks to clients.
  */
 public class BlackoutState implements INBTSerializable<CompoundTag> {
     private final Level level;
@@ -97,19 +95,11 @@ public class BlackoutState implements INBTSerializable<CompoundTag> {
         if (Workshop.is(level) || this.ticks > 0) return false;
         int range = Math.max(1, maxTicks - minTicks);
         TrainRun run = level instanceof ServerLevel world ? TrainService.active(world) : null;
-        if (run != null) {
-            if (run.game() == null || !level.getData(ModAttachments.GAME_STATE).isRunning()) return false;
-            run.forEachBodyBlock(pos -> blackout(pos, minTicks, range));
-        } else {
-            AABB area = this.level.getData(ModAttachments.MAP_VARIABLES).getPlayArea();
-            for (BlockPos pos : BlockPos.betweenClosed((int) area.minX, (int) area.minY, (int) area.minZ,
-                    (int) area.maxX, (int) area.maxY, (int) area.maxZ)) {
-                blackout(pos, minTicks, range);
-            }
-        }
+        if (run == null || run.game() == null || !level.getData(ModAttachments.GAME_STATE).isRunning()) return false;
+        run.forEachBodyBlock(pos -> blackout(pos, minTicks, range));
         if (this.level instanceof ServerLevel serverLevel) {
             for (ServerPlayer player : serverLevel.players()) {
-                if (run != null && !run.participant(player.getUUID())) continue;
+                if (!run.participant(player.getUUID())) continue;
                 player.connection.send(new ClientboundSoundPacket(
                         ModSounds.AMBIENT_BLACKOUT,
                         SoundSource.PLAYERS,
@@ -202,7 +192,7 @@ public class BlackoutState implements INBTSerializable<CompoundTag> {
             if (!state.hasProperty(BlockStateProperties.LIT) || !state.hasProperty(ModProperties.ACTIVE)) {
                 return;
             }
-            level.setBlock(this.pos, state.setValue(BlockStateProperties.LIT, this.original && TrainService.mayIlluminate(level, this.pos)).setValue(ModProperties.ACTIVE, true), Block.UPDATE_ALL);
+            level.setBlock(this.pos, state.setValue(BlockStateProperties.LIT, this.original).setValue(ModProperties.ACTIVE, true), Block.UPDATE_ALL);
             level.playSound(null, this.pos, ModSounds.BLOCK_LIGHT_TOGGLE.get(), SoundSource.BLOCKS, 0.5f, 0.5f);
         }
 
@@ -224,7 +214,6 @@ public class BlackoutState implements INBTSerializable<CompoundTag> {
                     level.playSound(null, this.pos, ModSounds.BLOCK_BUTTON_TOGGLE_NO_POWER.get(), SoundSource.BLOCKS, 0.1f, 1f);
                 }
                 case 2, 5 -> {
-                    if (!TrainService.mayIlluminate(level, this.pos)) return;
                     level.setBlock(this.pos, state.setValue(BlockStateProperties.LIT, true), Block.UPDATE_ALL);
                     level.playSound(null, this.pos, ModSounds.BLOCK_BUTTON_TOGGLE_NO_POWER.get(), SoundSource.BLOCKS, 0.1f, 1f);
                 }

@@ -39,9 +39,7 @@ final class DispatchPanel extends ControlPanel {
                 return;
             }
             if (!"INACTIVE".equals(data.getString("Round"))) tools.stop(g);
-            samples(g);
             List<String> plans = strings(data, "Plans");
-            gap();
             section(g, "主世界列车", plans.isEmpty() ? "暂无已发布的方案" : "准备列车 → 上车 → 发车");
             if (plans.isEmpty()) {
                 paragraph(g, "暂无已发布方案。可用【建造工地通行证】生成演示车，或用【列车编组蓝图】检查并发布自建列车。", DIM);
@@ -102,7 +100,7 @@ final class DispatchPanel extends ControlPanel {
             row(g, moving ? call("暂停行驶", "speed", run, "0")
                             : good((data.getLong("Metres") == 0 ? "发车 " : "继续行驶 ") + speed + " km/h", () -> send("resume", run)),
                     act("设置车速", () -> form("调整车速 · 0–360 km/h", a -> send("speed", run, a[0]), Field.number("km/h", speed))));
-            if (data.getInt("Target") != data.getInt("Speed")) line(g, "目标 " + data.getInt("Target") + " km/h · 受供电或进站减速影响", DIM);
+            if (data.getInt("Target") != data.getInt("Speed")) line(g, "目标 " + data.getInt("Target") + " km/h · 受进站减速影响", DIM);
         }
         if (!data.getString("Mode").equals("GAME") && (data.getBoolean("Ready") || data.getString("Phase").equals("RECOVERY"))) {
             Action endRide = warn("结束并回收", () -> confirm("结束本趟行程", "请先让所有乘客离开列车和站台。回收后将清除本趟进度。", () -> send("end", run)));
@@ -146,54 +144,5 @@ final class DispatchPanel extends ControlPanel {
             case "station" -> "车站 (station)";
             default -> id;
         };
-    }
-
-    private void samples(GuiGraphics g) {
-        section(g, ui("sample.title"), ui("sample.auto"));
-        if (data.getBoolean("WaitingForSample")) {
-            paragraph(g, ui("sample.wait"), GOLD);
-        } else if (!data.getBoolean("Overworld") || data.getBoolean("Boarded")) {
-            paragraph(g, ui("sample.overworld"), DIM);
-        } else if (data.getBoolean("TrialBusy")) {
-            paragraph(g, ui("sample.busy"), GOLD);
-        } else {
-            int half = (w - 4) / 2;
-            sceneButton(g, x, half, "snow");
-            sceneButton(g, x + half + 4, w - half - 4, "cherry");
-            y += 37;
-            paragraph(g, ui("sample.hint"), DIM);
-        }
-    }
-
-    // Small block-built previews keep both presets distinguishable even on the compact layout.
-    private void sceneButton(GuiGraphics g, int left, int width, String scene) {
-        if (y + 34 < 0 || y > screen.height) return;
-        boolean snow = scene.equals("snow");
-        boolean hover = screen.over(left, y, width, 34);
-        int accent = snow ? 0xffa9e4ff : 0xffffbdce;
-        g.fill(left, y, left + width, y + 34, hover ? HOVER : TILE);
-        int a = left + 4, b = y + 4;
-        g.fill(a, b, a + 32, b + 26, snow ? 0xff699bb6 : 0xffe9b498);
-        g.fill(a + 23, b + 3, a + 28, b + 8, 0xffffedbe);
-        for (int i = 0; i < 8; i++) {
-            int ridge = b + 10 + Math.abs(4 - i);
-            g.fill(a + 4 * i, ridge, a + 4 * i + 4, b + 26, snow ? 0xffb0d5de : 0xff8fa790);
-        }
-        g.fill(a, b + 20, a + 32, b + 26, snow ? 0xffeef8f8 : 0xff74935d);
-        g.fill(a + 10, b + 10, a + 13, b + 22, 0xff66423e);
-        if (snow) {
-            for (int i = 0; i < 3; i++) {
-                int r = 3 + 2 * i;
-                g.fill(a + 11 - r, b + 3 + 5 * i, a + 12 + r, b + 8 + 5 * i, 0xff255652);
-                g.fill(a + 12 - r, b + 3 + 5 * i, a + 11 + r, b + 5 + 5 * i, TEXT);
-            }
-        } else {
-            g.fill(a + 3, b + 6, a + 21, b + 15, 0xffc66b8b);
-            g.fill(a + 6, b + 3, a + 18, b + 11, accent);
-            g.fill(a + 3, b + 7, a + 12, b + 13, 0xfff697b0);
-        }
-        put(g, ui("sample." + scene), left + 43, y + 13, width - 56, hover ? TEXT : accent);
-        put(g, "›", left + width - 11, y + 13, 10, accent);
-        hit(left, y, width, 34, () -> send("sample", scene), "", -1);
     }
 }

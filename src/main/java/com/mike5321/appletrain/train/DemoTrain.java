@@ -105,7 +105,7 @@ final class DemoTrain implements AutoCloseable {
         for (TrainTemplate t : templates.values()) {
             if (data.templates.containsKey(t.name())) throw new IllegalArgumentException("模板已存在 " + t.name());
             for (TrainTemplate other : data.templates.values()) {
-                if (!data.yard.reserved(other.name()) && t.box().bounds().intersects(other.box().bounds())) throw new IllegalArgumentException("与原建筑选区重叠 " + other.name());
+                if (t.box().bounds().intersects(other.box().bounds())) throw new IllegalArgumentException("与原建筑选区重叠 " + other.name());
             }
         }
     }
@@ -185,35 +185,8 @@ final class DemoTrain implements AutoCloseable {
             }
         }
         List<TrainTemplate.Marker> markers = new ArrayList<>();
-        if (!engine) device(markers, "lamp", 2, 6, 4);
-        if (engine) {
-            put(base, 2, 3, 6, Blocks.GOLD_BLOCK);
-            put(base, 2, 3, 7, Blocks.WAXED_COPPER_BLOCK);
-            put(base, 2, 5, 0, Blocks.WAXED_COPPER_BULB);
-            device(markers, "alternator_a", 1, 3, 6);
-            device(markers, "alternator_b", 2, 3, 6);
-            device(markers, "battery", 2, 3, 7);
-            device(markers, "drive", 2, 3, 3);
-            device(markers, "camera", 2, 5, 0);
-        } else if (coach) {
-            BlockPos input = base.offset(19, 3, 2);
-            barrel(input, new ItemStack(Items.IRON_INGOT, 32));
-            barrel(input.east(), ItemStack.EMPTY);
-            put(base, 19, 4, 2, Blocks.WAXED_COPPER_BULB);
-            device(markers, "tail_crane", 19, 3, 2);
-        } else if (id.equals("dining")) {
+        if (id.equals("dining")) {
             put(base, 5, 2, 0, ModBlocks.DOCKING_BLOCK.get());
-            put(base, 8, 5, 0, Blocks.WAXED_COPPER_BULB);
-            put(base, 9, 5, 0, Blocks.WAXED_COPPER_BULB);
-            device(markers, "medical", 8, 5, 0);
-            device(markers, "heat", 9, 5, 0);
-            // The hatch is beside the landing, so a passenger walking off the gangway has a solid floor.
-            for (int y = 3; y <= 6; y++) {
-                blocks.put(base.offset(7, y, 7), Blocks.LADDER.defaultBlockState()
-                        .setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.NORTH));
-            }
-            markers.add(new TrainTemplate.Marker("rescue", TrainTemplate.Purpose.ROOF,
-                    new BlockPos(8, 6, 8), Direction.UP, 1, 2, 3));
         }
         markers.add(new TrainTemplate.Marker("right", TrainTemplate.Purpose.SIDE, new BlockPos(5, 3, 0), Direction.NORTH, 1, 2, 3));
         if (!engine) markers.add(new TrainTemplate.Marker("front_glass", TrainTemplate.Purpose.END_WINDOW,
@@ -229,10 +202,6 @@ final class DemoTrain implements AutoCloseable {
     String completion() {
         return freight == null ? "已创建 demo、engine、coach、dining 与 snow_line，请执行 /appletrain:train check demo"
                 : "已创建双线 parallel、主车 express 与副车 freight，请执行 /appletrain:train run express 42";
-    }
-
-    private static void device(List<TrainTemplate.Marker> markers, String name, int x, int y, int z) {
-        markers.add(new TrainTemplate.Marker(name, TrainTemplate.Purpose.DEVICE, new BlockPos(x, y, z), Direction.DOWN, 1, 1, 0));
     }
 
     private void barrel(BlockPos pos, ItemStack goods) {

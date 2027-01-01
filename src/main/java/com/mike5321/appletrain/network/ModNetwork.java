@@ -10,7 +10,7 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 /** Registers gameplay, train and state synchronization payloads on the same required protocol. */
 public final class ModNetwork {
-    public static final String PROTOCOL_VERSION = "8";
+    public static final String PROTOCOL_VERSION = "9";
 
     private ModNetwork() {
     }
@@ -61,21 +61,6 @@ public final class ModNetwork {
                 PoisonOverlayPayload.TYPE,
                 PoisonOverlayPayload.STREAM_CODEC,
                 PoisonOverlayPayload::handleClient
-        );
-        registrar.playToClient(
-                GunDropPayload.TYPE,
-                GunDropPayload.STREAM_CODEC,
-                GunDropPayload::handleClient
-        );
-        registrar.playToClient(
-                AnnounceWelcomePayload.TYPE,
-                AnnounceWelcomePayload.STREAM_CODEC,
-                AnnounceWelcomePayload::handleClient
-        );
-        registrar.playToClient(
-                AnnounceEndingPayload.TYPE,
-                AnnounceEndingPayload.STREAM_CODEC,
-                AnnounceEndingPayload::handleClient
         );
 
         // ---- Gameplay C2S Payloads ----

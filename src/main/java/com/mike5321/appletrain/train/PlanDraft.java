@@ -88,7 +88,6 @@ final class PlanDraft {
         if (line != null && !Objects.equals(baseLine, data.routes.get(line.name()))) {
             throw new IllegalStateException("发布冲突 · 线路 " + line.name() + " 已变化。请另存线路或重新选线");
         }
-        data.yard.validate(plan);
         var changed = changedTemplates(data);
         if (!changed.isEmpty()) {
             throw new IllegalStateException("模板 " + changed.getFirst() + " 已变化。请在试车与发布核对并刷新模板");

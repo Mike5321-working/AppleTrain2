@@ -206,35 +206,6 @@ public final class ModularTrainGameTests {
         test.succeed();
     }
 
-    @GameTest(template = "empty", batch = "phase7_to_13")
-    public static void landscapeClockSurvivesStopsAndReloads(GameTestHelper test) {
-        var level = test.getLevel();
-        var registry = level.registryAccess();
-        var train = new com.mike5321.appletrain.state.world.TrainState(level);
-        var old = new CompoundTag();
-        old.putInt("Time", 60);
-        old.putInt("Speed", 72);
-        train.deserializeNBT(registry, old);
-        test.assertTrue(train.landscapeDistance(0) == 60, "Old travel clock was not converted");
-        train.setSpeed(144);
-        train.serverTick();
-        test.assertTrue(train.landscapeDistance(.5f) == 63, "Speed change relocated scenery");
-        train.setSpeed(0);
-        train.serverTick();
-        var saved = train.serializeNBT(registry);
-        var copy = new com.mike5321.appletrain.state.world.TrainState(level);
-        copy.deserializeNBT(registry, saved);
-        test.assertTrue(copy.landscapeDistance(.5f) == 62 && copy.landscapeSeed() == train.landscapeSeed(),
-                "Stopped scenery not preserved");
-        copy.setSpeed(36);
-        copy.serverTick();
-        test.assertTrue(copy.landscapeDistance(0) == 62.5, "Resume reset route position");
-        copy.setSpeed(0);
-        copy.setTime(0);
-        test.assertTrue(copy.landscapeDistance(0) == 0, "Retired route leaked into lobby");
-        test.succeed();
-    }
-
     private static CarInstance coach(int number, int offset) {
         return new CarInstance(UUID.randomUUID(), number, "coach", 42,
                 COACH.at(ORIGIN.offset(offset, 0, 0), 2, 4), List.of(new TrainTemplate.Spawn(new BlockPos(3, 3, 4), 90)),
@@ -334,30 +305,31 @@ public final class ModularTrainGameTests {
         var level = test.getLevel();
         var registries = level.registryAccess();
         GameState game = new GameState(level);
-        game.setGameMode(ModGameModes.MURDER);
+        game.setGameMode(ModGameModes.BAIYU);
         GameState lobby = new GameState(level);
         lobby.deserializeNBT(registries, game.serializeNBT(registries));
-        test.assertTrue(lobby.getGameMode() == ModGameModes.JOURNEY, "Idle save exposed legacy game mode");
+        test.assertTrue(lobby.getGameMode() == ModGameModes.BAIYU, "Saved mode must remain Baiyu");
         game.setGameStatus(GameState.GameStatus.ACTIVE);
-        UUID killer = UUID.randomUUID(), ally = UUID.randomUUID(), witness = UUID.randomUUID();
-        game.addRole(killer, ModRoles.KILLER);
-        game.addRole(ally, ModRoles.KILLER);
-        game.addRole(witness, ModRoles.VIGILANTE);
+        UUID first = UUID.randomUUID(), second = UUID.randomUUID(), third = UUID.randomUUID();
+        game.addRole(first, ModRoles.TRAVELER);
+        game.addRole(second, ModRoles.TRAVELER);
+        game.addRole(third, ModRoles.TRAVELER);
         GameState client = new GameState(level);
-        client.deserializeNBT(registries, game.writeSyncTagForUuid(witness));
-        test.assertTrue(client.getRoles().size() == 1 && client.getRole(witness) == ModRoles.VIGILANTE, "Leaked killer roster");
-        var killerTag = game.writeSyncTagForUuid(killer);
-        client.deserializeNBT(registries, killerTag);
-        test.assertTrue(!killerTag.contains("CohortSeed") && client.getRoles().size() == 2 && client.getRole(ally) == ModRoles.KILLER
-                && client.getRole(witness) == null, "Expected only permitted allies");
-        test.assertTrue(client.visiblePoison(game.poisonMarker(killer.toString()).toString()), "Killer should see team poison marker");
+        var firstTag = game.writeSyncTagForUuid(first);
+        client.deserializeNBT(registries, firstTag);
+        test.assertTrue(!firstTag.contains("CohortSeed") && client.getRoles().size() == 1
+                && client.getRole(first) == ModRoles.TRAVELER && client.getRole(second) == null,
+                "Expected only the viewer's own role without server seed");
+        test.assertTrue(client.visiblePoison(game.poisonMarker(first.toString()).toString()),
+                "Active player should see their own poison marker");
         client.deserializeNBT(registries, game.writeSyncTagForUuid(null));
         test.assertTrue(client.getRoles().isEmpty(), "Public packet contained roles");
         GameState reload = new GameState(level);
         reload.deserializeNBT(registries, game.serializeNBT(registries));
-        test.assertTrue(reload.getRoles().size() == 3 && reload.writeSyncTagForUuid(killer).equals(killerTag), "Changed roles or poison marker after save");
+        test.assertTrue(reload.getRoles().size() == 3 && reload.writeSyncTagForUuid(first).equals(firstTag),
+                "Changed roles or poison marker after save");
         reload.setGameStatus(GameState.GameStatus.INACTIVE);
-        test.assertTrue(reload.getGameMode() == ModGameModes.JOURNEY, "Legacy save kept the old mode after finishing");
+        test.assertTrue(reload.getGameMode() == ModGameModes.BAIYU, "Mode must stay Baiyu after finishing");
         test.succeed();
     }
 
@@ -469,8 +441,10 @@ public final class ModularTrainGameTests {
 
         var dispatcher = test.getLevel().getServer().getCommands().getDispatcher();
         var root = dispatcher.getRoot().getChild("appletrain:train");
-        test.assertTrue(root.getChild("scenery") == null && root.getChild("route").getChild("append") == null,
-                "Retired scenery commands still registered");
+        test.assertTrue(root.getChild("scenery") == null && root.getChild("route").getChild("append") == null
+                        && root.getChild("power") == null && root.getChild("yard") == null
+                        && root.getChild("combat") == null && root.getChild("compat") == null,
+                "Retired train commands still registered");
         var op = test.getLevel().getServer().createCommandSourceStack();
         for (String cmd : List.of(
                 "appletrain:train car save 车头",
@@ -482,10 +456,8 @@ public final class ModularTrainGameTests {
                 "appletrain:train slot set 我的列车 1 fixed 车头",
                 "appletrain:train slot set 我的列车 2 pool 车头 餐车_1",
                 "appletrain:train zone 隧道区",
-                "appletrain:train power device 1 顶灯_1 fail",
                 "appletrain:train side trigger 货运列车",
-                "appletrain:train side approach 副车方案 3 右门 2 左门 0",
-                "appletrain:train yard review yard_1_1_v1 我的列车 1")) {
+                "appletrain:train side approach 副车方案 3 右门 2 左门 0")) {
             var parsed = dispatcher.parse(cmd, op);
             test.assertTrue(parsed.getExceptions().isEmpty() && !parsed.getReader().canRead()
                     && parsed.getContext().getCommand() != null, "Command failed to parse: " + cmd);

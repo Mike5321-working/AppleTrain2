@@ -1,10 +1,10 @@
 package com.mike5321.appletrain.gametest;
 
 import com.mike5321.appletrain.AppleTrainMod;
+import com.mike5321.appletrain.api.GameMode;
 import com.mike5321.appletrain.api.ModGameModes;
 import com.mike5321.appletrain.api.ModMapEffects;
 import com.mike5321.appletrain.api.ModRoles;
-import com.mike5321.appletrain.api.WinStatus;
 import com.mike5321.appletrain.config.ServerConfig;
 import com.mike5321.appletrain.entity.FirecrackerEntity;
 import com.mike5321.appletrain.entity.GrenadeEntity;
@@ -18,11 +18,7 @@ import com.mike5321.appletrain.game.ColdSystem;
 import com.mike5321.appletrain.game.ColdExposure;
 import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.game.GameFunctions;
-import com.mike5321.appletrain.game.HeatField;
-import com.mike5321.appletrain.network.AnnounceEndingPayload;
 import com.mike5321.appletrain.network.LuggagePayload;
-import com.mike5321.appletrain.network.AnnounceWelcomePayload;
-import com.mike5321.appletrain.network.GunDropPayload;
 import com.mike5321.appletrain.network.PoisonOverlayPayload;
 import com.mike5321.appletrain.network.ShootMuzzleS2CPayload;
 import com.mike5321.appletrain.registry.ModBlocks;
@@ -38,13 +34,12 @@ import com.mike5321.appletrain.state.sync.SyncWorldStatePayload;
 import com.mike5321.appletrain.state.sync.WorldStateKind;
 import com.mike5321.appletrain.state.world.BlackoutState;
 import com.mike5321.appletrain.state.world.GameState;
-import com.mike5321.appletrain.state.world.MapVariablesState;
 import com.mike5321.appletrain.state.world.TrainState;
+import com.mike5321.appletrain.train.ModularTestFixture;
+import com.mike5321.appletrain.train.TrainService;
 import com.mojang.authlib.GameProfile;
 import io.netty.channel.embedded.EmbeddedChannel;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
-import net.minecraft.core.Vec3i;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.Connection;
@@ -62,7 +57,6 @@ import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -79,11 +73,11 @@ import java.util.UUID;
 
 /**
  * Phase 5 end-to-end multiplayer stability & edge-case GameTest suite:
- * - Role privacy, referee visibility, and adventure restrictions
+ * - Role privacy, spectator visibility, and adventure restrictions
  * - Mid-game disconnect/reconnect state sync & late-joiner sanitization
- * - Hot train reset automatic retry when chunks are unloaded
- * - Auto-start roster recheck and lobby restoration
- * - Dynamic gameplay restriction toggling & 3 consecutive Murder rounds without entity/state leaks
+ * - Cabin heating & hypothermia rescue loop
+ * - Auto-start roster recheck and lobby restoration on modular trains
+ * - Dynamic gameplay restriction toggling & 3 consecutive modular Baiyu rounds without entity/state leaks
  */
 @GameTestHolder(AppleTrainMod.MOD_ID)
 @PrefixGameTestTemplate(false)
@@ -151,10 +145,7 @@ public final class Phase5MultiplayerGameTests {
                 SyncServerConfigPayload.TYPE.id(),
                 ShootMuzzleS2CPayload.TYPE.id(),
                 PoisonOverlayPayload.TYPE.id(),
-                GunDropPayload.TYPE.id(),
-                AnnounceWelcomePayload.TYPE.id(),
-                LuggagePayload.TYPE.id(),
-                AnnounceEndingPayload.TYPE.id()
+                LuggagePayload.TYPE.id()
         ));
         level.getServer().getPlayerList().placeNewPlayer(connection, player, cookie);
         return new TestClient(player, channel);
@@ -175,14 +166,9 @@ public final class Phase5MultiplayerGameTests {
 
     private static void resetWorldState(ServerLevel level) {
         GameState game = level.getData(ModAttachments.GAME_STATE);
-        game.cancelPendingMapReset();
         level.getData(ModAttachments.BLACKOUT_STATE).reset();
         game.clearRoleMap();
-        game.setKillerDividend(ServerConfig.getDefaultKillerDividend());
-        game.setVigilanteDividend(ServerConfig.getDefaultVigilanteDividend());
         game.setGameStatus(GameState.GameStatus.INACTIVE);
-        level.getData(ModAttachments.TRAIN_STATE).setSpeed(0);
-        level.getData(ModAttachments.TRAIN_STATE).setTime(0);
         level.getData(ModAttachments.GAME_TIME).setResetTime(0);
         level.getData(ModAttachments.GAME_TIME).setTime(0);
         ServerConfig.clearRuntimeOverrides();
@@ -219,7 +205,17 @@ public final class Phase5MultiplayerGameTests {
             var players = clients.stream().map(TestClient::player).toList();
             var p = players.getFirst();
             var inv = p.getInventory();
-            game.setGameMode(ModGameModes.JOURNEY);
+            GameMode bagMode = new GameMode(AppleTrainMod.id("test_bag"), 10, 2) {
+                @Override
+                public void initializeGame(ServerLevel serverLevel, GameState gameState, List<ServerPlayer> ready) {
+                    for (ServerPlayer player : ready) gameState.addRole(player, ModRoles.TRAVELER);
+                }
+
+                @Override
+                public void tickServerGameLoop(ServerLevel serverLevel, GameState gameState) {
+                }
+            };
+            game.setGameMode(bagMode);
             game.boarding().begin(players);
             game.boarding().open(p);
             var prompt = clients.getFirst().drainPayloads().stream().filter(LuggagePayload.class::isInstance)
@@ -228,7 +224,7 @@ public final class Phase5MultiplayerGameTests {
             int mask = Luggage.NOTE.bit() | Luggage.MOJITO.bit() | Luggage.CHAMPAGNE.bit();
             helper.assertTrue(game.boarding().choose(p.getUUID(), prompt.session(), mask), "packing rejected");
             game.setGameStatus(GameState.GameStatus.ACTIVE);
-            ModGameModes.JOURNEY.initializeGame(level, game, players);
+            bagMode.initializeGame(level, game, players);
             inv.clearContent();
             p.addItem(ModItems.KEY.toStack());
             p.addItem(ModItems.LETTER.toStack());
@@ -274,7 +270,7 @@ public final class Phase5MultiplayerGameTests {
             helper.assertTrue(overflow.size() == 1, "preserve overflow without duplication");
             overflow.getFirst().discard();
             var owner = game.writeSyncTag(p);
-            helper.assertTrue(owner.getInt("Packed") == mask && owner.contains("PersonalCard")
+            helper.assertTrue(owner.getInt("Packed") == mask
                     && game.writeSyncTag(players.getLast()).getInt("Packed") == 0
                     && !game.writeSyncTag(null).contains("BagReceipt") && !owner.contains("Deliveries"), "private data");
             GameState restored = new GameState(level);
@@ -285,6 +281,7 @@ public final class Phase5MultiplayerGameTests {
             helper.succeed();
         } finally {
             game.boarding().clear();
+            game.setGameMode(ModGameModes.BAIYU);
             disconnectTestClients(level, clients);
             resetWorldState(level);
         }
@@ -300,10 +297,9 @@ public final class Phase5MultiplayerGameTests {
             for (int i = 0; i < 5; i++) {
                 clients.add(connectTestClient(level, "Privacy" + i, base, GameType.ADVENTURE));
             }
-            var roles = List.of(ModRoles.CIVILIAN, ModRoles.VIGILANTE, ModRoles.KILLER, ModRoles.KILLER);
-            game.setGameMode(ModGameModes.MURDER);
-            for (int i = 0; i < roles.size(); i++) {
-                game.addRole(clients.get(i).player(), roles.get(i));
+            game.setGameMode(ModGameModes.BAIYU);
+            for (int i = 0; i < 4; i++) {
+                game.addRole(clients.get(i).player(), ModRoles.TRAVELER);
             }
             clients.get(4).player().setGameMode(GameType.SPECTATOR);
             clients.forEach(TestClient::clearOutbound);
@@ -315,14 +311,9 @@ public final class Phase5MultiplayerGameTests {
                         StateSyncManager.syncAllWorldStatesToPlayer(client.player());
                     }
                     GameState mirror = receiveGameState(level, client);
-                    if (i < 2) {
-                        helper.assertTrue(mirror.getRoles().size() == 1 && mirror.isRole(client.player(), roles.get(i)),
-                                "Passenger or vigilante must only receive their own identity");
-                    } else if (i < 4) {
-                        helper.assertTrue(mirror.getRoles().size() == 2
-                                        && mirror.isRole(clients.get(2).player(), ModRoles.KILLER)
-                                        && mirror.isRole(clients.get(3).player(), ModRoles.KILLER),
-                                "Killers should only see their own team");
+                    if (i < 4) {
+                        helper.assertTrue(mirror.getRoles().size() == 1 && mirror.isRole(client.player(), ModRoles.TRAVELER),
+                                "Active traveler must only receive their own identity");
                     } else {
                         helper.assertTrue(mirror.getRoles().isEmpty(), "Spectators must not receive the roster");
                     }
@@ -337,7 +328,7 @@ public final class Phase5MultiplayerGameTests {
             clients.get(2).player().setGameMode(GameType.SPECTATOR);
             game.sync();
             helper.assertTrue(receiveGameState(level, clients.get(2)).getRoles().isEmpty(),
-                    "Eliminated players must no longer receive team details");
+                    "Eliminated players must no longer receive private role details");
             helper.succeed();
         } finally {
             disconnectTestClients(level, clients);
@@ -349,7 +340,6 @@ public final class Phase5MultiplayerGameTests {
     public static void refereeVisibilityAndAdventureRestrictions(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         GameState game = level.getData(ModAttachments.GAME_STATE);
-        boolean original = ServerConfig.REFEREE_KILLER_NAMES.get();
         // Simulate operator permissions without writing to ops.json.
         class Viewer extends ServerPlayer {
             private boolean operator;
@@ -378,35 +368,28 @@ public final class Phase5MultiplayerGameTests {
         try {
             Viewer viewer = new Viewer(level);
             GameState mirror = new GameState(level);
-            UUID killer = UUID.randomUUID();
-            game.setGameMode(ModGameModes.MURDER);
-            game.addRole(killer, ModRoles.KILLER);
-            game.addRole(UUID.randomUUID(), ModRoles.CIVILIAN);
+            game.setGameMode(ModGameModes.BAIYU);
+            game.addRole(UUID.randomUUID(), ModRoles.TRAVELER);
+            game.addRole(UUID.randomUUID(), ModRoles.TRAVELER);
             game.setGameStatus(GameState.GameStatus.ACTIVE);
             for (GameType mode : GameType.values()) {
                 viewer.mode = mode;
                 helper.assertTrue(GameFunctions.shouldRestrictGameplay(true, viewer, mode) == (mode == GameType.ADVENTURE)
                         && !GameFunctions.shouldRestrictGameplay(false, viewer, mode), "Restriction scope for " + mode);
-                for (boolean enabled : List.of(false, true)) {
-                    ServerConfig.REFEREE_KILLER_NAMES.set(enabled);
-                    for (boolean operator : List.of(false, true)) {
-                        viewer.operator = operator;
-                        var tag = game.writeSyncTag(viewer);
-                        mirror.deserializeNBT(level.registryAccess(), tag);
-                        boolean allowed = enabled && operator && (viewer.isCreative() || viewer.isSpectator());
-                        helper.assertTrue(allowed ? mirror.getRoles().size() == 1 && mirror.isRole(killer, ModRoles.KILLER)
-                                : mirror.getRoles().isEmpty(), "Only opted-in non-playing referees may see killer markers");
-                        helper.assertFalse(tag.contains("PoisonMarker"), "Referees cannot receive poison markers");
-                    }
+                for (boolean operator : List.of(false, true)) {
+                    viewer.operator = operator;
+                    var tag = game.writeSyncTag(viewer);
+                    mirror.deserializeNBT(level.registryAccess(), tag);
+                    helper.assertTrue(mirror.getRoles().isEmpty(), "Non-playing viewers must not receive other players' roles");
+                    helper.assertFalse(tag.contains("PoisonMarker"), "Viewers cannot receive poison markers");
                 }
             }
             viewer.mode = GameType.SPECTATOR;
-            game.addRole(viewer, ModRoles.CIVILIAN);
+            game.addRole(viewer, ModRoles.TRAVELER);
             mirror.deserializeNBT(level.registryAccess(), game.writeSyncTag(viewer));
-            helper.assertTrue(mirror.getRoles().isEmpty(), "Eliminated operators cannot use referee vision");
+            helper.assertTrue(mirror.getRoles().isEmpty(), "Eliminated players receive no active roles");
             helper.succeed();
         } finally {
-            ServerConfig.REFEREE_KILLER_NAMES.set(original);
             resetWorldState(level);
         }
     }
@@ -417,43 +400,43 @@ public final class Phase5MultiplayerGameTests {
         List<TestClient> clients = new ArrayList<>();
         try {
             Vec3 base = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(4, 2, 4)));
-            UUID killerUuid = UUID.randomUUID();
-            TestClient killerClient = connectTestClient(level, killerUuid, "ReconKiller", base, GameType.ADVENTURE);
-            TestClient civClient = connectTestClient(level, "ReconCiv", base.add(1.5, 0, 0), GameType.ADVENTURE);
-            clients.add(killerClient);
-            clients.add(civClient);
+            UUID travelerUuid = UUID.randomUUID();
+            TestClient travelerClient = connectTestClient(level, travelerUuid, "ReconA", base, GameType.ADVENTURE);
+            TestClient peerClient = connectTestClient(level, "ReconB", base.add(1.5, 0, 0), GameType.ADVENTURE);
+            clients.add(travelerClient);
+            clients.add(peerClient);
 
             GameState game = level.getData(ModAttachments.GAME_STATE);
             game.setGameStatus(GameState.GameStatus.ACTIVE);
-            game.addRole(killerClient.player(), ModRoles.KILLER);
-            game.addRole(civClient.player(), ModRoles.CIVILIAN);
+            game.addRole(travelerClient.player(), ModRoles.TRAVELER);
+            game.addRole(peerClient.player(), ModRoles.TRAVELER);
 
-            // Populate killer's persisted note, poison, and vars state
-            killerClient.player().getData(ModAttachments.PLAYER_NOTE).setNote("Clue A", "Clue B", "", "");
-            killerClient.player().getData(ModAttachments.PLAYER_POISON).setPoisonTicks(400, civClient.player().getUUID());
-            killerClient.player().getData(ModAttachments.PLAYER_VARS).setInnocentKills(1);
+            // Populate persisted note, poison, and vars state
+            travelerClient.player().getData(ModAttachments.PLAYER_NOTE).setNote("Clue A", "Clue B", "", "");
+            travelerClient.player().getData(ModAttachments.PLAYER_POISON).setPoisonTicks(400, peerClient.player().getUUID());
+            travelerClient.player().getData(ModAttachments.PLAYER_VARS).setCold(45f, false);
 
-            // Disconnect killer mid-round (persists player NBT & triggers PlayerLoggedOutEvent)
-            level.getServer().getPlayerList().remove(killerClient.player());
-            clients.remove(killerClient);
+            // Disconnect mid-round (persists player NBT & triggers PlayerLoggedOutEvent)
+            level.getServer().getPlayerList().remove(travelerClient.player());
+            clients.remove(travelerClient);
 
-            // Clear civilian's outbound packets before killer reconnects
-            civClient.clearOutbound();
+            // Clear peer's outbound packets before reconnect
+            peerClient.clearOutbound();
 
-            // Reconnect killer with same UUID during the same active round
-            TestClient reconnectedKiller = connectTestClient(level, killerUuid, "ReconKiller", base, GameType.ADVENTURE);
-            clients.add(reconnectedKiller);
+            // Reconnect with same UUID during the same active round
+            TestClient reconnected = connectTestClient(level, travelerUuid, "ReconA", base, GameType.ADVENTURE);
+            clients.add(reconnected);
 
             // Verify persisted attachments restored
-            helper.assertTrue("Clue A".equals(reconnectedKiller.player().getData(ModAttachments.PLAYER_NOTE).text[0]),
-                    "Reconnecting killer should retain note lines");
-            helper.assertTrue(reconnectedKiller.player().getData(ModAttachments.PLAYER_POISON).poisonTicks == 400,
-                    "Reconnecting killer should retain remaining poisonTicks");
-            helper.assertTrue(reconnectedKiller.player().getData(ModAttachments.PLAYER_VARS).getInnocentKills() == 1,
-                    "Reconnecting killer should retain player vars");
+            helper.assertTrue("Clue A".equals(reconnected.player().getData(ModAttachments.PLAYER_NOTE).text[0]),
+                    "Reconnecting traveler should retain note lines");
+            helper.assertTrue(reconnected.player().getData(ModAttachments.PLAYER_POISON).poisonTicks == 400,
+                    "Reconnecting traveler should retain remaining poisonTicks");
+            helper.assertTrue(Math.abs(reconnected.player().getData(ModAttachments.PLAYER_VARS).getCold() - 45f) < 0.01f,
+                    "Reconnecting traveler should retain player vars cold");
 
             // Verify full S2C sync packets arrived on the reconnecting client's channel
-            List<CustomPacketPayload> rejoinPayloads = reconnectedKiller.drainPayloads();
+            List<CustomPacketPayload> rejoinPayloads = reconnected.drainPayloads();
             boolean gotConfig = false;
             Set<WorldStateKind> worldKinds = EnumSet.noneOf(WorldStateKind.class);
             Set<PlayerStateKind> selfKinds = EnumSet.noneOf(PlayerStateKind.class);
@@ -463,7 +446,7 @@ public final class Phase5MultiplayerGameTests {
                 } else if (payload instanceof SyncWorldStatePayload worldPayload) {
                     worldKinds.add(worldPayload.kind());
                 } else if (payload instanceof SyncPlayerStatePayload playerPayload
-                        && playerPayload.entityId() == reconnectedKiller.player().getId()) {
+                        && playerPayload.entityId() == reconnected.player().getId()) {
                     selfKinds.add(playerPayload.kind());
                 }
             }
@@ -476,14 +459,14 @@ public final class Phase5MultiplayerGameTests {
             // Verify late joiner with NO role (carrying stale poison NBT & weapon) is cleanly sanitized to SPECTATOR
             UUID lateUuid = UUID.randomUUID();
             TestClient stalePrep = connectTestClient(level, lateUuid, "LateJoiner", base.add(2, 0, 0), GameType.ADVENTURE);
-            stalePrep.player().getData(ModAttachments.PLAYER_POISON).setPoisonTicks(500, killerUuid);
+            stalePrep.player().getData(ModAttachments.PLAYER_POISON).setPoisonTicks(500, travelerUuid);
             stalePrep.player().getInventory().setItem(0, new ItemStack(ModItems.KNIFE.get()));
             level.getServer().getPlayerList().remove(stalePrep.player());
 
             TestClient lateJoiner = connectTestClient(level, lateUuid, "LateJoiner", base.add(2, 0, 0), GameType.ADVENTURE);
             clients.add(lateJoiner);
             // Re-trigger serverTick roleless guard with ADVENTURE mode to verify serverTick sanitization too
-            lateJoiner.player().getData(ModAttachments.PLAYER_POISON).setPoisonTicks(500, killerUuid);
+            lateJoiner.player().getData(ModAttachments.PLAYER_POISON).setPoisonTicks(500, travelerUuid);
             lateJoiner.player().getInventory().setItem(0, new ItemStack(ModItems.KNIFE.get()));
             game.serverTick();
             helper.assertTrue(lateJoiner.player().isSpectator(), "Roleless player in active round must be moved to SPECTATOR");
@@ -519,8 +502,8 @@ public final class Phase5MultiplayerGameTests {
             var state = victim.getData(ModAttachments.PLAYER_DOWNED);
             var helperState = rescuer.getData(ModAttachments.PLAYER_DOWNED);
             var vars = victim.getData(ModAttachments.PLAYER_VARS);
-            game.addRole(victim, ModRoles.CIVILIAN);
-            game.addRole(rescuer, ModRoles.CIVILIAN);
+            game.addRole(victim, ModRoles.TRAVELER);
+            game.addRole(rescuer, ModRoles.TRAVELER);
             game.setGameStatus(GameState.GameStatus.ACTIVE);
             for (int i = 0; i < 65; i++) victim.tick(); // Expire vanilla spawn protection.
             victim.setHealth(4);
@@ -593,8 +576,8 @@ public final class Phase5MultiplayerGameTests {
             clients.add(connectTestClient(level, "CabinB", heater.west().getCenter(), GameType.ADVENTURE));
             var first = clients.getFirst().player();
             var second = clients.getLast().player();
-            game.addRole(first, ModRoles.CIVILIAN);
-            game.addRole(second, ModRoles.KILLER);
+            game.addRole(first, ModRoles.TRAVELER);
+            game.addRole(second, ModRoles.TRAVELER);
             game.setGameStatus(GameState.GameStatus.ACTIVE);
             var a = first.getData(ModAttachments.PLAYER_VARS);
             var b = second.getData(ModAttachments.PLAYER_VARS);
@@ -637,241 +620,83 @@ public final class Phase5MultiplayerGameTests {
         }
     }
 
-    @GameTest(template = "empty", batch = "phase5_hot_reset")
-    public static void hotResetUnloadedChunkAutoRetry(GameTestHelper helper) {
-        ServerLevel level = helper.getLevel();
-        MapVariablesState mapVars = level.getData(ModAttachments.MAP_VARIABLES);
-        var snapshot = mapVars.serializeNBT(level.registryAccess());
-        List<TestClient> clients = new ArrayList<>();
-        GameState game = level.getData(ModAttachments.GAME_STATE);
-        try {
-            BlockPos src = helper.absolutePos(new BlockPos(1, 2, 1));
-            BlockPos dst = src.east(4);
-            Vec3 lobby = src.south(3).getCenter();
-            for (int i = 0; i < 6; i++) {
-                clients.add(connectTestClient(level, "Waiting" + i, lobby, GameType.ADVENTURE));
-            }
-            ServerPlayer waiting = clients.getFirst().player();
-            waiting.getInventory().setItem(0, new ItemStack(net.minecraft.world.item.Items.DIAMOND));
-            mapVars.setReadyArea(new AABB(lobby, lobby).inflate(1));
-            mapVars.setPlayAreaOffset(new Vec3i(4, 0, 0));
-            mapVars.setPlayArea(new AABB(dst).inflate(5));
-            level.setBlock(src, Blocks.EMERALD_BLOCK.defaultBlockState(), Block.UPDATE_ALL);
-            level.setBlock(dst, Blocks.COBBLESTONE.defaultBlockState(), Block.UPDATE_ALL);
-            var heaters = level.getData(ModAttachments.HEAT_SOURCES);
-            heaters.toggleEmbedded(src, level.getBlockState(src), Direction.UP);
-            heaters.toggleEmbedded(dst, level.getBlockState(dst), Direction.EAST);
-            mapVars.setResetTemplateArea(new AABB(src.getCenter(), src.getCenter()));
-            mapVars.setResetPasteOffset(new Vec3i(4, 0, 0));
-            game.queueMapReset();
-            helper.assertFalse(game.isMapResetPending(), "Idle rounds cannot queue a reset");
-
-            // Keep the destination local. The distant source chunk has not loaded in this tick.
-            BlockPos far = src.offset(50000, 0, 50000);
-            mapVars.setResetTemplateArea(new AABB(far.getCenter(), far.getCenter()));
-            mapVars.setResetPasteOffset(dst.subtract(far));
-            GameFunctions.startGame(level, ModGameModes.MURDER, ModMapEffects.GENERIC, 1200);
-            while (game.boarding().ticks() > 0) game.boarding().tick();
-            game.setFade(GameConstants.FADE_TIME + GameConstants.FADE_PAUSE - 1);
-            game.serverTick();
-            helper.assertTrue(game.isMapResetPending() && game.getConsecutiveResetRetries() == 1,
-                    "Unloaded reset should retry before the round starts");
-            for (int i = 0; i < 10; i++) game.serverTick();
-            helper.assertTrue(game.getConsecutiveResetRetries() == 2 && game.getTicksUntilNextResetAttempt() == 10,
-                    "An unloaded retry should wait ten ticks");
-            helper.assertTrue(game.getRoles().isEmpty() && !game.isRunning(), "No gameplay before reset");
-
-            GameFunctions.stopGame(level);
-            mapVars.setResetTemplateArea(new AABB(src.getCenter(), src.getCenter()));
-            mapVars.setResetPasteOffset(new Vec3i(4, 0, 0));
-            // Force the once-per-second lobby cleanup even when this test started mid-second.
-            var data = (net.minecraft.world.level.storage.ServerLevelData) level.getLevelData();
-            long now = data.getGameTime();
-            try {
-                data.setGameTime(now - now % 20);
-                game.serverTick();
-            } finally {
-                data.setGameTime(now);
-            }
-            for (int i = 0; i < 10; i++) game.serverTick();
-            helper.assertTrue(!game.isMapResetPending() && level.getBlockState(dst).is(Blocks.COBBLESTONE),
-                    "Canceled starts must not modify the map later");
-            helper.assertTrue(waiting.position().equals(lobby) && waiting.getInventory().getItem(0).is(net.minecraft.world.item.Items.DIAMOND),
-                    "Cancelling a start must preserve waiting players and inventory");
-
-            mapVars.setResetPasteOffset(Vec3i.ZERO);
-            GameFunctions.startGame(level, ModGameModes.MURDER, ModMapEffects.GENERIC, 1200);
-            GameFunctions.initializeGame(level);
-            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.INACTIVE && !game.isMapResetPending(),
-                    "Overlapping paste must abort immediately");
-
-            mapVars.setResetTemplateArea(new AABB(far.getCenter(), far.getCenter()));
-            mapVars.setResetPasteOffset(dst.subtract(far));
-            GameFunctions.startGame(level, ModGameModes.MURDER, ModMapEffects.GENERIC, 1200);
-            while (game.boarding().ticks() > 0) game.boarding().tick();
-            game.setFade(GameConstants.FADE_TIME + GameConstants.FADE_PAUSE - 1);
-            for (int i = 0; i < 300; i++) game.serverTick();
-            helper.assertTrue(game.isMapResetPending() && game.getConsecutiveResetRetries() == 30,
-                    "Wait for all retries before aborting the start");
-            game.serverTick();
-            helper.assertTrue(waiting.position().equals(lobby) && waiting.getInventory().getItem(0).is(net.minecraft.world.item.Items.DIAMOND),
-                    "Timeout must preserve waiting players and inventory");
-            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.INACTIVE && !game.isMapResetPending()
-                    && game.getRoles().isEmpty() && level.getBlockState(dst).is(Blocks.COBBLESTONE),
-                    "A timed out start must return to the lobby without cloning or assigning roles");
-
-            GameFunctions.startGame(level, ModGameModes.MURDER, ModMapEffects.GENERIC, 1200);
-            while (game.boarding().ticks() > 0) game.boarding().tick();
-            game.setFade(GameConstants.FADE_TIME + GameConstants.FADE_PAUSE - 1);
-            game.serverTick();
-            mapVars.setResetTemplateArea(new AABB(src.getCenter(), src.getCenter()));
-            mapVars.setResetPasteOffset(new Vec3i(4, 0, 0));
-            for (int i = 0; i < 10; i++) game.serverTick();
-            helper.assertTrue(game.isRunning() && !game.isMapResetPending() && game.getConsecutiveResetRetries() == 0,
-                    "Loaded retry must start the round and clear the pending flag");
-            helper.assertTrue(level.getBlockState(dst).is(Blocks.EMERALD_BLOCK), "Retry must clone the template");
-            helper.assertTrue(HeatField.sample(level, new AABB(dst)).at(dst.above()) == HeatField.SOURCE_HEAT,
-                    "Heater should follow the template with the correct facing");
-            heaters.toggleEmbedded(src, level.getBlockState(src), Direction.UP);
-            helper.assertFalse(GameFunctions.tryResetTrain(level), "Second reset should succeed");
-            helper.assertFalse(HeatField.sample(level, new AABB(dst)).enabled(),
-                    "Removing a template heater should remove the previous round's heater");
-            helper.succeed();
-        } finally {
-            disconnectTestClients(level, clients);
-            resetWorldState(level);
-            game.setFade(0);
-            mapVars.deserializeNBT(level.registryAccess(), snapshot);
-        }
-    }
-
     @GameTest(template = "empty", batch = "round_lifecycle")
     public static void autoStartRechecksRosterAndRestoresLobby(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         GameState game = level.getData(ModAttachments.GAME_STATE);
         List<TestClient> clients = new ArrayList<>();
-        var map = level.getData(ModAttachments.MAP_VARIABLES);
-        var original = map.serializeNBT(level.registryAccess());
         var auto = level.getData(ModAttachments.AUTO_START);
-        var result = level.getData(ModAttachments.ROUND_END);
-        try {
+        try (ModularTestFixture fixture = new ModularTestFixture(level, helper.absolutePos(new BlockPos(1, 1, 1)))) {
             resetWorldState(level);
-            BlockPos src = helper.absolutePos(new BlockPos(1, 1, 1));
-            Vec3 base = src.south(3).above().getCenter();
-            map.setReadyArea(new AABB(base, base).inflate(1));
-            map.setSpawnPos(new MapVariablesState.PosWithOrientation(base, 0, 0));
-            map.setSpectatorSpawnPos(new MapVariablesState.PosWithOrientation(base.add(4, 0, 0), 0, 0));
-            map.setPlayAreaOffset(new Vec3i(4, 0, 0));
-            map.setPlayArea(new AABB(src.east(4)).inflate(2, 4, 5));
-            map.setResetTemplateArea(new AABB(src.getCenter(), src.getCenter()));
-            map.setResetPasteOffset(new Vec3i(4, 0, 0));
+            Vec3 ready = fixture.readyPos();
+            Vec3 outside = fixture.outsideReadyPos();
             for (int i = 0; i < 6; i++) {
-                clients.add(connectTestClient(level, "Round" + i, base, GameType.ADVENTURE));
+                clients.add(connectTestClient(level, "Round" + i, ready, GameType.ADVENTURE));
             }
-            clients.add(connectTestClient(level, "Watching", base.add(8, 0, 0), GameType.ADVENTURE));
-            game.setGameMode(ModGameModes.MURDER);
-            game.setMapEffect(ModMapEffects.GENERIC);
+            clients.add(connectTestClient(level, "Watching", outside, GameType.ADVENTURE));
+            game.setGameMode(ModGameModes.BAIYU);
+            game.setMapEffect(ModMapEffects.HARPY_EXPRESS_DAY);
             auto.setStartTime(2);
             auto.tick();
-            helper.assertTrue(auto.getTime() == 1 && !game.isRunning(), "Full lobby countdown required");
+            helper.assertTrue(auto.getTime() == 1 && !game.isRunning() && !TrainService.occupied(level),
+                    "Full lobby countdown required");
             auto.tick();
+            helper.assertTrue(TrainService.occupied(level) && auto.getTime() == 0,
+                    "Auto-start must dispatch modular train preparation");
+            fixture.waitStarting();
             int fade = GameConstants.FADE_TIME + GameConstants.FADE_PAUSE;
-            for (int i = 0; i < Boarding.DURATION + fade; i++) {
+            for (int i = 0; i < fade; i++) {
                 game.serverTick();
                 auto.tick();
             }
-            helper.assertTrue(game.isRunning() && auto.getTime() == 0 && game.getGameMode() == ModGameModes.MURDER,
+            helper.assertTrue(game.isRunning() && auto.getTime() == 0 && game.getGameMode() == ModGameModes.BAIYU,
                     "Countdown must stay at zero through round fade");
             GameState restored = new GameState(level);
             restored.deserializeNBT(level.registryAccess(), game.serializeNBT(level.registryAccess()));
-            helper.assertTrue(restored.getGameMode() == ModGameModes.MURDER, "Active mode saved");
+            helper.assertTrue(restored.getGameMode() == ModGameModes.BAIYU, "Active mode saved");
             level.getData(ModAttachments.GAME_TIME).setTime(0);
             game.serverTick();
-            helper.assertTrue(result.getWinStatus() == WinStatus.TIME && result.getPlayers().size() == 6
-                    && !result.didWin(clients.getLast().player().getUUID()), "Exclude spectators from standings and wins");
+            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.STOPPING,
+                    "Zero game time must transition Baiyu into STOPPING");
             for (int i = 0; i < fade && game.isRunning(); i++) game.serverTick();
+            fixture.waitIdle();
             helper.assertTrue(game.getGameStatus() == GameState.GameStatus.INACTIVE && auto.getTime() == 2
-                    && game.getGameMode() == ModGameModes.MURDER, "Restore the lobby mode and countdown");
+                    && game.getGameMode() == ModGameModes.BAIYU, "Restore the lobby mode and countdown");
 
+            // Return 6 players to ready area for next auto-start
+            for (int i = 0; i < 6; i++) clients.get(i).player().teleportTo(ready.x, ready.y, ready.z);
             auto.tick();
-            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.INACTIVE, "No instant restart");
+            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.INACTIVE && !TrainService.occupied(level),
+                    "No instant restart");
             auto.tick();
+            fixture.waitStarting();
             helper.assertTrue(game.getGameStatus() == GameState.GameStatus.STARTING
-                    && game.getGameMode() == ModGameModes.MURDER && result.getPlayers().isEmpty(),
-                    "New normal round must clear last scoreboard");
-            for (int i = 5; i < 7; i++) clients.get(i).player().teleportTo(base.x + 8, base.y, base.z);
-            for (int i = 0; i < Boarding.DURATION + fade; i++) game.serverTick();
+                    && game.getGameMode() == ModGameModes.BAIYU, "Second round should enter STARTING");
+            // Drop below 6 players before fade completes -> launch aborts cleanly
+            clients.get(5).player().teleportTo(outside.x, outside.y, outside.z);
+            for (int i = 0; i < fade; i++) game.serverTick();
+            fixture.waitIdle();
             helper.assertTrue(game.getGameStatus() == GameState.GameStatus.INACTIVE && game.getRoles().isEmpty()
-                    && auto.getTime() == 2 && !game.isMapResetPending(), "Five players cannot start Murder");
+                    && auto.getTime() == 2, "Five players cannot start Baiyu");
 
-            clients.get(5).player().teleportTo(base.x, base.y, base.z);
-            GameFunctions.startGame(level, ModGameModes.MURDER, ModMapEffects.GENERIC, 1200);
+            clients.get(5).player().teleportTo(ready.x, ready.y, ready.z);
+            helper.assertTrue(GameFunctions.startGame(level, ModGameModes.BAIYU, ModMapEffects.HARPY_EXPRESS_DAY, 1200),
+                    "Six players should start Baiyu");
+            fixture.waitStarting();
             GameFunctions.initializeGame(level);
-            helper.assertTrue(game.getRoles().size() == 6, "Murder round should assign 6 roles");
+            helper.assertTrue(game.getRoles().size() == 6, "Baiyu round should assign 6 roles");
             GameFunctions.stopGame(level);
             GameFunctions.finalizeGame(level);
-            helper.assertTrue(result.getWinStatus() == WinStatus.NONE && result.getPlayers().isEmpty(),
-                    "Manual stop cannot replay an old result");
+            fixture.waitIdle();
+            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.INACTIVE && game.getRoles().isEmpty(),
+                    "Manual stop must return cleanly to lobby");
             helper.succeed();
         } finally {
             auto.setStartTime(0);
             game.setFade(0);
-            map.deserializeNBT(level.registryAccess(), original);
             disconnectTestClients(level, clients);
             resetWorldState(level);
         }
-    }
-
-    @GameTest(template = "empty", batch = "round_cleanup")
-    public static void cleanupStaysInsideTrainAndEndsWithRound(GameTestHelper helper) {
-        ServerLevel level = helper.getLevel();
-        GameState game = level.getData(ModAttachments.GAME_STATE);
-        var map = level.getData(ModAttachments.MAP_VARIABLES);
-        var original = map.serializeNBT(level.registryAccess());
-        try {
-            BlockPos src = helper.absolutePos(new BlockPos(1, 2, 1));
-            var dst = src.east(2);
-            map.setResetTemplateArea(new AABB(src.getCenter(), src.getCenter()));
-            map.setResetPasteOffset(new Vec3i(2, 0, 0));
-            map.setPlayArea(new AABB(dst).inflate(1));
-            level.setBlock(src, Blocks.GOLD_BLOCK.defaultBlockState(), Block.UPDATE_ALL);
-            level.setBlock(dst, Blocks.STONE.defaultBlockState(), Block.UPDATE_ALL);
-            ItemEntity existing = dropDiamond(level, dst.above());
-            NoteEntity existingNote = ModEntities.NOTE.get().create(level);
-            helper.assertTrue(existingNote != null, "Test note must exist");
-            existingNote.setPos(dst.above().getCenter());
-            level.addFreshEntity(existingNote);
-            game.setGameStatus(GameState.GameStatus.ACTIVE);
-            ItemEntity inside = dropDiamond(level, dst.above());
-            ItemEntity outside = dropDiamond(level, dst.east(3));
-            ItemEntity movedOutside = dropDiamond(level, dst.above());
-            movedOutside.setPos(map.getPlayArea().maxX + 0.01, dst.getY() + 1, dst.getZ() + 0.5);
-            game.queueMapReset();
-            GameFunctions.finalizeGame(level);
-            for (int i = 0; i < 12; i++) game.serverTick();
-            helper.assertTrue(!game.isMapResetPending() && level.getBlockState(dst).is(Blocks.STONE),
-                    "Inactive rounds must never run delayed clones");
-            helper.assertTrue(inside.isRemoved() && !outside.isRemoved() && !existing.isRemoved()
-                    && !existingNote.isRemoved() && !movedOutside.isRemoved(),
-                    "Only in-area entities created during play may be discarded");
-            helper.assertFalse(GameFunctions.tryResetTrain(level), "Valid reset");
-            helper.assertTrue(level.getBlockState(dst).is(Blocks.GOLD_BLOCK)
-                    && !outside.isRemoved() && !existing.isRemoved(), "Cloning must preserve unrelated items");
-            map.setResetPasteOffset(new Vec3i(5, 0, 0));
-            helper.assertTrue(GameFunctions.tryResetTrain(level) && !level.getBlockState(dst.east(3)).is(Blocks.GOLD_BLOCK),
-                    "An out-of-bounds paste must leave the world unchanged");
-            helper.succeed();
-        } finally {
-            map.deserializeNBT(level.registryAccess(), original);
-            resetWorldState(level);
-        }
-    }
-
-    private static ItemEntity dropDiamond(ServerLevel level, BlockPos pos) {
-        Vec3 p = pos.getCenter();
-        ItemEntity item = new ItemEntity(level, p.x, p.y, p.z, new ItemStack(net.minecraft.world.item.Items.DIAMOND));
-        if (!level.addFreshEntity(item)) throw new AssertionError("Could not spawn test item");
-        return item;
     }
 
     @GameTest(template = "empty", batch = "phase5_boarding")
@@ -879,15 +704,8 @@ public final class Phase5MultiplayerGameTests {
         ServerLevel level = helper.getLevel();
         var clients = new ArrayList<TestClient>();
         GameState game = level.getData(ModAttachments.GAME_STATE);
-        var areas = level.getData(ModAttachments.MAP_VARIABLES);
-        var original = areas.serializeNBT(level.registryAccess());
         try {
             Vec3 point = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(2, 2, 2)));
-            areas.setReadyArea(new AABB(point, point).inflate(1));
-            areas.setResetTemplateArea(new AABB(point, point));
-            areas.setResetPasteOffset(new Vec3i(4, 0, 0));
-            areas.setPlayAreaOffset(new Vec3i(4, 0, 0));
-            areas.setPlayArea(new AABB(point, point).move(4, 1, 0).inflate(2));
             for (int i = 0; i < 40; i++) {
                 clients.add(connectTestClient(level, "Bag" + i, point, GameType.ADVENTURE));
             }
@@ -897,43 +715,56 @@ public final class Phase5MultiplayerGameTests {
                 helper.assertTrue(client.drainPayloads().stream().noneMatch(LuggagePayload.class::isInstance),
                         "Connecting to the lobby must not open the packing screen");
             }
-            GameFunctions.startGame(level, ModGameModes.MURDER, ModMapEffects.GENERIC, GameConstants.getInTicks(5, 0));
-            var boarding = game.boarding();
-            game.serverTick();
-            helper.assertTrue(game.getFade() == 0 && boarding.ticks() == Boarding.DURATION - 1,
-                    "The normal start fade must wait for packing");
-            for (int t = 1; t < Boarding.INTRO; t++) boarding.tick();
-            for (int i = 0; i < 40; i++) {
+            List<ServerPlayer> readyPlayers = clients.subList(0, 40).stream().map(TestClient::player).toList();
+            Boarding boarding = game.boarding();
+            boarding.begin(readyPlayers);
+            readyPlayers.forEach(boarding::open);
+            helper.assertTrue(boarding.ticks() == Boarding.DURATION, "New session starts with full duration");
+
+            // Validate session/phase/budget guards on first passenger
+            TestClient first = clients.getFirst();
+            UUID firstId = first.player().getUUID();
+            var firstOpening = first.drainPayloads().stream().filter(LuggagePayload.class::isInstance)
+                    .map(LuggagePayload.class::cast).filter(p -> !p.ending()).findFirst().orElseThrow();
+            int combo = Luggage.NOTE.bit() | Luggage.FIRECRACKER.bit();
+            helper.assertTrue(firstOpening.mask() == 0, "Initial mask must be empty");
+            helper.assertFalse(boarding.choose(firstId, firstOpening.session(), combo), "Cannot pack during introduction");
+            for (int t = 0; t < Boarding.INTRO; t++) boarding.tick();
+            helper.assertFalse(boarding.choose(firstId, UUID.randomUUID(), combo), "No replay with stale session");
+            helper.assertFalse(boarding.choose(observer.player().getUUID(), firstOpening.session(), combo), "Only enrolled players can pack");
+            helper.assertFalse(boarding.choose(firstId, firstOpening.session(), combo | Luggage.MOJITO.bit()), "Reject excess energy");
+            helper.assertFalse(boarding.choose(firstId, firstOpening.session(), 1 << 20), "Reject unknown item IDs");
+            helper.assertTrue(boarding.choose(firstId, firstOpening.session(), Luggage.NOTE.bit()), "Valid choice accepted");
+
+            for (int i = 1; i < 40; i++) {
                 var client = clients.get(i);
                 var opening = client.drainPayloads().stream().filter(LuggagePayload.class::isInstance)
                         .map(LuggagePayload.class::cast).findFirst().orElseThrow();
                 int mask = i % 2 == 0 ? Luggage.NOTE.bit() : Luggage.FIRECRACKER.bit();
                 helper.assertTrue(boarding.choose(client.player().getUUID(), opening.session(), mask), "Private choice " + i);
             }
-            while (game.boarding().ticks() > 0) game.boarding().tick();
-            game.setFade(GameConstants.FADE_TIME + GameConstants.FADE_PAUSE - 1);
-            game.serverTick();
-            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.ACTIVE, "Packing timeout must start game");
+            for (int t = 0; t < Boarding.SELECTION; t++) boarding.tick();
+            helper.assertFalse(boarding.choose(firstId, firstOpening.session(), 0), "Timeout locks the last valid bag");
+
+            boarding.deliver(readyPlayers);
             for (int i = 0; i < 40; i++) {
                 var player = clients.get(i).player();
                 helper.assertTrue(player.getInventory().contains(s -> s.is(ModItems.NOTE.get())) == (i % 2 == 0)
                         && player.getInventory().contains(s -> s.is(ModItems.FIRECRACKER.get())) == (i % 2 != 0),
                         "Unexpected bag for passenger " + i);
-                if (i % 3 == 0) player.setGameMode(GameType.SPECTATOR);
+                boolean alive = i % 3 != 0;
+                boolean won = i % 2 == 0;
+                boarding.recordPersonalResult(player.getUUID(), won, alive);
             }
-            var round = level.getData(ModAttachments.ROUND_END);
-            round.setRoundEndData(WinStatus.PASSENGERS);
-            helper.assertTrue(round.getPlayers().size() == 40, "The register must exclude lobby observers");
-            GameFunctions.stopGame(level);
-            GameFunctions.finalizeGame(level);
+            boarding.finish(level);
             for (int i = 0; i < 40; i++) {
                 var client = clients.get(i);
                 var result = client.drainPayloads().stream().filter(LuggagePayload.class::isInstance)
                         .map(LuggagePayload.class::cast).findFirst().orElseThrow();
                 helper.assertTrue(result.ending() && result.alive() == (i % 3 != 0)
-                                && result.won() == round.didWin(client.player().getUUID())
+                                && result.won() == (i % 2 == 0)
                                 && result.mask() == (i % 2 == 0 ? Luggage.NOTE.bit() : Luggage.FIRECRACKER.bit()),
-                        "Personal result must survive the lobby reset for passenger " + i);
+                        "Personal result must arrive accurately for passenger " + i);
             }
             helper.assertTrue(observer.drainPayloads().stream().noneMatch(LuggagePayload.class::isInstance),
                     "Observers must receive neither luggage nor a personal ending");
@@ -942,7 +773,6 @@ public final class Phase5MultiplayerGameTests {
             disconnectTestClients(level, clients);
             game.boarding().clear();
             resetWorldState(level);
-            areas.deserializeNBT(level.registryAccess(), original);
         }
     }
 
@@ -950,35 +780,9 @@ public final class Phase5MultiplayerGameTests {
     public static void dynamicRestrictionsToggleAndThreeConsecutiveRounds(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         List<TestClient> clients = new ArrayList<>();
-        MapVariablesState mapVars = level.getData(ModAttachments.MAP_VARIABLES);
 
-        MapVariablesState.PosWithOrientation origSpawn = mapVars.getSpawnPos();
-        MapVariablesState.PosWithOrientation origSpec = mapVars.getSpectatorSpawnPos();
-        AABB origReady = mapVars.getReadyArea();
-        Vec3i origPlayOffset = mapVars.getPlayAreaOffset();
-        AABB origPlay = mapVars.getPlayArea();
-        AABB origTemplate = mapVars.getResetTemplateArea();
-        Vec3i origPasteOffset = mapVars.getResetPasteOffset();
-
-        try {
-            BlockPos origin = helper.absolutePos(new BlockPos(1, 1, 1));
-            Vec3i pasteOffset = new Vec3i(4, 0, 0);
-            BlockPos playBase = origin.offset(pasteOffset);
-            level.setBlock(origin, Blocks.DIAMOND_BLOCK.defaultBlockState(), Block.UPDATE_ALL);
-            BlockPos lampPos = playBase.above();
-            level.setBlock(lampPos, ModBlocks.WALL_LAMP.get().defaultBlockState()
-                    .setValue(BlockStateProperties.LIT, true), Block.UPDATE_ALL);
-
-            Vec3 readyCenter = Vec3.atBottomCenterOf(origin.offset(0, 2, 4));
-            mapVars.setSpawnPos(new MapVariablesState.PosWithOrientation(readyCenter, 0f, 0f));
-            mapVars.setSpectatorSpawnPos(new MapVariablesState.PosWithOrientation(readyCenter.add(0, 1, 0), 0f, 0f));
-            mapVars.setReadyArea(new AABB(readyCenter.subtract(2, 1, 2), readyCenter.add(2, 3, 2)));
-            mapVars.setPlayAreaOffset(pasteOffset);
-            mapVars.setPlayArea(new AABB(playBase.offset(-2, -1, -2).getCenter(), playBase.offset(4, 6, 6).getCenter()));
-            mapVars.setResetTemplateArea(new AABB(origin.getX(), origin.getY(), origin.getZ(),
-                    origin.getX(), origin.getY(), origin.getZ()));
-            mapVars.setResetPasteOffset(pasteOffset);
-
+        try (ModularTestFixture fixture = new ModularTestFixture(level, helper.absolutePos(new BlockPos(1, 1, 1)))) {
+            Vec3 readyCenter = fixture.readyPos();
             for (int i = 0; i < 6; i++) {
                 clients.add(connectTestClient(level, "E2E_" + i, readyCenter, GameType.ADVENTURE));
             }
@@ -1005,79 +809,62 @@ public final class Phase5MultiplayerGameTests {
                 helper.assertTrue(syncedTrue, "All clients must receive SyncServerConfigPayload(true)");
             }
 
-            // 2. Run 3 consecutive full Murder rounds across all Harpy Express map effects with entities/blackout
+            // 2. Run 3 consecutive full modular Baiyu rounds across all Harpy Express map effects with entities/blackout
             GameState game = level.getData(ModAttachments.GAME_STATE);
             TrainState train = level.getData(ModAttachments.TRAIN_STATE);
             BlackoutState blackout = level.getData(ModAttachments.BLACKOUT_STATE);
 
             var effects = List.of(ModMapEffects.HARPY_EXPRESS_NIGHT, ModMapEffects.HARPY_EXPRESS_DAY, ModMapEffects.HARPY_EXPRESS_SUNDOWN);
 
-            UUID previousSession = UUID.randomUUID();
             for (int round = 0; round < 3; round++) {
                 for (TestClient client : clients) {
                     client.player().teleportTo(readyCenter.x, readyCenter.y, readyCenter.z);
                     client.player().setGameMode(GameType.ADVENTURE);
                 }
-                GameFunctions.startGame(level, ModGameModes.MURDER, effects.get(round), GameConstants.getInTicks(5, 0));
-                TestClient first = clients.getFirst();
-                var prompt = first.drainPayloads().stream().filter(LuggagePayload.class::isInstance)
-                        .map(LuggagePayload.class::cast).filter(p -> !p.ending()).findFirst().orElseThrow();
-                UUID id = first.player().getUUID();
-                Boarding boarding = game.boarding();
-                int selected = Luggage.NOTE.bit() | Luggage.FIRECRACKER.bit();
-                helper.assertTrue(prompt.mask() == 0 && boarding.ticks() == Boarding.DURATION, "New session starts empty");
-                helper.assertFalse(boarding.choose(id, prompt.session(), selected), "Cannot pack during introduction");
-                for (int tick = 0; tick < Boarding.INTRO; tick++) boarding.tick();
-                helper.assertFalse(boarding.choose(id, previousSession, selected), "No replay from prior round");
-                helper.assertFalse(boarding.choose(UUID.randomUUID(), prompt.session(), selected), "Only ready players can pack");
-                helper.assertTrue(boarding.choose(id, prompt.session(), selected), "Three points should fit");
-                helper.assertFalse(boarding.choose(id, prompt.session(), selected | Luggage.MOJITO.bit()), "Reject excess energy");
-                helper.assertFalse(boarding.choose(id, prompt.session(), 1 << 20), "Reject unknown item IDs");
-                for (int tick = 0; tick < Boarding.SELECTION; tick++) boarding.tick();
-                helper.assertFalse(boarding.choose(id, prompt.session(), 0), "Timeout locks the last valid bag");
-                previousSession = prompt.session();
+                helper.assertTrue(GameFunctions.startGame(level, ModGameModes.BAIYU, effects.get(round), GameConstants.getInTicks(5, 0)),
+                        "Round " + (round + 1) + " should start on modular train");
+                fixture.waitStarting();
                 GameFunctions.initializeGame(level);
-                helper.assertTrue(first.player().getInventory().contains(s -> s.is(ModItems.NOTE.get()))
-                        && first.player().getInventory().contains(s -> s.is(ModItems.FIRECRACKER.get())),
-                        "Map and role initialization must preserve the selected bag");
-                helper.assertFalse(clients.getLast().player().getInventory().contains(s -> s.is(ModItems.FIRECRACKER.get())),
-                        "Luggage must be private");
                 helper.assertTrue(game.getGameStatus() == GameState.GameStatus.ACTIVE, "Round " + (round + 1) + " should be ACTIVE");
+                helper.assertTrue(train.getSpeed() == 130, "Round " + (round + 1) + " modular train speed must be 130");
 
-                // No delayed reset should survive the transition into active play.
                 for (int t = 0; t < 10; t++) {
                     game.serverTick();
                 }
-                helper.assertFalse(game.isMapResetPending(), "Hot train reset should finish within 10 ticks");
 
-                // Spawn round entities (body, firecracker, note, seat) + blackout to stress cleanup
+                // Spawn round entities inside modular car + trigger blackout to stress cleanup
                 ServerPlayer p0 = clients.get(0).player();
                 ServerPlayer p1 = clients.get(1).player();
-                level.setBlock(lampPos, ModBlocks.WALL_LAMP.get().defaultBlockState()
-                        .setValue(BlockStateProperties.LIT, true), Block.UPDATE_ALL);
-                blackout.triggerBlackout();
+                BlockPos lampPos = fixture.lampPos();
+                helper.assertTrue(level.getBlockState(lampPos).getValue(BlockStateProperties.LIT),
+                        "Assembled modular car lamp must start lit");
+                helper.assertTrue(blackout.triggerBlackout(), "Blackout must trigger on active modular train");
+                helper.assertFalse(level.getBlockState(lampPos).getValue(BlockStateProperties.LIT),
+                        "Blackout must extinguish modular car lamp");
 
+                Vec3 interior = Vec3.atCenterOf(fixture.interiorPos());
                 FirecrackerEntity fc = ModEntities.FIRECRACKER.get().create(level);
                 if (fc != null) {
-                    fc.setPos(playBase.getX() + 0.5, playBase.getY() + 1.0, playBase.getZ() + 0.5);
+                    fc.setPos(interior);
                     level.addFreshEntity(fc);
                 }
                 NoteEntity note = ModEntities.NOTE.get().create(level);
                 if (note != null) {
-                    note.setPos(playBase.getX() + 0.5, playBase.getY() + 1.0, playBase.getZ() + 0.5);
+                    note.setPos(interior);
                     level.addFreshEntity(note);
                 }
                 SeatEntity seat = ModEntities.SEAT.get().create(level);
                 if (seat != null) {
-                    seat.setPos(playBase.getX() + 0.5, playBase.getY() + 1.0, playBase.getZ() + 0.5);
+                    seat.setPos(interior);
                     level.addFreshEntity(seat);
                 }
                 GameFunctions.killPlayer(p1, true, p0, GameConstants.DeathReasons.BAT);
                 GameFunctions.killPlayer(p1, true, p0, GameConstants.DeathReasons.BAT);
 
-                // Finalize round and verify zero entity/state leaks
+                // Finalize round, recycle modular train, and verify zero entity/state leaks
                 GameFunctions.stopGame(level);
                 GameFunctions.finalizeGame(level);
+                fixture.waitIdle();
 
                 helper.assertTrue(game.getGameStatus() == GameState.GameStatus.INACTIVE,
                         "Round " + (round + 1) + " should end INACTIVE");
@@ -1111,13 +898,6 @@ public final class Phase5MultiplayerGameTests {
         } finally {
             disconnectTestClients(level, clients);
             resetWorldState(level);
-            mapVars.setSpawnPos(origSpawn);
-            mapVars.setSpectatorSpawnPos(origSpec);
-            mapVars.setReadyArea(origReady);
-            mapVars.setPlayAreaOffset(origPlayOffset);
-            mapVars.setPlayArea(origPlay);
-            mapVars.setResetTemplateArea(origTemplate);
-            mapVars.setResetPasteOffset(origPasteOffset);
         }
     }
 }

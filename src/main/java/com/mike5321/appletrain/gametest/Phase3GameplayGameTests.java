@@ -4,7 +4,6 @@ import com.mike5321.appletrain.AppleTrainMod;
 import com.mike5321.appletrain.api.ModGameModes;
 import com.mike5321.appletrain.api.ModMapEffects;
 import com.mike5321.appletrain.api.ModRoles;
-import com.mike5321.appletrain.api.WinStatus;
 import com.mike5321.appletrain.api.event.AllowPlayerDeathEvent;
 import com.mike5321.appletrain.api.event.AllowPlayerOpenLockedDoorEvent;
 import com.mike5321.appletrain.api.event.AllowPlayerPunchingEvent;
@@ -23,9 +22,6 @@ import com.mike5321.appletrain.entity.PlayerBodyEntity;
 import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.game.GameplayHooks;
-import com.mike5321.appletrain.network.AnnounceEndingPayload;
-import com.mike5321.appletrain.network.AnnounceWelcomePayload;
-import com.mike5321.appletrain.network.GunDropPayload;
 import com.mike5321.appletrain.network.GunShootPayload;
 import com.mike5321.appletrain.network.PoisonOverlayPayload;
 import com.mike5321.appletrain.network.ShootMuzzleS2CPayload;
@@ -33,7 +29,6 @@ import com.mike5321.appletrain.registry.ModBlocks;
 import com.mike5321.appletrain.registry.ModDataComponents;
 import com.mike5321.appletrain.registry.ModEntities;
 import com.mike5321.appletrain.registry.ModItems;
-import com.mike5321.appletrain.registry.ModItemTags;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.player.PlayerPoisonState;
 import com.mike5321.appletrain.state.sync.SyncPlayerStatePayload;
@@ -42,16 +37,14 @@ import com.mike5321.appletrain.state.sync.SyncWorldStatePayload;
 import com.mike5321.appletrain.state.world.BlackoutState;
 import com.mike5321.appletrain.state.world.GameState;
 import com.mike5321.appletrain.state.world.GameTimeState;
-import com.mike5321.appletrain.state.world.MapVariablesState;
-import com.mike5321.appletrain.state.world.RoundEndState;
 import com.mike5321.appletrain.state.world.TrainState;
+import com.mike5321.appletrain.train.ModularTestFixture;
 import com.mike5321.appletrain.util.PoisonUtils;
 import com.mojang.authlib.GameProfile;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.embedded.EmbeddedChannel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.Vec3i;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.Connection;
@@ -76,13 +69,11 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.util.TriState;
 import net.neoforged.neoforge.event.EventHooks;
-import net.neoforged.neoforge.event.entity.living.LivingEntityUseItemEvent;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.event.entity.player.CanContinueSleepingEvent;
 import net.neoforged.neoforge.event.entity.player.CanPlayerSleepEvent;
@@ -101,9 +92,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 /**
- * End-to-end NeoForge GameTest verification suite for Phase 3:
- * core Mixins, NeoForge native event replacements, 6 extension events,
- * weapon/item/poison/blackout loops, Murder game mode, and hot train reset.
+ * End-to-end NeoForge GameTest verification suite for core Mixins, NeoForge native event replacements,
+ * extension events, weapon/item/poison/blackout loops, and Baiyu lifecycle on modular trains.
  */
 @GameTestHolder(AppleTrainMod.MOD_ID)
 @PrefixGameTestTemplate(false)
@@ -125,15 +115,14 @@ public final class Phase3GameplayGameTests {
         net.neoforged.neoforge.network.registration.NetworkRegistry.configureMockConnection(connection);
         ChannelAttributes.setConnectionType(connection, ConnectionType.NEOFORGE);
         ChannelAttributes.getOrCreateAdHocChannels(connection).addAll(Set.of(
+                com.mike5321.appletrain.train.TrainNetwork.Update.TYPE.id(),
+                com.mike5321.appletrain.train.TrainNetwork.Progress.TYPE.id(),
                 SyncWorldStatePayload.TYPE.id(),
                 SyncPlayerStatePayload.TYPE.id(),
                 SyncServerConfigPayload.TYPE.id(),
                 ShootMuzzleS2CPayload.TYPE.id(),
                 PoisonOverlayPayload.TYPE.id(),
-                GunDropPayload.TYPE.id(),
-                AnnounceWelcomePayload.TYPE.id(),
-                com.mike5321.appletrain.network.LuggagePayload.TYPE.id(),
-                AnnounceEndingPayload.TYPE.id()
+                com.mike5321.appletrain.network.LuggagePayload.TYPE.id()
         ));
         level.getServer().getPlayerList().placeNewPlayer(connection, player, cookie);
         player.setGameMode(mode);
@@ -155,8 +144,6 @@ public final class Phase3GameplayGameTests {
         level.getData(ModAttachments.BLACKOUT_STATE).reset();
         game.clearRoleMap();
         game.setGameStatus(GameState.GameStatus.INACTIVE);
-        level.getData(ModAttachments.TRAIN_STATE).setSpeed(0);
-        level.getData(ModAttachments.TRAIN_STATE).setTime(0);
         level.getData(ModAttachments.GAME_TIME).setResetTime(0);
         level.getData(ModAttachments.GAME_TIME).setTime(0);
         for (PlayerBodyEntity e : level.getEntities(ModEntities.PLAYER_BODY.get(), x -> true)) e.discard();
@@ -224,8 +211,8 @@ public final class Phase3GameplayGameTests {
 
             GameState game = level.getData(ModAttachments.GAME_STATE);
             game.setGameStatus(GameState.GameStatus.ACTIVE);
-            game.addRole(killer, ModRoles.KILLER);
-            game.addRole(victim, ModRoles.CIVILIAN);
+            game.addRole(killer, ModRoles.TRAVELER);
+            game.addRole(victim, ModRoles.TRAVELER);
             GameTimeState timeState = level.getData(ModAttachments.GAME_TIME);
             timeState.setTime(GameConstants.getInTicks(2, 0));
 
@@ -277,7 +264,7 @@ public final class Phase3GameplayGameTests {
             GameFunctions.killPlayer(victim, true, killer, GameConstants.DeathReasons.GENERIC);
             helper.assertTrue(GameFunctions.isPlayerAliveAndSurvival(victim), "Canceled AllowPlayerDeathEvent should prevent death");
 
-            // Equip killer with used Derringer, victim with Revolver + custom drop item
+            // Equip attacker with used Derringer, victim with Revolver + custom drop item
             ItemStack usedDerringer = new ItemStack(ModItems.DERRINGER.get());
             usedDerringer.set(ModDataComponents.USED.get(), true);
             killer.getInventory().setItem(0, usedDerringer);
@@ -290,15 +277,12 @@ public final class Phase3GameplayGameTests {
             NeoForge.EVENT_BUS.addListener(dropListener);
             listeners.add(dropListener);
 
-            int timeBeforeKill = timeState.getTime();
             // First lethal hit downs victim without immediately eliminating or dropping items
             GameFunctions.killPlayer(victim, true, killer, GameConstants.DeathReasons.KNIFE);
             helper.assertTrue(GameFunctions.isPlayerDowned(victim) && !victim.isSpectator(),
                     "First lethal hit should down victim instead of instant spectator");
             helper.assertTrue(Boolean.TRUE.equals(usedDerringer.get(ModDataComponents.USED.get())),
                     "Derringer should not reload until confirmed elimination");
-            helper.assertTrue(timeState.getTime() == timeBeforeKill,
-                    "Civilian kill time bonus should apply on final death, not initial down");
             helper.assertTrue(level.getEntities(ModEntities.PLAYER_BODY.get(), e -> e.getPlayerUuid().equals(victim.getUUID())).isEmpty(),
                     "Corpse entity should not spawn while victim is still downed");
 
@@ -307,9 +291,7 @@ public final class Phase3GameplayGameTests {
 
             helper.assertTrue(victim.isSpectator(), "Victim should become spectator on finisher death");
             helper.assertFalse(Boolean.TRUE.equals(usedDerringer.get(ModDataComponents.USED.get())),
-                    "Killer's used Derringer should replenish on kill");
-            helper.assertTrue(timeState.getTime() == timeBeforeKill + GameConstants.TIME_ON_CIVILIAN_KILL,
-                    "Killing an innocent should add TIME_ON_CIVILIAN_KILL");
+                    "Attacker's used Derringer should replenish on confirmed elimination");
             helper.assertTrue(!level.getEntities(ModEntities.PLAYER_BODY.get(), e -> e.getPlayerUuid().equals(victim.getUUID())).isEmpty(),
                     "Corpse entity should spawn for victim");
 
@@ -342,8 +324,8 @@ public final class Phase3GameplayGameTests {
 
             GameState game = level.getData(ModAttachments.GAME_STATE);
             game.setGameStatus(GameState.GameStatus.ACTIVE);
-            game.addRole(killer, ModRoles.KILLER);
-            game.addRole(victim, ModRoles.CIVILIAN);
+            game.addRole(killer, ModRoles.TRAVELER);
+            game.addRole(victim, ModRoles.TRAVELER);
 
             // 1. Sleep events: daytime sleep allowed, continue sleeping allowed, non-forced spawn blocked
             BlockPos bedFoot = helper.absolutePos(new BlockPos(2, 2, 2));
@@ -441,40 +423,40 @@ public final class Phase3GameplayGameTests {
         List<ServerPlayer> players = new ArrayList<>();
         try {
             Vec3 base = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(4, 2, 4)));
-            ServerPlayer killer = spawnRealTestPlayer(level, "ItemKiller", base, GameType.ADVENTURE);
-            ServerPlayer innocent1 = spawnRealTestPlayer(level, "Innocent1", base.add(1, 0, 0), GameType.ADVENTURE);
-            ServerPlayer innocent2 = spawnRealTestPlayer(level, "Innocent2", base.add(2, 0, 0), GameType.ADVENTURE);
-            players.add(killer);
-            players.add(innocent1);
-            players.add(innocent2);
+            ServerPlayer outsider = spawnRealTestPlayer(level, "ItemOutsider", base, GameType.ADVENTURE);
+            ServerPlayer traveler1 = spawnRealTestPlayer(level, "Traveler1", base.add(1, 0, 0), GameType.ADVENTURE);
+            ServerPlayer traveler2 = spawnRealTestPlayer(level, "Traveler2", base.add(2, 0, 0), GameType.ADVENTURE);
+            players.add(outsider);
+            players.add(traveler1);
+            players.add(traveler2);
 
             GameState game = level.getData(ModAttachments.GAME_STATE);
             game.setGameStatus(GameState.GameStatus.ACTIVE);
-            game.addRole(killer, ModRoles.KILLER);
-            game.addRole(innocent1, ModRoles.CIVILIAN);
-            game.addRole(innocent2, ModRoles.CIVILIAN);
+            // outsider intentionally has no assigned role while round is active
+            game.addRole(traveler1, ModRoles.TRAVELER);
+            game.addRole(traveler2, ModRoles.TRAVELER);
 
             // 1. ItemEntityPickupEvent.Pre gun pickup rules
             ItemEntity droppedGun = new ItemEntity(level, base.x, base.y, base.z, new ItemStack(ModItems.REVOLVER.get()));
-            droppedGun.setThrower(innocent1);
+            droppedGun.setThrower(traveler1);
 
-            ItemEntityPickupEvent.Pre killerPickup = new ItemEntityPickupEvent.Pre(killer, droppedGun);
-            NeoForge.EVENT_BUS.post(killerPickup);
-            helper.assertTrue(killerPickup.canPickup() == TriState.FALSE, "Killer must not pick up dropped revolver");
+            ItemEntityPickupEvent.Pre outsiderPickup = new ItemEntityPickupEvent.Pre(outsider, droppedGun);
+            NeoForge.EVENT_BUS.post(outsiderPickup);
+            helper.assertTrue(outsiderPickup.canPickup() == TriState.FALSE, "Roleless player in active round must not pick up dropped revolver");
 
-            ItemEntityPickupEvent.Pre throwerPickup = new ItemEntityPickupEvent.Pre(innocent1, droppedGun);
+            ItemEntityPickupEvent.Pre throwerPickup = new ItemEntityPickupEvent.Pre(traveler1, droppedGun);
             NeoForge.EVENT_BUS.post(throwerPickup);
             helper.assertTrue(throwerPickup.canPickup() == TriState.FALSE, "Thrower must not pick up own dropped revolver");
 
-            innocent2.getInventory().setItem(0, new ItemStack(ModItems.REVOLVER.get()));
-            ItemEntityPickupEvent.Pre alreadyArmedPickup = new ItemEntityPickupEvent.Pre(innocent2, droppedGun);
+            traveler2.getInventory().setItem(0, new ItemStack(ModItems.REVOLVER.get()));
+            ItemEntityPickupEvent.Pre alreadyArmedPickup = new ItemEntityPickupEvent.Pre(traveler2, droppedGun);
             NeoForge.EVENT_BUS.post(alreadyArmedPickup);
-            helper.assertTrue(alreadyArmedPickup.canPickup() == TriState.FALSE, "Innocent already holding a gun must not pick up another");
+            helper.assertTrue(alreadyArmedPickup.canPickup() == TriState.FALSE, "Traveler already holding a gun must not pick up another");
 
-            innocent2.getInventory().clearContent();
-            ItemEntityPickupEvent.Pre validPickup = new ItemEntityPickupEvent.Pre(innocent2, droppedGun);
+            traveler2.getInventory().clearContent();
+            ItemEntityPickupEvent.Pre validPickup = new ItemEntityPickupEvent.Pre(traveler2, droppedGun);
             NeoForge.EVENT_BUS.post(validPickup);
-            helper.assertTrue(validPickup.canPickup() != TriState.FALSE, "Unarmed innocent non-thrower should be allowed to pick up revolver");
+            helper.assertTrue(validPickup.canPickup() != TriState.FALSE, "Unarmed active traveler non-thrower should be allowed to pick up revolver");
 
             // 2. AdventureUsable via UseItemOnBlockEvent (Lockpick jam + Crowbar blast + Firecracker + Note)
             BlockPos doorPos = helper.absolutePos(new BlockPos(2, 2, 4));
@@ -487,20 +469,20 @@ public final class Phase3GameplayGameTests {
             helper.assertTrue(doorBe != null, "SmallDoorBlockEntity should exist");
 
             // Adventure mode player (!mayBuild) shift-using Lockpick jams door
-            helper.assertFalse(killer.getAbilities().mayBuild, "Adventure player must not have mayBuild");
+            helper.assertFalse(outsider.getAbilities().mayBuild, "Adventure player must not have mayBuild");
             ItemStack lockpick = new ItemStack(ModItems.LOCKPICK.get());
-            killer.setItemInHand(InteractionHand.MAIN_HAND, lockpick);
-            killer.setShiftKeyDown(true);
+            outsider.setItemInHand(InteractionHand.MAIN_HAND, lockpick);
+            outsider.setShiftKeyDown(true);
             BlockHitResult doorHit = new BlockHitResult(Vec3.atCenterOf(doorPos), Direction.SOUTH, doorPos, false);
-            InteractionResult jamResult = lockpick.useOn(new UseOnContext(killer, InteractionHand.MAIN_HAND, doorHit));
+            InteractionResult jamResult = lockpick.useOn(new UseOnContext(outsider, InteractionHand.MAIN_HAND, doorHit));
             helper.assertTrue(jamResult.consumesAction(), "Lockpick shift-use in Adventure mode should succeed via UseItemOnBlockEvent");
             helper.assertTrue(doorBe.isJammed(), "Door should be jammed by lockpick");
-            killer.setShiftKeyDown(false);
+            outsider.setShiftKeyDown(false);
 
             // Crowbar blasts door permanently open in Adventure mode
             ItemStack crowbar = new ItemStack(ModItems.CROWBAR.get());
-            killer.setItemInHand(InteractionHand.MAIN_HAND, crowbar);
-            InteractionResult pryResult = crowbar.useOn(new UseOnContext(killer, InteractionHand.MAIN_HAND, doorHit));
+            outsider.setItemInHand(InteractionHand.MAIN_HAND, crowbar);
+            InteractionResult pryResult = crowbar.useOn(new UseOnContext(outsider, InteractionHand.MAIN_HAND, doorHit));
             helper.assertTrue(pryResult.consumesAction(), "Crowbar use in Adventure mode should succeed");
             helper.assertTrue(doorBe.isBlasted() && doorBe.isOpen(), "Crowbar should blast door open");
 
@@ -508,44 +490,40 @@ public final class Phase3GameplayGameTests {
             BlockPos floorPos = helper.absolutePos(new BlockPos(5, 1, 5));
             level.setBlock(floorPos, Blocks.STONE.defaultBlockState(), Block.UPDATE_ALL);
             ItemStack firecracker = new ItemStack(ModItems.FIRECRACKER.get());
-            killer.setItemInHand(InteractionHand.MAIN_HAND, firecracker);
+            outsider.setItemInHand(InteractionHand.MAIN_HAND, firecracker);
             BlockHitResult floorHit = new BlockHitResult(Vec3.atCenterOf(floorPos).add(0, 0.5, 0), Direction.UP, floorPos, false);
-            firecracker.useOn(new UseOnContext(killer, InteractionHand.MAIN_HAND, floorHit));
+            firecracker.useOn(new UseOnContext(outsider, InteractionHand.MAIN_HAND, floorHit));
             helper.assertTrue(!level.getEntities(ModEntities.FIRECRACKER.get(), e -> true).isEmpty(), "FirecrackerEntity should spawn in Adventure mode");
 
             // Note placed in Adventure mode after writing note lines
-            killer.getData(ModAttachments.PLAYER_NOTE).setNote("Clue 1", "Clue 2", "", "");
+            outsider.getData(ModAttachments.PLAYER_NOTE).setNote("Clue 1", "Clue 2", "", "");
             ItemStack note = new ItemStack(ModItems.NOTE.get());
-            killer.setItemInHand(InteractionHand.MAIN_HAND, note);
-            note.useOn(new UseOnContext(killer, InteractionHand.MAIN_HAND, floorHit));
+            outsider.setItemInHand(InteractionHand.MAIN_HAND, note);
+            note.useOn(new UseOnContext(outsider, InteractionHand.MAIN_HAND, floorHit));
             helper.assertTrue(!level.getEntities(ModEntities.NOTE.get(), e -> true).isEmpty(), "NoteEntity should spawn in Adventure mode");
 
             // 3. BodyBag removes PlayerBodyEntity
             PlayerBodyEntity body = ModEntities.PLAYER_BODY.get().create(level);
             helper.assertTrue(body != null, "PlayerBodyEntity creation should succeed");
-            body.setPlayerUuid(innocent1.getUUID());
+            body.setPlayerUuid(traveler1.getUUID());
             body.setPos(base.x, base.y, base.z);
             level.addFreshEntity(body);
             ItemStack bodyBag = new ItemStack(ModItems.BODY_BAG.get());
-            killer.setItemInHand(InteractionHand.MAIN_HAND, bodyBag);
-            InteractionResult bagResult = bodyBag.interactLivingEntity(killer, body, InteractionHand.MAIN_HAND);
+            outsider.setItemInHand(InteractionHand.MAIN_HAND, bodyBag);
+            InteractionResult bagResult = bodyBag.interactLivingEntity(outsider, body, InteractionHand.MAIN_HAND);
             helper.assertTrue(bagResult.consumesAction() && body.isRemoved(), "BodyBag should discard corpse entity");
 
-            // 4. Blackout turns off lit lights in playArea and reset restores them
-            BlockPos lampPos = helper.absolutePos(new BlockPos(3, 3, 3));
-            level.setBlock(lampPos, ModBlocks.WALL_LAMP.get().defaultBlockState()
-                    .setValue(BlockStateProperties.LIT, true), Block.UPDATE_ALL);
-            MapVariablesState mapVars = level.getData(ModAttachments.MAP_VARIABLES);
-            AABB oldPlayArea = mapVars.getPlayArea();
-            try {
-                mapVars.setPlayArea(new AABB(lampPos).inflate(2));
+            // 4. Blackout turns off lit lights on an active modular train run and reset restores them
+            try (ModularTestFixture fixture = new ModularTestFixture(level, helper.absolutePos(new BlockPos(1, 1, 1)))) {
+                BlockPos lampPos = fixture.lampPos();
+                game.setGameStatus(GameState.GameStatus.ACTIVE);
+                fixture.mountActiveRun(130, List.of(traveler1.getUUID()), java.util.Map.of(
+                        lampPos, ModBlocks.WALL_LAMP.get().defaultBlockState().setValue(BlockStateProperties.LIT, true)));
                 BlackoutState blackout = level.getData(ModAttachments.BLACKOUT_STATE);
-                helper.assertTrue(blackout.triggerBlackout(), "Blackout should trigger");
+                helper.assertTrue(blackout.triggerBlackout(), "Blackout should trigger on active modular run");
                 helper.assertFalse(level.getBlockState(lampPos).getValue(BlockStateProperties.LIT), "Blackout should turn off lamp");
                 blackout.reset();
                 helper.assertTrue(level.getBlockState(lampPos).getValue(BlockStateProperties.LIT), "Blackout reset should restore lamp");
-            } finally {
-                mapVars.setPlayArea(oldPlayArea);
             }
 
             helper.succeed();
@@ -556,57 +534,12 @@ public final class Phase3GameplayGameTests {
     }
 
     @GameTest(template = "empty", batch = "phase3_modes")
-    public static void murderGameModeAndHotTrainReset(GameTestHelper helper) {
+    public static void baiyuLifecycleEventsOnModularTrain(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         List<ServerPlayer> players = new ArrayList<>();
         List<Object> listeners = new ArrayList<>();
 
-        MapVariablesState mapVars = level.getData(ModAttachments.MAP_VARIABLES);
-        MapVariablesState.PosWithOrientation origSpawn = mapVars.getSpawnPos();
-        MapVariablesState.PosWithOrientation origSpec = mapVars.getSpectatorSpawnPos();
-        AABB origReady = mapVars.getReadyArea();
-        Vec3i origPlayOffset = mapVars.getPlayAreaOffset();
-        AABB origPlay = mapVars.getPlayArea();
-        AABB origTemplate = mapVars.getResetTemplateArea();
-        Vec3i origPasteOffset = mapVars.getResetPasteOffset();
-
-        try {
-            BlockPos origin = helper.absolutePos(new BlockPos(1, 1, 1));
-            BlockPos templatePos = origin; // (1,1,1) -> (2,2,2)
-            Vec3i pasteOffset = new Vec3i(4, 0, 0); // pastes to (5,1,1) -> (6,2,2)
-            BlockPos playBase = origin.offset(pasteOffset);
-
-            // Build template area with a Gold block + FoodPlatter holding an apple
-            level.setBlock(templatePos, Blocks.GOLD_BLOCK.defaultBlockState(), Block.UPDATE_ALL);
-            BlockPos platterTemplatePos = templatePos.above();
-            level.setBlock(platterTemplatePos, ModBlocks.FOOD_PLATTER.get().defaultBlockState(), Block.UPDATE_ALL);
-            BeveragePlateBlockEntity templatePlatter = (BeveragePlateBlockEntity) level.getBlockEntity(platterTemplatePos);
-            helper.assertTrue(templatePlatter != null, "Template platter BE should exist");
-            templatePlatter.addItem(new ItemStack(Items.APPLE));
-
-            // Corrupt play area before reset
-            level.setBlock(playBase, Blocks.DIRT.defaultBlockState(), Block.UPDATE_ALL);
-            level.setBlock(playBase.above(), Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
-
-            // Configure map variables inside test bounds
-            Vec3 readyCenter = Vec3.atBottomCenterOf(origin.offset(0, 2, 4));
-            mapVars.setSpawnPos(new MapVariablesState.PosWithOrientation(readyCenter, 0f, 0f));
-            mapVars.setSpectatorSpawnPos(new MapVariablesState.PosWithOrientation(readyCenter.add(0, 1, 0), 0f, 0f));
-            mapVars.setReadyArea(new AABB(readyCenter.subtract(2, 1, 2), readyCenter.add(2, 3, 2)));
-            mapVars.setPlayAreaOffset(new Vec3i(4, 0, 0));
-            mapVars.setPlayArea(new AABB(playBase.offset(-2, -1, -2).getCenter(), playBase.offset(4, 6, 6).getCenter()));
-            mapVars.setResetTemplateArea(new AABB(templatePos.getX(), templatePos.getY(), templatePos.getZ(),
-                    templatePos.getX() + 1, templatePos.getY() + 1, templatePos.getZ() + 1));
-            mapVars.setResetPasteOffset(pasteOffset);
-
-            // Verify hot train reset restores blocks + BE items
-            boolean retry = GameFunctions.tryResetTrain(level);
-            helper.assertFalse(retry, "Hot train reset should succeed immediately on loaded chunks");
-            helper.assertTrue(level.getBlockState(playBase).is(Blocks.GOLD_BLOCK), "Template block should be cloned to play area");
-            BeveragePlateBlockEntity clonedPlatter = (BeveragePlateBlockEntity) level.getBlockEntity(playBase.above());
-            helper.assertTrue(clonedPlatter != null && clonedPlatter.getStoredItems().size() == 1
-                    && clonedPlatter.getStoredItems().getFirst().is(Items.APPLE), "BlockEntity NBT should be preserved by hot train reset");
-
+        try (ModularTestFixture fixture = new ModularTestFixture(level, helper.absolutePos(new BlockPos(1, 1, 1)))) {
             // Track GameLifecycleEvents
             AtomicInteger startCount = new AtomicInteger();
             AtomicInteger finishInitCount = new AtomicInteger();
@@ -622,63 +555,39 @@ public final class Phase3GameplayGameTests {
             NeoForge.EVENT_BUS.addListener(onFinishFinal);
             listeners.addAll(List.of(onStart, onFinishInit, onStop, onFinishFinal));
 
-            // Spawn 6 ready players for Murder rounds
+            Vec3 readyCenter = fixture.readyPos();
             for (int i = 0; i < 6; i++) {
                 players.add(spawnRealTestPlayer(level, "P" + i, readyCenter, GameType.ADVENTURE));
             }
 
             GameState game = level.getData(ModAttachments.GAME_STATE);
-            GameTimeState timeState = level.getData(ModAttachments.GAME_TIME);
-            RoundEndState roundEnd = level.getData(ModAttachments.ROUND_END);
             TrainState train = level.getData(ModAttachments.TRAIN_STATE);
 
-            // --- Round 1: MURDER (Passengers win by eliminating killer) ---
-            GameFunctions.startGame(level, ModGameModes.MURDER, ModMapEffects.HARPY_EXPRESS_NIGHT, GameConstants.getInTicks(5, 0));
-            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.STARTING, "Murder should enter STARTING");
-            GameFunctions.initializeGame(level);
-            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.ACTIVE, "Murder should be ACTIVE");
-            helper.assertTrue(train.getSpeed() == 130, "Harpy Express map effect should set speed=130");
-            helper.assertTrue(game.getAllKillerTeamPlayers().size() == 1, "6 players with dividend 5 should yield 1 killer");
-            helper.assertTrue(game.getAllWithRole(ModRoles.VIGILANTE).size() == 1, "6 players with dividend 5 should yield 1 vigilante");
-            UUID killerId = game.getAllKillerTeamPlayers().getFirst();
-            ServerPlayer killerPlayer = level.getServer().getPlayerList().getPlayer(killerId);
-            helper.assertTrue(killerPlayer != null, "Killer player should exist");
-            helper.assertFalse(killerPlayer.getInventory().contains(stack ->
-                            stack.is(ModItems.KNIFE.get()) || stack.is(ModItemTags.GUNS) || stack.is(ModItems.BAT.get())),
-                    "Murder must not give the killer a starting weapon");
-            GameFunctions.killPlayer(killerPlayer, true, null, GameConstants.DeathReasons.GUN);
-            ModGameModes.MURDER.tickServerGameLoop(level, game);
-            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.STOPPING, "Killing all killers should trigger STOPPING");
-            helper.assertTrue(roundEnd.getWinStatus() == WinStatus.PASSENGERS, "Win status should be PASSENGERS");
-            GameFunctions.finalizeGame(level);
-            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.INACTIVE, "Finalize should return to INACTIVE");
-
-            // --- Round 2: MURDER (Killers win by eliminating all innocents) ---
-            GameFunctions.startGame(level, ModGameModes.MURDER, ModMapEffects.HARPY_EXPRESS_DAY, GameConstants.getInTicks(5, 0));
-            GameFunctions.initializeGame(level);
-            UUID killerId2 = game.getAllKillerTeamPlayers().getFirst();
-            ServerPlayer killerPlayer2 = level.getServer().getPlayerList().getPlayer(killerId2);
-            for (ServerPlayer p : players) {
-                if (game.isInnocent(p)) {
-                    GameFunctions.killPlayer(p, false, killerPlayer2, GameConstants.DeathReasons.KNIFE);
+            var effects = List.of(ModMapEffects.HARPY_EXPRESS_NIGHT, ModMapEffects.HARPY_EXPRESS_DAY);
+            for (var effect : effects) {
+                for (ServerPlayer p : players) {
+                    p.setGameMode(GameType.ADVENTURE);
+                    p.teleportTo(readyCenter.x, readyCenter.y, readyCenter.z);
                 }
+                helper.assertTrue(GameFunctions.startGame(level, ModGameModes.BAIYU, effect, GameConstants.getInTicks(5, 0)),
+                        "Baiyu should start on selected modular train");
+                fixture.waitStarting();
+                helper.assertTrue(game.getGameStatus() == GameState.GameStatus.STARTING, "Baiyu should enter STARTING");
+                GameFunctions.initializeGame(level);
+                helper.assertTrue(game.getGameStatus() == GameState.GameStatus.ACTIVE, "Baiyu should be ACTIVE");
+                helper.assertTrue(train.getSpeed() == 130, "Modular Baiyu train should cruise at speed=130");
+                helper.assertTrue(game.getAllWithRole(ModRoles.TRAVELER).size() == 6, "All 6 players should be TRAVELER");
+                GameFunctions.stopGame(level);
+                helper.assertTrue(game.getGameStatus() == GameState.GameStatus.STOPPING, "stopGame should trigger STOPPING");
+                GameFunctions.finalizeGame(level);
+                fixture.waitIdle();
+                helper.assertTrue(game.getGameStatus() == GameState.GameStatus.INACTIVE, "Finalize should return to INACTIVE");
+                helper.assertTrue(train.getSpeed() == 0, "Modular train speed should reset to 0 after recycling");
             }
-            ModGameModes.MURDER.tickServerGameLoop(level, game);
-            helper.assertTrue(roundEnd.getWinStatus() == WinStatus.KILLERS, "Eliminating all innocents should result in KILLERS win");
-            GameFunctions.finalizeGame(level);
 
-            // --- Round 3: MURDER (Passengers win by running out the clock) ---
-            GameFunctions.startGame(level, ModGameModes.MURDER, ModMapEffects.HARPY_EXPRESS_SUNDOWN, GameConstants.getInTicks(5, 0));
-            GameFunctions.initializeGame(level);
-            timeState.setTime(0);
-            ModGameModes.MURDER.tickServerGameLoop(level, game);
-            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.STOPPING, "Murder should stop when timer runs out");
-            helper.assertTrue(roundEnd.getWinStatus() == WinStatus.TIME, "Win status should be TIME when timer runs out");
-            GameFunctions.finalizeGame(level);
-
-            helper.assertTrue(startCount.get() == 3 && finishInitCount.get() == 3
-                    && stopCount.get() == 3 && finishFinalizeCount.get() == 3,
-                    "All 4 GameLifecycleEvents should fire once per round");
+            helper.assertTrue(startCount.get() == 2 && finishInitCount.get() == 2
+                    && stopCount.get() == 2 && finishFinalizeCount.get() == 2,
+                    "All 4 GameLifecycleEvents should fire once per modular Baiyu round");
 
             helper.succeed();
         } finally {
@@ -687,13 +596,6 @@ public final class Phase3GameplayGameTests {
             }
             removeTestPlayers(level, players);
             resetWorldState(level);
-            mapVars.setSpawnPos(origSpawn);
-            mapVars.setSpectatorSpawnPos(origSpec);
-            mapVars.setReadyArea(origReady);
-            mapVars.setPlayAreaOffset(origPlayOffset);
-            mapVars.setPlayArea(origPlay);
-            mapVars.setResetTemplateArea(origTemplate);
-            mapVars.setResetPasteOffset(origPasteOffset);
         }
     }
 
@@ -709,9 +611,9 @@ public final class Phase3GameplayGameTests {
             ServerPlayer front = spawnRealTestPlayer(level, "Nearest", base.add(3, 0, 2), GameType.ADVENTURE);
             players.addAll(List.of(shooter, target, front));
             game.setGameStatus(GameState.GameStatus.ACTIVE);
-            game.addRole(shooter, ModRoles.VIGILANTE);
-            game.addRole(target, ModRoles.KILLER);
-            game.addRole(front, ModRoles.KILLER);
+            game.addRole(shooter, ModRoles.TRAVELER);
+            game.addRole(target, ModRoles.TRAVELER);
+            game.addRole(front, ModRoles.TRAVELER);
             shooter.setYRot(0);
             shooter.setXRot(0);
             shooter.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ModItems.REVOLVER.get()));
@@ -773,59 +675,6 @@ public final class Phase3GameplayGameTests {
         }
     }
 
-    @GameTest(template = "empty", batch = "revolver_penalties")
-    public static void revolverDropsAfterInnocentKillAndCanBackfire(GameTestHelper helper) {
-        ServerLevel level = helper.getLevel();
-        GameState game = level.getData(ModAttachments.GAME_STATE);
-        var map = level.getData(ModAttachments.MAP_VARIABLES);
-        AABB originalArea = map.getPlayArea();
-        float chance = game.getBackfireChancePerInnocentKill();
-        List<ServerPlayer> players = new ArrayList<>();
-        Vec3 base = helper.absolutePos(new BlockPos(2, 3, 2)).getCenter();
-        map.setPlayArea(new AABB(base, base).inflate(8));
-        var shooter = spawnRealTestPlayer(level, "Deputy", base, GameType.ADVENTURE);
-        var first = spawnRealTestPlayer(level, "Passenger1", base.add(0, 0, 2), GameType.ADVENTURE);
-        var next = spawnRealTestPlayer(level, "Passenger2", base.add(0, 0, 4), GameType.ADVENTURE);
-        var killer = spawnRealTestPlayer(level, "HiddenKiller", base.add(2, 0, 0), GameType.ADVENTURE);
-        players.addAll(List.of(shooter, first, next, killer));
-        players.forEach(p -> p.setNoGravity(true));
-        game.setGameMode(ModGameModes.MURDER);
-        game.setGameStatus(GameState.GameStatus.ACTIVE);
-        game.setBackfireChancePerInnocentKill(1f);
-        level.getData(ModAttachments.GAME_TIME).setTime(1200);
-        game.addRole(shooter, ModRoles.VIGILANTE);
-        game.addRole(first, ModRoles.CIVILIAN);
-        game.addRole(next, ModRoles.CIVILIAN);
-        game.addRole(killer, ModRoles.KILLER);
-        shooter.setYRot(0);
-        shooter.setXRot(0);
-        var revolver = ModItems.REVOLVER.get();
-        shooter.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(revolver));
-        new GunShootPayload(first.getId()).fire(shooter);
-        helper.runAfterDelay(6, () -> {
-            try {
-                helper.assertTrue(GameFunctions.isPlayerDowned(first) && !GameFunctions.isPlayerDowned(shooter) && !shooter.isSpectator()
-                        && shooter.getData(ModAttachments.PLAYER_VARS).getInnocentKills() == 1,
-                        "First innocent shot must down target and count without backfiring");
-                helper.assertTrue(shooter.getMainHandItem().isEmpty()
-                        && level.getEntitiesOfClass(ItemEntity.class, map.getPlayArea(),
-                        item -> item.getItem().is(revolver) && shooter.equals(item.getOwner())).size() == 1,
-                        "Innocent hit must drop exactly one revolver with its thrower");
-                shooter.getCooldowns().removeCooldown(revolver);
-                shooter.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(revolver));
-                new GunShootPayload(next.getId()).fire(shooter);
-                helper.assertTrue(GameFunctions.isPlayerDowned(shooter) && !GameFunctions.isPlayerDowned(next) && !next.isSpectator(),
-                        "Guaranteed backfire must down only the shooter");
-                helper.succeed();
-            } finally {
-                game.setBackfireChancePerInnocentKill(chance);
-                map.setPlayArea(originalArea);
-                removeTestPlayers(level, players);
-                resetWorldState(level);
-            }
-        });
-    }
-
     private static void releaseKnife(ServerPlayer player, int ticks) {
         player.startUsingItem(InteractionHand.MAIN_HAND);
         for (int i = 0; i < ticks; i++) player.doTick();
@@ -842,10 +691,10 @@ public final class Phase3GameplayGameTests {
             ServerPlayer killer = spawnRealTestPlayer(level, "KnifeUser", base, GameType.ADVENTURE);
             ServerPlayer victim = spawnRealTestPlayer(level, "KnifeTarget", base.add(0, 0, 2.5), GameType.ADVENTURE);
             players.addAll(List.of(killer, victim));
-            game.setGameMode(ModGameModes.MURDER);
+            game.setGameMode(ModGameModes.BAIYU);
             game.setGameStatus(GameState.GameStatus.ACTIVE);
-            game.addRole(killer, ModRoles.KILLER);
-            game.addRole(victim, ModRoles.CIVILIAN);
+            game.addRole(killer, ModRoles.TRAVELER);
+            game.addRole(victim, ModRoles.TRAVELER);
             killer.setNoGravity(true);
             killer.setYRot(0);
             killer.setXRot(0);
@@ -895,133 +744,131 @@ public final class Phase3GameplayGameTests {
         List<ServerPlayer> players = new ArrayList<>();
         try {
             Vec3 base = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(4, 2, 4)));
-            ServerPlayer killer = spawnRealTestPlayer(level, "WeaponKiller", base, GameType.ADVENTURE);
-            ServerPlayer civ1 = spawnRealTestPlayer(level, "Civ1", base.add(1.5, 0, 0), GameType.ADVENTURE);
-            ServerPlayer civ2 = spawnRealTestPlayer(level, "Civ2", base.add(2.0, 0, 0), GameType.ADVENTURE);
-            ServerPlayer vigi = spawnRealTestPlayer(level, "Vigi", base.add(0, 0, 1.5), GameType.ADVENTURE);
-            players.addAll(List.of(killer, civ1, civ2, vigi));
+            ServerPlayer attacker = spawnRealTestPlayer(level, "WeaponAttacker", base, GameType.ADVENTURE);
+            ServerPlayer target1 = spawnRealTestPlayer(level, "Target1", base.add(1.5, 0, 0), GameType.ADVENTURE);
+            ServerPlayer target2 = spawnRealTestPlayer(level, "Target2", base.add(2.0, 0, 0), GameType.ADVENTURE);
+            ServerPlayer runner = spawnRealTestPlayer(level, "Runner", base.add(0, 0, 1.5), GameType.ADVENTURE);
+            players.addAll(List.of(attacker, target1, target2, runner));
 
             GameState game = level.getData(ModAttachments.GAME_STATE);
             game.setGameStatus(GameState.GameStatus.ACTIVE);
-            game.addRole(killer, ModRoles.KILLER);
-            game.addRole(civ1, ModRoles.CIVILIAN);
-            game.addRole(civ2, ModRoles.CIVILIAN);
-            game.addRole(vigi, ModRoles.VIGILANTE);
+            game.addRole(attacker, ModRoles.TRAVELER);
+            game.addRole(target1, ModRoles.TRAVELER);
+            game.addRole(target2, ModRoles.TRAVELER);
+            game.addRole(runner, ModRoles.TRAVELER);
 
             // 1. Bat uncharged swing does not down; full-charge swing downs then finisher executes via AttackEntityEvent
-            killer.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ModItems.BAT.get()));
-            killer.doTick();
-            killer.resetAttackStrengthTicker();
-            AttackEntityEvent unchargedBat = new AttackEntityEvent(killer, civ1);
+            attacker.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ModItems.BAT.get()));
+            attacker.doTick();
+            attacker.resetAttackStrengthTicker();
+            AttackEntityEvent unchargedBat = new AttackEntityEvent(attacker, target1);
             NeoForge.EVENT_BUS.post(unchargedBat);
-            helper.assertTrue(GameFunctions.isPlayerStandingAndAlive(civ1), "Uncharged Bat swing should not down target");
+            helper.assertTrue(GameFunctions.isPlayerStandingAndAlive(target1), "Uncharged Bat swing should not down target");
 
             for (int t = 0; t < 30; t++) {
-                killer.doTick();
+                attacker.doTick();
             }
-            AttackEntityEvent batAttack = new AttackEntityEvent(killer, civ1);
+            AttackEntityEvent batAttack = new AttackEntityEvent(attacker, target1);
             NeoForge.EVENT_BUS.post(batAttack);
             helper.assertTrue(batAttack.isCanceled(), "Bat full-charge attack should cancel vanilla damage");
-            helper.assertTrue(GameFunctions.isPlayerDowned(civ1) && !civ1.isSpectator(),
+            helper.assertTrue(GameFunctions.isPlayerDowned(target1) && !target1.isSpectator(),
                     "Bat full-charge attack should down target first");
             for (int t = 0; t < 30; t++) {
-                killer.doTick();
+                attacker.doTick();
             }
-            AttackEntityEvent batFinisher = new AttackEntityEvent(killer, civ1);
+            AttackEntityEvent batFinisher = new AttackEntityEvent(attacker, target1);
             NeoForge.EVENT_BUS.post(batFinisher);
-            helper.assertTrue(civ1.isSpectator(), "Second Bat full-charge attack should execute downed target");
+            helper.assertTrue(target1.isSpectator(), "Second Bat full-charge attack should execute downed target");
 
             // 2. KnifeItem attribute modifier adds +0.5 ATTACK_KNOCKBACK
-            killer.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ModItems.KNIFE.get()));
-            killer.doTick();
-            double knifeKb = killer.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.ATTACK_KNOCKBACK);
+            attacker.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ModItems.KNIFE.get()));
+            attacker.doTick();
+            double knifeKb = attacker.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.ATTACK_KNOCKBACK);
             helper.assertTrue(knifeKb >= 0.5 - 1e-4, "Holding Knife should grant +0.5 ATTACK_KNOCKBACK attribute modifier");
 
-            // 3. Unified sprint stamina (160 ticks = 8s across Civilian, Vigilante & Killer),
-            //    bottom-20% linear speed decay penalty, and 0%->20% sprint recovery lock
-            helper.assertTrue(ModRoles.CIVILIAN.getMaxSprintTime() == GameConstants.MAX_SPRINT_TICKS
-                            && ModRoles.VIGILANTE.getMaxSprintTime() == GameConstants.MAX_SPRINT_TICKS
-                            && ModRoles.KILLER.getMaxSprintTime() == GameConstants.MAX_SPRINT_TICKS,
-                    "All roles must share the unified 160-tick (8s) max sprint stamina");
-            GameFunctions.resetPlayerStamina(vigi);
-            GameFunctions.resetPlayerStamina(killer);
-            vigi.setSprinting(true);
-            killer.setSprinting(true);
+            // 3. Unified sprint stamina (160 ticks = 8s), bottom-20% linear speed decay penalty,
+            //    and 0%->20% sprint recovery lock
+            helper.assertTrue(ModRoles.TRAVELER.getMaxSprintTime() == GameConstants.MAX_SPRINT_TICKS,
+                    "Traveler must use the unified 160-tick (8s) max sprint stamina");
+            GameFunctions.resetPlayerStamina(runner);
+            GameFunctions.resetPlayerStamina(attacker);
+            runner.setSprinting(true);
+            attacker.setSprinting(true);
 
             // Drain 120 ticks -> 40 ticks left (25% > 20%): still full 0.10f sprint speed, no penalty yet
             for (int t = 0; t < 120; t++) {
-                vigi.aiStep();
-                killer.aiStep();
+                runner.aiStep();
+                attacker.aiStep();
             }
-            helper.assertTrue(vigi.isSprinting() && killer.isSprinting(), "Both roles should still be sprinting at 25% stamina");
-            helper.assertFalse(GameFunctions.isPlayerInExhaustionPenaltyZone(vigi), "25% stamina should be above 20% penalty zone");
-            helper.assertTrue(Math.abs(vigi.getSpeed() - GameConstants.BASE_SPRINT_SPEED) < 0.001f,
+            helper.assertTrue(runner.isSprinting() && attacker.isSprinting(), "Both players should still be sprinting at 25% stamina");
+            helper.assertFalse(GameFunctions.isPlayerInExhaustionPenaltyZone(runner), "25% stamina should be above 20% penalty zone");
+            helper.assertTrue(Math.abs(runner.getSpeed() - GameConstants.BASE_SPRINT_SPEED) < 0.001f,
                     "Sprint speed above 20% stamina should remain 0.10f");
 
             // Drain 24 more ticks -> 16 ticks left (10% = halfway through bottom 20% penalty zone): speed decays linearly
             for (int t = 0; t < 24; t++) {
-                vigi.aiStep();
-                killer.aiStep();
+                runner.aiStep();
+                attacker.aiStep();
             }
-            helper.assertTrue(GameFunctions.isPlayerInExhaustionPenaltyZone(vigi), "10% stamina must be in 20% exhaustion penalty zone");
-            float midPenaltySpeed = vigi.getSpeed();
+            helper.assertTrue(GameFunctions.isPlayerInExhaustionPenaltyZone(runner), "10% stamina must be in 20% exhaustion penalty zone");
+            float midPenaltySpeed = runner.getSpeed();
             helper.assertTrue(midPenaltySpeed < GameConstants.BASE_SPRINT_SPEED - 0.01f
                             && midPenaltySpeed > GameConstants.EXHAUSTED_MIN_SPEED + 0.01f,
                     "Sprint speed at 10% stamina should decay linearly between 0.10f and 0.056f, got " + midPenaltySpeed);
 
-            // Drain remaining 16 ticks -> 0 stamina: both Vigilante and Killer stop sprinting and enter exhaustion lock
+            // Drain remaining 16 ticks -> 0 stamina: both stop sprinting and enter exhaustion lock
             for (int t = 0; t < 18; t++) {
-                vigi.aiStep();
-                killer.aiStep();
+                runner.aiStep();
+                attacker.aiStep();
             }
-            helper.assertFalse(vigi.isSprinting(), "Vigilante sprint should stop once 160-tick stamina drains");
-            helper.assertFalse(killer.isSprinting(), "Killer sprint should also stop once unified 160-tick stamina drains");
-            helper.assertTrue(GameFunctions.isPlayerSprintExhausted(vigi) && GameFunctions.isPlayerSprintExhausted(killer),
-                    "Depleting stamina to 0 must engage 20% sprint exhaustion lock for all roles");
+            helper.assertFalse(runner.isSprinting(), "Runner sprint should stop once 160-tick stamina drains");
+            helper.assertFalse(attacker.isSprinting(), "Attacker sprint should also stop once unified 160-tick stamina drains");
+            helper.assertTrue(GameFunctions.isPlayerSprintExhausted(runner) && GameFunctions.isPlayerSprintExhausted(attacker),
+                    "Depleting stamina to 0 must engage 20% sprint exhaustion lock");
 
             // Recover 60 ticks (+15.0 stamina < 32.0 threshold): re-sprinting must remain blocked and walk speed penalized
             for (int t = 0; t < 60; t++) {
-                vigi.aiStep();
+                runner.aiStep();
             }
-            vigi.setSprinting(true);
-            helper.assertFalse(vigi.isSprinting(), "Player must not be able to sprint before recovering to 20% stamina");
-            helper.assertTrue(vigi.getSpeed() < GameConstants.BASE_WALK_SPEED - 0.002f,
+            runner.setSprinting(true);
+            helper.assertFalse(runner.isSprinting(), "Player must not be able to sprint before recovering to 20% stamina");
+            helper.assertTrue(runner.getSpeed() < GameConstants.BASE_WALK_SPEED - 0.002f,
                     "Walk speed inside 0%->20% recovery zone should suffer decay penalty");
 
             // Recover remaining 72 ticks (>= 32.0 stamina = 20%): exhaustion lock clears and sprint can resume
             for (int t = 0; t < 72; t++) {
-                vigi.aiStep();
+                runner.aiStep();
             }
-            helper.assertFalse(GameFunctions.isPlayerSprintExhausted(vigi), "Exhaustion lock should clear at >= 20% stamina");
-            helper.assertTrue(Math.abs(vigi.getSpeed() - GameConstants.BASE_WALK_SPEED) < 0.001f,
+            helper.assertFalse(GameFunctions.isPlayerSprintExhausted(runner), "Exhaustion lock should clear at >= 20% stamina");
+            helper.assertTrue(Math.abs(runner.getSpeed() - GameConstants.BASE_WALK_SPEED) < 0.001f,
                     "Walk speed at >= 20% stamina should return to 0.07f");
-            vigi.setSprinting(true);
-            helper.assertTrue(vigi.isSprinting(), "Player should be able to sprint again once recovered to >= 20% stamina");
-            vigi.setSprinting(false);
+            runner.setSprinting(true);
+            helper.assertTrue(runner.isSprinting(), "Player should be able to sprint again once recovered to >= 20% stamina");
+            runner.setSprinting(false);
 
             // 4. GrenadeEntity detonation downs then executes nearby alive survival player
-            level.setBlock(civ2.blockPosition().below(), Blocks.STONE.defaultBlockState(), Block.UPDATE_ALL);
+            level.setBlock(target2.blockPosition().below(), Blocks.STONE.defaultBlockState(), Block.UPDATE_ALL);
             GrenadeEntity grenade = new GrenadeEntity(level);
-            grenade.setOwner(killer);
-            grenade.setPos(civ2.getX(), civ2.getY(), civ2.getZ());
+            grenade.setOwner(attacker);
+            grenade.setPos(target2.getX(), target2.getY(), target2.getZ());
             level.addFreshEntity(grenade);
             grenade.setDeltaMovement(0, -1, 0);
             for (int t = 0; t < 10 && !grenade.isRemoved(); t++) {
                 grenade.tick();
             }
             helper.assertTrue(grenade.isRemoved(), "Grenade should detonate and discard on impact");
-            helper.assertTrue(GameFunctions.isPlayerDowned(civ2) && !civ2.isSpectator(),
+            helper.assertTrue(GameFunctions.isPlayerDowned(target2) && !target2.isSpectator(),
                     "First grenade blast should down nearby survival player");
 
             GrenadeEntity grenade2 = new GrenadeEntity(level);
-            grenade2.setOwner(killer);
-            grenade2.setPos(civ2.getX(), civ2.getY(), civ2.getZ());
+            grenade2.setOwner(attacker);
+            grenade2.setPos(target2.getX(), target2.getY(), target2.getZ());
             level.addFreshEntity(grenade2);
             grenade2.setDeltaMovement(0, -1, 0);
             for (int t = 0; t < 10 && !grenade2.isRemoved(); t++) {
                 grenade2.tick();
             }
-            helper.assertTrue(civ2.isSpectator(), "Second grenade blast should execute downed player");
+            helper.assertTrue(target2.isSpectator(), "Second grenade blast should execute downed player");
 
             helper.succeed();
         } finally {

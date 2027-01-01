@@ -1,7 +1,6 @@
 package com.mike5321.appletrain.game;
 
 import com.mike5321.appletrain.network.LuggagePayload;
-import com.mike5321.appletrain.state.world.RoundEndState;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -161,14 +160,6 @@ public final class Boarding {
 
     public void recordPersonalResult(UUID id, boolean won, boolean alive) {
         results.put(id, new LuggagePayload(id, bags.getOrDefault(id, 0), true, won, alive));
-    }
-
-    public void recordResult(RoundEndState round) {
-        results.clear();
-        for (var entry : round.getPlayers()) {
-            UUID id = entry.player().getId();
-            results.put(id, new LuggagePayload(id, bags.getOrDefault(id, 0), true, round.didWin(id), !entry.wasDead()));
-        }
     }
 
     public void finish(ServerLevel level) {

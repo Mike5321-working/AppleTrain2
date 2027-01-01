@@ -79,7 +79,6 @@ final class Assembly implements AutoCloseable {
         this.seed = seed;
         this.world = world;
         this.source = source;
-        data.yard.validate(plan);
         this.chosen = new ArrayList<>(plan.draw(seed));
         overrides.forEach((position, name) -> {
             if (position < 1 || position > chosen.size() || !plan.slots().get(position - 1).candidates().contains(name)) {
@@ -107,14 +106,7 @@ final class Assembly implements AutoCloseable {
         destinations = new ChunkLease(world);
         try {
             for (TrainTemplate t : definitions.values()) {
-                var edition = data.yard.editions.get(t.name());
-                TemplateSnapshot fixed = edition == null ? data.prototypes.get(t.name()) : edition.snapshot;
-                if (fixed == null) sources.include(t.box(), t.name());
-                else if (!fixed.template.equals(t)) throw new IllegalStateException("作品版本冲突 " + t.name());
-                else {
-                    snapshots.put(t.name(), fixed);
-                    if (!t.isCar()) scenery.put(t.name(), fixed);
-                }
+                sources.include(t.box(), t.name());
             }
         } catch (RuntimeException e) {
             close();

@@ -8,7 +8,7 @@ import net.minecraft.util.ByIdMap;
 import java.util.function.IntFunction;
 
 /**
- * Enumerates the 7 world-level Data Attachments synchronized from server to clients in the same dimension.
+ * Enumerates the 6 world-level Data Attachments synchronized from server to clients in the same dimension.
  */
 public enum WorldStateKind {
     GAME(0),
@@ -16,8 +16,7 @@ public enum WorldStateKind {
     MAP_VARIABLES(2),
     BLACKOUT(3),
     GAME_TIME(4),
-    AUTO_START(5),
-    ROUND_END(6);
+    AUTO_START(5);
 
     public static final IntFunction<WorldStateKind> BY_ID =
             ByIdMap.continuous(WorldStateKind::id, values(), ByIdMap.OutOfBoundsStrategy.ZERO);

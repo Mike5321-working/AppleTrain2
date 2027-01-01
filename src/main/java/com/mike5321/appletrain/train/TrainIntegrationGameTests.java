@@ -6,7 +6,6 @@ import com.mike5321.appletrain.api.GameMode;
 import com.mike5321.appletrain.api.ModGameModes;
 import com.mike5321.appletrain.api.ModMapEffects;
 import com.mike5321.appletrain.api.ModRoles;
-import com.mike5321.appletrain.journey.DoctorRound;
 import com.mike5321.appletrain.block.TrainDoorBlock;
 import com.mike5321.appletrain.blockentity.BeveragePlateBlockEntity;
 import com.mike5321.appletrain.blockentity.SmallDoorBlockEntity;
@@ -42,7 +41,6 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 import static com.mike5321.appletrain.train.ModularTrainGameTests.rejects;
@@ -193,7 +191,6 @@ public final class TrainIntegrationGameTests {
         void run() {
             level.getDataStorage().set(TrainData.STORAGE, data);
             game.setGameStatus(GameState.GameStatus.INACTIVE);
-            game.cancelPendingMapReset();
             level.getData(ModAttachments.AUTO_START).setStartTime(0);
             preload(new TrainBox(head.offset(-24, -3, -19), head.offset(102, 10, 8)));
             preload(new TrainBox(site, site.offset(136, 20, 160)));
@@ -262,9 +259,8 @@ public final class TrainIntegrationGameTests {
                     .thenWaitUntil(this::idle)
                     .thenExecute(this::connect);
             abortBoarding();
-            round(ModGameModes.JOURNEY, "demo", 6, true);
-            round(ModGameModes.JOURNEY, "short", 6, false);
-            publishedCoachRound();
+            round(ModGameModes.BAIYU, "demo", 6, true);
+            round(ModGameModes.BAIYU, "short", 6, false);
             steps.thenExecute(this::checkAfterGames)
                     .thenWaitUntil(this::ready)
                     .thenExecute(this::finish)
@@ -519,12 +515,6 @@ public final class TrainIntegrationGameTests {
             level.addFreshEntity(unrelated);
         }
 
-        // Exercise real modular dispatch, skipping only the interactive wait in this server test.
-        void finishPacking() {
-            test.assertTrue(game.boarding().ticks() > 0, "Modular departure must open luggage");
-            while (game.boarding().ticks() > 0) game.boarding().tick();
-        }
-
         void abortBoarding() {
             steps.thenExecute(() -> {
                 data.selected = "demo";
@@ -534,11 +524,10 @@ public final class TrainIntegrationGameTests {
                     Vec3 feet = Vec3.atBottomCenterOf(lobby.east(i + 3));
                     clients.get(i).player().teleportTo(feet.x, feet.y, feet.z);
                 }
-                test.assertTrue(GameFunctions.startGame(level, ModGameModes.MURDER,
+                test.assertTrue(GameFunctions.startGame(level, ModGameModes.BAIYU,
                         ModMapEffects.HARPY_EXPRESS_DAY, 6000), "Start request rejected");
             }).thenWaitUntil(this::ready).thenExecute(() -> {
                 test.assertTrue(game.getGameStatus() == GameState.GameStatus.STARTING, "Missing start fade");
-                finishPacking();
                 rejects(test, () -> service.speed(level, 72), "moving before boarding");
                 rejects(test, () -> service.speed(level, 0), "leaving READY before boarding");
                 test.assertTrue(data.active.journey.phase() == Journey.Phase.READY, "Lost readiness during fade");
@@ -547,7 +536,7 @@ public final class TrainIntegrationGameTests {
             }).thenWaitUntil(this::idle).thenExecute(() -> {
                 ServerPlayer rider = clients.getFirst().player();
                 test.assertTrue(game.getGameStatus() == GameState.GameStatus.INACTIVE && game.getRoles().isEmpty()
-                        && !game.isMapResetPending() && rider.blockPosition().equals(lobby)
+                        && rider.blockPosition().equals(lobby)
                         && rider.getInventory().countItem(Items.EMERALD) == 3 && rider.getInventory().countItem(ModItems.KEY.get()) == 0
                         && level.isEmptyBlock(head), "Late departure started a round or changed inventory");
             });
@@ -595,18 +584,17 @@ public final class TrainIntegrationGameTests {
                 launch.start(level, data, data.plan(plan), List.of(key, "night", "5", "" + count));
                 rejects(test, () -> launch.start(level, data, data.plan(plan), List.of(key, "night", "5", "" + count)), "duplicate game launch");
                 test.assertTrue(!game.isRunning(), "Gameplay started during preparation");
-            }).thenWaitUntil(this::ready).thenExecute(this::finishPacking)
+            }).thenWaitUntil(this::ready)
                     .thenWaitUntil(() -> test.assertTrue(game.isRunning(), "Game did not start " + mode.identifier))
                     .thenIdle(14)
                     .thenExecute(() -> {
                         TrainRun run = data.active;
-                        test.assertTrue(run != null && run.game != null && run.players.size() == count && !game.isMapResetPending(),
-                                "Hot reset queued or missing players");
+                        var trip = level.getData(ModAttachments.JOURNEY);
+                        test.assertTrue(run != null && run.game != null && run.players.size() == count,
+                                "Missing modular train run or players");
                         test.assertTrue(game.getGameMode() == mode && game.getRoles().size() == count, "Invalid role count");
-                        test.assertTrue(game.journey().people().size() == count
-                                && game.getAllWithRole(ModRoles.TRAVELER).size() == count
-                                && game.journey().doctor() != null && game.journey().counterpart() != null,
-                                "Missing individual journey or unexpected faction");
+                        test.assertTrue(trip.size() == count && game.getAllWithRole(ModRoles.TRAVELER).size() == count,
+                                "Missing Baiyu travelers");
                         test.assertTrue(run.phase() == Journey.Phase.RUNNING && run.distance() > 0,
                                 "Train failed during play: " + run.problem);
                         test.assertTrue(Math.abs(level.getDayTime() - daytime) < 500, "World clock changed");
@@ -615,7 +603,7 @@ public final class TrainIntegrationGameTests {
                                                 && p.units() > 0 && p.units() <= run.journey.units()),
                                 "Passenger did not receive an intermediate odometer sample");
                         test.assertTrue(!run.id.equals(previousRun) && level.getBlockState(head).is(Blocks.STRIPPED_SPRUCE_LOG),
-                                "Old reset overwrote new train");
+                                "Train run ID or hull missing");
                         previousRun = run.id;
                         List<ServerPlayer> participants = TrainGame.participants(level);
                         test.assertTrue(participants.stream().map(ServerPlayer::blockPosition).distinct().count() == count,
@@ -623,30 +611,15 @@ public final class TrainIntegrationGameTests {
                         game.getMapEffect().initializeMapEffects(level, participants);
                         for (ServerPlayer passenger : participants) {
                             int keys = passenger.getInventory().countItem(ModItems.KEY.get());
-                            test.assertTrue(run.contains(passenger.blockPosition()) && keys == (plan.equals("short") ? 0 : 1),
-                                    "Wrong room keys or spawn for " + mode.identifier);
-                        }
-                        if (plan.equals("club")) {
-                            cleanCoach(run);
-                            rejects(test, () -> TrainCombat.mode(run, "drill"), "skirmish during a journey");
-                            PowerService.enable(level, run);
-                            run.grid.configure(run.grid.index(4, "lamp"), "cut");
+                            test.assertTrue(run.contains(passenger.blockPosition()) && keys == (plan.equals("short") ? 0 : 1)
+                                            && passenger.getInventory().countItem(ModItems.LETTER.get()) == 0
+                                            && passenger.getInventory().countItem(ModItems.STORY_PURSE.get()) == 1,
+                                    "Wrong room keys, spawn, or Baiyu kit for " + mode.identifier);
                         }
                         if (checkReconnect) verifyReconnect(run);
                         checkUnrelated();
                         if (plan.equals("short")) {
                             triggerInRound(run);
-                            // Leave the train moving. The real odometer and terminus must settle this round.
-                            var round = game.journey();
-                            UUID doctor = round.doctor(), partner = round.counterpart();
-                            round.interact(doctor, partner, false, false, 1);
-                            round.interact(partner, doctor, false, false, 2);
-                            if (round.story() == DoctorRound.Story.FAMILY) {
-                                round.interact(doctor, partner, true, false, 3);
-                                round.interact(partner, doctor, true, false, 4);
-                            } else {
-                                round.interact(doctor, partner, true, true, 3);
-                            }
                         } else if (checkReconnect) {
                             level.getData(ModAttachments.GAME_TIME).setTime(0);
                         } else GameFunctions.finalizeGame(level);
@@ -660,21 +633,13 @@ public final class TrainIntegrationGameTests {
                     var run = data.active;
                     test.assertTrue(game.isRunning() && run.players.size() == count && run.side.deck.size() == 15
                             && !run.mayExitAt(run.side.main.position()), "opened before client confirmation");
+                    GameFunctions.finalizeGame(level);
                 });
             }
-            steps.thenWaitUntil(() -> {
-                        if (plan.equals("short")) {
-                            var round = game.journey();
-                            test.assertTrue(round.outcome() == DoctorRound.Outcome.ARRIVED
-                                    && round.card(round.doctor()).won() && round.card(round.counterpart()).won(),
-                                    "End of the live route did not produce two winners");
-                        } else if (checkReconnect) {
-                            test.assertTrue(game.journey().outcome() == DoctorRound.Outcome.TIMEOUT, "Timer did not expire");
-                        }
-                    })
+            steps.thenWaitUntil(() -> test.assertTrue(!game.isRunning(), "Round did not conclude"))
                     .thenWaitUntil(this::idle)
                     .thenExecute(() -> {
-                        test.assertTrue(game.journey().people().isEmpty() && game.getRoles().isEmpty() && !game.isRunning(), "Leftover roles");
+                        test.assertTrue(game.getRoles().isEmpty() && !game.isRunning(), "Leftover roles");
                         if (checkReconnect) verifyObserverReturn();
                         for (int i = 0; i < count; i++) {
                             ServerPlayer p = clients.get(i).player();
@@ -732,68 +697,6 @@ public final class TrainIntegrationGameTests {
             ServerPlayer bystander = clients.getLast().player();
             test.assertTrue(unrelated.isAlive() && !bystander.isSpectator() && bystander.getInventory().countItem(Items.DIAMOND) == 13,
                     "Non-player inventory, gamemode or unrelated drop changed");
-        }
-
-        /** Use the real approval queue and then put the same published car through both lifecycles. */
-        void publishedCoachRound() {
-            var car = new YardCar(1022, 1, 16);
-            var localGlass = new BlockPos(3, 4, 0);
-            steps.thenExecute(() -> {
-                var author = new YardBook.Author(1022, clients.getFirst().player().getUUID(), "TrainTest0");
-                author.bays.put(1, car);
-                data.yard.authors.put(author.owner, author);
-                car.construct(level, true);
-                var e = data.yard.submit(level, author);
-                var demo = data.plan("demo");
-                data.plans.put("club", new TrainPlan("club", 1, head, demo.slots(), demo.route()));
-                data.yard.review("dispatch", e.id(), "club", 4);
-                data.yard.pending = new YardReview(data.yard, level.getServer().createCommandSourceStack(),
-                        "dispatch", e.id(), "club", 4, 1, false);
-            }).thenWaitUntil(() -> test.assertTrue(data.yard.pending == null, "Approval not completed"))
-                    .thenExecute(() -> {
-                        var draft = PlanDraft.open(data, "club");
-                        test.assertTrue(draft.plan.revision() == 2 && draft.plan.draw(0).getLast().equals("yard_1022_1_v1"),
-                                "Approval missed the pool");
-                        draft.edit(data, "removeCandidate", List.of("4", "coach"));
-                        data.editor.publish(draft, Map.of());
-                        // Block the original after publication. No future dispatch may see this change.
-                        car.change(level, car.envelope.min().offset(5, 3, 2), YardCar.Material.STONE, false, false);
-                        service.prepare(level, "club", Journey.Mode.STANDALONE, false, 0, feedback::add);
-                    }).thenWaitUntil(this::ready).thenExecute(() -> {
-                        var run = data.active;
-                        cleanCoach(run);
-                        service.speed(level, 130);
-                        PowerService.enable(level, run);
-                        test.assertTrue(run.grid.result.demand() == 95, "A replaced tail still consumed power");
-                        rejects(test, () -> run.grid.index(4, "tail_crane"), "ghost crane");
-                        TrainCombat.mode(run, "drill");
-                        TrainDamage.strike(level, TrainDamage.hull(run, false, 4), localGlass);
-                        test.assertTrue(level.isEmptyBlock(head.offset(63, 2, -4)) && run.damage.holes.size() == 1,
-                                "Player window did not break");
-                        previousRun = run.id;
-                    }).thenExecuteAfter(4, () -> service.end(level, Journey.Mode.STANDALONE))
-                    .thenWaitUntil(this::idle);
-            round(ModGameModes.JOURNEY, "club", 6);
-            steps.thenExecute(() -> service.prepare(level, "club", Journey.Mode.STANDALONE, false, 0, feedback::add))
-                    .thenWaitUntil(this::ready).thenExecute(() -> {
-                        cleanCoach(data.active);
-                        test.assertTrue(data.active.keys.isEmpty() && data.active.players.isEmpty()
-                                && !data.active.id.equals(previousRun), "Game data reached ordinary travel");
-                        PowerService.enable(level, data.active);
-                        var grid = data.active.grid;
-                        test.assertTrue(grid.result.output()[grid.index(4, "lamp")] == 5, "Lamp cut leaked from round");
-                        service.end(level, Journey.Mode.STANDALONE);
-                    }).thenWaitUntil(this::idle).thenExecute(() -> {
-                        for (var p : car.envelope.positions()) level.setBlock(p, Blocks.AIR.defaultBlockState(), BlockJournal.FLAGS);
-                    });
-        }
-
-        void cleanCoach(TrainRun run) {
-            test.assertTrue(run.plan.name().equals("club") && run.plan.revision() == 3 && run.length() == 76
-                    && run.cars.getLast().template().equals("yard_1022_1_v1") && level.isEmptyBlock(head.offset(65, 1, -2))
-                    && level.getBlockState(head.offset(63, 2, -4)).is(Blocks.GLASS), "Wrong or mutated player car");
-            test.assertTrue(run.side == null && run.air == null && run.grid == null && run.drive == null
-                    && run.damage.holes.isEmpty() && run.damage.mode == DamageBook.Mode.PEACE, "Previous trip leaked");
         }
 
         void checkAfterGames() {

@@ -50,8 +50,6 @@ final class TrainProtection {
         if (building(level, pos)) return true;
         TrainRun run = TrainService.active(level);
         if (run == null || !run.journey.accessible() || !run.contains(pos)) return false;
-        if (run.air != null && run.air.contains(pos)) return true;
-        if (run.drive != null && run.drive.owns(pos)) return true;
         if (run.side != null && run.side.contains(pos)) return true;
         if (run.stationBox != null && run.stationBox.contains(pos)) return run.platform.owns(pos);
         return level.getBlockState(pos).getBlock() instanceof TrainDoorBlock
@@ -64,15 +62,7 @@ final class TrainProtection {
 
     private static void interact(PlayerInteractEvent.RightClickBlock event) {
         if (!(event.getEntity() instanceof ServerPlayer p)) return;
-        TrainRun run = TrainService.active(p.serverLevel());
-        if (run != null && run.air != null && run.air.contains(event.getPos())) {
-            event.setCanceled(true);
-            if (event.getHand() == net.minecraft.world.InteractionHand.MAIN_HAND && run.journey.accessible()
-                    && !TrainService.restoring(p.serverLevel())) AirBoarding.receive(p, run.air, event.getPos());
-            return;
-        }
-        if (unauthorized(p) || building(p.serverLevel(), event.getPos())
-                || run != null && run.drive != null && run.drive.owns(event.getPos())) {
+        if (unauthorized(p) || building(p.serverLevel(), event.getPos())) {
             event.setCanceled(true);
         }
     }
@@ -100,7 +90,6 @@ final class TrainProtection {
         for (var snapshot : snapshots) {
             BlockPos pos = snapshot.getPos();
             if (unauthorized(p) || building(level, pos) || run != null && (run.stationBox != null && run.stationBox.contains(pos)
-                    || run.drive != null && run.drive.owns(pos) || run.air != null && run.air.contains(pos)
                     || run.side != null && run.side.contains(pos))) {
                 event.setCanceled(true);
                 return;

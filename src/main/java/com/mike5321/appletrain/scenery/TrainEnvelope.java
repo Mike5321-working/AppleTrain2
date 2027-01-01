@@ -1,6 +1,5 @@
 package com.mike5321.appletrain.scenery;
 
-import com.mike5321.appletrain.state.world.MapVariablesState;
 import com.mike5321.appletrain.train.CarInstance;
 import com.mike5321.appletrain.train.TrainBox;
 import com.mike5321.appletrain.train.TrainData;
@@ -10,7 +9,6 @@ import com.mike5321.appletrain.train.TrainView;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.world.phys.AABB;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
@@ -187,42 +185,6 @@ public record TrainEnvelope(
 
     public static TrainEnvelope fromView(TrainView view, boolean enableDualTrack) {
         return fromCars(view.origin(), view.cars(), enableDualTrack);
-    }
-
-    /** A legacy train's pasted template is generally much smaller than its padded play area. */
-    public static TrainEnvelope fromLegacyMap(MapVariablesState map, boolean enableDualTrack) {
-        var offset = map.getResetPasteOffset();
-        AABB train = map.getResetTemplateArea().move(offset.getX(), offset.getY(), offset.getZ());
-        BlockPos min = BlockPos.containing(train.minX, train.minY, train.minZ);
-        BlockPos max = BlockPos.containing(train.maxX, train.maxY, train.maxZ);
-        AABB play = map.getPlayArea();
-        if (play.contains(min.getCenter()) && play.contains(max.getCenter())
-                && max.getZ() - min.getZ() < 160 && max.getY() - min.getY() < 128
-                && max.getX() > min.getX() && max.getY() > min.getY() && max.getZ() > min.getZ()) {
-            BlockPos origin = new BlockPos(min.getX(), min.getY() + 2, (min.getZ() + max.getZ()) / 2);
-            return build(origin, min.getY(), max.getY(), min.getZ(), max.getZ(),
-                    max.getX() - min.getX() + 1, enableDualTrack, 1);
-        }
-        return fromLegacyPlayArea(play, enableDualTrack);
-    }
-
-    /** Computes envelope from a legacy map's playArea AABB (Harpy Express / non-modular rounds). */
-    public static TrainEnvelope fromLegacyPlayArea(AABB playArea, boolean enableDualTrack) {
-        if (playArea == null || playArea.getXsize() <= 1 || playArea.getZsize() <= 1) {
-            return defaultAt(new BlockPos(0, 66, 0), enableDualTrack);
-        }
-        int minX = (int) Math.floor(playArea.minX);
-        int maxX = (int) Math.ceil(playArea.maxX) - 1;
-        int minY = Math.max(-60, (int) Math.floor(playArea.minY));
-        int maxY = Math.min(minY + 18, (int) Math.ceil(playArea.maxY) - 1);
-        int rawMinZ = (int) Math.floor(playArea.minZ);
-        int rawMaxZ = (int) Math.ceil(playArea.maxZ) - 1;
-        int midZ = (rawMinZ + rawMaxZ) / 2;
-        // Clamp generous arena padding to realistic coach width while respecting actual centerline.
-        int halfW = Math.clamp((rawMaxZ - rawMinZ) / 2, 4, 9);
-        BlockPos origin = new BlockPos(minX, minY + 2, midZ);
-        return build(origin, minY, Math.max(minY + 6, maxY), midZ - halfW, midZ + halfW,
-                Math.clamp(maxX - minX + 1, 16, 256), enableDualTrack, 1);
     }
 
     public static TrainEnvelope defaultAt(BlockPos origin, boolean enableDualTrack) {

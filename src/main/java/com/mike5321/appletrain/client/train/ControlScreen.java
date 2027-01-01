@@ -21,7 +21,7 @@ final class ControlScreen extends Screen {
     static final int TEXT = 0xffe9f2ee, DIM = 0xffa2bdc2, MINT = 0xff78dfbe, GOLD = 0xffffcd7b, RED = 0xffff9986;
     private final List<Hit> hits = new ArrayList<>();
     private final String tool;
-    private final boolean admin, isolated;
+    private final boolean admin;
     private record Page(ControlPanel panel, int index) {
         String key() { return panel.headings[index]; }
         String label() { return ui("page." + key()); }
@@ -34,16 +34,6 @@ final class ControlScreen extends Screen {
     private DispatchPanel dispatch;
     private EditorPanel editor;
     private CreatorPanel creator;
-    private PowerPanel power;
-    private YardPanel yard;
-    private final ControlPanel idlePower = new ControlPanel(this, "power", new CompoundTag(), "power") {
-        private final ConsoleTools tools = new ConsoleTools(this);
-        @Override void body(GuiGraphics g) {
-            section(g, "当前未激活能源调度", "仅主世界运行中的列车可用");
-            paragraph(g, "在主世界用【行车与观景遥控器】准备正式列车，或用【场地与对局旗帜】开局后，可在此实时分配各车厢电力。", DIM);
-            if (admin) tools.powerCommands(g);
-        }
-    };
     private final ControlPanel eventsPanel = new ControlPanel(this, "events", new CompoundTag(), "events") {
         private final ConsoleTools tools = new ConsoleTools(this);
         @Override String subtitle() {
@@ -119,14 +109,13 @@ final class ControlScreen extends Screen {
 
     private static String toolKey(CompoundTag header) {
         String t = header.getString("Tool");
-        return t.isEmpty() ? (header.getBoolean("Private") ? "yard" : "workshop") : t;
+        return t.isEmpty() ? "workshop" : t;
     }
 
     ControlScreen(CompoundTag header) {
         super(Component.translatable("gui.appletrain.tool." + toolKey(header)));
         tool = toolKey(header);
         admin = header.getBoolean("Admin");
-        isolated = header.getBoolean("Private");
     }
 
     boolean isAdmin() { return admin; }
@@ -145,8 +134,6 @@ final class ControlScreen extends Screen {
                             || old.getBoolean("Busy") != tag.getBoolean("Busy"))) status = "";
                     dispatch.receive(tag);
                 }
-                if (!tag.getBoolean("Power")) power = null;
-                else if (power == null && tag.getBoolean("Refresh") && "power".equals(tool)) TrainControl.send("power", 0);
             }
             case "Editor" -> {
                 if (!admin) return;
@@ -159,16 +146,6 @@ final class ControlScreen extends Screen {
                     afterEdit = null;
                 }
             }
-            case "Yard" -> {
-                if (yard == null) yard = new YardPanel(this, tag);
-                else yard.receive(tag);
-            }
-            case "Power" -> {
-                if (isolated) return;
-                if (power == null || !power.matches(tag)) power = new PowerPanel(this, tag);
-                else power.receive(tag);
-            }
-            case "PowerClosed" -> { power = null; submitting = null; }
         }
         if (!tag.getBoolean("Refresh") && !tag.getBoolean("Open")) {
             status = tag.getString("Status");
@@ -178,10 +155,9 @@ final class ControlScreen extends Screen {
     }
 
     @Override public void tick() {
-        if (++ticks % 10 == 0 && admin && !"yard".equals(tool) && (dispatch == null || !dispatch.pending)) {
+        if (++ticks % 10 == 0 && admin && (dispatch == null || !dispatch.pending)) {
             TrainControl.send("dispatch.refresh", 0);
         }
-        if (power != null && !power.pending && ticks % 15 == 0) power.refresh();
     }
 
     void submitted(ControlPanel panel) { submitting = panel; }
@@ -226,12 +202,6 @@ final class ControlScreen extends Screen {
 
     private List<Page> buildPages() {
         var pages = new ArrayList<Page>();
-        if (isolated) {
-            if (yard != null) {
-                for (int i = 0; i < yard.headings.length; i++) pages.add(new Page(yard, i));
-            }
-            return pages;
-        }
         switch (tool) {
             case "workshop" -> {
                 if (creator != null) pages.add(new Page(creator, 0));
@@ -254,7 +224,6 @@ final class ControlScreen extends Screen {
             case "dispatch" -> {
                 if (dispatch != null) pages.add(new Page(dispatch, 0));
             }
-            case "power" -> pages.add(new Page(power != null ? power : idlePower, 0));
             case "events" -> {
                 if (editor != null && dispatch != null) pages.add(new Page(editor, 5));
                 if (dispatch != null) pages.add(new Page(eventsPanel, 0));
@@ -263,11 +232,6 @@ final class ControlScreen extends Screen {
                 if (creator != null && dispatch != null) {
                     pages.add(new Page(creator, 1));
                     pages.add(new Page(creator, 2));
-                }
-            }
-            case "yard" -> {
-                if (yard != null) {
-                    for (int i = 0; i < yard.headings.length; i++) pages.add(new Page(yard, i));
                 }
             }
             default -> {
@@ -311,9 +275,7 @@ final class ControlScreen extends Screen {
         for (int i = 0; i < 3; i++) g.fill(left + 10 + i * 5, north + 8, left + 12 + i * 5, north + 21, GOLD);
         put(g, title.getString(), left + 31, north + 10, fw / 2 - 20, TEXT);
         int sub = left + Math.max(font.width(title.getString()) + 44, fw / 2 - 24);
-        String summary = isolated ? ui("page.yard") : "yard".equals(tool) ? ui("page.yard") : "power".equals(tool) ? ui("page.power") : "";
-        if (dispatch != null) summary = dispatch.summary();
-        else if (yard != null && yard.data.getBoolean("Trial")) summary = yard.data.getInt("Speed") + " km/h";
+        String summary = dispatch != null ? dispatch.summary() : "";
         put(g, summary, sub, north + 10, right - sub - 94, MINT);
         button(g, right - 87, north + 5, 60, 17, good(ui(guide ? "back" : "guide"), this::toggleGuide), guide);
         button(g, right - 23, north + 5, 18, 17, act("×", this::onClose), false);

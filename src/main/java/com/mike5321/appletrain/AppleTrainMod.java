@@ -81,7 +81,6 @@ public class AppleTrainMod {
         event.register(com.mike5321.appletrain.train.ModularTrainGameTests.class);
         if (net.neoforged.neoforge.gametest.GameTestHooks.isGametestServer()) {
             event.register(com.mike5321.appletrain.train.TrainIntegrationGameTests.class);
-            event.register(com.mike5321.appletrain.train.YardGameTests.class);
         }
     }
 

@@ -29,9 +29,7 @@ public final class TrainService {
     private final TrainData data;
     final TrainNetwork network = new TrainNetwork();
     final SideService side;
-    final AirService air = new AirService();
     private final StationService stations = new StationService();
-    private @Nullable ChunkLease powered;
     private @Nullable ChunkLease inspection;
     private boolean verified;
     private @Nullable TrainBox demoSite;
@@ -55,7 +53,7 @@ public final class TrainService {
     public static TrainService get(ServerLevel level) { return TrainData.get(level).service; }
 
     public static @Nullable TrainRun active(ServerLevel level) {
-        return Yard.railway(level) ? TrainData.get(level).active : null;
+        return level.dimension() == Level.OVERWORLD ? TrainData.get(level).active : null;
     }
 
     public static boolean occupied(ServerLevel level) {
@@ -65,15 +63,15 @@ public final class TrainService {
     }
 
     public static boolean relaxed(Player player) {
-        return Yard.isolated(player.level()) || Workshop.is(player.level()) || player.level().getData(ModAttachments.TRAIN_STATE).modular() && !inRound(player);
+        return Workshop.is(player.level()) || player.level().getData(ModAttachments.TRAIN_STATE).modular() && !inRound(player);
     }
 
     public static boolean restoring(ServerLevel level) {
-        return Yard.railway(level) && get(level).restoring;
+        return level.dimension() == Level.OVERWORLD && get(level).restoring;
     }
 
     public static boolean inRound(Player player) {
-        if (Workshop.is(player.level()) || Yard.isolated(player.level())) return false;
+        if (Workshop.is(player.level())) return false;
         GameState game = player.level().getData(ModAttachments.GAME_STATE);
         if (!game.isRunning()) return false;
         if (player.level() instanceof ServerLevel level) {
@@ -125,26 +123,12 @@ public final class TrainService {
         checking = check;
         this.output = output;
         if (!check) {
-            level.getData(ModAttachments.GAME_STATE).cancelPendingMapReset();
             com.mike5321.appletrain.scenery.SceneryWorldService.beginForModularPlan(level, data, selectedPlan, pendingScenerySeed);
         }
         output.accept((check ? "检查 " : "准备 ") + plan + "，正在加载区块");
     }
 
     boolean constructing() { return assembly != null; }
-
-    void trial(ServerLevel level, TrainData catalogue, TrainPlan plan, Consumer<String> output) {
-        if (!Yard.trial(level) || !data.available() || data.active != null || assembly != null || restoring) {
-            throw new IllegalStateException("试跑线正在使用或回收中");
-        }
-        long scenerySeed = level.random.nextLong();
-        assembly = new Assembly(level, source(level), catalogue, plan, Journey.Mode.PREVIEW, 42);
-        pending = Journey.Mode.PREVIEW;
-        pendingScenerySeed = scenerySeed;
-        checking = false;
-        this.output = output;
-        com.mike5321.appletrain.scenery.SceneryWorldService.beginForModularPlan(level, catalogue, plan, scenerySeed);
-    }
 
     ServerLevel source(ServerLevel level) { return workshop.apply(level); }
 
@@ -156,7 +140,6 @@ public final class TrainService {
         pendingScenerySeed = seed;
         checking = false;
         this.output = output;
-        level.getData(ModAttachments.GAME_STATE).cancelPendingMapReset();
         com.mike5321.appletrain.scenery.SceneryWorldService.beginForModularPlan(level, data, plan, pendingScenerySeed);
         output.accept("正在准备草稿预览 " + plan.name());
     }
@@ -171,20 +154,16 @@ public final class TrainService {
     }
 
     public static void tick(ServerLevel level) {
-        if (!Yard.railway(level)) return;
+        if (level.dimension() != Level.OVERWORLD) return;
         TrainData data = TrainData.get(level);
         if (!data.available()) return;
-        if (!Yard.trial(level)) {
-            data.editor.tick(level);
-            if (data.yard.pending != null) data.yard.pending.tick();
-        }
+        data.editor.tick(level);
         TrainService service = data.service;
         try {
             service.update(level);
         } catch (RuntimeException failure) {
             service.failed(level, failure);
         }
-        if (Yard.trial(level)) YardTrial.tick(level, data);
     }
 
     private void update(ServerLevel level) {
@@ -243,29 +222,9 @@ public final class TrainService {
         }
         if (!run.journey.accessible()) return;
         int old = run.journey.speed();
-        if (run.grid != null) {
-            // An unattended tail can be outside every player's simulation radius.
-            if (powered == null) {
-                powered = new ChunkLease(level);
-                for (var n : run.grid.nodes) powered.include(n.car().box(), "供电车厢");
-            }
-            if (run.pendingDrive != null) run.pendingDrive.tick(level, run);
-            if (powered.ready()) PowerEffects.tick(level, run);
-            var grid = run.grid;
-            if (!run.ended && run.station == TrainRun.Station.NONE) {
-                int next = grid.approach(old, traction.permittedSpeed(run.vehicle.id(), grid.requested));
-                if (next != old) run.journey.setSpeed(next);
-            }
-            data.setDirty();
-        }
         int before = run.platform.size();
         boolean changed = stations.tick(level, run);
-        if (run.grid != null && (run.ended || run.station != TrainRun.Station.NONE && run.station != TrainRun.Station.LEAVING)) {
-            run.grid.requested = 0;
-        }
         side.tick(level, run);
-        air.tick(level, run, data);
-        TrainCombat.tick(level, run);
         if (old > 0 || changed || before != run.platform.size()) data.setDirty();
         if (changed || old != run.journey.speed() || before == 0 && run.platform.size() > 0 || level.getGameTime() % 20 == 0) {
             publish(level);
@@ -293,8 +252,6 @@ public final class TrainService {
         finishJob();
         closeInspection();
         stations.close();
-        if (powered != null) powered.close();
-        powered = null;
         restoring = rollbackDemo;
         if (game) TrainGame.cancel(level, message);
         TrainRun run = data.active;
@@ -327,7 +284,6 @@ public final class TrainService {
             for (CarInstance car : run.cars) inspection.include(car.box(), car.template());
             if (run.stationBox != null) inspection.include(run.stationBox, run.stationId);
             side.loaded(inspection, run.side);
-            AirService.loaded(inspection, run.air);
         }
         return inspection.ready();
     }
@@ -391,7 +347,7 @@ public final class TrainService {
         publish(level);
     }
 
-    void speed(ServerLevel level, int requested) {
+    public void speed(ServerLevel level, int requested) {
         TrainRun run = data.active;
         if (restoring || run == null || !run.journey.accessible()) throw new IllegalStateException("没有就绪的列车");
         // Changing READY to STOPPED/RUNNING during the start fade would prevent boarding.
@@ -399,14 +355,7 @@ public final class TrainService {
         if (run.ended && requested > 0) throw new IllegalStateException("已到终点，请结束后重新发车");
         if (requested < 0 || requested > Journey.MAX_SPEED) throw new IllegalArgumentException("车速范围为 0–" + Journey.MAX_SPEED);
         int speed = Math.max(0, Math.min(requested, traction.permittedSpeed(run.vehicle.id(), requested)));
-        if (run.grid != null) {
-            if (run.station == TrainRun.Station.LEAVING) run.resumeSpeed = 0;
-            else if (speed > 0 && run.station != TrainRun.Station.NONE) {
-                if (run.grid.result.speed() == 0) throw new IllegalStateException("牵引无供电，不能离站");
-                stations.depart(level, run, 0);
-            }
-            run.grid.requested = requested;
-        } else if (run.station == TrainRun.Station.LEAVING) run.resumeSpeed = speed;
+        if (run.station == TrainRun.Station.LEAVING) run.resumeSpeed = speed;
         else if (speed > 0 && run.station != TrainRun.Station.NONE) stations.depart(level, run, speed);
         else run.journey.setSpeed(speed);
         if (requested > 0) run.cruiseSpeed = requested;
@@ -419,8 +368,7 @@ public final class TrainService {
         long distance = run.journey.units() / 72;
         Itinerary next = run.route.switchTo(id, distance);
         if (next != run.route) {
-            if (!next.loops() && (run.air != null && run.air.phase != AirRun.Phase.AWAY
-                    || run.side != null && run.side.phase != SideRun.Phase.AWAY)) {
+            if (!next.loops() && run.side != null && run.side.phase != SideRun.Phase.AWAY) {
                 throw new IllegalStateException("请先结束接驳，再驶向终点");
             }
             run.route = next;
@@ -446,7 +394,6 @@ public final class TrainService {
     static void requireVacant(ServerLevel level, TrainRun run) {
         StationService.checkVacant(level, run);
         if (run.side != null) BoardingBridge.requireClear(level, run, run.side);
-        if (run.air != null) AirService.requireClear(level, run, run.air);
         for (ServerPlayer player : level.players()) {
             if (run.intersects(player.getBoundingBox())) throw new IllegalStateException("车内仍有乘客 " + player.getName().getString());
         }
@@ -456,8 +403,6 @@ public final class TrainService {
         if (run != data.active) throw new IllegalStateException("列车已更换");
         run.journey.retire(false);
         stations.close();
-        if (powered != null) powered.close();
-        powered = null;
         publish(level);
     }
 
@@ -478,17 +423,19 @@ public final class TrainService {
             verified = true;
         }
         if (!side.cleanup(level, run)) { data.setDirty(); return; }
-        air.cleanup(level, run);
-        CreateDrive.remove(level, run);
         if (run.platform.size() > 0) {
             if (!run.platform.remove(level, Placement.BUDGET)) { data.setDirty(); return; }
         }
         if (!run.body.remove(level, Placement.BUDGET)) { data.setDirty(); return; }
+        java.util.List<Entity> discard = new java.util.ArrayList<>();
         for (Entity entity : level.getAllEntities()) {
             if ((entity instanceof SeatEntity || run.mode == Journey.Mode.GAME && isRoundEntity(entity))
                     && entity.getPersistentData().hasUUID(OWNER) && run.id.equals(entity.getPersistentData().getUUID(OWNER))) {
-                entity.discard();
+                discard.add(entity);
             }
+        }
+        for (Entity entity : discard) {
+            entity.discard();
         }
         closeInspection();
         network.clear();
@@ -526,14 +473,13 @@ public final class TrainService {
         TrainData data = TrainData.get(player.serverLevel());
         TrainRun run = data.active;
         if (run == null) return;
-        boolean aboard = Yard.railway(player.level()) && run.intersects(player.getBoundingBox());
+        boolean aboard = player.level().dimension() == Level.OVERWORLD && run.intersects(player.getBoundingBox());
         if (aboard ? run.savedOccupants.add(player.getUUID()) : run.savedOccupants.remove(player.getUUID())) {
             data.setDirty();
         }
     }
 
     public static void disconnect(ServerPlayer player) {
-        Yard.book(player).panels.remove(player.getUUID());
         TrainData.get(player.serverLevel()).editor.disconnect(player.getUUID());
         TrainData data = TrainData.get(player.serverLevel());
         data.selections.remove(player.getUUID());
@@ -541,7 +487,6 @@ public final class TrainService {
         data.service.side.forget(player.getUUID());
         TrainRun run = active(player.serverLevel());
         if (run != null) {
-            run.damage.cooldown.remove(player.getUUID());
             run.platformReady.remove(player.getUUID());
             if (run.intersects(player.getBoundingBox())) {
                 run.offline.add(player.getUUID());
@@ -555,7 +500,6 @@ public final class TrainService {
         data.service.network.forget(player.getUUID());
         data.service.side.forget(player.getUUID());
         if (data.active != null && data.active.offline.remove(player.getUUID())) {
-            if (player.level().dimension() == Level.OVERWORLD) AirService.rejoin(player, data.active);
             data.setDirty();
         }
         if (player.level().dimension() != Level.OVERWORLD) return;
@@ -568,11 +512,6 @@ public final class TrainService {
             com.mike5321.appletrain.game.GameFunctions.resetPlayer(player);
             data.setDirty();
         }
-    }
-
-    public static boolean mayIlluminate(Level level, BlockPos pos) {
-        TrainRun run = level instanceof ServerLevel server ? active(server) : null;
-        return run == null || PowerEffects.allowLight(run.grid, pos);
     }
 
     public static boolean controlled(Level level, BlockPos lower) {

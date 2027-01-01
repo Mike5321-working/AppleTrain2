@@ -9,22 +9,13 @@ import com.mike5321.appletrain.registry.ModDataComponents;
 import com.mike5321.appletrain.registry.ModItemTags;
 import com.mike5321.appletrain.registry.ModItems;
 import com.mike5321.appletrain.registry.ModSounds;
-import com.mike5321.appletrain.state.ModAttachments;
-import com.mike5321.appletrain.state.player.PlayerVarsState;
-import com.mike5321.appletrain.state.world.GameState;
-import com.mike5321.appletrain.util.Scheduler;
-import net.minecraft.ChatFormatting;
 import net.minecraft.network.FriendlyByteBuf;
-import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.Style;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundSource;
-import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.EntityHitResult;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -82,51 +73,7 @@ public record GunShootPayload(int target) implements CustomPacketPayload {
         if (PistolItem.getGunTarget(player) instanceof EntityHitResult hit
                 && hit.getEntity() instanceof Player target && target.getId() == this.target()
                 && WeaponTargeting.canBeTargeted(target)) {
-            GameState game = player.level().getData(ModAttachments.GAME_STATE);
-            Item revolver = ModItems.REVOLVER.get();
-            boolean backfire = false;
-
-            if (mainHandStack.is(revolver)) {
-                PlayerVarsState playerVars = player.getData(ModAttachments.PLAYER_VARS);
-
-                if (game.isInnocent(target)) {
-                    Scheduler.schedule(() -> {
-                        if (player.isRemoved()
-                                || !GameplayHooks.isPlayerAliveAndSurvival(player)
-                                || !game.isRunning() || !player.getInventory().contains(s -> s.is(revolver))) {
-                            return;
-                        }
-                        player.getInventory().clearOrCountMatchingItems(
-                                s -> s.is(revolver), 1, player.inventoryMenu.getCraftSlots()
-                        );
-                        ItemEntity dropped = player.drop(new ItemStack(revolver), false, false);
-                        if (dropped != null) {
-                            dropped.setPickUpDelay(10);
-                            dropped.setThrower(player);
-                        }
-                        PacketDistributor.sendToPlayer(player, GunDropPayload.INSTANCE);
-                    }, 4);
-
-                    if (game.isInnocent(player)) {
-                        if (player.getRandom().nextFloat() < playerVars.getInnocentKills() * game.getBackfireChancePerInnocentKill()) {
-                            backfire = true;
-                            player.displayClientMessage(
-                                    Component.translatable("game.backfire")
-                                            .withStyle(Style.EMPTY.withColor(ChatFormatting.DARK_RED)),
-                                    true
-                            );
-                            GameplayHooks.killPlayer(player, true, player, GameConstants.DeathReasons.GUN);
-                        }
-                        playerVars.incrementInnocentKills();
-                    }
-                } else {
-                    playerVars.setInnocentKills(0);
-                }
-            }
-
-            if (!backfire) {
-                GameplayHooks.killPlayer(target, true, player, GameConstants.DeathReasons.GUN);
-            }
+            GameplayHooks.killPlayer(target, true, player, GameConstants.DeathReasons.GUN);
         }
 
         player.level().playSound(null, player.getX(), player.getEyeY(), player.getZ(),

@@ -3,7 +3,6 @@ package com.mike5321.appletrain.client.event;
 import com.mike5321.appletrain.client.gui.StoryScreen;
 import com.mike5321.appletrain.registry.ModItems;
 import com.mike5321.appletrain.AppleTrainMod;
-import com.mike5321.appletrain.api.ModRoles;
 import com.mike5321.appletrain.client.downed.DownedClientController;
 import com.mike5321.appletrain.client.downed.DownedOverlayRenderer;
 import com.mike5321.appletrain.client.downed.DownedWorldEffects;
@@ -11,10 +10,8 @@ import com.mike5321.appletrain.client.gui.ColdRenderer;
 import com.mike5321.appletrain.client.gui.CrosshairRenderer;
 import com.mike5321.appletrain.client.gui.LobbyPlayersRenderer;
 import com.mike5321.appletrain.client.gui.RoleNameRenderer;
-import com.mike5321.appletrain.client.gui.RoundTextRenderer;
 import com.mike5321.appletrain.client.gui.TimeRenderer;
 import com.mike5321.appletrain.client.screen.AppleTrainTitleScreen;
-import com.mike5321.appletrain.client.screen.JourneyPanel;
 import com.mike5321.appletrain.client.screen.LimitedInventoryScreen;
 import com.mike5321.appletrain.client.screen.NoteScreen;
 import com.mike5321.appletrain.client.screen.PassengerScreen;
@@ -125,7 +122,6 @@ public final class ClientEventHandler {
         NeoForge.EVENT_BUS.addListener(PassengerScreen::zoom);
         NeoForge.EVENT_BUS.addListener(TrainJoin::onOpening);
         NeoForge.EVENT_BUS.addListener(TrainJoin::onRender);
-        NeoForge.EVENT_BUS.addListener(JourneyPanel::onVanillaInventory);
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onRenderGuiLayerPre);
         NeoForge.EVENT_BUS.addListener(DownedWorldEffects::onRenderLevelStage);
     }
@@ -194,7 +190,6 @@ public final class ClientEventHandler {
         Font font = client.font;
         float partialTick = deltaTracker.getGameTimeDeltaPartialTick(true);
         RoleNameRenderer.renderHud(font, player, guiGraphics, deltaTracker);
-        RoundTextRenderer.renderHud(font, player, guiGraphics);
         TimeRenderer.renderHud(font, player, guiGraphics, partialTick);
         StoryScreen.hud(guiGraphics);
         LobbyPlayersRenderer.renderHud(font, player, guiGraphics);
@@ -260,7 +255,6 @@ public final class ClientEventHandler {
         }
         PlayerInteractionInput.tick(minecraft);
         ClientStateCache.HAND_PARTICLE_MANAGER.tick();
-        RoundTextRenderer.tick();
         ClientOptionLocker.tick(minecraft);
         BackgroundAmbienceManager.tick(minecraft);
     }
@@ -273,7 +267,6 @@ public final class ClientEventHandler {
         StaminaClientController.clear();
         ColdRenderer.clear();
         RoleNameRenderer.reset();
-        RoundTextRenderer.reset();
         TimeRenderer.reset();
     }
 
@@ -415,16 +408,11 @@ public final class ClientEventHandler {
     }
 
     private static void onRenderNameTag(RenderNameTagEvent event) {
-        if (!(event.getEntity() instanceof Player targetPlayer)) {
+        if (!(event.getEntity() instanceof Player)) {
             return;
         }
         if (ClientStateCache.shouldEnforceRestrictionsForLocalPlayer()) {
             event.setCanRender(TriState.FALSE);
-            return;
-        }
-        GameState game = ClientStateCache.getGameState();
-        if (game != null && game.isRole(targetPlayer.getUUID(), ModRoles.KILLER)) {
-            event.setContent(event.getContent().copy().withColor(0xFFFF0000));
         }
     }
 

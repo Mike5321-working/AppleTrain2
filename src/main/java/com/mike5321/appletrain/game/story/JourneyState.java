@@ -3,13 +3,15 @@ package com.mike5321.appletrain.game.story;
 import com.mike5321.appletrain.api.ModGameModes;
 import com.mike5321.appletrain.api.ModRoles;
 import com.mike5321.appletrain.game.GameFunctions;
-import com.mike5321.appletrain.game.mapeffect.HarpyExpressTrainMapEffect;
 import com.mike5321.appletrain.game.story.StoryBook.*;
 import com.mike5321.appletrain.game.story.JourneyContacts.Kind;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.sync.PlayerStateKind;
 import com.mike5321.appletrain.state.sync.StateSyncManager;
 import com.mike5321.appletrain.state.world.GameState;
+import com.mike5321.appletrain.train.Journey;
+import com.mike5321.appletrain.train.TrainRun;
+import com.mike5321.appletrain.train.TrainService;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -221,11 +223,9 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
             cards.remove(choice);
             seats.put(p.getUUID(), new Entry(choice, p.getGameProfile().getName()));
             game.addRole(p, ModRoles.TRAVELER);
-            if (game.getMapEffect() instanceof HarpyExpressTrainMapEffect) HarpyExpressTrainMapEffect.giveKey(p, choice.room());
             ledger.deal(choice.id(),p);
         }
         makeCases();
-        level.getData(ModAttachments.ROUND_END).clear();
         // Deal silently. Non-participants get an empty view to clear the previous trip.
         level.players().forEach(JourneyState::sync);
     }
@@ -549,7 +549,7 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
             GameFunctions.stopGame(level);
             return;
         }
-        if (restoreTicks>0 && --restoreTicks==0) level.getData(ModAttachments.TRAIN_STATE).setSpeed(priorSpeed);
+        if (restoreTicks>0 && --restoreTicks==0) setTrainSpeed(level, priorSpeed);
         int elapsed=duration-remaining;
         if (shouldOpen(elapsed)) {
             voting=true;
@@ -580,6 +580,15 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         }
     }
 
+    private static void setTrainSpeed(ServerLevel level, int speed) {
+        TrainRun run = TrainService.active(level);
+        Journey.Phase phase = run == null ? null : run.phase();
+        if (run != null && !run.ended()
+                && (phase == Journey.Phase.READY || phase == Journey.Phase.RUNNING || phase == Journey.Phase.STOPPED)) {
+            TrainService.get(level).speed(level, Math.max(0, Math.min(speed, Journey.MAX_SPEED)));
+        }
+    }
+
     private void resolve(ServerLevel level) {
         int tally=0;
         for (Entry e : seats.values()) {
@@ -598,9 +607,9 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         }
         if (slow) {
             slowMask |= 1<<(number-1);
-            var train=level.getData(ModAttachments.TRAIN_STATE);
-            if (restoreTicks==0) priorSpeed=train.getSpeed();
-            train.setSpeed(Math.min(priorSpeed, ev.speed()));
+            TrainRun run = TrainService.active(level);
+            if (restoreTicks==0) priorSpeed = run != null ? run.speed() : 0;
+            setTrainSpeed(level, Math.min(priorSpeed, ev.speed()));
             restoreTicks=Math.min(300,Math.max(1,duration/10));
         } else if (chapter==0 && number==2) {
             level.getData(ModAttachments.BLACKOUT_STATE).triggerBlackout(160,160);
@@ -921,7 +930,7 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
 
     public void finish(ServerLevel level) {
         if (concluded || seats.isEmpty()) return;
-        if (restoreTicks>0) level.getData(ModAttachments.TRAIN_STATE).setSpeed(priorSpeed);
+        if (restoreTicks>0) setTrainSpeed(level, priorSpeed);
         restoreTicks=0;
         voting=false;
         contacts.clear();

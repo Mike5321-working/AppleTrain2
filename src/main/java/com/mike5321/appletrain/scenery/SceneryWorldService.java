@@ -7,7 +7,6 @@ import com.mike5321.appletrain.train.TrainData;
 import com.mike5321.appletrain.train.TrainPlan;
 import com.mike5321.appletrain.train.TrainRun;
 import com.mike5321.appletrain.train.TrainService;
-import com.mike5321.appletrain.train.Yard;
 import com.mojang.brigadier.arguments.FloatArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.LongArgumentType;
@@ -100,7 +99,7 @@ public final class SceneryWorldService {
 
     /** Begins pre-generating real chunks for a modular {@link TrainPlan} before dispatch finishes. */
     public static void beginForModularPlan(ServerLevel railwayLevel, TrainData data, TrainPlan plan, long rawSeed) {
-        if (!Yard.railway(railwayLevel)) return;
+        if (railwayLevel.dimension() != Level.OVERWORLD) return;
         boolean dual = ServerConfig.isSceneryDualTrackPassing();
         TrainEnvelope envelope = TrainEnvelope.fromPlan(data, plan, dual);
         long resolvedSeed = ServerConfig.resolveScenerySeed(rawSeed);
@@ -110,7 +109,7 @@ public final class SceneryWorldService {
 
     /** Begins or updates real-chunk scenery for an assembled {@link TrainRun} preserving its pre-generation seed. */
     public static void beginForModularRun(ServerLevel railwayLevel, TrainRun run, long preferredRawSeed) {
-        if (!Yard.railway(railwayLevel)) return;
+        if (railwayLevel.dimension() != Level.OVERWORLD) return;
         boolean dual = ServerConfig.isSceneryDualTrackPassing();
         TrainEnvelope envelope = TrainEnvelope.fromCars(run.cars().isEmpty()
                 ? BlockPos.ZERO : run.view(railwayLevel).origin(), run.cars(), dual, run.sceneryBounds());
@@ -129,16 +128,6 @@ public final class SceneryWorldService {
                 : (run.view(railwayLevel).run().getMostSignificantBits()
                         ^ run.view(railwayLevel).run().getLeastSignificantBits());
         beginForModularRun(railwayLevel, run, fallbackSeed);
-    }
-
-    /** Begins pre-generating real chunks for a legacy (non-modular) train round before boarding completes. */
-    public static void beginForLegacyRound(ServerLevel overworld) {
-        boolean dual = ServerConfig.isSceneryDualTrackPassing();
-        TrainEnvelope envelope = TrainEnvelope.fromLegacyMap(overworld.getData(ModAttachments.MAP_VARIABLES), dual);
-        long resolvedSeed = ServerConfig.resolveScenerySeed(overworld.random.nextLong());
-        float tunnelProb = ServerConfig.getSceneryTunnelProbability();
-        overworld.getData(ModAttachments.TRAIN_STATE).setLandscapeSeed(resolvedSeed);
-        startSession(overworld, resolvedSeed, tunnelProb, envelope, false, 0);
     }
 
     /** True once all 7 segments of the active session on {@code railwayLevel} have finished generating in {@code appletrain:scenery}. */
@@ -303,7 +292,7 @@ public final class SceneryWorldService {
     }
 
     private static void onLevelTick(LevelTickEvent.Post event) {
-        if (!(event.getLevel() instanceof ServerLevel level) || !Yard.railway(level)) {
+        if (!(event.getLevel() instanceof ServerLevel level) || level.dimension() != Level.OVERWORLD) {
             return;
         }
         LevelSession session = SESSIONS.get(level.dimension());
@@ -311,10 +300,6 @@ public final class SceneryWorldService {
             TrainRun activeRun = TrainService.active(level);
             if (activeRun != null) {
                 beginForModularRun(level, activeRun);
-                session = SESSIONS.get(level.dimension());
-            } else if (level.dimension() == Level.OVERWORLD
-                    && level.getData(ModAttachments.GAME_STATE).isRunning()) {
-                beginForLegacyRound(level);
                 session = SESSIONS.get(level.dimension());
             }
             if (session == null) return;
@@ -415,8 +400,8 @@ public final class SceneryWorldService {
     private static int cmdPreview(CommandSourceStack source, long requestedSeed, float tunnelProb, int speedKmh) {
         ServerPlayer player = source.getPlayer();
         ServerLevel level = source.getLevel();
-        if (!Yard.railway(level)) {
-            source.sendFailure(Component.literal("请在主世界或试跑线执行地形预览，或使用 /appletrain:scenery visit 进入实体地形维度查看"));
+        if (level.dimension() != Level.OVERWORLD) {
+            source.sendFailure(Component.literal("请在主世界执行地形预览，或使用 /appletrain:scenery visit 进入实体地形维度查看"));
             return 0;
         }
         TrainRun activeRun = TrainService.active(level);

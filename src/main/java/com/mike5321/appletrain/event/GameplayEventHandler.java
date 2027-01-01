@@ -4,7 +4,6 @@ import com.mike5321.appletrain.api.event.AllowPlayerPunchingEvent;
 import com.mike5321.appletrain.game.GameConstants;
 import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.game.PassengerInventory;
-import com.mike5321.appletrain.game.gamemode.JourneyGameMode;
 import com.mike5321.appletrain.registry.ModDataComponents;
 import com.mike5321.appletrain.registry.ModItemTags;
 import com.mike5321.appletrain.registry.ModItems;
@@ -29,7 +28,6 @@ import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.util.TriState;
 import net.neoforged.neoforge.event.EventHooks;
 import net.neoforged.neoforge.event.ServerChatEvent;
-import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 import net.neoforged.neoforge.event.entity.item.ItemTossEvent;
 import net.neoforged.neoforge.event.entity.living.LivingEntityUseItemEvent;
 import net.neoforged.neoforge.event.entity.living.LivingSwapItemsEvent;
@@ -61,11 +59,6 @@ public final class GameplayEventHandler {
     }
 
     public static void register() {
-        NeoForge.EVENT_BUS.addListener((EntityJoinLevelEvent event) -> {
-            if (!event.getLevel().isClientSide && !event.loadedFromDisk()) {
-                GameFunctions.markRoundEntity(event.getEntity());
-            }
-        });
         NeoForge.EVENT_BUS.addListener(GameplayEventHandler::onAttackEntity);
         NeoForge.EVENT_BUS.addListener(GameplayEventHandler::onItemUseFinish);
         NeoForge.EVENT_BUS.addListener(GameplayEventHandler::onItemEntityPickupPre);
@@ -172,7 +165,7 @@ public final class GameplayEventHandler {
         }
 
         GameState gameState = player.level().getData(ModAttachments.GAME_STATE);
-        boolean canPickUpGun = (gameState.isInnocent(player) || gameState.journey().people().contains(player.getUUID()))
+        boolean canPickUpGun = (!gameState.isRunning() || gameState.getRole(player) != null)
                 && !player.equals(itemEntity.getOwner())
                 && !player.getInventory().contains(stack -> stack.is(ModItemTags.GUNS));
         if (!canPickUpGun) {
@@ -219,9 +212,6 @@ public final class GameplayEventHandler {
 
     private static void onPlayerLoggedOut(final PlayerEvent.PlayerLoggedOutEvent event) {
         cancelBedPoison(event.getEntity().getUUID());
-        if (event.getEntity() instanceof ServerPlayer p) {
-            p.serverLevel().getData(ModAttachments.GAME_STATE).journey().disconnect(p.getUUID());
-        }
     }
 
     private static void onServerStopping(final ServerStoppingEvent event) {
@@ -292,12 +282,6 @@ public final class GameplayEventHandler {
         Player player = event.getEntity();
         if (GameFunctions.isPlayerDowned(player)) {
             event.setCancellationResult(InteractionResult.FAIL);
-            event.setCanceled(true);
-            return;
-        }
-        if (event.getHand() == InteractionHand.MAIN_HAND && player instanceof ServerPlayer actor
-                && event.getTarget() instanceof ServerPlayer target && JourneyGameMode.interact(actor, target)) {
-            event.setCancellationResult(InteractionResult.SUCCESS);
             event.setCanceled(true);
             return;
         }

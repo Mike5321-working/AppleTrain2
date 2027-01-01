@@ -11,7 +11,6 @@ import com.mike5321.appletrain.state.world.GameState;
 import com.mike5321.appletrain.state.world.GameTimeState;
 import com.mike5321.appletrain.state.world.HeatSources;
 import com.mike5321.appletrain.state.world.MapVariablesState;
-import com.mike5321.appletrain.state.world.RoundEndState;
 import com.mike5321.appletrain.state.world.TelephoneExchange;
 import com.mike5321.appletrain.state.world.RoomTrunks;
 import com.mike5321.appletrain.state.world.TrainState;
@@ -56,9 +55,6 @@ public final class ModAttachments {
 
     public static final DeferredHolder<AttachmentType<?>, AttachmentType<AutoStartState>> AUTO_START =
             ATTACHMENT_TYPES.register("auto_start", () -> AttachmentType.serializable(holder -> new AutoStartState(requireLevel(holder))).build());
-
-    public static final DeferredHolder<AttachmentType<?>, AttachmentType<RoundEndState>> ROUND_END =
-            ATTACHMENT_TYPES.register("round_end", () -> AttachmentType.serializable(holder -> new RoundEndState(requireLevel(holder))).build());
 
     public static final DeferredHolder<AttachmentType<?>, AttachmentType<RoomTrunks>> TRUNKS =
             ATTACHMENT_TYPES.register("trunks", () -> AttachmentType.serializable(holder -> new RoomTrunks(requireLevel(holder))).build());
