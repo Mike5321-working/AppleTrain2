@@ -2,6 +2,7 @@ package com.mike5321.appletrain.game;
 
 import com.google.common.collect.Lists;
 import com.mike5321.appletrain.AppleTrainMod;
+import com.mike5321.appletrain.game.story.StoryBook.Rehearsal;
 import com.mike5321.appletrain.api.GameMode;
 import com.mike5321.appletrain.api.MapEffect;
 import com.mike5321.appletrain.api.ModGameModes;
@@ -76,17 +77,21 @@ public final class GameFunctions {
     }
 
     public static void startGame(@NotNull ServerLevel level, @NotNull GameMode gameMode, @NotNull MapEffect mapEffect, int timeTicks) {
-        startGame(level, gameMode, mapEffect, timeTicks, false);
+        startGame(level, gameMode, mapEffect, timeTicks, null);
     }
 
     public static boolean startRehearsal(ServerLevel level) {
+        return startRehearsal(level, new Rehearsal(0,1));
+    }
+
+    public static boolean startRehearsal(ServerLevel level, Rehearsal trial) {
         if (level.getData(ModAttachments.GAME_STATE).getGameStatus() != GameState.GameStatus.INACTIVE ||
-                getReadyPlayerCount(level) != 4) return false;
-        startGame(level, ModGameModes.JOURNEY, ModMapEffects.HARPY_EXPRESS_NIGHT, GameConstants.getInTicks(10, 0), true);
+                getReadyPlayerCount(level) != trial.cast().size()) return false;
+        startGame(level, ModGameModes.JOURNEY, ModMapEffects.HARPY_EXPRESS_NIGHT, GameConstants.getInTicks(10, 0), trial);
         return true;
     }
 
-    private static void startGame(ServerLevel level, GameMode gameMode, MapEffect mapEffect, int timeTicks, boolean rehearsal) {
+    private static void startGame(ServerLevel level, GameMode gameMode, MapEffect mapEffect, int timeTicks, @Nullable Rehearsal rehearsal) {
         GameState game = level.getData(ModAttachments.GAME_STATE);
 
         int playerCount = getReadyPlayerCount(level);
@@ -102,7 +107,7 @@ public final class GameFunctions {
         level.getData(ModAttachments.GAME_TIME).setResetTime(timeTicks);
 
         level.getData(ModAttachments.JOURNEY).requestRehearsal(rehearsal);
-        if (rehearsal ? playerCount == 4 : playerCount >= gameMode.minPlayerCount) {
+        if (rehearsal != null ? playerCount == rehearsal.cast().size() : playerCount >= gameMode.minPlayerCount) {
             game.setGameStatus(GameState.GameStatus.STARTING);
         } else {
             for (ServerPlayer player : level.players()) {
@@ -120,11 +125,11 @@ public final class GameFunctions {
         List<ServerPlayer> readyPlayers = getReadyPlayerList(serverLevel);
 
         var journey = serverLevel.getData(ModAttachments.JOURNEY);
-        if (gameState.getGameMode() == ModGameModes.JOURNEY && (journey.rehearsalRequested()
-                ? readyPlayers.size() != 4 : readyPlayers.size() < 6 || readyPlayers.size() > 40)) {
-            if (journey.rehearsalRequested()) {
-                journey.requestRehearsal(false);
-                for (var p : serverLevel.players()) p.sendSystemMessage(Component.literal("准备人数变化，四人试演已取消。"));
+        if (gameState.getGameMode() == ModGameModes.JOURNEY && (journey.requested() != null
+                ? readyPlayers.size() != journey.requested().cast().size() : readyPlayers.size() < 6 || readyPlayers.size() > 40)) {
+            if (journey.requested() != null) {
+                journey.requestRehearsal(null);
+                for (var p : serverLevel.players()) p.sendSystemMessage(Component.literal("准备人数变化，单案试演已取消。"));
             }
             gameState.setGameStatus(GameState.GameStatus.INACTIVE);
             return;

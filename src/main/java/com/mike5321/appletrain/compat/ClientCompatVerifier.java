@@ -23,6 +23,8 @@ import net.irisshaders.iris.pipeline.transform.transformer.SodiumTransformer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.fml.loading.FMLLoader;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.common.NeoForge;
 import org.lwjgl.opengl.GL20C;
 
 import java.util.Map;
@@ -43,6 +45,17 @@ public final class ClientCompatVerifier {
         if (!Boolean.getBoolean(VERIFY_PROPERTY)) {
             return;
         }
+        // Font splitting allocates glyph textures. Wait until the initial resource
+        // reload is over before exercising widgets and closing the test client.
+        NeoForge.EVENT_BUS.addListener(ClientCompatVerifier::verifyAfterLoading);
+    }
+
+    private static boolean checked;
+
+    private static void verifyAfterLoading(ClientTickEvent.Post event) {
+        Minecraft client = Minecraft.getInstance();
+        if (checked || client.getOverlay() != null || client.screen == null) return;
+        checked = true;
         var modList = FMLLoader.getLoadingModList();
         boolean sodiumLoaded = modList != null && modList.getModFileById("sodium") != null;
         boolean irisLoaded = modList != null && modList.getModFileById("iris") != null;
@@ -86,9 +99,11 @@ public final class ClientCompatVerifier {
     private static void verifyStoryControls() {
         CompoundTag previous = ClientStateCache.story;
         try {
-            for (boolean rehearsal : new boolean[]{false, true}) {
+            for (boolean rehearsal : new boolean[]{false, true}) for (boolean scripted : new boolean[]{false,true}) {
+                String actionTab = scripted ? "职业行动" : "寻亲行动";
                 var card = new CompoundTag();
                 var scene = new CompoundTag();
+                if (scripted) scene.putString("history", "test");
                 scene.putInt("count", 4);
                 for (int i = 0; i < 4; i++) scene.putString("label" + i, "action" + i);
                 card.put("case", scene);
@@ -96,7 +111,7 @@ public final class ClientCompatVerifier {
                 ClientStateCache.story = card;
                 var screen = new StoryScreen();
                 screen.init(Minecraft.getInstance(), 320, 240);
-                var tab = storyButton(screen, "寻亲行动");
+                var tab = storyButton(screen, actionTab);
                 if (!tab.active) throw new AssertionError("Occupation tab unavailable");
                 tab.onPress();
                 if (!storyButton(screen, rehearsal ? "试演结局" : "故交与行动").active)
@@ -106,13 +121,24 @@ public final class ClientCompatVerifier {
                     if (!action.active || action.getY() + action.getHeight() > 240 || action.getX() + action.getWidth() > 320)
                         throw new AssertionError("Action not accessible");
                 }
+                if (scripted) {
+                    storyButton(screen,"往来").onPress();
+                    storyButton(screen,"下一页");
+                    ClientStateCache.story = card.copy();
+                    ClientStateCache.story.putString("question", "test");
+                    ClientStateCache.story.putString("slow","stop");
+                    ClientStateCache.story.putString("go","go");
+                    screen.tick();
+                    storyButton(screen,"stop  +1");
+                    storyButton(screen,"go  +0");
+                }
                 ClientStateCache.story = card.copy();
                 ClientStateCache.story.putBoolean("finished", true);
                 screen.tick();
-                storyButton(screen, "寻亲行动").onPress();
-                if (screen.children().size() != (rehearsal ? 3 : 4)) throw new AssertionError("Post-game action visible");
+                storyButton(screen, actionTab).onPress();
+                if (screen.children().size() != (rehearsal ? 3 : 4) + (scripted ? 1 : 0)) throw new AssertionError("Post-game action visible");
             }
-            AppleTrainMod.LOGGER.info("[CompatVerify] Story controls passed (journey + rehearsal)");
+            AppleTrainMod.LOGGER.info("[CompatVerify] Story controls passed (journey, rehearsal, occupation actions, history, polls)");
         } finally {
             ClientStateCache.story = previous;
         }

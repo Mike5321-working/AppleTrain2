@@ -73,6 +73,10 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 import java.util.HashSet;
+import java.util.Map;
+import java.util.TreeMap;
+import com.mike5321.appletrain.game.story.JourneyState;
+import com.mike5321.appletrain.game.story.StoryBook;
 import java.util.UUID;
 
 /**
@@ -659,7 +663,7 @@ public final class Phase5MultiplayerGameTests {
                 var peer=byId.get(card.target());
                 var friend=byId.get(card.friend());
                 if (chapter == 0) {
-                    helper.assertFalse(trip.view(byId.get(5).getUUID()).contains("case"), "Only the four actors see the story");
+                    helper.assertTrue(trip.view(byId.get(5).getUUID()).getCompound("case").contains("history"), "Photographer gets a separate case");
                     helper.assertFalse(trip.act(byId.get(5), "diner"), "Outsider cannot issue invitation");
                     trip.meet(me,byId.get(3),false);
                     trip.meet(byId.get(3),me,false);
@@ -677,6 +681,10 @@ public final class Phase5MultiplayerGameTests {
                             && trip.act(peer,"family") && trip.act(peer,"safe") && trip.act(me,"respect"),
                             "Complete private reunion and publication instruction");
                 }
+                var scripted = new TreeMap<>(byId);
+                if (chapter==0) scripted.keySet().removeIf(n -> n <= 4);
+                startStories(helper,trip,scripted,false);
+                progressStories(helper,trip,scripted,false,me);
                 helper.assertTrue(trip.view(id).getInt("score")==2,"Personal goal and contact");
                 if (chapter==0) {
                     int index=players.indexOf(me);
@@ -698,7 +706,7 @@ public final class Phase5MultiplayerGameTests {
                 for (int i=1;i<=3;i++) {
                     time.setTime(12000-i*2400);
                     trip.tick(level);
-                    helper.assertTrue(trip.view(id).contains("question"),"Poll opens");
+                    helper.assertTrue(trip.view(id).contains("question") && trip.view(id).contains("reports"),"Poll opens with public reports");
                     for (var client : clients) {
                         var uuid=client.player().getUUID();
                         helper.assertTrue(trip.view(uuid).getInt("weight") == (trip.card(uuid).scene()==9+i ? 2 : 1),"Correct incident weight");
@@ -709,6 +717,8 @@ public final class Phase5MultiplayerGameTests {
                     trip.tick(level);
                     helper.assertTrue(trip.delays()==i && train.getSpeed()<130,"Slow or stop train");
                 }
+                progressStories(helper,trip,scripted,false,null);
+                assertResolved(helper,trip,scripted);
                 for (int i=0;i<300;i++) trip.tick(level);
                 helper.assertTrue(train.getSpeed()==130,"Temporary event restores speed");
                 if (chapter == 0) {
@@ -873,8 +883,143 @@ public final class Phase5MultiplayerGameTests {
             vars.setReadyArea(ready);
             vars.setPlayAreaOffset(offset);
             vars.setSpawnPos(spawn);
-            trip.requestRehearsal(false);
+            trip.requestRehearsal(null);
             trip.setNext(original);
+        }
+    }
+    private static void startStories(GameTestHelper helper, JourneyState trip, Map<Integer,ServerPlayer> cast, boolean alternate) {
+        var players = List.copyOf(cast.values());
+        for (var p : players) {
+            var view = trip.view(p.getUUID()).getCompound("case");
+            helper.assertTrue(view.getInt("count") > 0, "Every profession can initiate");
+            String key = view.getString("cmd" + (alternate ? view.getInt("count")-1 : 0));
+            var wrong = players.getFirst() == p ? players.getLast() : players.getFirst();
+            helper.assertFalse(trip.act(wrong,key), "Other roles cannot submit a statement");
+            helper.assertTrue(trip.act(p,key) && !trip.act(p,key), "Action allowed only once");
+            helper.assertFalse(trip.view(p.getUUID()).getBoolean("personal"), "Statement alone is not a decision");
+        }
+        for (var a : players) for (var b : players) {
+            var card = trip.card(a.getUUID());
+            var other = trip.card(b.getUUID());
+            if (card.scene() == other.scene() && card.id() < other.id()) witness(a,b);
+        }
+    }
+
+    private static void progressStories(GameTestHelper helper, JourneyState trip, Map<Integer,ServerPlayer> cast,
+                                        boolean alternate, ServerPlayer outside) {
+        for (int pass = 0; pass < 20; pass++) {
+            boolean changed = false;
+            for (var p : cast.values()) {
+                var view = trip.view(p.getUUID()).getCompound("case");
+                String hint = view.getString("next");
+                if (hint.contains("案外乘客") || hint.contains("同案人再互点")) {
+                    var other = outside != null ? outside : cast.values().stream().filter(q -> q != p).findFirst().orElseThrow();
+                    witness(p,other);
+                    changed = true;
+                    view = trip.view(p.getUUID()).getCompound("case");
+                }
+                int size = view.getInt("count");
+                if (size == 0) continue;
+                helper.assertTrue(size<=4, "Choices fit screen");
+                String key = view.getString("cmd"+(alternate ? size-1 : 0));
+                helper.assertTrue(!key.endsWith("seal") && trip.act(p,key), "Unlocked choice "+key);
+                changed = true;
+            }
+            if (!changed) return;
+        }
+        helper.fail("No stable stopping point");
+    }
+
+    private static void assertResolved(GameTestHelper helper, JourneyState trip, Map<Integer,ServerPlayer> cast) {
+        cast.forEach((id,p) -> {
+            var view = trip.view(p.getUUID());
+            var scene = view.getCompound("case");
+            helper.assertTrue(view.getBoolean("personal") && !scene.getString("outcome").isEmpty()
+                    && scene.getInt("count")==0, "Blocked: "+view.getString("title")+" #"+id+" "+scene.getString("next"));
+        });
+    }
+
+    @GameTest(template = "empty", batch = "baiyu_all_cases", timeoutTicks = 600)
+    public static void allScriptedCasesAndBothPollResults(GameTestHelper helper) throws Exception {
+        var level = helper.getLevel();
+        var game = level.getData(ModAttachments.GAME_STATE);
+        var trip = level.getData(ModAttachments.JOURNEY);
+        var time = level.getData(ModAttachments.GAME_TIME);
+        var vars = level.getData(ModAttachments.MAP_VARIABLES);
+        var ready = vars.getReadyArea();
+        var at = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(2, 3, 2)));
+        var clients = new ArrayList<TestClient>();
+        int next = trip.nextChapter();
+        int completed = 0;
+        try {
+            vars.setReadyArea(new AABB(at.subtract(2, 1, 2), at.add(2, 3, 2)));
+            for (int i=0; i<4; i++) clients.add(connectTestClient(level,"Actor"+i,at,GameType.ADVENTURE));
+            for (int chapter=0; chapter<3; chapter++) for (int scene=1; scene<=12; scene++) {
+                if (chapter==0 && scene==1) continue;
+                var trial = new StoryBook.Rehearsal(chapter,scene);
+                for (boolean alternate : new boolean[]{false,true}) {
+                    var players = clients.stream().limit(trial.cast().size()).map(TestClient::player).toList();
+                    for (var c : clients) {
+                        var p = c.player();
+                        p.getInventory().clearContent();
+                        p.teleportTo(at.x+(players.contains(p)?0:12),at.y,at.z);
+                        c.clearOutbound();
+                    }
+                    var command = "appletrain:story rehearsal "+trial.code();
+                    helper.assertTrue(level.getServer().getCommands().getDispatcher().execute(command,
+                            level.getServer().createCommandSourceStack())==1,command);
+                    time.setTime(12000);
+                    game.setGameStatus(GameState.GameStatus.ACTIVE);
+                    ModGameModes.JOURNEY.initializeGame(level,game,players);
+                    var cast = new TreeMap<Integer,ServerPlayer>();
+                    for (var p : players) cast.put(trip.card(p.getUUID()).id(),p);
+                    helper.assertTrue(trip.chapter()==chapter && trip.nextChapter()==next && trip.rehearsal()
+                            && cast.size()==trial.cast().size(),"Correct cast "+trial.code());
+                    startStories(helper,trip,cast,alternate);
+                    if (trial.code().equals("A04") && !alternate) {
+                        helper.assertFalse(trip.act(cast.get(15),"A04_15b_2"),"No ticket holder disclosure without consent");
+                        helper.assertFalse(trip.view(cast.get(13).getUUID()).getCompound("case")
+                                .getString("history").contains("只准说座位"),"Private request stays with the ticket clerk");
+                    }
+                    if (trial.code().equals("C02") && alternate)
+                        helper.assertFalse(trip.act(cast.get(5),"C02_5b_1"),"Both people must agree to split records");
+                    if (trial.code().equals("B02") && !alternate)
+                        helper.assertFalse(trip.act(cast.get(5),"B02_5b_1"),"Cannot inherit before hearing the terms");
+                    var before = trip.view(players.getFirst().getUUID());
+                    var saved = trip.serializeNBT(level.registryAccess());
+                    trip.deserializeNBT(level.registryAccess(),saved);
+                    helper.assertTrue(before.equals(trip.view(players.getFirst().getUUID())), "Restored choices and meetings");
+                    progressStories(helper,trip,cast,alternate,null);
+                    if (scene>=10 || trial.code().equals("A02")) {
+                        trip.tick(level);
+                        for (var p : players) {
+                            helper.assertTrue(trip.view(p.getUUID()).contains("question"),"Trial vote "+trial.code());
+                            trip.vote(p,alternate);
+                        }
+                        trip.tick(level);
+                        helper.assertTrue(trip.delays()==(alternate?1:0),"Trial delay");
+                        progressStories(helper,trip,cast,alternate,null);
+                    }
+                    assertResolved(helper,trip,cast);
+                    trip.tick(level);
+                    for (var p : players) {
+                        var view = trip.view(p.getUUID());
+                        helper.assertTrue(view.getBoolean("finished") && view.getBoolean("success")
+                                && view.getInt("score")==1,"Rehearsal only counts personal ending");
+                        completed++;
+                    }
+                    game.clearRoleMap();
+                    game.setGameStatus(GameState.GameStatus.INACTIVE);
+                }
+            }
+            helper.assertTrue(completed==232,"Both runs for all 116 roles");
+            helper.succeed();
+        } finally {
+            disconnectTestClients(level,clients);
+            resetWorldState(level);
+            vars.setReadyArea(ready);
+            trip.setNext(next);
+            trip.requestRehearsal(null);
         }
     }
 }

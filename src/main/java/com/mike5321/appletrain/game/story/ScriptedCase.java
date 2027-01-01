@@ -1,0 +1,275 @@
+package com.mike5321.appletrain.game.story;
+
+import com.google.gson.Gson;
+import com.google.gson.reflect.TypeToken;
+import net.minecraft.nbt.CompoundTag;
+
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+
+/** An ordered set of individual decisions, with explicit recipients and inter-player dependencies.
+ * Only authorised text is projected into a player's view. A reference to an absent actor never
+ * satisfies an authorisation check, even if their absence lets a dependent step proceed.
+ */
+final class ScriptedCase implements PersonalTask {
+    private record Option(String label, Map<String,Integer> when, boolean unsigned) {}
+    private record Step(String id, int actor, List<Integer> readers, boolean report,
+                        List<Integer> meet, List<String> after, boolean witness, boolean poll,
+                        String prompt, List<Option> choices) {}
+    private static final Map<String,List<Step>> SCRIPTS = load();
+
+    private static Map<String,List<Step>> load() {
+        try (var input = ScriptedCase.class.getResourceAsStream("/data/appletrain/story/episodes.json");
+             var reader = new InputStreamReader(Objects.requireNonNull(input), StandardCharsets.UTF_8)) {
+            Map<String,List<Step>> scripts = new Gson().fromJson(reader, new TypeToken<Map<String,List<Step>>>() {});
+            for (var ch : StoryBook.BOOK.chapters()) {
+                for (int scene = 1; scene <= 12; scene++) {
+                    String name = code(ch, scene);
+                    if (name.equals("A01")) continue;
+                    List<Step> script = Objects.requireNonNull(scripts.get(name), name);
+                    Map<String,Step> seen = new HashMap<>();
+                    for (Step s : script) {
+                        if (ch.card(s.actor).scene() != scene || s.choices.isEmpty() || s.choices.size()>4
+                                || !s.id.startsWith(Integer.toString(s.actor)) || seen.containsKey(s.id))
+                            throw new IllegalStateException("Bad step " + name + s.id);
+                        for (int other : s.meet) if (ch.card(other).scene() != scene || other == s.actor)
+                            throw new IllegalStateException("Bad meeting " + name + s.id);
+                        for (int other : s.readers) if (ch.card(other).scene() != scene)
+                            throw new IllegalStateException("Bad recipient " + name + s.id);
+                        for (String ref : s.after) {
+                            Step previous = seen.get(ref);
+                            if (previous == null || !previous.readers.contains(s.actor))
+                                throw new IllegalStateException("Hidden prerequisite " + name + s.id + ref);
+                        }
+                        for (Option choice : s.choices) for (var when : choice.when.entrySet()) {
+                            String key = when.getKey();
+                            if (key.equals("poll") || key.equals("witness")) continue;
+                            Step prior = seen.get(key);
+                            if (prior == null || (prior.actor != s.actor && !s.after.contains(key))
+                                    || when.getValue() < 1 || when.getValue() > prior.choices.size())
+                                throw new IllegalStateException("Bad branch " + name + s.id + key);
+                        }
+                        seen.put(s.id,s);
+                    }
+                    for (var c : ch.cards()) if (c.scene() == scene && script.stream().filter(s -> s.actor == c.id()).count() < 2)
+                        throw new IllegalStateException("Incomplete role " + name + c.id());
+                }
+            }
+            return scripts;
+        } catch (Exception ex) {
+            throw new IllegalStateException("Cannot load occupation scripts", ex);
+        }
+    }
+
+    private static String code(StoryBook.Chapter ch, int scene) {
+        return ch.code() + (scene < 10 ? "0" : "") + scene;
+    }
+
+    private final StoryBook.Chapter chapter;
+    private final String code;
+    private final int poll;
+    private final boolean rehearsal;
+    private final List<Step> script;
+    private final Map<Integer,List<Step>> paths = new LinkedHashMap<>();
+    private final Map<Integer,Set<Integer>> contacts = new HashMap<>();
+    private final Map<String,Step> byKey = new HashMap<>();
+    private final Map<String,Integer> answers = new LinkedHashMap<>();
+    private final Set<Integer> pairs = new HashSet<>(), witnessed = new HashSet<>(), sealed = new HashSet<>();
+    private int vote;
+
+    ScriptedCase(StoryBook.Chapter ch, int scene, List<Integer> roles, boolean rehearsal) {
+        this.chapter = ch;
+        this.code = code(ch, scene);
+        this.poll = scene >= 10 ? scene - 9 : code.equals("A02") ? 1 : 0;
+        this.rehearsal = rehearsal;
+        this.script = SCRIPTS.get(code);
+        for (int id : roles) {
+            paths.put(id, script.stream().filter(s -> s.actor == id).toList());
+            contacts.put(id, new TreeSet<>());
+        }
+        for (Step s : script) {
+            byKey.put(s.id, s);
+            if (!includes(s.actor)) continue;
+            for (int peer : s.meet) if (includes(peer)) {
+                contacts.get(s.actor).add(peer);
+                contacts.get(peer).add(s.actor);
+            }
+        }
+    }
+
+    @Override public boolean includes(int card) { return paths.containsKey(card); }
+    private String job(int id) { return chapter.card(id).job(); }
+    private static int pair(int a, int b) { return Math.min(a,b) * 100 + Math.max(a,b); }
+    private boolean started(int id) { return answers.containsKey(paths.get(id).getFirst().id); }
+    private Step next(int id) {
+        if (sealed.contains(id)) return null;
+        for (Step step : paths.get(id)) if (!answers.containsKey(step.id)) return step;
+        return null;
+    }
+
+    boolean needsWitness(int id) {
+        Step s = next(id);
+        return s != null && !witnessed.contains(id) && (s.witness ||
+                s.choices.stream().anyMatch(o -> o.when.containsKey("witness")));
+    }
+    boolean witness(int id) { return needsWitness(id) && witnessed.add(id); }
+
+    @Override public boolean meet(int a, int b) {
+        if (!includes(a) || !includes(b) || !started(a) || !started(b)) return false;
+        boolean changed = contacts.get(a).contains(b) && pairs.add(pair(a,b));
+        // A small rehearsal has no passengers outside the cast. A new handshake can attest.
+        if (rehearsal && !changed) changed = witness(a) | witness(b);
+        return changed;
+    }
+
+    private boolean allowed(int id, Option choice) {
+        for (var pre : choice.when.entrySet()) {
+            int answer = switch (pre.getKey()) {
+                case "poll" -> vote;
+                case "witness" -> witnessed.contains(id) ? 1 : 0;
+                default -> answers.getOrDefault(pre.getKey(),0);
+            };
+            if (answer != pre.getValue()) return false;
+        }
+        return true;
+    }
+
+    private String waiting(Step s) {
+        int id = s.actor;
+        // A role cannot leave while someone else's required meeting with it is outstanding.
+        var expected = s == paths.get(id).getLast() ? contacts.get(id) : s.meet;
+        List<String> missing = new ArrayList<>();
+        for (int peer : expected) if (includes(peer) && !pairs.contains(pair(id,peer)))
+            missing.add(job(peer) + (started(peer) ? "" : "（未发起）"));
+        if (!missing.isEmpty()) return "双方先提交首条行动，再互点见证 · " + String.join("、",missing);
+        for (String ref : s.after) {
+            Step source = byKey.get(ref);
+            if (includes(source.actor) && !answers.containsKey(ref)) return "等待" + job(source.actor) + "的答复。";
+        }
+        if (s.witness && !witnessed.contains(id)) return witnessHint();
+        if (s.poll && vote == 0) return "等待「" + chapter.events().get(poll-1).title() + "」表决，结果将决定下一步。";
+        return "";
+    }
+
+    private String witnessHint() {
+        return rehearsal ? "试演时与同案人再互点一次见证。" : "请与一位案外乘客互点见证，不占故交名额。";
+    }
+
+    @Override public Prompt prompt(int id, boolean late) {
+        Prompt p = new Prompt();
+        Step s = next(id);
+        if (s == null) {
+            p.hint("已收尾。往来页可回看获准分享的答复。");
+            return p;
+        }
+        String wait = waiting(s);
+        String prefix = code + "_" + s.id + "_";
+        if (!wait.isEmpty()) {
+            p.hint(wait);
+            if (late && started(id) && !(s.poll && vote == 0))
+                p.add(prefix+"seal", "留存未决，不代签", () -> sealed.add(id));
+            return p;
+        }
+        String audience = s.report ? "行车意见可公开。" : "";
+        p.hint(audience + s.prompt + (needsWitness(id) ? witnessHint() : ""));
+        for (int i=0; i<s.choices.size(); i++) {
+            Option option = s.choices.get(i);
+            int value = i+1;
+            if (allowed(id,option)) p.add(prefix+value,option.label,() -> answers.put(s.id,value));
+        }
+        return p;
+    }
+
+    private String label(Step step) { return step.choices.get(answers.get(step.id)-1).label; }
+
+    @Override public String outcome(int id) {
+        if (sealed.contains(id)) return "留存未决，未替他人授权";
+        Step end = paths.get(id).getLast();
+        return answers.containsKey(end.id) ? label(end) : "";
+    }
+
+    private String voteLine() {
+        if (vote == 0) return "";
+        var ev = chapter.events().get(poll-1);
+        return ev.title()+" · "+(vote == 1 ? ev.slow() : ev.go());
+    }
+    private List<String> history(int id) {
+        List<String> lines = new ArrayList<>();
+        for (String key : answers.keySet()) {
+            Step s = byKey.get(key);
+            if (s.actor != id && !s.readers.contains(id)) continue;
+            Option choice = s.choices.get(answers.get(key)-1);
+            String sender = s.actor == id ? "我" : choice.unsigned ? "未署名" : job(s.actor);
+            lines.add(sender + " · " + choice.label);
+        }
+        if (witnessed.contains(id)) lines.add("已取得额外见证");
+        if (vote != 0) lines.add(voteLine());
+        return lines;
+    }
+    @Override public String status(int id) {
+        List<Step> actions = paths.get(id);
+        long done = actions.stream().filter(s -> answers.containsKey(s.id)).count();
+        var lines = history(id);
+        String recent = lines.isEmpty() ? "先选自己的行动，再与指定乘客见证。"
+                : String.join("\n",lines.subList(Math.max(0,lines.size()-2),lines.size()));
+        return "行动 " + done + "/" + actions.size() + "　" + code + "\n" + recent;
+    }
+
+    @Override public CompoundTag view(int id, boolean late, boolean finished) {
+        CompoundTag view = PersonalTask.super.view(id,late,finished);
+        view.putString("page","职业行动");
+        var log = history(id);
+        for (int peer : contacts.get(id)) {
+            if (pairs.contains(pair(id,peer))) log.add("已会面 · " + job(peer));
+        }
+        view.putString("history",String.join("\n",log));
+        Step step = next(id);
+        if (step != null && !finished) {
+            String audience = String.join("、",step.readers.stream().filter(this::includes).map(this::job).toList());
+            view.putString("readers", step.report ? "行车建议 · 可公开" :
+                    audience.isEmpty() ? "收件人缺席 · 仅自存" : "告知 · " + audience);
+        }
+        return view;
+    }
+
+    int poll() { return poll; }
+    void resolve(int number, boolean slow) { if (number == poll && vote == 0) vote = slow ? 1 : 2; }
+    boolean readyToVote() {
+        // The apprentice waits for the photographer's vote-dependent decision (A02).
+        // Followers of that decision must not themselves be required to reach a poll.
+        return poll > 0 && paths.keySet().stream().allMatch(this::started)
+                && script.stream().filter(s -> s.report && includes(s.actor)).allMatch(s -> answers.containsKey(s.id))
+                && paths.keySet().stream().map(this::next).anyMatch(s -> s != null && s.poll);
+    }
+    String reports() {
+        List<String> lines = new ArrayList<>();
+        for (Step step : script) if (step.report && answers.containsKey(step.id))
+            lines.add(job(step.actor)+" · "+label(step));
+        return String.join("\n",lines);
+    }
+
+    @Override public CompoundTag save() {
+        var tag = new CompoundTag();
+        tag.putInt("vote",vote);
+        tag.putIntArray("pairs",new ArrayList<>(pairs));
+        tag.putIntArray("witnessed",new ArrayList<>(witnessed));
+        tag.putIntArray("sealed",new ArrayList<>(sealed));
+        // The key list preserves delivery order for the private history.
+        tag.putString("order",String.join(",",answers.keySet()));
+        answers.forEach(tag::putInt);
+        return tag;
+    }
+
+    void restore(CompoundTag tag) {
+        vote = tag.getInt("vote");
+        for (int i : tag.getIntArray("pairs")) pairs.add(i);
+        for (int i : tag.getIntArray("witnessed")) witnessed.add(i);
+        for (int i : tag.getIntArray("sealed")) sealed.add(i);
+        for (String key : tag.getString("order").split(",")) {
+            Step s = byKey.get(key);
+            int value = tag.getInt(key);
+            if (s != null && includes(s.actor) && value > 0 && value <= s.choices.size()) answers.put(key,value);
+        }
+    }
+}

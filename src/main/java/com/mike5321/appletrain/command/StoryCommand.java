@@ -1,6 +1,7 @@
 package com.mike5321.appletrain.command;
 
 import com.mike5321.appletrain.game.GameFunctions;
+import com.mike5321.appletrain.game.story.StoryBook.Rehearsal;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mike5321.appletrain.state.world.GameState;
@@ -19,13 +20,15 @@ public final class StoryCommand {
             ServerPlayer p=ctx.getSource().getPlayerOrException();
             var view=p.level().getData(ModAttachments.JOURNEY).view(p.getUUID());
             if (view.isEmpty()) return tell(p,"未领到人物卡。请在准备区等候下一趟。");
-            for (String field : new String[]{"title","identity","task","target","line","friend","memory","action","wish","question","result","end"}) {
+            for (String field : new String[]{"title","identity","task","target","line","friend","memory","action","wish","question","reports","result","end"}) {
                 if (view.contains(field)) tell(p,view.getString(field));
             }
             if (view.contains("case")) {
                 var scene = view.getCompound("case");
                 tell(p, scene.getString("cast"));
                 tell(p, scene.getString("status"));
+                if (!scene.getString("history").isEmpty()) tell(p, scene.getString("history"));
+                if (!scene.getString("readers").isEmpty()) tell(p, scene.getString("readers"));
                 if (!scene.getString("outcome").isBlank()) tell(p, scene.getString("outcome"));
                 if (!view.getBoolean("finished")) tell(p, scene.getString("next"));
                 for (int i = 0; i < scene.getInt("count"); i++) {
@@ -33,14 +36,20 @@ public final class StoryCommand {
                 }
             }
             if (view.getBoolean("finished")) return 1;
+            if (view.contains("question")) tell(p,"slow · " + view.getString("slow") + "    go · " + view.getString("go"));
             return tell(p, "/appletrain:story meet <玩家>" + (view.getBoolean("rehearsal") ? "" : " · repair <玩家> · slow / go"));
         });
         root.then(Commands.literal("rehearsal").requires(source -> source.hasPermission(2))
-                .executes(ctx -> {
-                    if (GameFunctions.startRehearsal(ctx.getSource().getLevel())) return 1;
-                    ctx.getSource().sendFailure(Component.literal("请回到大厅，准备区内需要恰好四人。"));
-                    return 0;
-                }));
+                .executes(ctx -> rehearse(ctx.getSource(), "A01"))
+                .then(Commands.argument("case", StringArgumentType.word())
+                        .suggests((ctx, builder) -> {
+                            for (int c = 0; c < 3; c++) for (int n = 1; n <= 12; n++) {
+                                var code = new Rehearsal(c,n).code();
+                                if (code.startsWith(builder.getRemaining().toUpperCase(java.util.Locale.ROOT))) builder.suggest(code);
+                            }
+                            return builder.buildFuture();
+                        })
+                        .executes(ctx -> rehearse(ctx.getSource(), StringArgumentType.getString(ctx, "case")))));
         root.then(Commands.literal("act").then(Commands.argument("action", StringArgumentType.word())
                 .executes(ctx -> {
                     var player = ctx.getSource().getPlayerOrException();
@@ -50,7 +59,7 @@ public final class StoryCommand {
                         return 0;
                     }
                     var scene = journey.view(player.getUUID()).getCompound("case");
-                    return tell(player, "寻亲 · " + scene.getString("next"));
+                    return tell(player, "职业行动 · " + scene.getString("next"));
                 })));
         for (String choice:new String[]{"slow","go"}) {
             root.then(Commands.literal(choice).executes(ctx -> {
@@ -78,6 +87,17 @@ public final class StoryCommand {
                 })));
         dispatcher.register(root);
     }
+    private static int rehearse(CommandSourceStack source, String code) {
+        var trial = Rehearsal.parse(code);
+        if (trial == null) {
+            source.sendFailure(Component.literal("请输入 A01 至 C12 的案件编号。"));
+            return 0;
+        }
+        if (GameFunctions.startRehearsal(source.getLevel(),trial)) return 1;
+        source.sendFailure(Component.literal("请回到大厅。" + trial.code() + " 的准备区需要恰好 " + trial.cast().size() + " 人。"));
+        return 0;
+    }
+
     private static int tell(ServerPlayer p,String text) {
         p.sendSystemMessage(Component.literal(text));
         return 1;

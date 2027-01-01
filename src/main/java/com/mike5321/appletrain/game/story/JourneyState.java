@@ -29,13 +29,22 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         int vote;
         Entry(Card card, String player) { this.card = card; this.player = player; }
     }
-    private record Request(UUID recipient, long expires, boolean repair) {}
+    private record Request(UUID recipient, long expires, boolean repair, boolean attestation) {}
     private final Map<UUID,Entry> seats = new LinkedHashMap<>();
     private final Map<UUID,Request> requests = new HashMap<>();
-    private PersonalTask task;
-    private boolean rehearsal, rehearsalRequested;
-    private boolean lateClose;
-    private int waitingSince;
+    private static final class CaseSlot {
+        final PersonalTask task;
+        int waitingSince;
+        boolean lateClose;
+        CaseSlot(PersonalTask task, int remaining) {
+            this.task = task;
+            this.waitingSince = remaining;
+        }
+    }
+    private final Map<Integer,CaseSlot> cases = new LinkedHashMap<>();
+    private Rehearsal requested;
+    private boolean rehearsal;
+    private int trialPoll, trialDeadline;
     private int chapter, next, duration, resolved, slowMask, restoreTicks, priorSpeed;
     private boolean voting, repaired, concluded, substitute;
     private Chapter book() { return BOOK.chapters().get(chapter); }
@@ -46,28 +55,47 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
     public Card card(UUID id) { return seats.containsKey(id) ? seats.get(id).card : null; }
     public void setNext(int index) { next = Math.floorMod(index, BOOK.chapters().size()); }
 
-    public void requestRehearsal(boolean enabled) { rehearsalRequested = enabled; }
-    public boolean rehearsalRequested() { return rehearsalRequested; }
+    public void requestRehearsal(Rehearsal trial) { requested = trial; }
+    public Rehearsal requested() { return requested; }
     public boolean rehearsal() { return rehearsal; }
 
-    private boolean hasTask(Entry e) { return task != null && task.includes(e.card.id()); }
+    private CaseSlot slot(Entry e) { return cases.get(e.card.scene()); }
+    private boolean hasTask(Entry e) { return slot(e) != null; }
+    private boolean complete(Entry e) { return hasTask(e) && slot(e).task.complete(e.card.id()); }
+    private CompoundTag projection(Entry e) {
+        CaseSlot slot = slot(e);
+        return slot.task.view(e.card.id(),slot.lateClose,concluded);
+    }
+
+    private void makeCases() {
+        cases.clear();
+        for (int n = 1; n <= 12; n++) {
+            int scene = n;
+            var ids = seats.values().stream().filter(e -> e.card.scene() == scene)
+                    .map(e -> e.card.id()).sorted().toList();
+            if (ids.isEmpty()) continue;
+            PersonalTask task = chapter == 0 && scene == 1 ? new ReunionCase()
+                    : new ScriptedCase(book(),scene,ids,rehearsal);
+            cases.put(scene,new CaseSlot(task,duration));
+            if (rehearsal && task instanceof ScriptedCase script) trialPoll = script.poll();
+        }
+    }
 
     public void begin(ServerLevel level, GameState game, List<ServerPlayer> players) {
-        rehearsal = rehearsalRequested;
-        rehearsalRequested = false;
-        chapter = rehearsal ? 0 : next;
+        Rehearsal trial = requested;
+        rehearsal = trial != null;
+        requested = null;
+        trialPoll = trialDeadline = 0;
+        chapter = rehearsal ? trial.chapter() : next;
         if (!rehearsal) setNext(next + 1);
         duration = Math.max(1, level.getData(ModAttachments.GAME_TIME).getTime());
-        lateClose = false;
-        waitingSince = duration;
         resolved = slowMask = restoreTicks = 0;
         voting = repaired = concluded = substitute = false;
         requests.clear();
         var last = new HashMap<>(seats);
         seats.clear();
         Random rng = new Random(level.random.nextLong());
-        var cards = new ArrayList<>(rehearsal ? book().cards().subList(0, 4) : book().deal(players.size(), rng));
-        task = chapter == 0 && cards.contains(book().card(1)) ? new ReunionCase() : null;
+        var cards = new ArrayList<>(rehearsal ? trial.cast() : book().deal(players.size(), rng));
         var shuffled = new ArrayList<>(players);
         Collections.shuffle(shuffled, rng);
         Collections.shuffle(cards, rng);
@@ -81,6 +109,7 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
             game.addRole(p, ModRoles.TRAVELER);
             if (game.getMapEffect() instanceof HarpyExpressTrainMapEffect) HarpyExpressTrainMapEffect.giveKey(p, choice.room());
         }
+        makeCases();
         level.getData(ModAttachments.ROUND_END).clear();
         // Deal silently. Non-participants get an empty view to clear the previous trip.
         level.players().forEach(JourneyState::sync);
@@ -140,8 +169,8 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         tag.putString("action", c.action()+" · "+BOOK.actions().get(c.action()));
         tag.putString("target", describe(find(c.target())));
         if (hasTask(e)) {
-            var roleView = task.view(c.id(), lateClose, concluded);
-            String cast = String.join("、", seats.values().stream().filter(person -> person != e && hasTask(person))
+            var roleView = projection(e);
+            String cast = String.join("、", seats.values().stream().filter(person -> person != e && person.card.scene() == c.scene())
                     .sorted(Comparator.comparingInt(person -> person.card.id()))
                     .map(person -> person.card.job() + " " + person.player).toList());
             roleView.putString("cast", cast);
@@ -154,21 +183,21 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
                 .map(a -> a.card.job()+" "+a.player).toList()));
         var wish = ch.events().get(c.event()-1);
         tag.putString("wish", "第"+c.event()+"次 · "+wish.title()+" / "+(c.delay()?wish.slow():wish.go()));
-        boolean personal = hasTask(e) ? task.complete(c.id()) : e.primary != null;
+        boolean personal = hasTask(e) ? complete(e) : e.primary != null;
         boolean oldFriend = e.secondary != null;
-        boolean travel = preference(c);
+        boolean travel = !rehearsal && preference(c);
         int score = (personal ? 1 : 0) + (oldFriend ? 1 : 0) + (travel ? 1 : 0);
         boolean success = rehearsal ? personal : score >= 2 && (!hasTask(e) || personal);
         tag.putBoolean("personal", personal);
         tag.putBoolean("success", success);
         tag.putBoolean("rehearsal", rehearsal);
-        tag.putString("result", (personal ? "✓" : "○") + " 心愿" + (rehearsal ? " · 四人试演" :
+        tag.putString("result", (personal ? "✓" : "○") + " 心愿" + (rehearsal ? " · 单案试演" :
                 "   " + (oldFriend ? "✓" : "○") + " 故交   " + (travel ? "✓" : "○") +
                 " 行车   误点 " + delays() + " 格" + (repaired ? " · 已抢修" : "")));
         tag.putInt("score", score);
         tag.putInt("resolved", resolved);
         tag.putBoolean("substitute", substitute);
-        tag.putBoolean("repair", !repaired && delays()>0 && (c.action().equals("担保")||c.action().equals("抢修")));
+        tag.putBoolean("repair", !rehearsal && !repaired && delays()>0 && (c.action().equals("担保")||c.action().equals("抢修")));
         tag.putBoolean("finished", concluded);
         if (concluded) tag.putString("end", (rehearsal ? "试演结束" : ending() + " · " + score + "/3") +
                 (success ? " · 此行如愿" : " · 未完待续"));
@@ -177,8 +206,10 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
             tag.remove("friend");
             tag.remove("memory");
         }
-        if (voting && resolved < 3) {
-            Incident ev=ch.events().get(resolved);
+        if (voting) {
+            Incident ev=ch.events().get(pollNumber()-1);
+            String summary = reports();
+            if (!summary.isEmpty()) tag.putString("reports",summary);
             tag.putString("question", ev.question());
             tag.putString("slow", ev.slow());
             tag.putString("go", ev.go());
@@ -188,44 +219,60 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         }
         List<String> log = new ArrayList<>();
         for (int i=0;i<resolved;i++) {
-            var ev=ch.events().get(i);
-            log.add((i+1)+" · "+((slowMask & (1<<i))!=0 ? ev.slowEnd() : ev.goEnd()));
+            int index = rehearsal ? trialPoll - 1 : i;
+            var ev=ch.events().get(index);
+            log.add((index+1)+" · "+((slowMask & (1<<index))!=0 ? ev.slowEnd():ev.goEnd()));
         }
         tag.putString("log", String.join("\n",log));
         return tag;
     }
 
-    private int weight(Card c) { return c.scene() == 10 + resolved ? 2 : 1; }
+    private int pollNumber() { return rehearsal ? trialPoll : resolved + 1; }
+    private int weight(Card c) { return c.scene() == 9 + pollNumber() ? 2 : 1; }
     private int opening() { return duration * (resolved+1) / 5; }
-    private int deadline() { return opening() + Math.max(1, duration / 20); }
+    private int deadline() { return rehearsal ? trialDeadline : opening() + Math.max(1, duration / 20); }
+
+    private String reports() {
+        CaseSlot slot = cases.get(9 + pollNumber());
+        return slot != null && slot.task instanceof ScriptedCase script ? script.reports() : "";
+    }
+
+    private boolean shouldOpen(int elapsed) {
+        if (voting) return false;
+        if (!rehearsal) return resolved < 3 && elapsed >= opening();
+        if (trialPoll == 0 || resolved != 0) return false;
+        if (elapsed < duration / 2 && cases.values().stream().noneMatch(slot ->
+                slot.task instanceof ScriptedCase script && script.readyToVote())) return false;
+        trialDeadline = elapsed + Math.min(600, Math.max(1, duration / 20));
+        return true;
+    }
 
     public void tick(ServerLevel level) {
         var game=level.getData(ModAttachments.GAME_STATE);
         if (game.getGameStatus()!=GameState.GameStatus.ACTIVE) return;
         int remaining=level.getData(ModAttachments.GAME_TIME).getTime();
         if (remaining<=0 || seats.isEmpty() || concluded ||
-                (rehearsal && seats.values().stream().allMatch(e -> hasTask(e) && task.complete(e.card.id())))) {
+                (rehearsal && seats.values().stream().allMatch(this::complete))) {
             finish(level);
             GameFunctions.stopGame(level);
             return;
         }
         if (restoreTicks>0 && --restoreTicks==0) level.getData(ModAttachments.TRAIN_STATE).setSpeed(priorSpeed);
         int elapsed=duration-remaining;
-        if (!rehearsal && resolved<3 && !voting && elapsed>=opening()) {
+        if (shouldOpen(elapsed)) {
             voting=true;
-            var ev=book().events().get(resolved);
+            var ev=book().events().get(pollNumber()-1);
             announce(level,ev.question()+" 请打开人物卡表决。");
         }
-        if (voting && elapsed>=deadline()) resolve(level);
-        // An invitation sent at the very end still gives the other player time to reply.
-        if (task != null && !lateClose && elapsed >= duration * 7 / 10
-                && waitingSince - remaining >= Math.min(600, Math.max(1, duration / 20))) {
-            lateClose = true;
-            if (substitute) {
-                for (var p : level.players()) {
-                    var e = seats.get(p.getUUID());
-                    if (e != null && hasTask(e)) sync(p);
-                }
+        if (voting && (elapsed>=deadline() || rehearsal && seats.values().stream().allMatch(e -> e.vote != 0)))
+            resolve(level);
+        // Other cases cannot reset this case's inactivity window.
+        if (elapsed >= duration * 7 / 10) for (CaseSlot slot : cases.values()) {
+            if (slot.lateClose || slot.waitingSince - remaining < Math.min(600, Math.max(1, duration / 20))) continue;
+            slot.lateClose = true;
+            if (substitute) for (var p : level.players()) {
+                Entry e = seats.get(p.getUUID());
+                if (e != null && slot(e) == slot) sync(p);
             }
         }
         if (!substitute && elapsed>=duration*7/10) {
@@ -235,7 +282,7 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
                 if (e == null) continue;
                 sync(p);
                 p.sendSystemMessage(Component.literal(hasTask(e)
-                        ? "进入末段。久候未果可在寻亲页守密收尾。" + (rehearsal ? "" : "故交可另找案外乘客转托。")
+                        ? "进入末段。久候未果可在行动页留存未决。" + (rehearsal ? "" : "故交可另找案外乘客转托。")
                         : "末段开放转托。找不到原定对象时，可与另一位乘客互相见证。"));
             }
         }
@@ -247,15 +294,23 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
             tally+=e.vote*weight(e.card);
             e.vote=0;
         }
-        boolean slow=tally>0 || (tally==0 && resolved==1);
-        var ev=book().events().get(resolved);
+        int number = pollNumber();
+        boolean slow=tally>0 || (tally==0 && number==2);
+        var ev=book().events().get(number-1);
+        for (var slot : cases.values()) {
+            if (slot.task instanceof ScriptedCase script && script.poll() == number) {
+                script.resolve(number,slow);
+                slot.waitingSince = level.getData(ModAttachments.GAME_TIME).getTime();
+                slot.lateClose = false;
+            }
+        }
         if (slow) {
-            slowMask |= 1<<resolved;
+            slowMask |= 1<<(number-1);
             var train=level.getData(ModAttachments.TRAIN_STATE);
             if (restoreTicks==0) priorSpeed=train.getSpeed();
             train.setSpeed(Math.min(priorSpeed, ev.speed()));
             restoreTicks=Math.min(300,Math.max(1,duration/10));
-        } else if (chapter==0 && resolved==1) {
+        } else if (chapter==0 && number==2) {
             level.getData(ModAttachments.BLACKOUT_STATE).triggerBlackout(160,160);
         }
         resolved++;
@@ -274,41 +329,59 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         Entry e=seats.get(player.getUUID());
         e.vote=slow?1:-1;
         sync(player);
-        var ev=book().events().get(resolved);
-        return "已选择"+(slow?ev.slow():ev.go())+"。截止前可改票。";
+        var ev=book().events().get(pollNumber()-1);
+        return "已选择"+(slow?ev.slow():ev.go())+(rehearsal ? "。全员投票后即结算。" : "。截止前可改票。");
     }
 
     // Only notify a participant if their own information has changed.
-    private Map<UUID,CompoundTag> caseViews() {
+    private Map<UUID,CompoundTag> caseViews(CaseSlot slot) {
         Map<UUID,CompoundTag> before = new HashMap<>();
         seats.forEach((id, e) -> {
-            if (hasTask(e)) before.put(id, task.view(e.card.id(), lateClose, false));
+            if (slot(e) == slot) before.put(id, projection(e));
         });
         return before;
     }
 
-    private void syncCase(ServerPlayer actor, Map<UUID,CompoundTag> before) {
-        waitingSince = actor.level().getData(ModAttachments.GAME_TIME).getTime();
-        lateClose = false;
+    private void syncCase(ServerPlayer actor, CaseSlot slot, Map<UUID,CompoundTag> before) {
+        slot.waitingSince = actor.level().getData(ModAttachments.GAME_TIME).getTime();
+        slot.lateClose = false;
         for (var p : actor.serverLevel().players()) {
             UUID id = p.getUUID();
             if (!before.containsKey(id)) continue;
-            int card = seats.get(id).card.id();
-            var after = task.view(card, lateClose, false);
+            var after = projection(seats.get(id));
             if (after.equals(before.get(id))) continue;
             sync(p);
-            if (p != actor) p.sendSystemMessage(Component.literal("§6寻亲 · §r" + after.getString("next")));
+            if (p != actor && (!after.getString("next").equals(before.get(id).getString("next"))
+                    || !after.getString("status").equals(before.get(id).getString("status")))) {
+                p.sendSystemMessage(Component.literal("§6职业行动 · §r" + after.getString("next")));
+            }
         }
     }
 
     public boolean act(ServerPlayer p, String key) {
         if (!active(p)) return false;
         Entry e = seats.get(p.getUUID());
-        if (!hasTask(e)) return false;
-        var before = caseViews();
-        if (!task.prompt(e.card.id(), lateClose).apply(key)) return false;
-        syncCase(p, before);
+        var slot = slot(e);
+        if (slot == null) return false;
+        var before = caseViews(slot);
+        String summary = voting ? reports() : "";
+        if (!slot.task.prompt(e.card.id(), slot.lateClose).apply(key)) return false;
+        syncCase(p, slot, before);
+        if (voting && !summary.equals(reports())) {
+            for (var viewer : p.serverLevel().players())
+                if (seats.containsKey(viewer.getUUID())) sync(viewer);
+        }
         return true;
+    }
+
+    private boolean needsWitness(Entry e) {
+        return hasTask(e) && slot(e).task instanceof ScriptedCase script && script.needsWitness(e.card.id());
+    }
+
+    private void attest(ServerPlayer p, Entry e) {
+        var slot = slot(e);
+        var before = caseViews(slot);
+        if (((ScriptedCase)slot.task).witness(e.card.id())) syncCase(p,slot,before);
     }
 
     public String meet(ServerPlayer p, ServerPlayer other, boolean repair) {
@@ -320,16 +393,20 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
             if (repaired || delays()==0) return "当前无需抢修，或本局已经抢修过。";
             if (left.card.scene()==right.card.scene() ||
                     !(isCrew(left,right) || isCrew(right,left))) return "需由不同事件的抢修者和担保人共同确认。";
-        } else if (!substitute && left.card.scene()!=right.card.scene() && contact(left)!=right && contact(right)!=left) {
+        } else if (!substitute && left.card.scene()!=right.card.scene() && !needsWitness(left) && !needsWitness(right)
+                && contact(left)!=right && contact(right)!=left) {
             return "请先和同一事件的人或故交交谈。最后三成时间可以转托。";
         }
         long now=p.level().getGameTime();
+        boolean attestation = !repair && left.card.scene()!=right.card.scene() && (needsWitness(left) || needsWitness(right));
         Request mutual=requests.get(b);
-        if (mutual==null || !mutual.recipient.equals(a) || mutual.expires<now || mutual.repair!=repair) {
+        if (mutual==null || !mutual.recipient.equals(a) || mutual.expires<now || mutual.repair!=repair
+                || mutual.attestation != attestation) {
             Request previous=requests.get(a);
             if (previous!=null && previous.expires>now+560) return "请稍候再发邀请。";
-            requests.put(a,new Request(b,now+600,repair));
-            String action=repair?"联手抢修":"互相见证";
+            requests.put(a,new Request(b,now+600,repair,attestation));
+            String action=repair?"联手抢修":attestation
+                    ? "提供案外见证（不计故交）" : "互相见证";
             other.sendSystemMessage(Component.literal("§6"+left.player+" 邀你"+action+"，请在 30 秒内面向对方，打开人物卡确认。"));
             other.displayClientMessage(Component.literal(left.player+" 邀你"+action),true);
             return "已邀请 "+right.player+"，请对方在 30 秒内做同一操作。";
@@ -341,11 +418,19 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
             announce(p.serverLevel(),"抢修完成，追回一格误点。已作出的选择保留。");
             return "已共同抢修。";
         }
-        if (hasTask(left) && hasTask(right)) {
-            var before = caseViews();
-            boolean changed = task.meet(left.card.id(), right.card.id());
-            if (changed) syncCase(p, before);
-            String result = changed ? "会面已记录，请查看寻亲页的下一步。" : "已见面。当前需要其他步骤，请查看寻亲页。";
+        if (hasTask(left) && slot(left) == slot(right)) {
+            var slot = slot(left);
+            var before = caseViews(slot);
+            boolean changed = slot.task.meet(left.card.id(), right.card.id());
+            if (changed) syncCase(p,slot,before);
+            String result = changed ? "会面已记录，请查看行动页的下一步。" : "未推进。请先提交行动，再核对约见对象和步骤。";
+            other.sendSystemMessage(Component.literal(result));
+            return result;
+        }
+        if (attestation) {
+            if (needsWitness(left)) attest(p,left);
+            if (needsWitness(right)) attest(other,right);
+            String result = "案外见证已记录，不占故交名额。";
             other.sendSystemMessage(Component.literal(result));
             return result;
         }
@@ -390,7 +475,7 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
             p.sendSystemMessage(Component.literal("§6"+result.getString("end")+"  §r"+result.getString("result")));
             if (result.contains("case")) {
                 var story = result.getCompound("case");
-                p.sendSystemMessage(Component.literal("寻亲 · " + (result.getBoolean("personal")
+                p.sendSystemMessage(Component.literal("职业行动 · " + (result.getBoolean("personal")
                         ? story.getString("outcome") : "心愿尚未完成") + "　" + story.getString("status")));
             }
         }
@@ -398,11 +483,17 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
 
     @Override public @NotNull CompoundTag serializeNBT(@NotNull HolderLookup.Provider provider) {
         CompoundTag t=new CompoundTag();
-        t.putBoolean("lateClose", lateClose);
-        t.putInt("waitingSince", waitingSince);
         t.putBoolean("rehearsal", rehearsal);
-        t.putBoolean("rehearsalRequested", rehearsalRequested);
-        if (task != null) t.put("reunion", task.save());
+        if (requested != null) t.putString("trial",requested.code());
+        t.putInt("trialDeadline",trialDeadline);
+        var saved = new CompoundTag();
+        cases.forEach((scene,slot) -> {
+            var data = slot.task.save();
+            data.putBoolean("lateClose",slot.lateClose);
+            data.putInt("waitingSince",slot.waitingSince);
+            saved.put(Integer.toString(scene),data);
+        });
+        t.put("cases",saved);
         t.putInt("chapter",chapter);
         t.putInt("next",next);
         t.putInt("duration",duration);
@@ -432,12 +523,12 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
     @Override public void deserializeNBT(@NotNull HolderLookup.Provider provider,@NotNull CompoundTag t) {
         seats.clear();
         requests.clear();
-        lateClose = t.getBoolean("lateClose");
-        waitingSince = t.getInt("waitingSince");
+        cases.clear();
         rehearsal = t.getBoolean("rehearsal");
-        rehearsalRequested = t.getBoolean("rehearsalRequested");
-        // An older in-progress journey retains its original scoring until the next deal.
-        task = t.contains("reunion", Tag.TAG_COMPOUND) ? ReunionCase.restore(t.getCompound("reunion")) : null;
+        requested = Rehearsal.parse(t.getString("trial"));
+        if (t.getBoolean("rehearsalRequested")) requested = new Rehearsal(0,1);
+        trialPoll = 0;
+        trialDeadline = t.getInt("trialDeadline");
         chapter=Math.floorMod(t.getInt("chapter"),3);
         setNext(t.getInt("next"));
         duration=t.getInt("duration");
@@ -456,6 +547,24 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
             if(s.hasUUID("primary")) e.primary=s.getUUID("primary");
             if(s.hasUUID("secondary")) e.secondary=s.getUUID("secondary");
             seats.put(s.getUUID("uuid"),e);
+        }
+        CompoundTag saved = t.getCompound("cases");
+        // Round trips from 0.2/0.3 keep the original rules until the next deal.
+        if (t.contains("reunion",Tag.TAG_COMPOUND)) {
+            var slot = new CaseSlot(ReunionCase.restore(t.getCompound("reunion")), t.getInt("waitingSince"));
+            slot.lateClose = t.getBoolean("lateClose");
+            cases.put(1,slot);
+        } else if (!saved.isEmpty()) {
+            makeCases();
+            cases.keySet().removeIf(scene -> !saved.contains(scene.toString()));
+            cases.replaceAll((scene,slot) -> {
+                var data = saved.getCompound(scene.toString());
+                if (slot.task instanceof ScriptedCase script) script.restore(data);
+                else slot = new CaseSlot(ReunionCase.restore(data),duration);
+                slot.waitingSince = data.getInt("waitingSince");
+                slot.lateClose = data.getBoolean("lateClose");
+                return slot;
+            });
         }
     }
 }

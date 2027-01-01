@@ -48,6 +48,18 @@ public record StoryBook(Map<String,String> actions, List<Chapter> chapters) {
             return cards.stream().filter(c -> (mask & (1 << (c.scene - 1))) != 0).toList();
         }
     }
+    public record Rehearsal(int chapter, int scene) {
+        public List<Card> cast() {
+            return BOOK.chapters.get(chapter).cards.stream().filter(c -> c.scene == scene).toList();
+        }
+        public String code() { return BOOK.chapters.get(chapter).code + (scene < 10 ? "0" : "") + scene; }
+        public static Rehearsal parse(String code) {
+            String normalized = code.toUpperCase(Locale.ROOT);
+            if (!normalized.matches("[ABC](0[1-9]|1[0-2])")) return null;
+            return new Rehearsal(normalized.charAt(0) - 'A', Integer.parseInt(normalized.substring(1)));
+        }
+    }
+
     public static final StoryBook BOOK = load();
 
     private static StoryBook load() {
