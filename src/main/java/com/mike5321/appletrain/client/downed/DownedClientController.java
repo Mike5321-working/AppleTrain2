@@ -318,7 +318,7 @@ public final class DownedClientController {
                 }
 
                 // 1. Tinnitus onset (Victim 1P)
-                if (!tr.hitPlayed && st.getDownedTicks() >= 0) {
+                if (!tr.hitPlayed && st.getDownedPoseTicks() >= 0) {
                     tr.hitPlayed = true;
                     if (isLocalVictim1P) {
                         playInternal(mc, ModSounds.DOWNED_TINNITUS_ONSET.get(), 0.24f, 1.0f);
@@ -330,7 +330,7 @@ public final class DownedClientController {
                 boolean hasEarlyBeat = style == FallStyle.KNEE_COLLAPSE_SIDE
                         || style == FallStyle.POISON_CLUTCH
                         || style == FallStyle.WALL_SLUMP;
-                if (hasEarlyBeat && !tr.kneePlayed && st.getDownedTicks() >= 6) {
+                if (hasEarlyBeat && !tr.kneePlayed && st.getDownedPoseTicks() >= 6) {
                     tr.kneePlayed = true;
                     if (isLocalVictim1P) {
                         playInternal(mc, ModSounds.DOWNED_BODY_FALL_1P.get(), 0.52f, 1.18f);
@@ -341,7 +341,7 @@ public final class DownedClientController {
                 }
 
                 // 2b. Final body impact thud at tick 14
-                if (!tr.landPlayed && st.getDownedTicks() >= 14) {
+                if (!tr.landPlayed && st.getDownedPoseTicks() >= 14) {
                     tr.landPlayed = true;
                     if (isLocalVictim1P) {
                         playInternal(mc, ModSounds.DOWNED_BODY_FALL_1P.get(), 0.92f, 0.96f);

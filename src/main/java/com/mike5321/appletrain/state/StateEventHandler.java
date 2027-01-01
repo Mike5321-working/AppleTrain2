@@ -134,10 +134,15 @@ public final class StateEventHandler {
             if (player instanceof ServerPlayer serverPlayer) Workshop.enforce(serverPlayer);
             return;
         }
-        if (TrainService.relaxed(player) || !player.level().tickRateManager().runsNormally()) return;
+        if (!player.level().tickRateManager().runsNormally()) return;
+        // Downed poses are public. A viewer usually lacks the remote player's role,
+        // so relaxed() cannot determine whether their animation should advance.
+        if (player.level().isClientSide && player.hasData(ModAttachments.PLAYER_DOWNED)) {
+            player.getData(ModAttachments.PLAYER_DOWNED).clientTick();
+        }
+        if (TrainService.relaxed(player)) return;
         if (player.level().isClientSide) {
             player.getData(ModAttachments.PLAYER_POISON).clientTick();
-            player.getData(ModAttachments.PLAYER_DOWNED).clientTick();
         } else {
             player.getData(ModAttachments.PLAYER_POISON).serverTick();
             player.getData(ModAttachments.PLAYER_DOWNED).serverTick();

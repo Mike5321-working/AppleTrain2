@@ -160,6 +160,7 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
     private float actorDragDistance = 0f;
 
     // Client-side interpolation / ephemeral feedback (not persisted)
+    private int clientDownedPoseTicks;
     public float clientGaspBoost = 0f;
     public float clientDragSpeed = 0f;
     public float clientCrawlSpeed = 0f;
@@ -399,6 +400,12 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
 
     public int getDownedTicks() {
         return this.downedTicks;
+    }
+
+    /** Remote presentation only. Late snapshots must not rewind an ongoing fall. */
+    public int getDownedPoseTicks() {
+        return this.player.level().isClientSide && !this.player.isLocalPlayer() && isDowned()
+                ? this.clientDownedPoseTicks : this.downedTicks;
     }
 
     public int getBleedTicksRemaining() {
@@ -1392,6 +1399,7 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
         // Advance client-side local counters smoothly between server sync ticks
         if (this.phase == Phase.DOWNED) {
             this.downedTicks++;
+            this.clientDownedPoseTicks++;
             if (!isBeingRescued() && this.bleedTicksRemaining > 0) {
                 this.bleedTicksRemaining--;
             }
@@ -1720,6 +1728,8 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
             } else if (oldPhase != Phase.WEAK && this.phase == Phase.WEAK) {
                 this.clientWeakElapsedTicks = 0f;
             } else if (oldPhase != Phase.DOWNED && this.phase == Phase.DOWNED) {
+                // A newly tracked player may already be on the floor.
+                this.clientDownedPoseTicks = this.downedTicks;
                 this.clientDragLift = 0f;
                 this.clientPrevDragLift = 0f;
                 this.clientDragPhase = 0f;

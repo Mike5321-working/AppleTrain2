@@ -139,7 +139,7 @@ public final class DownedPoseMath {
         float fallYaw = downed.getFallYaw();
 
         if (downed.isDowned()) {
-            float tSec = (downed.getDownedTicks() + partialTick) / 20.0f;
+            float tSec = (downed.getDownedPoseTicks() + partialTick) / 20.0f;
             float u = Mth.clamp(tSec / FALL_DURATION_SEC, 0f, 1f);
             float td = Math.max(0f, tSec - FALL_DURATION_SEC);
 

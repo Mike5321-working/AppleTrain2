@@ -103,7 +103,7 @@ public final class DownedWorldEffects {
                 continue;
             }
 
-            int ticks = state.getDownedTicks();
+            int ticks = state.getDownedPoseTicks();
             boolean isLocal1P = mc.player != null && player.getUUID().equals(mc.player.getUUID())
                     && mc.options.getCameraType().isFirstPerson();
 
