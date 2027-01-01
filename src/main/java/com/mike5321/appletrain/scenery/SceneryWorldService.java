@@ -186,11 +186,8 @@ public final class SceneryWorldService {
     public static void stopSession(ServerLevel railwayLevel) {
         LevelSession removed = SESSIONS.remove(railwayLevel.dimension());
         if (removed != null) {
-            SceneryNetwork.SessionPayload off = SceneryNetwork.SessionPayload.inactive();
             for (ServerPlayer player : railwayLevel.players()) {
-                if (removed.streamers.containsKey(player.getUUID())) {
-                    SceneryNetwork.sendToPlayerSafe(player, off);
-                }
+                removed.stopStreaming(player);
             }
         }
     }
@@ -244,6 +241,9 @@ public final class SceneryWorldService {
                 scenery,
                 reuseChunks
         );
+        // Retire the old footprint even for direct preview -> preview transitions.
+        // The new generation can have a different anchor or fewer segments.
+        if (existing != null) stopSession(railwayLevel);
         SESSIONS.put(railwayLevel.dimension(), session);
     }
 
@@ -519,8 +519,8 @@ public final class SceneryWorldService {
         final SceneryTerrainBuilder terrainBuilder;
         final SceneryBuildingPlacer buildingPlacer;
         final List<ScenerySegmentKind> generationOrder;
-        final List<StagedChunkSlot> chunkSlots;
-        final Map<UUID, Integer> streamers = new HashMap<>();
+        final List<SceneryStream.Slot> chunkSlots;
+        final Map<UUID, SceneryStream> streamers = new HashMap<>();
 
         boolean resendEnvelope;
         int completedSegments;
@@ -561,7 +561,7 @@ public final class SceneryWorldService {
             this.generationOrder = List.copyOf(order);
             this.completedSegments = reuseExistingChunks ? generationOrder.size() : 0;
             this.currentSegmentChunkXCursor = 0;
-            this.chunkSlots = buildOrderedSlots(anchorChunkX, anchorChunkZ);
+            this.chunkSlots = buildOrderedSlots();
             if (!reuseExistingChunks) {
                 cachedSceneryComplete = false;
             }
@@ -644,41 +644,43 @@ public final class SceneryWorldService {
             if (scenery == null) return;
 
             int readySlots = countReadySlots();
-            SceneryNetwork.SessionPayload sessionPacket = new SceneryNetwork.SessionPayload(
-                    true, generationId, seed, tunnelProbability, anchorChunkX, anchorChunkZ,
-                    envelope, standalonePreview, previewSpeedKmh, startGameTick
-            );
-
             for (ServerPlayer player : railwayLevel.players()) {
                 boolean nearCorridor = Math.abs(player.getX() - (envelope.origin().getX() + envelope.trainLength() * 0.5)) <= 220.0
                         && Math.abs(player.getZ() - envelope.centerZ()) <= 180.0;
                 if (!nearCorridor) {
-                    if (streamers.remove(player.getUUID()) != null) {
-                        SceneryNetwork.sendToPlayerSafe(player, SceneryNetwork.SessionPayload.inactive());
-                    }
+                    stopStreaming(player);
                     continue;
                 }
-
-                Integer cursor = streamers.get(player.getUUID());
-                if (cursor == null || resendEnvelope) {
-                    SceneryNetwork.sendToPlayerSafe(player, sessionPacket);
+                SceneryStream stream = streamers.get(player.getUUID());
+                boolean joining = stream == null;
+                if (joining) {
+                    if (player.connection == null || !player.connection.hasChannel(SceneryNetwork.SessionPayload.TYPE)
+                            || !player.connection.hasChannel(SceneryNetwork.ChunkPayload.TYPE)) continue;
+                    // Freeze each viewer's preview anchor at subscription time. Mount and restore
+                    // must agree even if the player crosses a chunk edge while packets are in flight.
+                    ChunkPos anchor = standalonePreview ? player.chunkPosition() : new ChunkPos(anchorChunkX, anchorChunkZ);
+                    stream = new SceneryStream(anchor, chunkSlots);
+                    streamers.put(player.getUUID(), stream);
                 }
-                if (cursor == null) cursor = 0;
-
-                int sent = 0;
-                while (cursor < readySlots && sent < CHUNKS_PER_TICK_PER_PLAYER) {
-                    StagedChunkSlot slot = chunkSlots.get(cursor);
-                    LevelChunk chunk = scenery.getChunk(slot.sceneryChunkX, slot.sceneryChunkZ);
-                    SceneryNetwork.sendToPlayerSafe(
-                            player,
-                            SceneryNetwork.ChunkPayload.fromSceneryChunk(generationId, slot.stageChunkX, slot.stageChunkZ, chunk)
-                    );
-                    cursor++;
-                    sent++;
+                if (joining || resendEnvelope) {
+                    SceneryNetwork.sendToPlayerSafe(player, new SceneryNetwork.SessionPayload(
+                            true, generationId, seed, tunnelProbability, stream.anchor.x, stream.anchor.z,
+                            envelope, standalonePreview, previewSpeedKmh, startGameTick));
                 }
-                streamers.put(player.getUUID(), cursor);
+                stream.send(scenery, generationId, readySlots, CHUNKS_PER_TICK_PER_PLAYER,
+                        payload -> SceneryNetwork.sendToPlayerSafe(player, payload));
             }
             resendEnvelope = false;
+        }
+
+        private void stopStreaming(ServerPlayer player) {
+            SceneryStream stream = streamers.remove(player.getUUID());
+            if (stream == null || player.connection == null) return;
+            // Release the client's staging slots before vanilla starts sending full chunks.
+            SceneryNetwork.sendToPlayerSafe(player, SceneryNetwork.SessionPayload.inactive());
+            int queued = stream.restore(player.serverLevel(), player.getChunkTrackingView(), player.connection.chunkSender);
+            AppleTrainMod.LOGGER.info("[Scenery] Session {} ended for {}. Queued {} terrain chunks with light.",
+                    generationId, player.getScoreboardName(), queued);
         }
 
         private int countReadySlots() {
@@ -693,20 +695,20 @@ public final class SceneryWorldService {
             return Math.min(count, chunkSlots.size());
         }
 
-        private List<StagedChunkSlot> buildOrderedSlots(int anchorX, int anchorZ) {
-            List<StagedChunkSlot> list = new ArrayList<>(1000);
+        private List<SceneryStream.Slot> buildOrderedSlots() {
+            List<SceneryStream.Slot> list = new ArrayList<>(1000);
             for (ScenerySegmentKind seg : generationOrder) {
                 if (tunnelProbability <= 0 && seg.isTunnelRelated()) continue;
                 int sceneryBaseX = sceneryRegionStartChunkX(seg);
-                int stageBaseX = anchorX + seg.stageHaloStartRelChunkX();
-                int stageCenterZ = anchorZ + seg.stageBandCenterRelChunkZ();
+                int stageBaseX = seg.stageHaloStartRelChunkX();
+                int stageCenterZ = seg.stageBandCenterRelChunkZ();
                 int totalX = seg.totalGeneratedChunksX();
                 // Approach A/B and the tunnel from their east end. D is behind the initial camera.
                 for (int i = 0; i < totalX; i++) {
                     int dx = seg == ScenerySegmentKind.D ? i : totalX - 1 - i;
                     for (int j = 0; j < ScenerySegmentKind.TOTAL_CHUNKS_Z; j++) {
                         int cz = (j & 1) == 0 ? j / 2 : -(j + 1) / 2;
-                        list.add(new StagedChunkSlot(
+                        list.add(new SceneryStream.Slot(
                                 sceneryBaseX + dx,
                                 cz,
                                 stageBaseX + dx,
@@ -715,9 +717,7 @@ public final class SceneryWorldService {
                     }
                 }
             }
-            return list;
+            return List.copyOf(list);
         }
     }
-
-    private record StagedChunkSlot(int sceneryChunkX, int sceneryChunkZ, int stageChunkX, int stageChunkZ) {}
 }

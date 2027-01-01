@@ -10,7 +10,6 @@ import com.mike5321.appletrain.scenery.ScenerySegmentKind;
 import com.mike5321.appletrain.scenery.TrainEnvelope;
 import com.mike5321.appletrain.state.world.TrainState;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
-import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.caffeinemc.mods.sodium.client.render.chunk.map.ChunkStatus;
@@ -21,7 +20,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkPacketData;
-import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LightLayer;
@@ -67,7 +65,6 @@ public final class SceneryClientManager {
     private static double previewAdvance;
     private static int preparationPercent;
     private static long lastProgressTick;
-    private static int stageOffsetX, stageOffsetZ;
     private static final long[] LIGHT_BATCH = new long[MAX_MOUNTED_CHUNKS_PER_TICK];
     private static final LongOpenHashSet OPAQUE = new LongOpenHashSet();
     private static final Long2ObjectOpenHashMap<IntOpenHashSet> MESHABLE = new Long2ObjectOpenHashMap<>();
@@ -78,14 +75,9 @@ public final class SceneryClientManager {
     private static final LongOpenHashSet STAGED_CHUNKS = new LongOpenHashSet();
     private static final Long2ObjectOpenHashMap<IntOpenHashSet> STAGED_NON_EMPTY_SECTIONS = new Long2ObjectOpenHashMap<>();
     private static final ArrayDeque<SceneryNetwork.ChunkPayload> PENDING_CHUNKS = new ArrayDeque<>(1000);
-    private static final Long2ObjectLinkedOpenHashMap<DeferredChunkEntry> DEFERRED_VANILLA_CHUNKS =
-            new Long2ObjectLinkedOpenHashMap<>();
 
     private static @Nullable SceneryScrollMath.FrameContext currentFrame;
     private static float currentTunnelEnclosure;
-    private static boolean replayingDeferred;
-
-    private record DeferredChunkEntry(ClientLevel level, ClientboundLevelChunkWithLightPacket packet) {}
 
     private SceneryClientManager() {
     }
@@ -182,21 +174,15 @@ public final class SceneryClientManager {
 
     /** True if {@code (chunkX, chunkZ)} is reserved by the active scenery staging bands. */
     public static boolean isProtectedStagingSlot(int chunkX, int chunkZ) {
-        if (replayingDeferred || !active || envelope == null) {
+        if (!active || envelope == null) {
             return false;
         }
         return SceneryScrollMath.isStagingBandChunk(chunkX, chunkZ, anchorChunkX, anchorChunkZ);
     }
 
-    /** Stores a vanilla chunk packet displaced by an active staging slot (main render thread only). */
-    public static void deferVanillaChunkPacket(@Nullable ClientLevel targetLevel, ClientboundLevelChunkWithLightPacket packet) {
-        if (targetLevel == null) return;
-        long key = ChunkPos.asLong(packet.getX(), packet.getZ());
-        DEFERRED_VANILLA_CHUNKS.put(key, new DeferredChunkEntry(targetLevel, packet));
-    }
-
-    public static void removeDeferredVanillaChunk(int chunkX, int chunkZ) {
-        DEFERRED_VANILLA_CHUNKS.remove(ChunkPos.asLong(chunkX, chunkZ));
+    /** Only mounted slots displace terrain. Untouched slots still need vanilla loads and drops. */
+    public static boolean isMounted(int chunkX, int chunkZ) {
+        return active && STAGED_CHUNKS.contains(ChunkPos.asLong(chunkX, chunkZ));
     }
 
     private static void onSession(SceneryNetwork.SessionPayload payload) {
@@ -226,12 +212,6 @@ public final class SceneryClientManager {
         envelope = payload.envelope();
         standalonePreview = payload.standalonePreview();
         previewSpeedKmh = payload.previewSpeedKmh();
-        // Staging coordinates are local to the renderer. Other players entering a preview
-        // may be hundreds of blocks from the command source.
-        stageOffsetX = standalonePreview && mc.player != null ? mc.player.chunkPosition().x - anchorChunkX : 0;
-        stageOffsetZ = standalonePreview && mc.player != null ? mc.player.chunkPosition().z - anchorChunkZ : 0;
-        anchorChunkX += stageOffsetX;
-        anchorChunkZ += stageOffsetZ;
         int reach = standalonePreview ? 0 : Math.ceilDiv(envelope.trainLength(), 32);
         requiredRadius = Math.clamp(20 + reach, MIN_SCENERY_RENDER_DISTANCE, 32);
         previewTick = -1;
@@ -287,8 +267,8 @@ public final class SceneryClientManager {
                 continue;
             }
             if (mountSingleStagedChunk(mc, level, lightEngine, payload)) {
-                LIGHT_BATCH[mountedCount++] = ChunkPos.asLong(payload.stageChunkX() + stageOffsetX,
-                        payload.stageChunkZ() + stageOffsetZ);
+                LIGHT_BATCH[mountedCount++] = ChunkPos.asLong(payload.stageChunkX(),
+                        payload.stageChunkZ());
             } else {
                 // A cache recenter/resize must not permanently lose a one-shot server packet.
                 PENDING_CHUNKS.addLast(payload);
@@ -323,8 +303,8 @@ public final class SceneryClientManager {
             LevelLightEngine lightEngine,
             SceneryNetwork.ChunkPayload payload
     ) {
-        int cx = payload.stageChunkX() + stageOffsetX;
-        int cz = payload.stageChunkZ() + stageOffsetZ;
+        int cx = payload.stageChunkX();
+        int cz = payload.stageChunkZ();
         long packedPos = ChunkPos.asLong(cx, cz);
         ChunkPos pos = new ChunkPos(cx, cz);
 
@@ -657,33 +637,22 @@ public final class SceneryClientManager {
         ClientLevel level = mc != null ? mc.level : null;
         dropStagedChunksWithLightReset(level, mc);
 
-        if (mc != null && mc.getConnection() != null && level != null && !DEFERRED_VANILLA_CHUNKS.isEmpty()) {
-            replayingDeferred = true;
-            try {
-                for (DeferredChunkEntry entry : DEFERRED_VANILLA_CHUNKS.values()) {
-                    if (entry.level() == level) {
-                        mc.getConnection().handleLevelChunkWithLight(entry.packet());
-                    }
-                }
-            } finally {
-                replayingDeferred = false;
-            }
-        }
-        DEFERRED_VANILLA_CHUNKS.clear();
+        // Full terrain and light packets follow via the server's vanilla chunk sender.
+        // Never replay stale packets captured before block or lighting changes.
+        if (mc != null && mc.levelRenderer != null) mc.levelRenderer.needsUpdate();
     }
 
     private static void onClientLevelUnload(ClientLevel unloaded) {
-        DEFERRED_VANILLA_CHUNKS.values().removeIf(entry -> entry.level() == unloaded);
         Minecraft mc = Minecraft.getInstance();
         if (mc == null || mc.level == null || mc.level == unloaded) {
-            resetSessionStateWithoutReplay();
+            resetSessionState();
             if (primedLevel == unloaded) {
                 primedLevel = null;
             }
         }
     }
 
-    private static void resetSessionStateWithoutReplay() {
+    private static void resetSessionState() {
         active = false;
         generationId = 0L;
         envelope = null;
@@ -695,11 +664,10 @@ public final class SceneryClientManager {
         MESHABLE.clear();
         STAGED_CHUNKS.clear();
         STAGED_NON_EMPTY_SECTIONS.clear();
-        DEFERRED_VANILLA_CHUNKS.clear();
     }
 
     private static void resetForDisconnectOrUnload() {
-        resetSessionStateWithoutReplay();
+        resetSessionState();
         primedLevel = null;
     }
 
