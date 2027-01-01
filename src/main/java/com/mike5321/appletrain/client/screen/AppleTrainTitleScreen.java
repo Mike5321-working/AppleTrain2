@@ -20,6 +20,7 @@ import net.minecraft.client.gui.screens.multiplayer.SafetyScreen;
 import net.minecraft.client.gui.screens.options.AccessibilityOptionsScreen;
 import net.minecraft.client.gui.screens.options.LanguageSelectScreen;
 import net.minecraft.client.gui.screens.options.OptionsScreen;
+import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
 import net.minecraft.client.gui.screens.worldselection.SelectWorldScreen;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.ServerList;
@@ -27,6 +28,9 @@ import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.storage.LevelStorageException;
+import net.minecraft.world.level.storage.LevelStorageSource;
+import net.minecraft.world.level.storage.LevelSummary;
 import net.neoforged.neoforge.client.gui.ModListScreen;
 import org.lwjgl.glfw.GLFW;
 
@@ -35,6 +39,12 @@ import java.util.List;
 
 /** The train follows a continuous route behind the stationary menu. */
 public final class AppleTrainTitleScreen extends Screen {
+    private enum View {
+        HOME,
+        SERVERS,
+        WORLDS
+    }
+
     private final TitleTrainScene scene = new TitleTrainScene();
     private static final ResourceLocation SYMBOLS = AppleTrainMod.id("textures/gui/title/symbols.png");
     private static final ResourceLocation STARTUP = AppleTrainMod.id("startup/atlas.png");
@@ -51,13 +61,17 @@ public final class AppleTrainTitleScreen extends Screen {
     private static final float MENU_SWAP = .47f;
     private final TitleCamera camera = new TitleCamera();
     private final TitleWheel wheel = new TitleWheel();
-    private boolean multiplayer;
-    private boolean showingServers;
+    private boolean zoomed;
+    private View zoomedView = View.SERVERS;
+    private View activeView = View.HOME;
     private float travel;
     private long lastFrame = -1;
     private double frameSeconds;
     private boolean snapWheel = true;
     private ServerList servers;
+    private List<LevelSummary> worlds;
+    private boolean loadingWorlds;
+    private int worldLoadGeneration;
     private int page;
     private int pageCount;
     private boolean warningAccepted;
@@ -70,16 +84,27 @@ public final class AppleTrainTitleScreen extends Screen {
     protected void init() {
         int previousIndex = selected == null ? -1 : stops.indexOf(selected);
         stops.clear();
-        if (showingServers) {
+        if (activeView == View.SERVERS) {
             initServers(previousIndex);
+            return;
+        }
+        if (activeView == View.WORLDS) {
+            initWorlds(previousIndex);
             return;
         }
         railX = Math.round(width * .12f);
         spacing = Math.max(22, Math.round(Math.min(height * .108f, width * .084f)));
         firstRow = Math.round(height * (stacked() ? .49f : .46f) - 2f * spacing);
         panelRight = stacked() ? width - railX : Math.round(width * .39f);
-        Button multi = stop(Component.translatable("menu.multiplayer"), b -> multiplayer = true);
-        Button single = stop(Component.translatable("menu.singleplayer"), b -> minecraft.setScreen(new SelectWorldScreen(this)));
+        Button multi = stop(Component.translatable("menu.multiplayer"), b -> {
+            zoomedView = View.SERVERS;
+            zoomed = true;
+        });
+        Button single = stop(Component.translatable("menu.singleplayer"), b -> {
+            zoomedView = View.WORLDS;
+            zoomed = true;
+            startWorldLoad();
+        });
         stop(Component.translatableWithFallback("appletrain.menu.options", "%s", Component.translatable("options.title")),
                 b -> minecraft.setScreen(new OptionsScreen(this, minecraft.options)));
         stop(Component.translatable("menu.quit"), b -> minecraft.stop());
@@ -141,11 +166,50 @@ public final class AppleTrainTitleScreen extends Screen {
     public void added() {
         // Vanilla may have added, removed, edited, or reordered entries while this screen was away.
         servers = null;
+        invalidateWorlds();
         snapWheel = true;
         lastFrame = -1;
     }
 
-    private void layoutServers(int width, int height) {
+    private void invalidateWorlds() {
+        worlds = null;
+        loadingWorlds = false;
+        worldLoadGeneration++;
+    }
+
+    private void startWorldLoad() {
+        if (worlds != null || loadingWorlds) return;
+        LevelStorageSource.LevelCandidates candidates;
+        try {
+            candidates = minecraft.getLevelSource().findLevelCandidates();
+        } catch (LevelStorageException e) {
+            AppleTrainMod.LOGGER.warn("Couldn't read local world list for title menu", e);
+            worlds = List.of();
+            return;
+        }
+        if (candidates.isEmpty()) {
+            worlds = List.of();
+            return;
+        }
+        loadingWorlds = true;
+        int generation = ++worldLoadGeneration;
+        minecraft.getLevelSource().loadLevelSummaries(candidates).whenComplete((loaded, error) -> minecraft.execute(() -> {
+            if (generation != worldLoadGeneration) return;
+            loadingWorlds = false;
+            if (error != null) {
+                AppleTrainMod.LOGGER.warn("Couldn't load local world summaries for title menu", error);
+                worlds = List.of();
+            } else {
+                worlds = List.copyOf(loaded);
+            }
+            if (activeView == View.WORLDS && minecraft.screen == this) {
+                snapWheel = true;
+                rebuildWidgets();
+            }
+        }));
+    }
+
+    private void layoutList(int width, int height) {
         boolean narrow = width < height * 1.15f;
         railX = Math.round(width * .105f);
         panelRight = Math.round(width * (narrow ? .555f : .445f));
@@ -154,12 +218,22 @@ public final class AppleTrainTitleScreen extends Screen {
         footer = Math.round(height * (narrow ? .77f : .855f));
     }
 
+    private void addPagingButtons() {
+        if (pageCount > 1) {
+            arrowSize = Math.max(16, spacing * 2 / 3);
+            textButton(panelRight - 2 * arrowSize, firstRow - spacing, arrowSize, arrowSize, Component.literal("<"),
+                    b -> changePage(-1)).active = page > 0;
+            textButton(panelRight - arrowSize, firstRow - spacing, arrowSize, arrowSize, Component.literal(">"),
+                    b -> changePage(1)).active = page + 1 < pageCount;
+        }
+    }
+
     private void initServers(int previousIndex) {
         if (servers == null) {
             servers = new ServerList(minecraft);
             servers.load();
         }
-        layoutServers(width, height);
+        layoutList(width, height);
         int rows = Math.max(1, (footer - firstRow - 4) / spacing);
         pageCount = Math.max(1, (servers.size() + rows - 1) / rows);
         page = Mth.clamp(page, 0, pageCount - 1);
@@ -176,13 +250,49 @@ public final class AppleTrainTitleScreen extends Screen {
         textButton(left, footer, tabWidth, spacing, Component.literal("← ").append(CommonComponents.GUI_BACK), b -> onClose());
         textButton(left + tabWidth, footer, tabWidth, spacing, Component.translatable("selectServer.edit"),
                 b -> withWarning(() -> minecraft.setScreen(new JoinMultiplayerScreen(this))));
-        if (pageCount > 1) {
-            arrowSize = Math.max(16, spacing * 2 / 3);
-            textButton(panelRight - 2 * arrowSize, firstRow - spacing, arrowSize, arrowSize, Component.literal("<"),
-                    b -> changePage(-1)).active = page > 0;
-            textButton(panelRight - arrowSize, firstRow - spacing, arrowSize, arrowSize, Component.literal(">"),
-                    b -> changePage(1)).active = page + 1 < pageCount;
+        addPagingButtons();
+    }
+
+    private void initWorlds(int previousIndex) {
+        if (worlds == null) {
+            startWorldLoad();
         }
+        layoutList(width, height);
+        List<LevelSummary> list = worlds == null ? List.of() : worlds;
+        int rows = Math.max(1, (footer - firstRow - 4) / spacing);
+        pageCount = Math.max(1, (list.size() + rows - 1) / rows);
+        page = Mth.clamp(page, 0, pageCount - 1);
+        int start = page * rows;
+        Button firstActive = null;
+        for (int i = start; i < Math.min(list.size(), start + rows); i++) {
+            LevelSummary summary = list.get(i);
+            String title = summary.getLevelName().isBlank() ? summary.getLevelId() : summary.getLevelName();
+            Component info = summary.getInfo();
+            Button button = stop(Component.literal(title), b -> TrainJoin.openWorld(this, b, summary), info.getString());
+            if (!summary.primaryActionActive()) {
+                button.active = false;
+                button.setTooltip(Tooltip.create(info));
+            } else if (firstActive == null) {
+                firstActive = button;
+            }
+        }
+        selectInitial(firstActive, previousIndex);
+        int left = railX - spacing / 5;
+        int totalWidth = panelRight - left;
+        if (worlds != null && worlds.isEmpty()) {
+            int tabWidth = totalWidth / 2;
+            textButton(left, footer, tabWidth, spacing, Component.literal("← ").append(CommonComponents.GUI_BACK), b -> onClose());
+            textButton(left + tabWidth, footer, totalWidth - tabWidth, spacing, Component.translatable("selectWorld.create"),
+                    b -> CreateWorldScreen.openFresh(minecraft, this));
+        } else {
+            int tabWidth = totalWidth / 3;
+            textButton(left, footer, tabWidth, spacing, Component.literal("← ").append(CommonComponents.GUI_BACK), b -> onClose());
+            textButton(left + tabWidth, footer, tabWidth, spacing, Component.translatable("appletrain.menu.new_world"),
+                    b -> CreateWorldScreen.openFresh(minecraft, this));
+            textButton(left + 2 * tabWidth, footer, totalWidth - 2 * tabWidth, spacing, Component.translatable("selectWorld.edit"),
+                    b -> minecraft.setScreen(new SelectWorldScreen(this)));
+        }
+        addPagingButtons();
     }
 
     private void changePage(int direction) {
@@ -270,7 +380,7 @@ public final class AppleTrainTitleScreen extends Screen {
         int left = railX - spacing / 2;
         int x = railX + Math.round(spacing * .69f);
         int shift = stopShift();
-        float preferred = spacing / (showingServers ? 22f : 19f);
+        float preferred = spacing / (activeView != View.HOME ? 22f : 19f);
         int available = Math.max(1, panelRight - x - shift);
         float scale = Math.min(preferred, Math.max(1, (float) available / Math.max(1, font.width(label))));
         Component printed = fit(label, (int) (available / scale));
@@ -367,11 +477,13 @@ public final class AppleTrainTitleScreen extends Screen {
         double seconds = lastFrame < 0 ? 0 : Math.clamp(now - lastFrame, 0, 150) / 1000.0;
         lastFrame = now;
         frameSeconds = seconds;
-        travel = camera.advance(multiplayer, seconds, motionEnabled());
-        if (showingServers != (travel >= MENU_SWAP)) {
-            showingServers = travel >= MENU_SWAP;
-            if (!showingServers) {
+        travel = camera.advance(zoomed, seconds, motionEnabled());
+        View desired = travel >= MENU_SWAP ? zoomedView : View.HOME;
+        if (activeView != desired) {
+            activeView = desired;
+            if (activeView == View.HOME) {
                 servers = null;
+                invalidateWorlds();
                 page = 0;
                 warningAccepted = false;
             }
@@ -380,7 +492,7 @@ public final class AppleTrainTitleScreen extends Screen {
         }
         drawNight(g, 0, travel);
         drawWordmark(g, 1 - ease(travel, 0, .68f));
-        float alpha = showingServers ? ease(travel, MENU_SWAP, .96f) : 1 - ease(travel, 0, MENU_SWAP);
+        float alpha = activeView != View.HOME ? ease(travel, MENU_SWAP, .96f) : 1 - ease(travel, 0, MENU_SWAP);
         drawControls(g, mouseX, mouseY, partialTick, alpha);
     }
 
@@ -446,7 +558,8 @@ public final class AppleTrainTitleScreen extends Screen {
         }
     }
 
-    void drawDeparture(GuiGraphics g, Button stop, ConnectScreen connection, long age, float pan, long crossing) {
+    void drawDeparture(GuiGraphics g, Button stop, ConnectScreen connection, Component loadingStatus,
+                       long age, float pan, long crossing) {
         // A fast click can arrive while the original push towards the cab is still settling.
         long now = Util.getMillis();
         double seconds = lastFrame < 0 ? 0 : Math.clamp(now - lastFrame, 0, 150) / 1000.0;
@@ -458,7 +571,7 @@ public final class AppleTrainTitleScreen extends Screen {
         drawNight(g, 0, travel, pan, Math.clamp((float) crossing / TrainJoin.TUNNEL_MS, 0, 1), shade);
 
         float oldMenu = 1 - ease(age, 0, 290);
-        layoutServers(g.guiWidth(), g.guiHeight());
+        layoutList(g.guiWidth(), g.guiHeight());
         selected = stop;
         if (g.guiWidth() == width && g.guiHeight() == height) {
             drawControls(g, -1, -1, 0, oldMenu * ease(travel, MENU_SWAP, .96f));
@@ -474,7 +587,9 @@ public final class AppleTrainTitleScreen extends Screen {
             if (motionEnabled()) g.pose().mulPose(Axis.ZP.rotationDegrees(-age * .12f));
             wheel(g, 0, 0, Math.round(spacing * .22f));
             g.pose().popPose();
-            Component status = connection == null ? Component.translatable("multiplayer.downloadingTerrain") : connection.status;
+            Component status = loadingStatus != null
+                    ? loadingStatus
+                    : connection == null ? Component.translatable("multiplayer.downloadingTerrain") : connection.status;
             Component name = stop.getMessage();
             int available = Math.max(1, panelRight - x);
             float scale = Math.min(spacing / 22f, Math.max(1, (float) available / Math.max(1, font.width(name))));
@@ -510,10 +625,10 @@ public final class AppleTrainTitleScreen extends Screen {
 
     @Override
     public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        if (showingServers) {
+        if (activeView != View.HOME) {
             int left = railX - spacing / 5;
             int y = firstRow - spacing * 2 / 3;
-            Component heading = Component.translatable("menu.multiplayer");
+            Component heading = Component.translatable(activeView == View.SERVERS ? "menu.multiplayer" : "menu.singleplayer");
             int headingEnd = panelRight;
             if (pageCount > 1) {
                 String index = (page + 1) + "/" + pageCount;
@@ -525,7 +640,9 @@ public final class AppleTrainTitleScreen extends Screen {
             g.fill(left, firstRow - 3, panelRight, firstRow - 2, 0xFF555A61);
             g.fill(left, footer - 1, panelRight, footer, 0xFF555A61);
             if (stops.isEmpty()) {
-                Component empty = Component.translatable("appletrain.menu.empty");
+                Component empty = activeView == View.SERVERS
+                        ? Component.translatable("appletrain.menu.empty")
+                        : Component.translatable(loadingWorlds ? "selectWorld.loading_list" : "appletrain.menu.empty_worlds");
                 text(g, empty, left, (firstRow + footer) / 2, Math.min(spacing / 24f,
                         (panelRight - left) / (float) font.width(empty)), 0xB2B7BC);
             }
@@ -560,7 +677,7 @@ public final class AppleTrainTitleScreen extends Screen {
     }
 
     private boolean switchingMenus() {
-        return showingServers != multiplayer || (travel > .30f && travel < .68f);
+        return (activeView != View.HOME) != zoomed || (travel > .30f && travel < .68f);
     }
 
     @Override
@@ -571,7 +688,7 @@ public final class AppleTrainTitleScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double x, double y, double horizontal, double vertical) {
-        if (!switchingMenus() && showingServers && pageCount > 1 && vertical != 0) {
+        if (!switchingMenus() && activeView != View.HOME && pageCount > 1 && vertical != 0) {
             changePage(vertical < 0 ? 1 : -1);
             return true;
         }
@@ -580,12 +697,12 @@ public final class AppleTrainTitleScreen extends Screen {
 
     @Override
     public boolean keyPressed(int key, int scan, int modifiers) {
-        if (key == GLFW.GLFW_KEY_ESCAPE && multiplayer) {
+        if (key == GLFW.GLFW_KEY_ESCAPE && zoomed) {
             onClose();
             return true;
         }
         if (switchingMenus()) return true;
-        if (showingServers && (key == GLFW.GLFW_KEY_PAGE_UP || key == GLFW.GLFW_KEY_PAGE_DOWN)) {
+        if (activeView != View.HOME && (key == GLFW.GLFW_KEY_PAGE_UP || key == GLFW.GLFW_KEY_PAGE_DOWN)) {
             changePage(key == GLFW.GLFW_KEY_PAGE_UP ? -1 : 1);
             return true;
         }
@@ -594,12 +711,12 @@ public final class AppleTrainTitleScreen extends Screen {
 
     @Override
     public void onClose() {
-        multiplayer = false;
+        zoomed = false;
     }
 
     @Override
     public boolean shouldCloseOnEsc() {
-        return multiplayer;
+        return zoomed;
     }
 
     @Override
