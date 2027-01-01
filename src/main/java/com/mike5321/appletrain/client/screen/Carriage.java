@@ -14,7 +14,6 @@ final class Carriage {
     private static final ResourceLocation DESK = texture("desk");
     private static final ResourceLocation TUNNEL = texture("tunnel");
     private static final ResourceLocation RAIL = texture("rail");
-    private static final ResourceLocation LID = texture("lid");
     private static final ResourceLocation[] MAIL = {texture("mail_0"), texture("mail_1"), texture("mail_2"), texture("mail_3")};
     private static final ResourceLocation LETTER = texture("letter");
 
@@ -42,10 +41,6 @@ final class Carriage {
             frame(g, TUNNEL, 0, 0, 960, 495, 1, 1, 0);
             RenderSystem.setShaderColor(1, 1, 1, 1);
         }
-    }
-
-    static void lid(GuiGraphics g, float ms) {
-        frame(g, LID, 534, 55, 320, 330, 6, 4, Mth.clamp(Math.round(ms / 50), 0, 21));
     }
 
     static void mail(GuiGraphics g, int ms) {

@@ -1,6 +1,5 @@
 package com.mike5321.appletrain.client.screen;
 
-import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import net.minecraft.client.gui.GuiGraphics;
@@ -10,7 +9,6 @@ import net.minecraft.util.Mth;
 /** The last part of boarding, timed in milliseconds against the game's existing 2 s fade. */
 final class SuitcaseLift {
     static final ResourceLocation DESK = Carriage.texture("vacant");
-    private static final ResourceLocation CASE = Carriage.texture("carry");
 
     static final int GRIP = 490;
     static final int SLIDE = 705;
@@ -44,9 +42,7 @@ final class SuitcaseLift {
     }
 
     void draw(GuiGraphics g) {
-        // Handle first (0..4), then turn the case about its rear feet (5..35).
         float tilt = .54f * lift + .19f * approach;
-        int cell = Math.round(4 * grip + 31 * tilt);
         float x = 687.5f - 64 * slide - 100 * lift - 42 * approach;
         float y = 285.8f + 54 * slide - 111 * lift + 15 * approach;
         float scale = 1 + .045f * slide + .34f * lift + 1.65f * approach;
@@ -59,10 +55,7 @@ final class SuitcaseLift {
         pose.scale(scale, scale, 1);
         // Keep the night tint at rest and let the brass catch light as it turns.
         float light = .61f + .26f * lift;
-        g.flush();
-        RenderSystem.setShaderColor(light, light + .04f, light + .12f, 1);
-        Carriage.frame(g, CASE, -176, -120, 352, 240, 6, 6, cell);
-        RenderSystem.setShaderColor(1, 1, 1, 1);
+        SuitcaseModel.carry(g, grip, tilt, light);
         pose.popPose();
     }
 

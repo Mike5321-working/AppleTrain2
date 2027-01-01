@@ -48,7 +48,7 @@ public final class LuggageScreen extends Screen {
         mask = data.mask();
         items = Luggage.OPTIONS.stream().map(item -> new DeskItem(item, mask, !data.alive())).toList();
         background = data.ending() ? Carriage.texture((data.won() ? "win" : "loss") + (data.alive() ? "" : "_dead")) : null;
-        lid = game.boarding().ticks() > Boarding.SELECTION + Boarding.CLOSING ? 1050 : 0;
+        lid = game.boarding().ticks() > Boarding.SELECTION + Boarding.CLOSING ? SuitcaseMotion.DURATION : 0;
     }
 
     @Override
@@ -208,23 +208,25 @@ public final class LuggageScreen extends Screen {
         }
         float previous = lid;
         if (intro < 3000) {
-            lid = Mth.clamp(1900 - intro, 0, 1050);
-            if (previous == 1050 && lid < previous) sound(SoundEvents.CHEST_OPEN, .88f, .4f);
+            lid = Mth.clamp(1900 - intro, 0, SuitcaseMotion.DURATION);
+            if (previous == SuitcaseMotion.DURATION && lid < previous) sound(SoundEvents.CHEST_OPEN, .88f, .4f);
         } else if (!latched || !moving) {
-            lid = Mth.clamp(lid + (latched ? 1 : -1) * (now - lastFrame), 0, 1050);
+            lid = Mth.clamp(lid + (latched ? 1 : -1) * (now - lastFrame), 0, SuitcaseMotion.DURATION);
         }
-        if (previous < 565 && lid >= 565) {
+        if (previous < SuitcaseMotion.CONTACT && lid >= SuitcaseMotion.CONTACT) {
             impact = now;
             sound(SoundEvents.BARREL_CLOSE, .7f, .94f);
         }
-        if (previous < 802 && lid >= 802) sound(SoundEvents.IRON_TRAPDOOR_CLOSE, 1.27f, .35f);
-        if (previous < 914 && lid >= 914) sound(SoundEvents.IRON_TRAPDOOR_CLOSE, 1.42f, .33f);
+        if (previous < SuitcaseMotion.LEFT_LOCK && lid >= SuitcaseMotion.LEFT_LOCK) sound(SoundEvents.IRON_TRAPDOOR_CLOSE, 1.27f, .35f);
+        if (previous < SuitcaseMotion.RIGHT_LOCK && lid >= SuitcaseMotion.RIGHT_LOCK) sound(SoundEvents.IRON_TRAPDOOR_CLOSE, 1.42f, .33f);
     }
 
     @Override
-    public void render(@NotNull GuiGraphics g, int mx, int my, float partialTick) {
+    public void render(@NotNull GuiGraphics g, int mx, int my, float frameDelta) {
         long now = Util.getMillis();
         float age = now - opened;
+        // Screen.render receives frame delta, not the fractional position within a game tick.
+        float partialTick = minecraft.getTimer().getGameTimeDeltaPartialTick(false);
         float intro = (Boarding.DURATION - game.boarding().ticks() + partialTick) * 50;
         float remaining = Mth.clamp((game.boarding().ticks() - Boarding.CLOSING - partialTick) / Boarding.SELECTION, 0, 1);
         float night = Mth.clamp(1 - remaining * 30 / 7, 0, 1);
@@ -232,8 +234,7 @@ public final class LuggageScreen extends Screen {
         lastFrame = now;
         SuitcaseLift lift = null;
         if (!data.ending() && game.getFade() > 0) {
-            // Screen.render receives frame delta, not the fractional position within a game tick.
-            float tick = game.getFade() - 1 + minecraft.getTimer().getGameTimeDeltaPartialTick(false);
+            float tick = game.getFade() - 1 + partialTick;
             float ms = Math.max(departure, tick * 2000 / GameConstants.FADE_TIME);
             if (departure < SuitcaseLift.SLIDE && ms >= SuitcaseLift.SLIDE) sound(SoundEvents.BRUSH_GENERIC, .72f, .78f);
             if (departure < SuitcaseLift.LIFTOFF && ms >= SuitcaseLift.LIFTOFF) {
@@ -275,7 +276,7 @@ public final class LuggageScreen extends Screen {
         // The lid and paper must cover the top of the item mesh.
         pose.translate(0, 0, 205);
         if (!data.ending()) {
-            if (lift == null) Carriage.lid(g, lid);
+            if (lift == null) SuitcaseModel.lid(g, lid);
             Carriage.daylight(g, age, 1 - night);
             if (night > 0) g.fill(0, 0, 960, 495, (int) (105 * night) << 24 | 0x05132b);
         }
