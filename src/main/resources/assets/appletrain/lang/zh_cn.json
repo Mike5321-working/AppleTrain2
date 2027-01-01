@@ -1,4 +1,8 @@
 {
+  "item.appletrain.host_book": "主持人手册",
+  "item.appletrain.host_book.usage": "管理员专用 · 主手右键打开白榆线主持面板",
+  "item.appletrain.story_prop": "职业道具",
+  "item.appletrain.story_purse": "白榆钱袋",
   "block.appletrain.room_trunk": "寝室行李箱",
   "block.appletrain.room_trunk.tooltip": "右键打开，和室友一起翻找。拖出箱沿或双击拿走，按 R 放回。",
   "appletrain.trunk.locked": "这不是你的寝室行李箱",
@@ -585,7 +589,7 @@
   "item.appletrain.medkit": "医疗包",
   "item.appletrain.medkit.tooltip": "手持医疗包长按 [F] 施救倒地玩家\n可将拉起耗时从 5 秒缩短至 2 秒\n成功救起后消耗",
   "key.appletrain.revive": "与玩家交互或拉起倒地玩家（长按）",
-  "key.appletrain.drag": "拖拽倒地玩家",
+  "key.appletrain.drag": "人物卡 / 拖拽倒地玩家",
   "hud.appletrain.downed.bleeding": "重伤倒地 · 意识流失...",
   "hud.appletrain.downed.being_dragged": "正在被拖离现场...",
   "hud.appletrain.downed.being_rescued": "队友正在施救 (%s%%)...",

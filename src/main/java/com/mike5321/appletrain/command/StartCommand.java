@@ -23,6 +23,8 @@ public final class StartCommand {
         dispatcher.register(
                 Commands.literal("appletrain:start")
                         .requires(source -> source.hasPermission(2))
+                        .executes(c -> execute(c.getSource(), com.mike5321.appletrain.api.ModGameModes.BAIYU,
+                                com.mike5321.appletrain.api.ModMapEffects.HARPY_EXPRESS_NIGHT, -1))
                         .then(Commands.argument("gameMode", GameModeArgumentType.gameMode())
                                 .then(Commands.argument("mapEffect", MapEffectArgumentType.mapEffect())
                                         .then(Commands.argument("startTimeInMinutes", IntegerArgumentType.integer(1))
@@ -56,6 +58,10 @@ public final class StartCommand {
         }
         if (GameplayHooks.getReadyPlayerCount(source.getLevel()) < gameMode.minPlayerCount) {
             source.sendFailure(Component.translatable("game.start_error.not_enough_players", gameMode.minPlayerCount));
+            return 0;
+        }
+        if (gameMode == com.mike5321.appletrain.api.ModGameModes.BAIYU && GameplayHooks.getReadyPlayerCount(source.getLevel()) > 40) {
+            source.sendFailure(Component.literal("白榆线最多支持 40 名乘客。"));
             return 0;
         }
         int startMinutes = minutes >= 0 ? minutes : gameMode.defaultStartTime;

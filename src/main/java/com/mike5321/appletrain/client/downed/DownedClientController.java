@@ -181,6 +181,10 @@ public final class DownedClientController {
                 Player target = findDownedTarget(local, level, 3.1);
                 if (target != null) {
                     PacketDistributor.sendToServer(new DownedActionPayload(DownedActionPayload.ACTION_TOGGLE_DRAG, target.getId()));
+                } else if (!ClientStateCache.story.isEmpty()) {
+                    var train = ClientStateCache.getTrainState();
+                    // Standalone train drills also use G. Do not open an old scorecard there.
+                    if (train == null || train.view() == null) mc.setScreen(new com.mike5321.appletrain.client.gui.StoryScreen());
                 }
             }
         }

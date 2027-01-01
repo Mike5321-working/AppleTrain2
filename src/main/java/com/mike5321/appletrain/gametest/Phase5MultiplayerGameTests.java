@@ -127,7 +127,7 @@ public final class Phase5MultiplayerGameTests {
         return connect(level, UUID.randomUUID(), "Director", true);
     }
 
-    private static TestClient connect(ServerLevel level, UUID uuid, String name, boolean director) {
+    static TestClient connect(ServerLevel level, UUID uuid, String name, boolean director) {
         CommonListenerCookie cookie = new CommonListenerCookie(
                 new GameProfile(uuid, name),
                 0,
@@ -137,6 +137,7 @@ public final class Phase5MultiplayerGameTests {
         );
         ServerPlayer player = director ? new ServerPlayer(level.getServer(), level, cookie.gameProfile(), cookie.clientInformation()) {
             @Override public boolean hasPermissions(int required) { return required <= 2; }
+            @Override public int getPermissionLevel() { return 2; }
         } : new ServerPlayer(level.getServer(), level, cookie.gameProfile(), cookie.clientInformation());
         Connection connection = new Connection(PacketFlow.SERVERBOUND);
         EmbeddedChannel channel = new EmbeddedChannel(connection);

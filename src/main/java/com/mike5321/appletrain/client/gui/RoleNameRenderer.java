@@ -1,5 +1,6 @@
 package com.mike5321.appletrain.client.gui;
 
+import com.mike5321.appletrain.client.state.ClientStateCache;
 import com.mike5321.appletrain.api.ModGameModes;
 import com.mike5321.appletrain.entity.NoteEntity;
 import com.mike5321.appletrain.game.GameFunctions;
@@ -60,6 +61,10 @@ public final class RoleNameRenderer {
             nametagAlpha = Mth.lerp(delta / 4f, nametagAlpha, 1f);
             target = targetPlayer;
             nametag = targetPlayer.getDisplayName();
+            String badge = ClientStateCache.story.getCompound("badges").getString(targetPlayer.getStringUUID());
+            if (game.isRunning() && !badge.isBlank() && !ClientStateCache.story.getBoolean("finished")) {
+                nametag = Component.literal(badge + "  /  ").append(nametag);
+            }
             targetRole = game.canUseKillerFeatures(targetPlayer) ? TrainRole.KILLER : TrainRole.BYSTANDER;
         } else {
             nametagAlpha = Mth.lerp(delta / 4f, nametagAlpha, 0f);

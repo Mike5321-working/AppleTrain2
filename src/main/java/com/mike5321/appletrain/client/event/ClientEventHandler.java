@@ -1,5 +1,7 @@
 package com.mike5321.appletrain.client.event;
 
+import com.mike5321.appletrain.client.gui.StoryScreen;
+import com.mike5321.appletrain.registry.ModItems;
 import com.mike5321.appletrain.AppleTrainMod;
 import com.mike5321.appletrain.api.ModRoles;
 import com.mike5321.appletrain.client.downed.DownedClientController;
@@ -194,6 +196,7 @@ public final class ClientEventHandler {
         RoleNameRenderer.renderHud(font, player, guiGraphics, deltaTracker);
         RoundTextRenderer.renderHud(font, player, guiGraphics);
         TimeRenderer.renderHud(font, player, guiGraphics, partialTick);
+        StoryScreen.hud(guiGraphics);
         LobbyPlayersRenderer.renderHud(font, player, guiGraphics);
     }
 
@@ -288,6 +291,25 @@ public final class ClientEventHandler {
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();
+        if (event.isUseItem() && minecraft.player!=null && minecraft.screen==null
+                && minecraft.player.getMainHandItem().is(ModItems.HOST_BOOK.get())) {
+            minecraft.setScreen(new com.mike5321.appletrain.client.gui.HostScreen());
+            minecraft.options.keyUse.setDown(false);
+            event.setSwingHand(false);
+            event.setCanceled(true);
+            return;
+        }
+        if (event.isUseItem() && minecraft.player!=null && minecraft.screen==null && ClientStateCache.story.contains("wallet")) {
+            var stack=minecraft.player.getMainHandItem();
+            boolean purse=stack.is(ModItems.STORY_PURSE.get());
+            if (purse || stack.is(ModItems.STORY_PROP.get())) {
+                minecraft.setScreen(new StoryScreen(purse));
+                minecraft.options.keyUse.setDown(false);
+                event.setSwingHand(false);
+                event.setCanceled(true);
+                return;
+            }
+        }
         if (event.isUseItem() && minecraft.level != null && minecraft.hitResult instanceof BlockHitResult hit
                 && (minecraft.level.getBlockState(hit.getBlockPos()).is(ModBlocks.TELEPHONE.get())
                 || minecraft.level.getBlockState(hit.getBlockPos()).is(ModBlocks.ROOM_TRUNK.get()))) {

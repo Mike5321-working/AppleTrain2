@@ -1,5 +1,6 @@
 package com.mike5321.appletrain.state;
 
+import com.mike5321.appletrain.api.ModGameModes;
 import com.mike5321.appletrain.api.GameMode;
 import com.mike5321.appletrain.api.MapEffect;
 import com.mike5321.appletrain.api.event.AllowPlayerOpenLockedDoorEvent;
@@ -170,7 +171,7 @@ public final class StateEventHandler {
                 // Late joiner (or reconnect into a new round they aren't part of): clean stale state & spectate
                 if (GameFunctions.isPlayerAliveAndSurvival(serverPlayer)) {
                     serverPlayer.setGameMode(net.minecraft.world.level.GameType.SPECTATOR);
-                    serverPlayer.getInventory().clearContent();
+                    com.mike5321.appletrain.item.HostBookItem.clearForLobby(serverPlayer);
                     serverPlayer.getData(ModAttachments.PLAYER_POISON).reset();
                     serverPlayer.getData(ModAttachments.PLAYER_VARS).reset();
                     serverPlayer.getData(ModAttachments.PLAYER_NOTE).reset();
@@ -186,6 +187,9 @@ public final class StateEventHandler {
                 com.mike5321.appletrain.compat.VoiceChatCompat.addPlayer(serverPlayer.getUUID());
             }
 
+            if (gameState.getGameMode() == ModGameModes.BAIYU) {
+                serverLevel.getData(ModAttachments.JOURNEY).reconcile(serverPlayer);
+            }
             syncJoiningPlayer(serverPlayer);
         }
     }
@@ -195,7 +199,7 @@ public final class StateEventHandler {
         // Before modular dispatch, returning passengers are not yet train participants.
         ServerLevel level = player.serverLevel();
         GameState game = level.getData(ModAttachments.GAME_STATE);
-        if (game.getGameStatus() == GameState.GameStatus.STARTING
+        if (game.getGameStatus() == GameState.GameStatus.STARTING && game.getGameMode() != ModGameModes.BAIYU
                 && level.getData(ModAttachments.MAP_VARIABLES).getReadyArea().contains(player.position())) {
             game.boarding().open(player);
         }
@@ -203,6 +207,9 @@ public final class StateEventHandler {
 
     private static void onPlayerLoggedOut(final PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer serverPlayer) {
+            if (serverPlayer.serverLevel().getData(ModAttachments.GAME_STATE).getGameMode() == ModGameModes.BAIYU) {
+                serverPlayer.serverLevel().getData(ModAttachments.JOURNEY).leave(serverPlayer);
+            }
             serverPlayer.serverLevel().getData(ModAttachments.TELEPHONES).leave(serverPlayer);
             serverPlayer.serverLevel().getData(ModAttachments.TRUNKS).leave(serverPlayer);
             serverPlayer.getData(ModAttachments.PLAYER_DOWNED).releaseAllInteractions();

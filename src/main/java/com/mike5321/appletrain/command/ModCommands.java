@@ -23,6 +23,7 @@ public final class ModCommands {
         MapVariablesCommand.register(dispatcher);
         GameSettingsCommand.register(dispatcher);
         GiveRoomKeyCommand.register(dispatcher);
+        StoryCommand.register(dispatcher);
         StartCommand.register(dispatcher);
         StopCommand.register(dispatcher);
         SetVisualCommand.register(dispatcher);

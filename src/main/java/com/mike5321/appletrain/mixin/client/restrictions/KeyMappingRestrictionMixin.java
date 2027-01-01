@@ -1,5 +1,7 @@
 package com.mike5321.appletrain.mixin.client.restrictions;
 
+import com.mike5321.appletrain.state.world.GameState;
+import com.mike5321.appletrain.api.ModGameModes;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.mike5321.appletrain.client.event.PlayerInteractionInput;
 import com.mike5321.appletrain.client.state.ClientStateCache;
@@ -66,9 +68,13 @@ public abstract class KeyMappingRestrictionMixin {
         if (!ClientStateCache.shouldEnforceRestrictionsForLocalPlayer()) {
             return false;
         }
+        if (self == options.keyChat || self == options.keyCommand) {
+            GameState game = ClientStateCache.getGameState();
+            // Baiyu permits story commands. A lobby host must also be able to obtain the handbook.
+            return game == null || (game.getGameMode() != ModGameModes.BAIYU
+                    && !(game.getGameStatus() == GameState.GameStatus.INACTIVE && mc.player.hasPermissions(2)));
+        }
         return self == options.keySwapOffhand
-                || self == options.keyChat
-                || self == options.keyCommand
                 || self == options.keyJump
                 || self == options.keyTogglePerspective
                 || self == options.keyDrop

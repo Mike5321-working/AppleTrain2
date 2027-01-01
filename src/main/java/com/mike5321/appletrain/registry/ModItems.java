@@ -72,6 +72,9 @@ public final class ModItems {
     public static final DeferredItem<Item> DERRINGER = registerEquipment("derringer", () -> new DerringerItem(new Item.Properties().stacksTo(1)));
     public static final DeferredItem<Item> BODY_BAG = registerEquipment("body_bag", () -> new BodyBagItem(new Item.Properties().stacksTo(1)));
     public static final DeferredItem<Item> MEDKIT = registerEquipment("medkit", () -> new com.mike5321.appletrain.item.MedkitItem(new Item.Properties().stacksTo(1)));
+    public static final DeferredItem<Item> HOST_BOOK = ITEMS.register("host_book", com.mike5321.appletrain.item.HostBookItem::new);
+    public static final DeferredItem<Item> STORY_PROP = register("story_prop", () -> new Item(new Item.Properties().stacksTo(10)));
+    public static final DeferredItem<Item> STORY_PURSE = register("story_purse", () -> new Item(new Item.Properties().stacksTo(1)));
     public static final DeferredItem<Item> LETTER = registerEquipment("letter", () -> new Item(new Item.Properties().stacksTo(1)));
     public static final DeferredItem<Item> BLACKOUT = register("blackout", () -> new Item(new Item.Properties().stacksTo(1)));
     public static final DeferredItem<Item> POISON_VIAL = registerEquipment("poison_vial", () -> new Item(new Item.Properties().stacksTo(1)));
@@ -84,6 +87,7 @@ public final class ModItems {
     public static final DeferredItem<Item> NOTE = registerEquipment("note", () -> new NoteItem(new Item.Properties().stacksTo(4)));
 
     static {
+        OPERATOR_TAB_ITEMS.add(HOST_BOOK);
         ITEMS.addAlias(AppleTrainMod.id("small_train_door"), AppleTrainMod.id("navy_steel_door"));
     }
 

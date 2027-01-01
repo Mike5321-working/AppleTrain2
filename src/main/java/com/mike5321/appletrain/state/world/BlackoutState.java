@@ -90,17 +90,21 @@ public class BlackoutState implements INBTSerializable<CompoundTag> {
     }
 
     public boolean triggerBlackout() {
+        return triggerBlackout(GameConstants.BLACKOUT_MIN_DURATION, GameConstants.BLACKOUT_MAX_DURATION);
+    }
+
+    public boolean triggerBlackout(int minTicks, int maxTicks) {
         if (Workshop.is(level) || this.ticks > 0) return false;
-        int range = Math.max(1, GameConstants.BLACKOUT_MAX_DURATION - GameConstants.BLACKOUT_MIN_DURATION);
+        int range = Math.max(1, maxTicks - minTicks);
         TrainRun run = level instanceof ServerLevel world ? TrainService.active(world) : null;
         if (run != null) {
             if (run.game() == null || !level.getData(ModAttachments.GAME_STATE).isRunning()) return false;
-            run.forEachBodyBlock(pos -> blackout(pos, range));
+            run.forEachBodyBlock(pos -> blackout(pos, minTicks, range));
         } else {
             AABB area = this.level.getData(ModAttachments.MAP_VARIABLES).getPlayArea();
             for (BlockPos pos : BlockPos.betweenClosed((int) area.minX, (int) area.minY, (int) area.minZ,
                     (int) area.maxX, (int) area.maxY, (int) area.maxZ)) {
-                blackout(pos, range);
+                blackout(pos, minTicks, range);
             }
         }
         if (this.level instanceof ServerLevel serverLevel) {
@@ -119,10 +123,10 @@ public class BlackoutState implements INBTSerializable<CompoundTag> {
         return true;
     }
 
-    private void blackout(BlockPos pos, int range) {
+    private void blackout(BlockPos pos, int minTicks, int range) {
         BlockState state = this.level.getBlockState(pos);
         if (!state.hasProperty(BlockStateProperties.LIT) || !state.hasProperty(ModProperties.ACTIVE)) return;
-        int duration = GameConstants.BLACKOUT_MIN_DURATION + this.level.random.nextInt(range);
+        int duration = minTicks + this.level.random.nextInt(range);
         this.ticks = Math.max(this.ticks, duration);
         BlackoutDetails detail = new BlackoutDetails(pos.immutable(), duration, state.getValue(BlockStateProperties.LIT));
         detail.init(this.level);

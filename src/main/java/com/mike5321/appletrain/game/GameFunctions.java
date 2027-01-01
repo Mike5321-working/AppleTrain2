@@ -1,5 +1,7 @@
 package com.mike5321.appletrain.game;
 
+import com.mike5321.appletrain.game.story.StoryBook.Rehearsal;
+import com.mike5321.appletrain.api.ModMapEffects;
 import com.google.common.collect.Lists;
 import com.mike5321.appletrain.AppleTrainMod;
 import com.mike5321.appletrain.api.GameMode;
@@ -88,7 +90,38 @@ public final class GameFunctions {
         }
     }
 
+    public static boolean startRehearsal(ServerLevel level) {
+        return startRehearsal(level, new Rehearsal(0, 1));
+    }
+
+    public static boolean startRehearsal(ServerLevel level, Rehearsal trial) {
+        return startBaiyu(level, ModMapEffects.HARPY_EXPRESS_NIGHT,
+                GameConstants.getInTicks(ModGameModes.BAIYU.defaultStartTime, 0), trial);
+    }
+
+    private static boolean validCast(int count, @Nullable Rehearsal trial) {
+        return trial != null ? count == trial.cast().size() : count >= ModGameModes.BAIYU.minPlayerCount && count <= 40;
+    }
+
+    /** Baiyu issues its own keys and inventory on the fixed map, without the modular luggage phase. */
+    private static boolean startBaiyu(ServerLevel level, MapEffect effect, int ticks, @Nullable Rehearsal trial) {
+        GameState game = level.getData(ModAttachments.GAME_STATE);
+        if (level != level.getServer().overworld() || game.getGameStatus() != GameState.GameStatus.INACTIVE
+                || TrainService.occupied(level) || !validCast(getReadyPlayerCount(level), trial)) return false;
+        game.cancelPendingMapReset();
+        level.getData(ModAttachments.ROUND_END).clear();
+        game.setGameMode(ModGameModes.BAIYU);
+        game.setMapEffect(effect == ModMapEffects.HARPY_EXPRESS_LOBBY ? ModMapEffects.HARPY_EXPRESS_NIGHT : effect);
+        level.getData(ModAttachments.GAME_TIME).setResetTime(ticks);
+        level.getData(ModAttachments.JOURNEY).requestRehearsal(trial);
+        com.mike5321.appletrain.scenery.SceneryWorldService.beginForLegacyRound(level);
+        game.setFade(0);
+        game.setGameStatus(GameState.GameStatus.STARTING);
+        return true;
+    }
+
     public static boolean startGame(@NotNull ServerLevel level, @NotNull GameMode gameMode, @NotNull MapEffect mapEffect, int timeTicks) {
+        if (gameMode == ModGameModes.BAIYU) return startBaiyu(level, mapEffect, timeTicks, null);
         GameState game = level.getData(ModAttachments.GAME_STATE);
         if (game.getGameStatus() != GameState.GameStatus.INACTIVE || TrainService.occupied(level)) {
             return false;
@@ -171,7 +204,17 @@ public final class GameFunctions {
             return;
         }
         List<ServerPlayer> readyPlayers = getReadyPlayerList(serverLevel);
-        if (readyPlayers.size() < gameState.getGameMode().minPlayerCount) {
+        boolean baiyu = gameState.getGameMode() == ModGameModes.BAIYU;
+        if (baiyu) {
+            var trip = serverLevel.getData(ModAttachments.JOURNEY);
+            if (TrainService.occupied(serverLevel) || !validCast(readyPlayers.size(), trip.requested())) {
+                trip.requestRehearsal(null);
+                gameState.setGameStatus(GameState.GameStatus.INACTIVE);
+                serverLevel.getData(ModAttachments.AUTO_START).reset();
+                serverLevel.players().forEach(p -> p.displayClientMessage(Component.literal("人数或列车状态已变，白榆线未发车。"), true));
+                return;
+            }
+        } else if (readyPlayers.size() < gameState.getGameMode().minPlayerCount) {
             notifyNotReady(serverLevel, gameState.getGameMode());
             cancelStart(serverLevel, gameState);
             return;
@@ -180,7 +223,7 @@ public final class GameFunctions {
         TrainRun run = TrainService.active(serverLevel);
         if (run != null) {
             if (!TrainGame.board(serverLevel, run, readyPlayers)) return;
-        } else if (TrainGame.selected(serverLevel) || TrainService.occupied(serverLevel)) {
+        } else if (!baiyu && (TrainGame.selected(serverLevel) || TrainService.occupied(serverLevel))) {
             // A failed or interrupted modular dispatch must never fall through to the old clone path.
             cancelStart(serverLevel, gameState);
             return;
@@ -201,6 +244,12 @@ public final class GameFunctions {
                 return;
             }
         }
+        if (baiyu && !serverLevel.getData(ModAttachments.JOURNEY).acceptHostRoster(readyPlayers)) {
+            serverLevel.getData(ModAttachments.JOURNEY).requestRehearsal(null);
+            cancelStart(serverLevel, gameState);
+            serverLevel.players().forEach(p -> p.displayClientMessage(Component.literal("准备名单已变，请主持人重新确认。"), true));
+            return;
+        }
         serverLevel.getData(ModAttachments.TELEPHONES).reset();
         serverLevel.getData(ModAttachments.TRUNKS).reset();
         GameLifecycleEvent.fireStart(gameState.getGameMode());
@@ -208,11 +257,11 @@ public final class GameFunctions {
         gameState.getGameMode().initializeGame(serverLevel, gameState, readyPlayers);
         if (run != null) {
             TrainGame.distribute(serverLevel, run, readyPlayers);
-        } else if (gameState.getMapEffect() instanceof HarpyExpressTrainMapEffect) {
+        } else if (!baiyu && gameState.getMapEffect() instanceof HarpyExpressTrainMapEffect) {
             HarpyExpressTrainMapEffect.distributeLegacyRooms(readyPlayers);
         }
 
-        gameState.boarding().deliver(readyPlayers);
+        if (!baiyu) gameState.boarding().deliver(readyPlayers);
         gameState.sync();
 
         GameLifecycleEvent.fireFinishInitialize(serverLevel, gameState);
@@ -345,14 +394,14 @@ public final class GameFunctions {
         trainState.setTime(0);
         gameState.sync();
 
-        gameState.boarding().finish(level);
+        if (gameState.getGameMode() != ModGameModes.BAIYU) gameState.boarding().finish(level);
         GameLifecycleEvent.fireFinishFinalize(level, gameState);
     }
 
     public static void resetPlayer(@NotNull ServerPlayer player) {
         PacketDistributor.sendToPlayer(player, AnnounceEndingPayload.INSTANCE);
         player.stopRiding();
-        player.getInventory().clearContent();
+        com.mike5321.appletrain.item.HostBookItem.clearForLobby(player);
         player.getData(ModAttachments.PLAYER_POISON).reset();
         player.getData(ModAttachments.PLAYER_VARS).reset();
         player.getData(ModAttachments.PLAYER_NOTE).reset();

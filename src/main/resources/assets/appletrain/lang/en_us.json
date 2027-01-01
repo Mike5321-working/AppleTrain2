@@ -1,4 +1,8 @@
 {
+  "item.appletrain.host_book": "Host Ledger",
+  "item.appletrain.host_book.usage": "Operators only · Use in main hand to manage the journey",
+  "item.appletrain.story_prop": "Journey prop",
+  "item.appletrain.story_purse": "Baiyu purse",
   "block.appletrain.room_trunk": "Room trunk",
   "block.appletrain.room_trunk.tooltip": "Right-click to rummage with roommates. Drag out or double-click to take, R to return.",
   "appletrain.trunk.locked": "This trunk belongs to another room",
@@ -616,7 +620,7 @@
   "item.appletrain.medkit": "Medkit",
   "item.appletrain.medkit.tooltip": "Hold [F] on a downed player while holding this\nCuts revive time from 5s down to 2s\nConsumed on successful rescue",
   "key.appletrain.revive": "Interact with or revive player (hold)",
-  "key.appletrain.drag": "Drag Downed Player",
+  "key.appletrain.drag": "Story card / drag downed player",
   "hud.appletrain.downed.bleeding": "Downed · Fading out...",
   "hud.appletrain.downed.being_dragged": "Being dragged away...",
   "hud.appletrain.downed.being_rescued": "Being revived (%s%%)...",

@@ -1,5 +1,6 @@
 package com.mike5321.appletrain.client.state;
 
+import com.mike5321.appletrain.api.ModGameModes;
 import com.mike5321.appletrain.AppleTrainMod;
 import com.mike5321.appletrain.api.event.CanSeePoisonEvent;
 import com.mike5321.appletrain.client.particle.HandParticle;
@@ -91,6 +92,10 @@ public final class ClientStateCache {
             "category." + AppleTrainMod.MOD_ID + ".keybinds"
     );
 
+    public static CompoundTag story = new CompoundTag();
+    // G opens the card unless the player is interacting with a downed passenger.
+    public static final KeyMapping STORY_KEY = DRAG_KEY;
+
     private static float masterSoundLevel = 1.0f;
     private static boolean prevGameRunning = false;
 
@@ -121,6 +126,7 @@ public final class ClientStateCache {
     }
 
     public static void clear() {
+        story = new CompoundTag();
         TrunkScreen.clear();
         pendingLuggage = null;
         com.mike5321.appletrain.client.scenery.SceneryClientManager.clear();
@@ -279,7 +285,8 @@ public final class ClientStateCache {
             }
             pendingLuggage = null;
         }
-        if (!prevGameRunning && gameState.isRunning() && localPlayer != null && gameState.getFade() > 0) {
+        if (!prevGameRunning && gameState.isRunning() && localPlayer != null && gameState.getFade() > 0
+                && !localPlayer.getMainHandItem().is(com.mike5321.appletrain.registry.ModItems.HOST_BOOK.get())) {
             localPlayer.getInventory().selected = 8;
         }
         prevGameRunning = gameState.isRunning();
@@ -330,6 +337,7 @@ public final class ClientStateCache {
             case POISON -> player.getData(ModAttachments.PLAYER_POISON).deserializeNBT(provider, data);
             case NOTE -> player.getData(ModAttachments.PLAYER_NOTE).deserializeNBT(provider, data);
             case PLAYER_VARS -> player.getData(ModAttachments.PLAYER_VARS).deserializeNBT(provider, data);
+            case STORY -> { if (player == Minecraft.getInstance().player) story = data.copy(); }
             case DOWNED -> player.getData(ModAttachments.PLAYER_DOWNED).deserializeNBT(provider, data);
         }
     }
@@ -340,6 +348,11 @@ public final class ClientStateCache {
     }
 
     private static final class NetworkHandler implements ClientNetworkHooks.Handler {
+        @Override public void onHostReport(CompoundTag data) {
+            if (Minecraft.getInstance().screen instanceof com.mike5321.appletrain.client.gui.HostScreen screen)
+                screen.update(data);
+        }
+
         @Override
         public void onSyncWorldState(@NotNull WorldStateKind kind, @NotNull CompoundTag data) {
             ClientLevel level = getClientLevel();
@@ -348,7 +361,11 @@ public final class ClientStateCache {
             }
             var provider = level.registryAccess();
             switch (kind) {
-                case GAME -> level.getData(ModAttachments.GAME_STATE).deserializeNBT(provider, data);
+                case GAME -> {
+                    GameState game = level.getData(ModAttachments.GAME_STATE);
+                    game.deserializeNBT(provider, data);
+                    if (game.getGameMode() != ModGameModes.BAIYU && !story.isEmpty()) story = new CompoundTag();
+                }
                 case TRAIN -> level.getData(ModAttachments.TRAIN_STATE).deserializeNBT(provider, data);
                 case MAP_VARIABLES -> level.getData(ModAttachments.MAP_VARIABLES).deserializeNBT(provider, data);
                 case BLACKOUT -> level.getData(ModAttachments.BLACKOUT_STATE).readSyncTag(data);

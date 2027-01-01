@@ -352,7 +352,7 @@ public class GameState implements INBTSerializable<CompoundTag> {
                         if (this.getRole(player) == null) {
                             player.setGameMode(GameType.SPECTATOR);
                             VoiceChatCompat.addPlayer(player.getUUID());
-                            player.getInventory().clearContent();
+                            com.mike5321.appletrain.item.HostBookItem.clearForLobby(player);
                             player.getData(ModAttachments.PLAYER_POISON).reset();
                             player.getData(ModAttachments.PLAYER_VARS).reset();
                             player.getData(ModAttachments.PLAYER_NOTE).reset();
@@ -378,7 +378,7 @@ public class GameState implements INBTSerializable<CompoundTag> {
             this.mapEffect = ModMapEffects.HARPY_EXPRESS_NIGHT;
         }
 
-        if (this.gameStatus == GameStatus.STARTING && boarding.ticks() > 0) {
+        if (this.gameStatus == GameStatus.STARTING && gameMode != ModGameModes.BAIYU && boarding.ticks() > 0) {
             boarding.tick();
             if (this.level instanceof ServerLevel server && boarding.ticks() % 20 == 0) {
                 boarding.invite(GameFunctions.getReadyPlayerList(server));

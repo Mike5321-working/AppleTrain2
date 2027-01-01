@@ -14,7 +14,8 @@ public enum PlayerStateKind {
     POISON(0, false),      // Only poison timers are public
     NOTE(1, true),         // Note draft lines are private to owning player
     PLAYER_VARS(2, true),  // Innocent kill count and cold exposure
-    DOWNED(3, false);      // Downed/drag/rescue visual state is public (killer UUID stays server-only)
+    DOWNED(3, false),      // Downed/drag/rescue visual state is public (killer UUID stays server-only)
+    STORY(4, true);
 
     public static final IntFunction<PlayerStateKind> BY_ID =
             ByIdMap.continuous(PlayerStateKind::id, values(), ByIdMap.OutOfBoundsStrategy.ZERO);

@@ -1,0 +1,1037 @@
+package com.mike5321.appletrain.game.story;
+
+import com.mike5321.appletrain.api.ModGameModes;
+import com.mike5321.appletrain.api.ModRoles;
+import com.mike5321.appletrain.game.GameFunctions;
+import com.mike5321.appletrain.game.mapeffect.HarpyExpressTrainMapEffect;
+import com.mike5321.appletrain.game.story.StoryBook.*;
+import com.mike5321.appletrain.game.story.JourneyContacts.Kind;
+import com.mike5321.appletrain.state.ModAttachments;
+import com.mike5321.appletrain.state.sync.PlayerStateKind;
+import com.mike5321.appletrain.state.sync.StateSyncManager;
+import com.mike5321.appletrain.state.world.GameState;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.neoforged.neoforge.common.util.INBTSerializable;
+import org.jetbrains.annotations.NotNull;
+import java.util.*;
+import static com.mike5321.appletrain.game.story.StoryBook.BOOK;
+
+/** Server-only ledger. Only filtered passenger and host projections leave the server. */
+public final class JourneyState implements INBTSerializable<CompoundTag> {
+    private static final class Entry {
+        final Card card;
+        final String player;
+        UUID primary, secondary;
+        int vote;
+        Entry(Card card, String player) { this.card = card; this.player = player; }
+    }
+
+    private final Map<UUID,Entry> seats = new LinkedHashMap<>();
+    private final JourneyContacts contacts = new JourneyContacts();
+    // The world clock keeps ticking while the round clock can be paused.
+    private final Map<Integer,Long> offline = new HashMap<>();
+    private final Set<Integer> absent = new HashSet<>();
+    private boolean checkPresence;
+    private static final class CaseSlot {
+        final PersonalTask task;
+        int waitingSince;
+        boolean lateClose;
+        CaseSlot(PersonalTask task, int remaining) {
+            this.task = task;
+            this.waitingSince = remaining;
+        }
+    }
+    private final Map<Integer,CaseSlot> cases = new LinkedHashMap<>();
+    // Old active saves keep their original rules until the next deal.
+    private JourneyLedger ledger;
+    private Rehearsal requested;
+    private boolean rehearsal;
+    private int trialPoll, trialDeadline;
+    private int chapter, next, duration, resolved, slowMask, restoreTicks, priorSpeed;
+    private boolean voting, repaired, concluded, substitute;
+    private Chapter book() { return BOOK.chapters().get(chapter); }
+    public int nextChapter() { return next; }
+    public int chapter() { return chapter; }
+    public int size() { return seats.size(); }
+    public int delays() { return Math.max(0, Integer.bitCount(slowMask) - (repaired ? 1 : 0)); }
+    public Card card(UUID id) { return seats.containsKey(id) ? seats.get(id).card : null; }
+    public void setNext(int index) { next = Math.floorMod(index, BOOK.chapters().size()); }
+
+    private Set<UUID> expectedReady;
+    private int hostChapter;
+    public void requestRehearsal(Rehearsal trial) { requested = trial; expectedReady=null; }
+
+    void confirmHostRoster(List<ServerPlayer> ready,int selectedChapter) {
+        expectedReady=new HashSet<>();
+        ready.forEach(p->expectedReady.add(p.getUUID()));
+        hostChapter=selectedChapter;
+    }
+
+    /** A player can enter or leave the ready area during the three-second fade. */
+    public boolean acceptHostRoster(List<ServerPlayer> ready) {
+        if (expectedReady==null) return true;
+        var expected=expectedReady;
+        expectedReady=null;
+        if (ready.size()!=expected.size() || !ready.stream().allMatch(p->expected.contains(p.getUUID()))) return false;
+        if (requested==null) setNext(hostChapter);
+        return true;
+    }
+    public Rehearsal requested() { return requested; }
+    public boolean rehearsal() { return rehearsal; }
+
+    private CaseSlot slot(Entry e) { return cases.get(e.card.scene()); }
+    private boolean hasTask(Entry e) { return slot(e) != null; }
+    private boolean complete(Entry e) { return hasTask(e) && slot(e).task.complete(e.card.id()); }
+    private CompoundTag projection(Entry e) {
+        CaseSlot slot = slot(e);
+        return slot.task.view(e.card.id(),slot.lateClose,concluded);
+    }
+
+    private void makeCases() {
+        cases.clear();
+        for (int n = 1; n <= 12; n++) {
+            int scene = n;
+            var ids = seats.values().stream().filter(e -> e.card.scene() == scene)
+                    .map(e -> e.card.id()).sorted().toList();
+            if (ids.isEmpty()) continue;
+            PersonalTask task = chapter == 0 && scene == 1 ? new ReunionCase()
+                    : new ScriptedCase(book(),scene,ids,rehearsal);
+            cases.put(scene,new CaseSlot(task,duration));
+            if (rehearsal && task instanceof ScriptedCase script) trialPoll = script.poll();
+        }
+    }
+
+    // Invalidates old clicks after a new deal or server restart, even if card numbers repeat.
+    private long hostRevision = UUID.randomUUID().getLeastSignificantBits();
+    private final Map<Integer,Long> remindedUntil=new HashMap<>();
+
+    long hostRevision() { return hostRevision; }
+    private void resetHost() {
+        hostRevision=UUID.randomUUID().getLeastSignificantBits();
+        remindedUntil.clear();
+        expectedReady=null;
+    }
+
+    String remind(ServerLevel level,int id,long revision) {
+        if (concluded || revision!=hostRevision) return "本趟已更换，请重新选择。";
+        ServerPlayer player=participant(level,id);
+        if (offline.containsKey(id) || !active(player)) return "对方不在线，未发送。";
+        long now=level.getGameTime();
+        if (remindedUntil.getOrDefault(id,0L)>now) return "刚提醒过这位乘客，请稍候。";
+        remindedUntil.put(id,now+300);
+        String text="主持人提醒 · 请按 G 查看行动、提醒和待签单据。";
+        contacts.notice(id,text,now);
+        flush(level);
+        player.sendSystemMessage(Component.literal("§6"+text));
+        return "已单独提醒 "+find(id).player;
+    }
+
+    /** Whitelist operational facts. Never forward a player's private view, answers or trade tokens. */
+    void writeHostReport(ServerLevel level,CompoundTag out) {
+        long now=level.getGameTime();
+        int remaining=level.getData(ModAttachments.GAME_TIME).getTime();
+        out.putLong("revision",hostRevision);
+        out.putInt("remaining",(remaining+19)/20);
+        out.putInt("delays",delays());
+        out.putString("title",book().code()+" · "+book().title()+(rehearsal ? "　试演" : "　正式局"));
+        if (voting) {
+            out.putInt("poll",pollNumber());
+            out.putInt("voted",(int)seats.values().stream().filter(e -> e.vote!=0).count());
+        }
+        var rows=new ListTag();
+        for (Entry e:seats.values().stream().sorted(Comparator.comparingInt(entry -> entry.card.id())).toList()) {
+            Card card=e.card;
+            int id=card.id();
+            CaseSlot slot=slot(e);
+            boolean done=complete(e);
+            var progress=slot!=null ? slot.task.progress(id) : PersonalTask.Progress.waitFor("查看人物卡");
+            var row=new CompoundTag();
+            row.putInt("id",id);
+            row.putString("case",new Rehearsal(chapter,card.scene()).code());
+            row.putString("scene",book().scenes().get(card.scene()-1));
+            row.putString("player",e.player);
+            row.putString("job",card.job());
+            row.putString("name",card.name());
+            row.putInt("room",card.room());
+            row.putBoolean("done",done);
+            row.putBoolean("started",progress.started());
+            row.putString("step",progress.step());
+            int idle=slot==null ? 0 : Math.max(0,slot.waitingSince-remaining)/20;
+            row.putInt("idle",idle);
+            row.putBoolean("stalled",!done && !progress.waitingPoll() && idle>=60);
+            if (slot!=null && slot.lateClose && !done) row.putBoolean("late",true);
+            if (remindedUntil.getOrDefault(id,0L)>now)
+                row.putInt("cooldown",seconds(remindedUntil.get(id),now));
+            if (offline.containsKey(id) || participant(level,id)==null) {
+                row.putBoolean("offline",true);
+                row.putInt("grace",seconds(offline.getOrDefault(id,now+600),now));
+            } else {
+                var bill=ledger==null ? null : ledger.bill(id);
+                if (bill!=null) {
+                    boolean sender=bill.rule.actor()==id;
+                    String text=!bill.sent ? "待本人核单" : sender ? "等 "+find(bill.rule.peer()).card.job()+" 签收"
+                            : "待签 · "+find(bill.rule.actor()).card.job();
+                    row.putString("bill",text+" "+seconds(bill.expires,now)+"s");
+                }
+                var invite=contacts.nextFor(id);
+                if (invite!=null) row.putString("invite",invite.kind().label+(invite.to()==id ? "待回应" : "已发出")
+                        +" · "+find(invite.other(id)).card.job()+" "+seconds(invite.expires(),now)+"s");
+                if (lostFriend(e)) row.putBoolean("transfer",true);
+            }
+            rows.add(row);
+        }
+        out.put("rows",rows);
+    }
+    private static int seconds(long until,long now) { return (int)Math.max(0,(until-now+19)/20); }
+
+    public void begin(ServerLevel level, GameState game, List<ServerPlayer> players) {
+        resetHost();
+        Rehearsal trial = requested;
+        rehearsal = trial != null;
+        requested = null;
+        trialPoll = trialDeadline = 0;
+        chapter = rehearsal ? trial.chapter() : next;
+        if (!rehearsal) setNext(next + 1);
+        ledger = new JourneyLedger(book());
+        duration = Math.max(1, level.getData(ModAttachments.GAME_TIME).getTime());
+        resolved = slowMask = restoreTicks = 0;
+        voting = repaired = concluded = substitute = false;
+        contacts.clear();
+        offline.clear();
+        absent.clear();
+        var last = new HashMap<>(seats);
+        seats.clear();
+        checkPresence = false;
+        Random rng = new Random(level.random.nextLong());
+        var cards = new ArrayList<>(rehearsal ? trial.cast() : book().deal(players.size(), rng));
+        var shuffled = new ArrayList<>(players);
+        Collections.shuffle(shuffled, rng);
+        Collections.shuffle(cards, rng);
+        // Bias away from repeating a story and action, without breaking any pair.
+        for (var p : shuffled) {
+            var old = last.get(p.getUUID());
+            var choice = cards.stream().filter(c -> old == null ||
+                    c.scene() != old.card.scene() && !c.action().equals(old.card.action())).findFirst().orElse(cards.getFirst());
+            cards.remove(choice);
+            seats.put(p.getUUID(), new Entry(choice, p.getGameProfile().getName()));
+            game.addRole(p, ModRoles.TRAVELER);
+            if (game.getMapEffect() instanceof HarpyExpressTrainMapEffect) HarpyExpressTrainMapEffect.giveKey(p, choice.room());
+            ledger.deal(choice.id(),p);
+        }
+        makeCases();
+        level.getData(ModAttachments.ROUND_END).clear();
+        // Deal silently. Non-participants get an empty view to clear the previous trip.
+        level.players().forEach(JourneyState::sync);
+    }
+
+    static void sync(ServerPlayer p) {
+        StateSyncManager.syncPlayerState(p, PlayerStateKind.STORY);
+    }
+    private void announce(ServerLevel level, String text) {
+        for (ServerPlayer p : level.players()) {
+            if (!seats.containsKey(p.getUUID())) continue;
+            sync(p);
+            p.sendSystemMessage(Component.literal("§6白榆线  §r" + text));
+        }
+    }
+    private static String describe(Entry e) {
+        return e.card.room() + " 号房 · " + e.card.job() + " " + e.card.name() + "（" + e.player + "）";
+    }
+    private Entry find(int id) {
+        for (Entry e : seats.values()) if (e.card.id() == id) return e;
+        return null;
+    }
+    private Entry contact(Entry self) {
+        Entry other = find(self.card.friend());
+        if (other != null) return other;
+        // A smaller game needs a real, present contact outside this case.
+        var external=seats.values().stream().filter(e -> e.card.scene()!=self.card.scene()).toList();
+        return external.isEmpty() ? null : external.get((self.card.id()-1) % external.size());
+    }
+    private boolean preference(Card c) {
+        return resolved >= c.event() && c.delay() == ((slowMask & (1 << (c.event()-1))) != 0);
+    }
+    private String ending() {
+        return switch (delays()) {
+            case 0 -> "准点抵达";
+            case 1 -> "晚点进站";
+            case 2 -> "错过接驳";
+            default -> "滞留途中";
+        };
+    }
+
+    private boolean lostFriend(Entry e) {
+        Entry friend = contact(e);
+        return !rehearsal && e.secondary == null && friend != null && absent.contains(friend.card.id());
+    }
+
+    private int relation(Entry e, Entry other, Entry friend) {
+        if (other.card.id()==e.card.target()) return 0;
+        if (other.card.scene()==e.card.scene()) return 1;
+        return other==friend ? 2 : 3;
+    }
+
+    private void directory(Entry e, CompoundTag view) {
+        var list = new ListTag();
+        Entry friend = rehearsal ? null : contact(e);
+        var order = Comparator.<Entry>comparingInt(o -> relation(e,o,friend)).thenComparingInt(o -> o.card.id());
+        for (Entry other : seats.values().stream().filter(o -> o!=e).sorted(order).toList()) {
+            int id = other.card.id();
+            var row = new CompoundTag();
+            row.putInt("id",id);
+            row.putString("job",other.card.job());
+            row.putString("name",other.card.name());
+            row.putString("player",other.player);
+            row.putInt("room",other.card.room());
+            row.putInt("relation",relation(e,other,friend));
+            if (offline.containsKey(id)) row.putLong("offline",offline.get(id));
+            list.add(row);
+        }
+        view.put("directory", list);
+        contacts.project(e.card.id(),view,id -> find(id).card.job()+" "+find(id).player);
+        if (lostFriend(e)) view.putBoolean("friendAway",true);
+    }
+
+    public CompoundTag liveView(ServerPlayer player) {
+        if (player.level().getData(ModAttachments.GAME_STATE).getGameMode()!=ModGameModes.BAIYU) return new CompoundTag();
+        var tag = view(player.getUUID());
+        if (tag.contains("directory"))
+            contacts.toast(card(player.getUUID()).id(),tag,player.level().getGameTime());
+        return tag;
+    }
+
+    private void flush(ServerLevel level) {
+        contacts.flush(level.players(),p -> {
+            Card c=card(p.getUUID());
+            return c==null ? -1 : c.id();
+        });
+    }
+
+    private void presenceChanged(ServerLevel level, Entry changed, String message) {
+        for (var slot : cases.values()) slot.task.absent(absent);
+        for (ServerPlayer p : level.players()) {
+            Entry e = seats.get(p.getUUID());
+            if (e==null || offline.containsKey(e.card.id())) continue;
+            if (e!=changed && (e.card.scene()==changed.card.scene() || (!rehearsal && contact(e)==changed)))
+                contacts.notice(e.card.id(), changed.card.job()+message,level.getGameTime());
+            sync(p);
+        }
+    }
+
+    private void tickContacts(ServerLevel level) {
+        long now=level.getGameTime();
+        if (checkPresence || now%20==0) {
+            checkPresence=false;
+            for (var seat : seats.entrySet()) {
+                var e=seat.getValue();
+                var p=level.getPlayerByUUID(seat.getKey());
+                if (p==null && !offline.containsKey(e.card.id())) away(level,e);
+                if (p instanceof ServerPlayer online && offline.containsKey(e.card.id()) && active(online)) back(level,e);
+            }
+        }
+        for (var left : offline.entrySet()) {
+            if (now>=left.getValue() && absent.add(left.getKey()))
+                presenceChanged(level,find(left.getKey()),"仍缺席，请查看行动页或故交页。");
+        }
+        contacts.tick(now,id -> participant(level,id));
+        flush(level);
+    }
+
+    private void away(ServerLevel level, Entry e) {
+        int id=e.card.id();
+        if (offline.putIfAbsent(id,level.getGameTime()+600)!=null) return;
+        contacts.leave(id,level.getGameTime());
+        if (ledger!=null) {
+            for (var b:ledger.involving(id)) cancel(level,b,"一方离线，已取消请求。");
+        }
+        presenceChanged(level,e,"离线。保留 30 秒，未签单据已取消。");
+    }
+
+    private void back(ServerLevel level, Entry e) {
+        if (offline.remove(e.card.id())==null) return;
+        absent.remove(e.card.id());
+        presenceChanged(level,e,"已回来，未结事项可重新发起。");
+    }
+
+    /** A directory request only opens a private, revocable invitation. */
+    public String locate(ServerPlayer p,int id) {
+        if (!active(p)) return "当前无法寻人。";
+        var level=p.serverLevel();
+        var other=participant(level,id);
+        if (p==other || !active(other) || offline.containsKey(id)) return "该乘客暂不在线。";
+        int from=card(p.getUUID()).id();
+        String result=contacts.invite(from,id,Kind.FIND,level.getGameTime());
+        if (!result.isEmpty()) contacts.notice(from,result,level.getGameTime());
+        flush(level);
+        return result.isEmpty() ? "已邀请"+find(id).card.job()+"，等待对方同意。" : result;
+    }
+
+    public String respond(ServerPlayer p, String token, boolean accept) {
+        if (!active(p)) return "当前无法回应。";
+        ServerLevel level=p.serverLevel();
+        long now=level.getGameTime();
+        int id=card(p.getUUID()).id();
+        var guide=contacts.guide(id);
+        if (!accept && guide!=null && guide.token().equals(token)) {
+            contacts.close(guide,"已结束寻人，停止共享。",now);
+            flush(level);
+            return "已结束寻人。";
+        }
+        var i=contacts.byToken(id,token,now);
+        if (i==null || (accept && i.to()!=id)) return "邀请已失效或不属于你。";
+        if (!accept) {
+            String reason=i.kind().label+(i.from()==id ? "邀请已撤回。" : "邀请已婉拒。");
+            contacts.close(i,reason,now);
+            flush(level);
+            return reason;
+        }
+        ServerPlayer other=participant(level,i.from());
+        if (!active(other)) return "对方已经离开。";
+        if (i.kind()==Kind.FIND) {
+            contacts.startGuide(i,now,n -> participant(level,n));
+            flush(level);
+            return "双方已同意。60 秒内可以互看方向和距离。";
+        }
+        if (!nearby(p,other)) {
+            String reason="请靠近到五格内并保持视线无遮挡。";
+            contacts.notice(id,reason,now);
+            flush(level);
+            return reason;
+        }
+        return meet(p,other,i.kind()==Kind.REPAIR,i);
+    }
+
+    /** No hidden vote, identity tag or progress belonging to another player is included. */
+    public CompoundTag view(UUID owner) {
+        CompoundTag tag = new CompoundTag();
+        Entry e = seats.get(owner);
+        if (e == null) return tag;
+        Card c = e.card;
+        var ch = book();
+        CompoundTag badges = new CompoundTag();
+        seats.forEach((id, person) -> badges.putString(id.toString(), person.card.job()+" · "+person.card.name()));
+        tag.put("badges",badges);
+        if (!concluded) directory(e,tag);
+        tag.putString("title", ch.code()+" · "+ch.title()+"  /  "+ch.scenes().get(c.scene()-1));
+        tag.putString("intro", ch.date()+" · "+ch.trip()+"   "+ch.intro());
+        tag.putString("identity", c.room()+" 号房  "+c.name()+" · "+c.job()+"  #"+c.goal()+"  #"+c.action());
+        tag.putString("task", c.task());
+        tag.putString("line", "“"+c.opening()+"”");
+        tag.putString("action", c.action()+" · "+BOOK.actions().get(c.action()));
+        Entry target = find(c.target());
+        // In older reduced B02 casts the ticket clerk could be absent.
+        if (target == null) target = seats.values().stream()
+                .filter(a -> a != e && a.card.scene() == c.scene()).findFirst().orElse(null);
+        tag.putString("target", target == null ? "请查看行动页" : describe(target));
+        if (hasTask(e)) {
+            var roleView = projection(e);
+            String cast = String.join("、", seats.values().stream().filter(person -> person != e && person.card.scene() == c.scene())
+                    .sorted(Comparator.comparingInt(person -> person.card.id()))
+                    .map(person -> person.card.job() + " " + person.player).toList());
+            roleView.putString("cast", cast);
+            for (Entry other : seats.values()) {
+                if (other==e || other.card.scene()!=c.scene() || !offline.containsKey(other.card.id())) continue;
+                roleView.putString("away",other.card.job());
+                roleView.putLong("until",offline.get(other.card.id()));
+                if (!absent.contains(other.card.id())) break;
+            }
+            tag.put("case", roleView);
+        }
+        if (ledger != null) {
+            var wallet = ledger.view(c.id());
+            int other = wallet.getInt("other");
+            if (wallet.contains("bill")) {
+                wallet.putString("partner",other == 0 ? "站务柜台" : describe(find(other)));
+                wallet.putString("party",other == 0 ? "站务柜台" : find(other).card.job()+" "+find(other).player);
+                wallet.putBoolean("received",ledger.bill(c.id()).rule.actor()!=c.id());
+            }
+            wallet.remove("other");
+            tag.put("wallet",wallet);
+            var scene = tag.getCompound("case");
+            for (int i=0;i<scene.getInt("count");i++) {
+                var r = JourneyLedger.rule(scene.getString("cmd"+i));
+                if (r != null) scene.putString("label"+i,"◇ "+scene.getString("label"+i));
+            }
+        }
+        Entry friend = contact(e);
+        tag.putString("friend", friend == null ? "另找一位乘客" : describe(friend));
+        tag.putString("memory", find(c.friend()) == null ? "你们曾在旧站排过同一列队。请对方说一件最不想忘记的事。" : c.memory());
+        tag.putString("cast", String.join("、",seats.values().stream().filter(a -> a != e && a.card.scene()==c.scene())
+                .map(a -> a.card.job()+" "+a.player).toList()));
+        var wish = ch.events().get(c.event()-1);
+        tag.putString("wish", "第"+c.event()+"次 · "+wish.title()+" / "+(c.delay()?wish.slow():wish.go()));
+        boolean personal = hasTask(e) ? complete(e) : e.primary != null;
+        boolean oldFriend = e.secondary != null;
+        boolean travel = !rehearsal && preference(c);
+        int score = (personal ? 1 : 0) + (oldFriend ? 1 : 0) + (travel ? 1 : 0);
+        boolean success = rehearsal ? personal : score >= 2 && (!hasTask(e) || personal);
+        tag.putBoolean("personal", personal);
+        if (!concluded && !rehearsal && hasTask(e) && personal && !success)
+            tag.putString("remaining", resolved >= c.event() ? "还差故交见证 · "+tag.getString("friend")
+                    : "还需故交见证，或等行车表决符合你的期望。");
+        if (!concluded && personal && lostFriend(e) && !success)
+            tag.putString("remaining","故交缺席，可与其他案件的乘客互相见证。");
+        tag.putBoolean("success", success);
+        tag.putBoolean("rehearsal", rehearsal);
+        tag.putString("result", (personal ? "✓" : "○") + " 心愿" + (rehearsal ? " · 单案试演" :
+                "   " + (oldFriend ? "✓" : "○") + " 故交   " + (travel ? "✓" : "○") +
+                " 行车   误点 " + delays() + " 格" + (repaired ? " · 已抢修" : "")));
+        tag.putInt("score", score);
+        tag.putInt("resolved", resolved);
+        tag.putBoolean("substitute", substitute);
+        tag.putBoolean("repair", !rehearsal && !repaired && delays()>0 && (c.action().equals("担保")||c.action().equals("抢修")));
+        tag.putBoolean("finished", concluded);
+        if (concluded) tag.putString("end", (rehearsal ? "试演结束" : ending() + " · " + score + "/3") +
+                (success ? " · 此行如愿" : " · 未完待续"));
+        if (rehearsal) {
+            tag.remove("wish");
+            tag.remove("friend");
+            tag.remove("memory");
+        }
+        if (voting) {
+            Incident ev=ch.events().get(pollNumber()-1);
+            String summary = reports();
+            if (!summary.isEmpty()) tag.putString("reports",summary);
+            tag.putString("question", ev.question());
+            tag.putString("slow", ev.slow());
+            tag.putString("go", ev.go());
+            tag.putInt("vote", e.vote);
+            tag.putInt("weight", weight(c));
+            tag.putInt("close", duration - deadline());
+        }
+        List<String> log = new ArrayList<>();
+        for (int i=0;i<resolved;i++) {
+            int index = rehearsal ? trialPoll - 1 : i;
+            var ev=ch.events().get(index);
+            log.add((index+1)+" · "+((slowMask & (1<<index))!=0 ? ev.slowEnd():ev.goEnd()));
+        }
+        tag.putString("log", String.join("\n",log));
+        return tag;
+    }
+
+    private int pollNumber() { return rehearsal ? trialPoll : resolved + 1; }
+    private int weight(Card c) { return c.scene() == 9 + pollNumber() ? 2 : 1; }
+    private int opening() { return duration * (resolved+1) / 5; }
+    private int deadline() { return rehearsal ? trialDeadline : opening() + Math.max(1, duration / 20); }
+
+    private String reports() {
+        CaseSlot slot = cases.get(9 + pollNumber());
+        return slot != null && slot.task instanceof ScriptedCase script ? script.reports() : "";
+    }
+
+    private boolean shouldOpen(int elapsed) {
+        if (voting) return false;
+        if (!rehearsal) return resolved < 3 && elapsed >= opening();
+        if (trialPoll == 0 || resolved != 0) return false;
+        if (elapsed < duration / 2 && cases.values().stream().noneMatch(slot ->
+                slot.task instanceof ScriptedCase script && script.readyToVote())) return false;
+        trialDeadline = elapsed + Math.min(600, Math.max(1, duration / 20));
+        return true;
+    }
+
+    public void tick(ServerLevel level) {
+        var game=level.getData(ModAttachments.GAME_STATE);
+        if (game.getGameStatus()!=GameState.GameStatus.ACTIVE) return;
+        if (!concluded) tickContacts(level);
+        if (ledger != null) for (var bill : ledger.expired(level.getGameTime()))
+            cancel(level,bill,"钱物请求已过期，未移交财物。");
+        int remaining=level.getData(ModAttachments.GAME_TIME).getTime();
+        if (remaining<=0 || seats.isEmpty() || concluded ||
+                (rehearsal && absent.size()<seats.size()
+                        && seats.values().stream().allMatch(e -> complete(e) || absent.contains(e.card.id())))) {
+            finish(level);
+            GameFunctions.stopGame(level);
+            return;
+        }
+        if (restoreTicks>0 && --restoreTicks==0) level.getData(ModAttachments.TRAIN_STATE).setSpeed(priorSpeed);
+        int elapsed=duration-remaining;
+        if (shouldOpen(elapsed)) {
+            voting=true;
+            var ev=book().events().get(pollNumber()-1);
+            announce(level,ev.question()+" 请打开人物卡表决。");
+        }
+        if (voting && (elapsed>=deadline() || rehearsal && seats.values().stream().allMatch(e -> e.vote != 0 || absent.contains(e.card.id()))))
+            resolve(level);
+        // Other cases cannot reset this case's inactivity window.
+        if (elapsed >= duration * 7 / 10) for (CaseSlot slot : cases.values()) {
+            if (slot.lateClose || slot.waitingSince - remaining < Math.min(600, Math.max(1, duration / 20))) continue;
+            slot.lateClose = true;
+            if (substitute) for (var p : level.players()) {
+                Entry e = seats.get(p.getUUID());
+                if (e != null && slot(e) == slot) sync(p);
+            }
+        }
+        if (!substitute && elapsed>=duration*7/10) {
+            substitute=true;
+            for (var p : level.players()) {
+                Entry e = seats.get(p.getUUID());
+                if (e == null) continue;
+                sync(p);
+                p.sendSystemMessage(Component.literal(hasTask(e)
+                        ? "进入末段。久候未果可在行动页留存未决。" + (rehearsal ? "" : "故交可另找案外乘客转托。")
+                        : "末段开放转托。找不到原定对象时，可与另一位乘客互相见证。"));
+            }
+        }
+    }
+
+    private void resolve(ServerLevel level) {
+        int tally=0;
+        for (Entry e : seats.values()) {
+            tally+=e.vote*weight(e.card);
+            e.vote=0;
+        }
+        int number = pollNumber();
+        boolean slow=tally>0 || (tally==0 && number==2);
+        var ev=book().events().get(number-1);
+        for (var slot : cases.values()) {
+            if (slot.task instanceof ScriptedCase script && script.poll() == number) {
+                script.resolve(number,slow);
+                slot.waitingSince = level.getData(ModAttachments.GAME_TIME).getTime();
+                slot.lateClose = false;
+            }
+        }
+        if (slow) {
+            slowMask |= 1<<(number-1);
+            var train=level.getData(ModAttachments.TRAIN_STATE);
+            if (restoreTicks==0) priorSpeed=train.getSpeed();
+            train.setSpeed(Math.min(priorSpeed, ev.speed()));
+            restoreTicks=Math.min(300,Math.max(1,duration/10));
+        } else if (chapter==0 && number==2) {
+            level.getData(ModAttachments.BLACKOUT_STATE).triggerBlackout(160,160);
+        }
+        resolved++;
+        voting=false;
+        announce(level,(slow?ev.slowEnd():ev.goEnd())+"  误点 "+delays()+" 格");
+    }
+
+    private boolean active(ServerPlayer p) {
+        return p!=null && !concluded && seats.containsKey(p.getUUID()) && !GameFunctions.isPlayerEliminated(p)
+                && p.level().getData(ModAttachments.GAME_STATE).getGameMode()==ModGameModes.BAIYU
+                && p.level().getData(ModAttachments.GAME_TIME).hasTime()
+                && p.level().getData(ModAttachments.GAME_STATE).getGameStatus()==GameState.GameStatus.ACTIVE
+                && p.level().getData(ModAttachments.GAME_STATE).isRole(p,ModRoles.TRAVELER);
+    }
+    public String vote(ServerPlayer player, boolean slow) {
+        if (!active(player) || !voting) return "现在没有可参与的表决。";
+        Entry e=seats.get(player.getUUID());
+        e.vote=slow?1:-1;
+        sync(player);
+        var ev=book().events().get(pollNumber()-1);
+        return "已选择"+(slow?ev.slow():ev.go())+(rehearsal ? "。全员投票后即结算。" : "。截止前可改票。");
+    }
+
+    // Only notify a participant if their own information has changed.
+    private Map<UUID,CompoundTag> caseViews(CaseSlot slot) {
+        Map<UUID,CompoundTag> before = new HashMap<>();
+        seats.forEach((id, e) -> {
+            if (slot(e) == slot) before.put(id, projection(e));
+        });
+        return before;
+    }
+
+    private void syncCase(ServerPlayer actor, CaseSlot slot, Map<UUID,CompoundTag> before) {
+        slot.waitingSince = actor.level().getData(ModAttachments.GAME_TIME).getTime();
+        slot.lateClose = false;
+        for (var p : actor.serverLevel().players()) {
+            UUID id = p.getUUID();
+            if (!before.containsKey(id)) continue;
+            var after = projection(seats.get(id));
+            if (after.equals(before.get(id))) continue;
+            sync(p);
+            if (p != actor && (!after.getString("next").equals(before.get(id).getString("next"))
+                    || !after.getString("status").equals(before.get(id).getString("status")))) {
+                p.sendSystemMessage(Component.literal("§6职业行动 · §r" + after.getString("next")));
+            }
+        }
+    }
+
+    public boolean act(ServerPlayer p, String key) {
+        if (!active(p)) return false;
+        Entry e = seats.get(p.getUUID());
+        var slot = slot(e);
+        if (slot == null || !slot.task.prompt(e.card.id(),slot.lateClose).allows(key)) return false;
+        if (ledger != null) {
+            int id=e.card.id();
+            if (ledger.bill(id)!=null) return refuse(p,"请先在钱物页确认或取消当前请求。");
+            String error=ledger.checkProp(p,id);
+            if (!error.isEmpty()) return refuse(p,error);
+            var rule = JourneyLedger.rule(key);
+            if (rule != null) {
+                if (rule.actor()!=id || rule.peer()!=0 && find(rule.peer())==null) return false;
+                if (offline.containsKey(rule.peer())) return refuse(p,"对方暂时离线，交接尚未发起。");
+                ledger.preview(new JourneyLedger.Bill(rule,key,p.level().getGameTime()));
+                sync(p);
+                return true;
+            }
+        }
+        return perform(p,e,key,null,null);
+    }
+
+    private boolean perform(ServerPlayer p,Entry e,String key,JourneyLedger.Bill bill,ServerPlayer peer) {
+        var slot=slot(e);
+        var before = caseViews(slot);
+        String summary = voting ? reports() : "";
+        if (!slot.task.prompt(e.card.id(), slot.lateClose).apply(key)) return false;
+        if (ledger!=null) ledger.open(e.card.id());
+        if (bill!=null) ledger.commit(bill,p,peer);
+        syncCase(p, slot, before);
+        if (voting && !summary.equals(reports())) {
+            for (var viewer : p.serverLevel().players())
+                if (seats.containsKey(viewer.getUUID())) sync(viewer);
+        }
+        return true;
+    }
+
+    public static boolean boundItem(net.minecraft.world.item.ItemStack stack) {
+        return JourneyLedger.bound(stack);
+    }
+    private boolean refuse(ServerPlayer p,String reason) {
+        if (ledger!=null && active(p)) {
+            ledger.warn(card(p.getUUID()).id(),reason,p.level().getGameTime());
+            sync(p);
+        }
+        p.sendSystemMessage(Component.literal("§6白榆钱物 · §r"+reason));
+        return false;
+    }
+    private ServerPlayer participant(ServerLevel level,int card) {
+        for (var p : level.players()) {
+            var entry=seats.get(p.getUUID());
+            if (entry!=null && entry.card.id()==card) return p;
+        }
+        return null;
+    }
+    private void notifyBill(ServerLevel level,JourneyLedger.Bill b,String line) {
+        for (var p : level.players()) {
+            var e=seats.get(p.getUUID());
+            if (e!=null && (e.card.id()==b.rule.actor() || b.sent && e.card.id()==b.rule.peer())) {
+                contacts.notice(e.card.id(),line,level.getGameTime());
+                sync(p);
+                p.sendSystemMessage(Component.literal("§6白榆钱物 · §r"+line));
+            }
+        }
+    }
+    private void cancel(ServerLevel level,JourneyLedger.Bill bill,String reason) {
+        ledger.remove(bill);
+        notifyBill(level,bill,reason);
+    }
+    public void leave(ServerPlayer p) {
+        Entry e=seats.get(p.getUUID());
+        if (e!=null && !concluded) away(p.serverLevel(),e);
+    }
+    public void reconcile(ServerPlayer p) {
+        if (active(p)) back(p.serverLevel(),seats.get(p.getUUID()));
+        if (ledger==null || !active(p)) {
+            JourneyLedger.clear(p);
+            return;
+        }
+        if (!ledger.reissue(p,card(p.getUUID()).id())) refuse(p,"请腾出快捷栏后在钱物页补领。");
+    }
+    public boolean reissue(ServerPlayer p) {
+        if (ledger==null || !active(p)) return false;
+        int id=card(p.getUUID()).id();
+        if (ledger.bill(id)!=null) return refuse(p,"请先取消待办请求。");
+        if (!ledger.reissue(p,id)) return refuse(p,"快捷栏已满。");
+        sync(p);
+        p.sendSystemMessage(Component.literal("已按本趟记录补齐物品，余额不变。"));
+        return true;
+    }
+    private static boolean nearby(ServerPlayer a,ServerPlayer b) {
+        return a!=b && a.level()==b.level() && a.distanceToSqr(b)<=25 && a.hasLineOfSight(b) && b.hasLineOfSight(a);
+    }
+    public boolean pay(ServerPlayer p,ServerPlayer to,int amount) {
+        if (ledger==null || amount<1 || amount>99 || !active(p) || !active(to) || !nearby(p,to))
+            return refuse(p,"请与本趟乘客在五格内面对面办理。");
+        int id=card(p.getUUID()).id();
+        if (ledger.bill(id)!=null) return refuse(p,"请先处理当前请求。");
+        var rule=new JourneyLedger.Rule(id,card(to.getUUID()).id(),0,amount,0,0,"自愿转账",0);
+        var b=new JourneyLedger.Bill(rule,"",p.level().getGameTime());
+        String error=ledger.validate(b,p,to);
+        if (!error.isEmpty()) return refuse(p,error);
+        ledger.preview(b);
+        sync(p);
+        return true;
+    }
+    public boolean trade(ServerPlayer p,String token,boolean accept) {
+        if (ledger==null || !active(p)) return false;
+        int id=card(p.getUUID()).id();
+        var b=ledger.bill(id);
+        if (b==null || !b.id.toString().equals(token)) {
+            p.sendSystemMessage(Component.literal("请求已失效。"));
+            return false;
+        }
+        var level=p.serverLevel();
+        if (!accept || level.getGameTime()>=b.expires) {
+            cancel(level,b,"已取消或过期，未移交财物。");
+            return !accept;
+        }
+        var r=b.rule;
+        if (id!=(b.sent ? r.peer() : r.actor())) return refuse(p,"请等对方签收。");
+        ServerPlayer actor=participant(level,r.actor());
+        ServerPlayer peer=r.peer()==0 ? null : participant(level,r.peer());
+        if (!active(actor) || r.peer()!=0 && (!active(peer) || !nearby(actor,peer)))
+            return refuse(p,"请双方在五格内、视线无遮挡时确认。");
+        Entry e=seats.get(actor.getUUID());
+        if (!b.gift()) {
+            var slot=slot(e);
+            if (slot==null || !slot.task.prompt(r.actor(),slot.lateClose).allows(b.action)) {
+                cancel(level,b,"剧情已变化，原请求失效。");
+                return false;
+            }
+            String error=ledger.checkProp(actor,r.actor());
+            if (!error.isEmpty()) return refuse(p,error);
+        }
+        if (peer!=null && !b.sent && ledger.bill(r.peer())!=null) return refuse(p,"对方还有请求待处理。");
+        String error=ledger.validate(b,actor,peer);
+        if (!error.isEmpty()) return refuse(p,error);
+        if (peer!=null && !b.sent) {
+            ledger.send(b);
+            notifyBill(level,b,"请按 G 查看钱物页，核对数量和收付方向。");
+            return true;
+        }
+        if (b.gift()) ledger.commit(b,actor,peer);
+        else if (!perform(actor,e,b.action,b,peer)) return false;
+        notifyBill(level,b,"已办妥「"+r.title()+"」。");
+        return true;
+    }
+    private boolean needsWitness(Entry e) {
+        return hasTask(e) && slot(e).task instanceof ScriptedCase script && script.needsWitness(e.card.id());
+    }
+
+    private void attest(ServerPlayer p, Entry e) {
+        var slot = slot(e);
+        var before = caseViews(slot);
+        if (((ScriptedCase)slot.task).witness(e.card.id())) syncCase(p,slot,before);
+    }
+
+    public String meet(ServerPlayer p, ServerPlayer other, boolean repair) {
+        return meet(p,other,repair,null);
+    }
+
+    private String meet(ServerPlayer p, ServerPlayer other, boolean repair, JourneyContacts.Invite expected) {
+        if (!active(p) || !active(other) || p==other || p.level()!=other.level()
+                || p.distanceToSqr(other)>25 || !p.hasLineOfSight(other)) return "请与同趟乘客在五格内面对面确认。";
+        UUID a=p.getUUID(), b=other.getUUID();
+        Entry left=seats.get(a), right=seats.get(b);
+        if (repair) {
+            if (repaired || delays()==0) return "当前无需抢修，或本局已经抢修过。";
+            if (left.card.scene()==right.card.scene() ||
+                    !(isCrew(left,right) || isCrew(right,left))) return "需由不同事件的抢修者和担保人共同确认。";
+        } else if (!substitute && !lostFriend(left) && !lostFriend(right) && left.card.scene()!=right.card.scene() && !needsWitness(left) && !needsWitness(right)
+                && contact(left)!=right && contact(right)!=left) {
+            return "请先和同一事件的人或故交交谈。最后三成时间可以转托。";
+        }
+        long now=p.level().getGameTime();
+        boolean attestation = !repair && left.card.scene()!=right.card.scene() && (needsWitness(left) || needsWitness(right));
+        Kind kind=repair ? Kind.REPAIR : attestation ? Kind.EXTRA : Kind.MEET;
+        int from=left.card.id(), to=right.card.id();
+        var mutual=contacts.incoming(to,from,kind,now);
+        if (expected!=null && mutual!=expected) {
+            contacts.close(expected,"见证用途已变化，请重新邀请。",now);
+            flush(p.serverLevel());
+            return "见证用途已变化，请重新邀请。";
+        }
+        if (mutual==null) {
+            String error=contacts.invite(from,to,kind,now);
+            if (!error.isEmpty()) {
+                contacts.notice(from,error,now);
+                flush(p.serverLevel());
+                return error;
+            }
+            flush(p.serverLevel());
+            String action=repair?"联手抢修":attestation ? "提供案外见证（不计故交）" : "互相见证";
+            other.sendSystemMessage(Component.literal("§6"+left.player+" 邀你"+action+"，30 秒内打开人物卡的提醒回应。"));
+            return "已邀请 "+right.player+"，请对方在 30 秒内回应。";
+        }
+        contacts.remove(mutual);
+        String result=completeMeeting(p,other,left,right,a,b,repair,attestation);
+        contacts.notice(from,result,now);
+        contacts.notice(to,result,now);
+        flush(p.serverLevel());
+        return result;
+    }
+
+    private String completeMeeting(ServerPlayer p, ServerPlayer other, Entry left, Entry right,
+                                   UUID a, UUID b, boolean repair, boolean attestation) {
+        if (repair) {
+            repaired=true;
+            announce(p.serverLevel(),"抢修完成，追回一格误点。已作出的选择保留。");
+            return "已共同抢修。";
+        }
+        if (hasTask(left) && slot(left) == slot(right)) {
+            var slot = slot(left);
+            var before = caseViews(slot);
+            if (ledger != null && slot.task instanceof ReunionCase) {
+                for (var who : List.of(p,other)) {
+                    int id=card(who.getUUID()).id();
+                    if (id==3 && !ledger.opened(id)) {
+                        String error=ledger.checkProp(who,id);
+                        if (!error.isEmpty()) {
+                            who.sendSystemMessage(Component.literal(error));
+                            return "领队须先手持通行章办理陪同。";
+                        }
+                    }
+                }
+            }
+            boolean changed = slot.task.meet(left.card.id(), right.card.id());
+            if (changed && ledger!=null && slot.task instanceof ReunionCase && (left.card.id()==3 || right.card.id()==3))
+                ledger.open(3);
+            if (changed) syncCase(p,slot,before);
+            String result = changed ? "会面已记录，请查看行动页的下一步。" : "未推进。请先提交行动，再核对约见对象和步骤。";
+            other.sendSystemMessage(Component.literal(result));
+            return result;
+        }
+        if (attestation) {
+            if (needsWitness(left)) attest(p,left);
+            if (needsWitness(right)) attest(other,right);
+            String result = "案外见证已记录，不占故交名额。";
+            other.sendSystemMessage(Component.literal(result));
+            return result;
+        }
+        recordMeeting(left,right,b);
+        recordMeeting(right,left,a);
+        sync(p);
+        sync(other);
+        other.sendSystemMessage(Component.literal("§a已与 "+left.player+" 互相见证。"));
+        return "已互相见证。每一项需要不同的乘客。";
+    }
+    private static boolean isCrew(Entry a, Entry b) {
+        return a.card.action().equals("抢修") && b.card.action().equals("担保");
+    }
+    private void recordMeeting(Entry self, Entry other, UUID partner) {
+        if (partner.equals(self.primary) || partner.equals(self.secondary)) return;
+        if (hasTask(self)) {
+            // No witness or late substitute can sign a personal decision.
+            if (self.secondary == null && self.card.scene() != other.card.scene()
+                    && (contact(self) == other || substitute || lostFriend(self))) self.secondary = partner;
+            return;
+        }
+        if (self.primary==null && self.card.scene()==other.card.scene()) self.primary=partner;
+        else if (self.secondary==null && contact(self)==other) self.secondary=partner;
+        else if (substitute || lostFriend(self)) {
+            if (self.primary==null) self.primary=partner;
+            else if (self.secondary==null) self.secondary=partner;
+        }
+    }
+
+    public void finish(ServerLevel level) {
+        if (concluded || seats.isEmpty()) return;
+        if (restoreTicks>0) level.getData(ModAttachments.TRAIN_STATE).setSpeed(priorSpeed);
+        restoreTicks=0;
+        voting=false;
+        contacts.clear();
+        offline.clear();
+        absent.clear();
+        concluded=true;
+        if (ledger!=null) ledger.close();
+        for (ServerPlayer p : level.players()) {
+            if (!seats.containsKey(p.getUUID())) continue;
+            sync(p);
+            var result=view(p.getUUID());
+            p.sendSystemMessage(Component.literal("§6"+result.getString("end")+"  §r"+result.getString("result")));
+            if (result.contains("case")) {
+                var story = result.getCompound("case");
+                p.sendSystemMessage(Component.literal("职业行动 · " + (result.getBoolean("personal")
+                        ? story.getString("outcome") : "心愿尚未完成") + "　" + story.getString("status")));
+            }
+        }
+    }
+
+    @Override public @NotNull CompoundTag serializeNBT(@NotNull HolderLookup.Provider provider) {
+        CompoundTag t=new CompoundTag();
+        if (ledger!=null) t.put("ledger",ledger.save());
+        t.putBoolean("rehearsal", rehearsal);
+        if (requested != null) t.putString("trial",requested.code());
+        t.putInt("trialDeadline",trialDeadline);
+        var saved = new CompoundTag();
+        cases.forEach((scene,slot) -> {
+            var data = slot.task.save();
+            data.putBoolean("lateClose",slot.lateClose);
+            data.putInt("waitingSince",slot.waitingSince);
+            saved.put(Integer.toString(scene),data);
+        });
+        t.put("cases",saved);
+        t.putInt("chapter",chapter);
+        t.putInt("next",next);
+        t.putInt("duration",duration);
+        t.putInt("resolved",resolved);
+        t.putInt("slow",slowMask);
+        t.putInt("restore",restoreTicks);
+        t.putInt("speed",priorSpeed);
+        t.putBoolean("voting",voting);
+        t.putBoolean("repaired",repaired);
+        t.putBoolean("concluded",concluded);
+        t.putBoolean("substitute",substitute);
+        var list=new ListTag();
+        seats.forEach((uuid,e)->{
+            var s=new CompoundTag();
+            s.putUUID("uuid",uuid);
+            s.putString("player",e.player);
+            s.putInt("card",e.card.id());
+            s.putInt("vote",e.vote);
+            if(e.primary!=null) s.putUUID("primary",e.primary);
+            if(e.secondary!=null) s.putUUID("secondary",e.secondary);
+            list.add(s);
+        });
+        t.put("seats",list);
+        return t;
+    }
+
+    @Override public void deserializeNBT(@NotNull HolderLookup.Provider provider,@NotNull CompoundTag t) {
+        resetHost();
+        seats.clear();
+        contacts.clear();
+        offline.clear();
+        absent.clear();
+        cases.clear();
+        checkPresence = true;
+        rehearsal = t.getBoolean("rehearsal");
+        requested = Rehearsal.parse(t.getString("trial"));
+        if (t.getBoolean("rehearsalRequested")) requested = new Rehearsal(0,1);
+        trialPoll = 0;
+        trialDeadline = t.getInt("trialDeadline");
+        chapter=Math.floorMod(t.getInt("chapter"),3);
+        ledger = t.contains("ledger") ? JourneyLedger.restore(book(),t.getCompound("ledger")) : null;
+        setNext(t.getInt("next"));
+        duration=t.getInt("duration");
+        resolved=Math.clamp(t.getInt("resolved"),0,3);
+        slowMask=t.getInt("slow")&7;
+        restoreTicks=t.getInt("restore");
+        priorSpeed=t.getInt("speed");
+        voting=t.getBoolean("voting") && resolved<3;
+        repaired=t.getBoolean("repaired");
+        concluded=t.getBoolean("concluded");
+        substitute=t.getBoolean("substitute");
+        for (Tag item:t.getList("seats",Tag.TAG_COMPOUND)) {
+            CompoundTag s=(CompoundTag)item;
+            Entry e=new Entry(book().card(s.getInt("card")),s.getString("player"));
+            e.vote=Integer.signum(s.getInt("vote"));
+            if(s.hasUUID("primary")) e.primary=s.getUUID("primary");
+            if(s.hasUUID("secondary")) e.secondary=s.getUUID("secondary");
+            seats.put(s.getUUID("uuid"),e);
+        }
+        CompoundTag saved = t.getCompound("cases");
+        // Round trips from 0.2/0.3 keep the original rules until the next deal.
+        if (t.contains("reunion",Tag.TAG_COMPOUND)) {
+            var slot = new CaseSlot(ReunionCase.restore(t.getCompound("reunion")), t.getInt("waitingSince"));
+            slot.lateClose = t.getBoolean("lateClose");
+            cases.put(1,slot);
+        } else if (!saved.isEmpty()) {
+            makeCases();
+            cases.keySet().removeIf(scene -> !saved.contains(scene.toString()));
+            cases.replaceAll((scene,slot) -> {
+                var data = saved.getCompound(scene.toString());
+                if (slot.task instanceof ScriptedCase script) script.restore(data);
+                else slot = new CaseSlot(ReunionCase.restore(data),duration);
+                slot.waitingSince = data.getInt("waitingSince");
+                slot.lateClose = data.getBoolean("lateClose");
+                return slot;
+            });
+        }
+    }
+}

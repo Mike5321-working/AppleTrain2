@@ -28,7 +28,7 @@ git switch -c learn/first-change
 
 当前创作入口采用创造物品栏的分类工具。工地、车厢标记、模板、编组、线路、试跑与开局的具体用法见[管理员手册](../modular_train_admin.md)。现有工程可以独立构建和测试，不需要先设计一条游戏线路。
 
-当前注册的正式模式是 `appletrain:harpy_journey`。新框架的类名和字段可在[架构设计](03-architecture.md)里查，文档中标为拟建的内容还不能当作现有命令运行。旧版测试使用独立存档，避免正式玩家的资产受到影响。
+模块化列车的医生旅程使用 `appletrain:harpy_journey`。固定地图的[白榆线](../baiyu-line.md)使用 `appletrain:journey`，可用[主持人手册](../host.md)选择章节。新框架的类名和字段可在[架构设计](03-architecture.md)里查，文档中标为拟建的内容还不能当作现有命令运行。旧版测试使用独立存档，避免正式玩家的资产受到影响。
 
 ## 第一次改动只改一个能看见的地方
 

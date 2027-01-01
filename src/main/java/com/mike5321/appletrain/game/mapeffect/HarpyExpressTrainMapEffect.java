@@ -46,13 +46,21 @@ public abstract class HarpyExpressTrainMapEffect extends MapEffect {
         }
     }
 
-    public static void giveRoom(ServerPlayer player, String room, int legacyNumber) {
+    public static void giveKey(ServerPlayer player, int roomNumber) {
+        giveKey(player, "Room " + roomNumber);
+    }
+
+    private static void giveKey(ServerPlayer player, String room) {
         player.serverLevel().getData(ModAttachments.TRUNKS).assign(player.getUUID(), room);
         ItemStack keyStack = new ItemStack(ModItems.KEY.get());
         keyStack.update(DataComponents.LORE, ItemLore.EMPTY,
                 lore -> new ItemLore(List.of(Component.literal(room)
                         .withStyle(Style.EMPTY.withItalic(false).withColor(0xFF8C00)))));
         player.addItem(keyStack);
+    }
+
+    public static void giveRoom(ServerPlayer player, String room, int legacyNumber) {
+        giveKey(player, room);
 
         ItemStack letter = new ItemStack(ModItems.LETTER.get());
         letter.set(DataComponents.ITEM_NAME, Component.translatable(letter.getDescriptionId()));

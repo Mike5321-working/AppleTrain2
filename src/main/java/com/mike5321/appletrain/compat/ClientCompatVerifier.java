@@ -1,5 +1,13 @@
 package com.mike5321.appletrain.compat;
 
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.client.gui.components.Button;
+import com.mike5321.appletrain.client.state.ClientStateCache;
+import com.mike5321.appletrain.client.gui.StoryScreen;
+import net.minecraft.world.item.component.CustomModelData;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.core.component.DataComponents;
+import com.mike5321.appletrain.registry.ModItems;
 import com.mike5321.appletrain.AppleTrainMod;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import net.caffeinemc.mods.sodium.client.gl.shader.GlShader;
@@ -68,6 +76,8 @@ public final class ClientCompatVerifier {
             Class.forName("net.minecraft.client.Options");
             Class.forName("net.minecraft.client.renderer.LightTexture");
 
+            verifyStoryControls();
+            verifyHostControls();
             if (sodiumLoaded) {
                 SodiumVerifier.verify();
             }
@@ -90,6 +100,174 @@ public final class ClientCompatVerifier {
         } finally {
             minecraft.stop();
         }
+    }
+
+    // Exercise the actual menu widgets on the client, including the non-sequential
+    // tab IDs in a four-player rehearsal and the transition to a read-only ending.
+    private static void verifyStoryControls() {
+        CompoundTag previous = ClientStateCache.story;
+        try {
+            for (boolean rehearsal : new boolean[]{false, true}) for (boolean scripted : new boolean[]{false,true}) {
+                String actionTab = scripted ? "职业行动" : "寻亲行动";
+                var card = new CompoundTag();
+                var scene = new CompoundTag();
+                if (scripted) scene.putString("history", "test");
+                scene.putInt("count", 4);
+                for (int i = 0; i < 4; i++) scene.putString("label" + i, "action" + i);
+                card.put("case", scene);
+                card.putBoolean("rehearsal", rehearsal);
+                ClientStateCache.story = card;
+                var screen = new StoryScreen();
+                screen.init(Minecraft.getInstance(), 320, 240);
+                var tab = storyButton(screen, actionTab);
+                if (!tab.active) throw new AssertionError("Occupation tab unavailable");
+                tab.onPress();
+                if (!storyButton(screen, rehearsal ? "试演结局" : "故交与行动").active)
+                    throw new AssertionError("Cannot navigate from occupation tab");
+                for (int i = 0; i < 4; i++) {
+                    Button action = storyButton(screen, "action" + i);
+                    if (!action.active || action.getY() + action.getHeight() > 240 || action.getX() + action.getWidth() > 320)
+                        throw new AssertionError("Action not accessible");
+                }
+                if (scripted) {
+                    storyButton(screen,"往来").onPress();
+                    storyButton(screen,"下一页");
+                    ClientStateCache.story = card.copy();
+                    ClientStateCache.story.putString("question", "test");
+                    ClientStateCache.story.putString("slow","stop");
+                    ClientStateCache.story.putString("go","go");
+                    screen.tick();
+                    storyButton(screen,"stop  +1");
+                    storyButton(screen,"go  +0");
+                }
+                ClientStateCache.story = card.copy();
+                ClientStateCache.story.putBoolean("finished", true);
+                screen.tick();
+                storyButton(screen, actionTab).onPress();
+                if (screen.children().size() != (rehearsal ? 3 : 4) + (scripted ? 1 : 0)) throw new AssertionError("Post-game action visible");
+            }
+            var card=new CompoundTag();
+            var wallet=new CompoundTag();
+            var scene=new CompoundTag();
+            scene.putString("history","往来");
+            card.put("case",scene);
+            wallet.putInt("coins",12);
+            wallet.putString("lots","渡船船契×1");
+            card.put("wallet",wallet);
+            ClientStateCache.story=card;
+            var screen=new StoryScreen(true);
+            screen.init(Minecraft.getInstance(),320,240);
+            storyButton(screen,"按账本补领");
+            if (storyButton(screen,"转 3 枚").active) throw new AssertionError("No target for transfer");
+            storyButton(screen,"职业行动").onPress();
+            ClientStateCache.story=card.copy();
+            var preview=ClientStateCache.story.getCompound("wallet");
+            preview.putString("bill","test");
+            preview.putString("confirm","送交对方确认");
+            screen.tick();
+            storyButton(screen,"送交对方确认");
+            storyButton(screen,"取消或拒绝");
+            ClientStateCache.story=card.copy();
+            screen.tick();
+            if (storyButton(screen,"职业行动").active) throw new AssertionError("No return to story");
+            var directory=new net.minecraft.nbt.ListTag();
+            for (int i=1;i<=39;i++) {
+                var row=new CompoundTag();
+                row.putInt("id",i);
+                row.putInt("room",i);
+                row.putString("job","乘客"+i);
+                directory.add(row);
+            }
+            card.put("directory",directory);
+            ClientStateCache.story=card.copy();
+            screen.tick();
+            storyButton(screen,"寻人").onPress();
+            storyButton(screen,"约见");
+            storyButton(screen,"下一页").onPress();
+            if (!storyButton(screen,"上一页").active) throw new AssertionError("No directory paging");
+            var search=screen.children().stream().filter(net.minecraft.client.gui.components.EditBox.class::isInstance)
+                    .map(net.minecraft.client.gui.components.EditBox.class::cast).findFirst().orElseThrow();
+            search.setValue("39");
+            screen.tick();
+            ClientStateCache.story=card.copy();
+            ClientStateCache.story.putString("question","test");
+            screen.tick();
+            storyButton(screen,"表决中");
+            if (storyButton(screen,"下一页").active) throw new AssertionError("Room filter");
+            storyButton(screen,"约见");
+            var invites=new net.minecraft.nbt.ListTag();
+            var row=new CompoundTag();
+            row.putBoolean("incoming",true);
+            row.putString("kind","见证");
+            invites.add(row);
+            card.put("invites",invites);
+            ClientStateCache.story=card.copy();
+            screen.tick();
+            storyButton(screen,"提醒1").onPress();
+            storyButton(screen,"确认见证");
+            storyButton(screen,"婉拒");
+            var client=Minecraft.getInstance();
+            var missing=client.getModelManager().getMissingModel();
+            for (int model=0;model<=55;model++) {
+                var stack=new ItemStack(model==0 ? ModItems.STORY_PURSE.get() : ModItems.STORY_PROP.get());
+                if (model>0) stack.set(DataComponents.CUSTOM_MODEL_DATA,new CustomModelData(model));
+                var baked=client.getItemRenderer().getModel(stack,null,null,0);
+                if (baked==missing || baked.isCustomRenderer()) throw new AssertionError("Invalid cargo model "+model);
+            }
+            AppleTrainMod.LOGGER.info("[CompatVerify] Story controls passed (journey, rehearsal, occupation actions, history, polls, wallet, trade, contacts, invitations)");
+        } finally {
+            ClientStateCache.story = previous;
+        }
+    }
+
+    private static void verifyHostControls() {
+        var client=Minecraft.getInstance();
+        var book=client.getItemRenderer().getModel(new ItemStack(ModItems.HOST_BOOK.get()),null,null,0);
+        if (book==client.getModelManager().getMissingModel()) throw new AssertionError("Missing handbook");
+        var screen=new com.mike5321.appletrain.client.gui.HostScreen();
+        screen.init(client,320,240);
+        var lobby=new CompoundTag();
+        lobby.putBoolean("lobby",true);
+        lobby.putInt("ready",4);
+        screen.update(lobby);
+        storyButton(screen,"试演 A01").onPress();
+        storyButton(screen,"确认开局");
+        lobby=lobby.copy(); // Decode the next reply into its own tag.
+        lobby.putLong("revision",1);
+        screen.update(lobby);
+        if (storyButton(screen,"正式发车 · A").active) throw new AssertionError("Four cannot start a formal game");
+        var report=new CompoundTag();
+        var rows=new net.minecraft.nbt.ListTag();
+        for (int i=1;i<=40;i++) {
+            var r=new CompoundTag();
+            r.putInt("id",i);
+            r.putString("case","B"+(1+(i-1)%12));
+            r.putString("player","P"+i);
+            r.putString("job","职业");
+            r.putString("scene","案件");
+            r.putBoolean("offline",i==2);
+            rows.add(r);
+        }
+        report.put("rows",rows);
+        screen.update(report);
+        storyButton(screen,"案件总览 12");
+        storyButton(screen,"下一页").onPress();
+        storyButton(screen,"B12  案件").onPress();
+        storyButton(screen,"B12  职业 P12").onPress();
+        storyButton(screen,"提醒本人");
+        storyButton(screen,"需关注 1").onPress();
+        storyButton(screen,"B2  职业 P2").onPress();
+        if (storyButton(screen,"乘客离线").active) throw new AssertionError("Offline reminder");
+        storyButton(screen,"全部乘客 40").onPress();
+        for (var item:screen.children()) if (item instanceof Button b &&
+                (b.getX()<0 || b.getY()<0 || b.getRight()>320 || b.getBottom()>240)) throw new AssertionError("Host layout");
+        AppleTrainMod.LOGGER.info("[CompatVerify] Host handbook, launch confirmation, paging, case detail and reminders passed");
+    }
+
+    private static Button storyButton(net.minecraft.client.gui.screens.Screen screen, String label) {
+        return screen.children().stream().filter(Button.class::isInstance).map(Button.class::cast)
+                .filter(b -> label.equals(b.getMessage().getString())).findFirst()
+                .orElseThrow(() -> new AssertionError("Missing button: "+label));
     }
 
     private static void compileGlVertexShader(String label, String glslSource) {

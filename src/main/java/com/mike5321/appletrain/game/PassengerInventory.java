@@ -1,5 +1,6 @@
 package com.mike5321.appletrain.game;
 
+import com.mike5321.appletrain.api.ModGameModes;
 import com.mike5321.appletrain.api.ModRoles;
 import com.mike5321.appletrain.state.ModAttachments;
 import net.minecraft.network.protocol.game.ClientboundSetCarriedItemPacket;
@@ -19,7 +20,7 @@ public final class PassengerInventory {
     public static boolean active(Player p) {
         if (p == null || p.isCreative() || p.isSpectator() || !p.level().hasData(ModAttachments.GAME_STATE)) return false;
         var game = p.level().getData(ModAttachments.GAME_STATE);
-        return game.isRunning() && game.isRole(p, ModRoles.TRAVELER);
+        return game.isRunning() && game.getGameMode() != ModGameModes.BAIYU && game.isRole(p, ModRoles.TRAVELER);
     }
 
     public static boolean visible(int index) {

@@ -11,6 +11,7 @@
     "PassengerSlotMixin",
     "PassengerMenuMixin",
     "ServerLevelHeatSourceMixin",
+    "ServerGamePacketListenerImplMixin",
     "ServerPlayerMixin"
   ],
   "client": [

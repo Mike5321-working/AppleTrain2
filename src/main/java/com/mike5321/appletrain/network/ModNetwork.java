@@ -10,7 +10,7 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 /** Registers gameplay, train and state synchronization payloads on the same required protocol. */
 public final class ModNetwork {
-    public static final String PROTOCOL_VERSION = "7";
+    public static final String PROTOCOL_VERSION = "8";
 
     private ModNetwork() {
     }
@@ -21,6 +21,8 @@ public final class ModNetwork {
 
     private static void onRegisterPayloads(final RegisterPayloadHandlersEvent event) {
         final PayloadRegistrar registrar = event.registrar(PROTOCOL_VERSION);
+        registrar.playToServer(HostRequest.TYPE, HostRequest.CODEC, HostRequest::handle);
+        registrar.playToClient(HostReport.TYPE, HostReport.CODEC, HostReport::handle);
         TrainNetwork.register(registrar);
         com.mike5321.appletrain.scenery.SceneryNetwork.register(registrar);
 
