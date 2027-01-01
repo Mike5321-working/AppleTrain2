@@ -20,6 +20,7 @@ import net.minecraft.client.gui.screens.multiplayer.SafetyScreen;
 import net.minecraft.client.gui.screens.options.AccessibilityOptionsScreen;
 import net.minecraft.client.gui.screens.options.LanguageSelectScreen;
 import net.minecraft.client.gui.screens.options.OptionsScreen;
+import net.minecraft.client.gui.screens.worldselection.SelectWorldScreen;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.ServerList;
 import net.minecraft.network.chat.CommonComponents;
@@ -49,10 +50,13 @@ public final class AppleTrainTitleScreen extends Screen {
     // Keep the route running while the camera moves. Swap controls during the fade through zero.
     private static final float MENU_SWAP = .47f;
     private final TitleCamera camera = new TitleCamera();
+    private final TitleWheel wheel = new TitleWheel();
     private boolean multiplayer;
     private boolean showingServers;
     private float travel;
-    private long lastFrame;
+    private long lastFrame = -1;
+    private double frameSeconds;
+    private boolean snapWheel = true;
     private ServerList servers;
     private int page;
     private int pageCount;
@@ -64,17 +68,19 @@ public final class AppleTrainTitleScreen extends Screen {
 
     @Override
     protected void init() {
+        int previousIndex = selected == null ? -1 : stops.indexOf(selected);
         stops.clear();
         if (showingServers) {
-            initServers();
+            initServers(previousIndex);
             return;
         }
         railX = Math.round(width * .12f);
         spacing = Math.max(22, Math.round(Math.min(height * .108f, width * .084f)));
-        firstRow = Math.round(height * (stacked() ? .49f : .46f) - 1.5f * spacing);
+        firstRow = Math.round(height * (stacked() ? .49f : .46f) - 2f * spacing);
         panelRight = stacked() ? width - railX : Math.round(width * .39f);
         Button multi = stop(Component.translatable("menu.multiplayer"), b -> multiplayer = true);
-        Button options = stop(Component.translatableWithFallback("appletrain.menu.options", "%s", Component.translatable("options.title")),
+        Button single = stop(Component.translatable("menu.singleplayer"), b -> minecraft.setScreen(new SelectWorldScreen(this)));
+        stop(Component.translatableWithFallback("appletrain.menu.options", "%s", Component.translatable("options.title")),
                 b -> minecraft.setScreen(new OptionsScreen(this, minecraft.options)));
         stop(Component.translatable("menu.quit"), b -> minecraft.stop());
 
@@ -99,7 +105,22 @@ public final class AppleTrainTitleScreen extends Screen {
                 button.setTooltip(Tooltip.create(Component.translatable(reason)));
             }
         }
-        selected = multi.active ? multi : options;
+        selectInitial(multi.active ? multi : single, previousIndex);
+    }
+
+    private void selectInitial(Button fallback, int previousIndex) {
+        if (!snapWheel && previousIndex >= 0 && previousIndex < stops.size() && stops.get(previousIndex).active) {
+            selected = stops.get(previousIndex);
+        } else {
+            selected = fallback;
+        }
+        int index = selected == null ? -1 : stops.indexOf(selected);
+        if (index < 0) {
+            wheel.reset();
+        } else if (snapWheel || !wheel.ready() || previousIndex >= stops.size()) {
+            wheel.snap(index);
+        }
+        snapWheel = false;
     }
 
     private void openVanilla() {
@@ -120,6 +141,8 @@ public final class AppleTrainTitleScreen extends Screen {
     public void added() {
         // Vanilla may have added, removed, edited, or reordered entries while this screen was away.
         servers = null;
+        snapWheel = true;
+        lastFrame = -1;
     }
 
     private void layoutServers(int width, int height) {
@@ -131,7 +154,7 @@ public final class AppleTrainTitleScreen extends Screen {
         footer = Math.round(height * (narrow ? .77f : .855f));
     }
 
-    private void initServers() {
+    private void initServers(int previousIndex) {
         if (servers == null) {
             servers = new ServerList(minecraft);
             servers.load();
@@ -147,7 +170,7 @@ public final class AppleTrainTitleScreen extends Screen {
             stop(name, b -> withWarning(() -> TrainJoin.connect(this, b, data)),
                     minecraft.options.hideServerAddress ? null : data.ip);
         }
-        selected = stops.isEmpty() ? null : stops.getFirst();
+        selectInitial(stops.isEmpty() ? null : stops.getFirst(), previousIndex);
         int left = railX - spacing / 5;
         int tabWidth = (panelRight - left) / 2;
         textButton(left, footer, tabWidth, spacing, Component.literal("← ").append(CommonComponents.GUI_BACK), b -> onClose());
@@ -166,6 +189,7 @@ public final class AppleTrainTitleScreen extends Screen {
         int next = Mth.clamp(page + direction, 0, pageCount - 1);
         if (next != page) {
             page = next;
+            snapWheel = true;
             // Let the mouse click finish assigning focus to the old button before replacing it.
             minecraft.tell(this::rebuildWidgets);
         }
@@ -218,7 +242,7 @@ public final class AppleTrainTitleScreen extends Screen {
         if (highlight) g.fill(left, middle + h / 3, left + Math.round(length), middle + h / 3 + 1, 0xFFD9DDE0);
     }
 
-    private void text(GuiGraphics g, Component label, int x, int y, float scale, int color) {
+    private void text(GuiGraphics g, Component label, float x, float y, float scale, int color) {
         g.pose().pushPose();
         g.pose().translate(x, y - 4 * scale, 0);
         g.pose().scale(scale, scale, 1);
@@ -226,34 +250,55 @@ public final class AppleTrainTitleScreen extends Screen {
         g.pose().popPose();
     }
 
+    private int stopShift() {
+        return Math.round(spacing * .06f);
+    }
+
+    private static int mixColor(int from, int to, float t) {
+        int r = Math.round(Mth.lerp(t, (from >> 16) & 0xFF, (to >> 16) & 0xFF));
+        int g = Math.round(Mth.lerp(t, (from >> 8) & 0xFF, (to >> 8) & 0xFF));
+        int b = Math.round(Mth.lerp(t, from & 0xFF, to & 0xFF));
+        return (r << 16) | (g << 8) | b;
+    }
+
     private Button stop(Component label, Button.OnPress action) {
         return stop(label, action, null);
     }
 
     private Button stop(Component label, Button.OnPress action, String address) {
+        int index = stops.size();
         int left = railX - spacing / 2;
         int x = railX + Math.round(spacing * .69f);
+        int shift = stopShift();
         float preferred = spacing / (showingServers ? 22f : 19f);
-        int available = panelRight - x;
+        int available = Math.max(1, panelRight - x - shift);
         float scale = Math.min(preferred, Math.max(1, (float) available / Math.max(1, font.width(label))));
         Component printed = fit(label, (int) (available / scale));
         float small = Math.max(.8f, spacing / 32f);
         Component detail = address == null ? null : fit(Component.literal(address), (int) (available / small));
-        Button button = new Button(left, firstRow + stops.size() * spacing, panelRight - left, spacing,
+        Button button = new Button(left, firstRow + index * spacing, panelRight - left, spacing,
                 label, action, supplier -> supplier.get()) {
             @Override
             protected void renderWidget(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-                boolean current = this == selected;
                 int y = getY() + spacing / 2;
-                int radius = Math.round(spacing * (current ? .22f : .14f));
-                if (current) {
-                    wheel(g, railX, y, radius);
-                } else {
-                    symbol(g, 5, railX, y, radius, active ? .72f : .35f);
+                float dist = wheel.ready() ? Math.abs(wheel.slot() - index) : (this == selected ? 0f : 1f);
+                float ring = ease(dist, .26f, .52f);
+                if (ring > 0) {
+                    int ringRadius = Math.round(spacing * .14f);
+                    float ringScale = Mth.lerp(ring, .70f, 1f);
+                    g.pose().pushPose();
+                    g.pose().translate(railX, y, 0);
+                    g.pose().scale(ringScale, ringScale, 1);
+                    symbol(g, 5, 0, 0, ringRadius, active ? .72f : .35f, ring);
+                    g.pose().popPose();
                 }
-                text(g, printed, x, detail == null ? y : y - spacing / 5, scale,
-                        !active ? 0x62666B : current ? 0xFFFFFF : 0xB2B7BC);
-                if (detail != null) text(g, detail, x, y + spacing / 5, small, current ? 0xADB2B8 : 0x838990);
+                float focus = active ? 1 - ease(dist, 0f, .72f) : 0f;
+                float labelX = x + focus * shift;
+                text(g, printed, labelX, detail == null ? y : y - spacing / 5, scale,
+                        !active ? 0x62666B : mixColor(0xB2B7BC, 0xFFFFFF, focus));
+                if (detail != null) {
+                    text(g, detail, labelX, y + spacing / 5, small, mixColor(0x838990, 0xADB2B8, focus));
+                }
             }
         };
         if (printed != label || (detail != null && !detail.getString().equals(address))) {
@@ -261,6 +306,20 @@ public final class AppleTrainTitleScreen extends Screen {
         }
         stops.add(button);
         return addRenderableWidget(button);
+    }
+
+    private float wheelY() {
+        return firstRow + spacing / 2 + wheel.slot() * spacing;
+    }
+
+    private void drawWheel(GuiGraphics g) {
+        if (stops.isEmpty() || !wheel.ready()) return;
+        int radius = Math.round(spacing * .22f);
+        g.pose().pushPose();
+        g.pose().translate(railX, wheelY(), 0);
+        if (motionEnabled()) g.pose().mulPose(Axis.ZP.rotationDegrees(wheel.angle()));
+        wheel(g, 0, 0, radius);
+        g.pose().popPose();
     }
 
     private static void wheel(GuiGraphics g, int x, int y, int radius) {
@@ -290,8 +349,12 @@ public final class AppleTrainTitleScreen extends Screen {
     }
 
     private static void symbol(GuiGraphics g, int icon, int x, int y, int radius, float light) {
+        symbol(g, icon, x, y, radius, light, 1);
+    }
+
+    private static void symbol(GuiGraphics g, int icon, int x, int y, int radius, float light, float alpha) {
         g.innerBlit(SYMBOLS, x - radius, x + radius, y - radius, y + radius, 0,
-                icon / 6f, (icon + 1) / 6f, 0, 1, light, light, light, 1);
+                icon / 6f, (icon + 1) / 6f, 0, 1, light, light, light, alpha);
     }
 
     private boolean stacked() {
@@ -301,8 +364,9 @@ public final class AppleTrainTitleScreen extends Screen {
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         long now = Util.getMillis();
-        double seconds = Math.clamp(now - lastFrame, 0, 150) / 1000.0;
+        double seconds = lastFrame < 0 ? 0 : Math.clamp(now - lastFrame, 0, 150) / 1000.0;
         lastFrame = now;
+        frameSeconds = seconds;
         travel = camera.advance(multiplayer, seconds, motionEnabled());
         if (showingServers != (travel >= MENU_SWAP)) {
             showingServers = travel >= MENU_SWAP;
@@ -311,6 +375,7 @@ public final class AppleTrainTitleScreen extends Screen {
                 page = 0;
                 warningAccepted = false;
             }
+            snapWheel = true;
             rebuildWidgets();
         }
         drawNight(g, 0, travel);
@@ -326,6 +391,7 @@ public final class AppleTrainTitleScreen extends Screen {
     /** Draw the first stretch of track and return the opacity of the original loading artwork. */
     public float renderArrival(GuiGraphics g, float partialTick, float t) {
         boolean moving = motionEnabled();
+        frameSeconds = 0;
         drawNight(g, moving ? 1 - t : 0, 0);
         // Hold the frame clear of type while the headlamp emerges from the tunnel.
         drawWordmark(g, ease(t, .57f, .91f));
@@ -339,6 +405,7 @@ public final class AppleTrainTitleScreen extends Screen {
         try {
             super.render(g, x, y, tick);
             g.flush();
+            drawWheel(g);
         } finally {
             g.setColor(1, 1, 1, 1);
         }
@@ -382,14 +449,17 @@ public final class AppleTrainTitleScreen extends Screen {
     void drawDeparture(GuiGraphics g, Button stop, ConnectScreen connection, long age, float pan, long crossing) {
         // A fast click can arrive while the original push towards the cab is still settling.
         long now = Util.getMillis();
-        travel = camera.advance(true, Math.clamp(now - lastFrame, 0, 150) / 1000.0, motionEnabled());
+        double seconds = lastFrame < 0 ? 0 : Math.clamp(now - lastFrame, 0, 150) / 1000.0;
+        travel = camera.advance(true, seconds, motionEnabled());
         lastFrame = now;
+        frameSeconds = seconds;
         float caption = 1 - ease(crossing, 0, 200);
         float shade = (1 - .57f * ease(age, 130, 1200)) * caption;
         drawNight(g, 0, travel, pan, Math.clamp((float) crossing / TrainJoin.TUNNEL_MS, 0, 1), shade);
 
         float oldMenu = 1 - ease(age, 0, 290);
         layoutServers(g.guiWidth(), g.guiHeight());
+        selected = stop;
         if (g.guiWidth() == width && g.guiHeight() == height) {
             drawControls(g, -1, -1, 0, oldMenu * ease(travel, MENU_SWAP, .96f));
         }
@@ -398,7 +468,7 @@ public final class AppleTrainTitleScreen extends Screen {
         g.setColor(1, 1, 1, alpha);
         try {
             int y = Math.min(footer - spacing / 2, firstRow + stops.indexOf(stop) * spacing + spacing / 2);
-            int x = railX + Math.round(spacing * .69f);
+            int x = railX + Math.round(spacing * .69f) + stopShift();
             g.pose().pushPose();
             g.pose().translate(railX, y, 0);
             if (motionEnabled()) g.pose().mulPose(Axis.ZP.rotationDegrees(-age * .12f));
@@ -406,7 +476,7 @@ public final class AppleTrainTitleScreen extends Screen {
             g.pose().popPose();
             Component status = connection == null ? Component.translatable("multiplayer.downloadingTerrain") : connection.status;
             Component name = stop.getMessage();
-            int available = panelRight - x;
+            int available = Math.max(1, panelRight - x);
             float scale = Math.min(spacing / 22f, Math.max(1, (float) available / Math.max(1, font.width(name))));
             float small = Math.max(.8f, spacing / 32f);
             text(g, fit(name, (int) (available / scale)), x, y - spacing / 5, scale, 0xFFFFFF);
@@ -465,12 +535,27 @@ public final class AppleTrainTitleScreen extends Screen {
                 selected = stop;
             }
         }
+        int target = selected == null ? -1 : stops.indexOf(selected);
+        if (target >= 0) {
+            wheel.advance(target, frameSeconds, motionEnabled());
+        }
+        frameSeconds = 0;
+
+        float wheelGap = spacing * .25f;
+        int ringGap = Math.round(spacing * .12f);
+        int clearTop = Math.round(wheelY() - wheelGap);
+        int clearBot = Math.round(wheelY() + wheelGap);
         for (int i = 1; i < stops.size(); i++) {
-            Button above = stops.get(i - 1);
-            Button below = stops.get(i);
-            int y1 = above.getY() + spacing / 2 + Math.round(spacing * (above == selected ? .25f : .12f));
-            int y2 = below.getY() + spacing / 2 - Math.round(spacing * (below == selected ? .25f : .12f));
-            g.fill(railX, y1, railX + 1, y2, 0xFF54585D);
+            int y1 = stops.get(i - 1).getY() + spacing / 2 + ringGap;
+            int y2 = stops.get(i).getY() + spacing / 2 - ringGap;
+            if (!wheel.ready()) {
+                if (y1 < y2) g.fill(railX, y1, railX + 1, y2, 0xFF54585D);
+            } else {
+                int upperEnd = Math.min(y2, clearTop);
+                if (y1 < upperEnd) g.fill(railX, y1, railX + 1, upperEnd, 0xFF54585D);
+                int lowerStart = Math.max(y1, clearBot);
+                if (lowerStart < y2) g.fill(railX, lowerStart, railX + 1, y2, 0xFF54585D);
+            }
         }
     }
 
