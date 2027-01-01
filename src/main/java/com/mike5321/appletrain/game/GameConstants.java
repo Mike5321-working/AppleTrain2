@@ -43,8 +43,8 @@ public final class GameConstants {
     public static final int RESCUE_RISE_TICKS = 27;              // ~1.35s smooth stand-up animation
     public static final int RESCUE_WEAKNESS_TICKS = 80;          // 4.0s post-revive weakness sway
 
-    // Unified Stamina & Exhaustion (reduced 20% from 10s -> 8s = 160 ticks across all roles)
-    public static final int MAX_SPRINT_TICKS = getInTicks(0, 8);
+    // Unified Stamina & Exhaustion (increased 40% from 8s / 160 ticks -> 11.2s / 224 ticks across all roles)
+    public static final int MAX_SPRINT_TICKS = 224;
     public static final float SPRINT_REGEN_PER_TICK = 0.25f;
     public static final float SPRINT_PANT_THRESHOLD_RATIO = 0.40f;   // <= 40%: heavy panting & dizziness ramp up
     public static final float SPRINT_EXHAUSTION_RATIO = 0.20f;       // <= 20%: linear speed decay, cough & sprint lock

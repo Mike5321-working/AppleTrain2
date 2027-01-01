@@ -786,17 +786,18 @@ public final class Phase3GameplayGameTests {
             double knifeKb = attacker.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.ATTACK_KNOCKBACK);
             helper.assertTrue(knifeKb >= 0.5 - 1e-4, "Holding Knife should grant +0.5 ATTACK_KNOCKBACK attribute modifier");
 
-            // 3. Unified sprint stamina (160 ticks = 8s), bottom-20% linear speed decay penalty,
+            // 3. Unified sprint stamina (224 ticks = 11.2s), bottom-20% linear speed decay penalty,
             //    and 0%->20% sprint recovery lock
-            helper.assertTrue(ModRoles.TRAVELER.getMaxSprintTime() == GameConstants.MAX_SPRINT_TICKS,
-                    "Traveler must use the unified 160-tick (8s) max sprint stamina");
+            helper.assertTrue(GameConstants.MAX_SPRINT_TICKS == 224
+                            && ModRoles.TRAVELER.getMaxSprintTime() == GameConstants.MAX_SPRINT_TICKS,
+                    "Traveler must use the unified 224-tick (11.2s) max sprint stamina");
             GameFunctions.resetPlayerStamina(runner);
             GameFunctions.resetPlayerStamina(attacker);
             runner.setSprinting(true);
             attacker.setSprinting(true);
 
-            // Drain 120 ticks -> 40 ticks left (25% > 20%): still full 0.10f sprint speed, no penalty yet
-            for (int t = 0; t < 120; t++) {
+            // Drain 168 ticks -> 56 ticks left (25% > 20%): still full 0.10f sprint speed, no penalty yet
+            for (int t = 0; t < 168; t++) {
                 runner.aiStep();
                 attacker.aiStep();
             }
@@ -805,8 +806,8 @@ public final class Phase3GameplayGameTests {
             helper.assertTrue(Math.abs(runner.getSpeed() - GameConstants.BASE_SPRINT_SPEED) < 0.001f,
                     "Sprint speed above 20% stamina should remain 0.10f");
 
-            // Drain 24 more ticks -> 16 ticks left (10% = halfway through bottom 20% penalty zone): speed decays linearly
-            for (int t = 0; t < 24; t++) {
+            // Drain 34 more ticks -> 22 ticks left (~9.8% = halfway through bottom 20% penalty zone): speed decays linearly
+            for (int t = 0; t < 34; t++) {
                 runner.aiStep();
                 attacker.aiStep();
             }
@@ -814,20 +815,20 @@ public final class Phase3GameplayGameTests {
             float midPenaltySpeed = runner.getSpeed();
             helper.assertTrue(midPenaltySpeed < GameConstants.BASE_SPRINT_SPEED - 0.01f
                             && midPenaltySpeed > GameConstants.EXHAUSTED_MIN_SPEED + 0.01f,
-                    "Sprint speed at 10% stamina should decay linearly between 0.10f and 0.056f, got " + midPenaltySpeed);
+                    "Sprint speed at ~10% stamina should decay linearly between 0.10f and 0.056f, got " + midPenaltySpeed);
 
-            // Drain remaining 16 ticks -> 0 stamina: both stop sprinting and enter exhaustion lock
-            for (int t = 0; t < 18; t++) {
+            // Drain remaining 22 ticks -> 0 stamina: both stop sprinting and enter exhaustion lock
+            for (int t = 0; t < 24; t++) {
                 runner.aiStep();
                 attacker.aiStep();
             }
-            helper.assertFalse(runner.isSprinting(), "Runner sprint should stop once 160-tick stamina drains");
-            helper.assertFalse(attacker.isSprinting(), "Attacker sprint should also stop once unified 160-tick stamina drains");
+            helper.assertFalse(runner.isSprinting(), "Runner sprint should stop once 224-tick stamina drains");
+            helper.assertFalse(attacker.isSprinting(), "Attacker sprint should also stop once unified 224-tick stamina drains");
             helper.assertTrue(GameFunctions.isPlayerSprintExhausted(runner) && GameFunctions.isPlayerSprintExhausted(attacker),
                     "Depleting stamina to 0 must engage 20% sprint exhaustion lock");
 
-            // Recover 60 ticks (+15.0 stamina < 32.0 threshold): re-sprinting must remain blocked and walk speed penalized
-            for (int t = 0; t < 60; t++) {
+            // Recover 80 ticks (+20.0 stamina < 44.8 threshold): re-sprinting must remain blocked and walk speed penalized
+            for (int t = 0; t < 80; t++) {
                 runner.aiStep();
             }
             runner.setSprinting(true);
@@ -835,8 +836,8 @@ public final class Phase3GameplayGameTests {
             helper.assertTrue(runner.getSpeed() < GameConstants.BASE_WALK_SPEED - 0.002f,
                     "Walk speed inside 0%->20% recovery zone should suffer decay penalty");
 
-            // Recover remaining 72 ticks (>= 32.0 stamina = 20%): exhaustion lock clears and sprint can resume
-            for (int t = 0; t < 72; t++) {
+            // Recover remaining 100 ticks (>= 44.8 stamina = 20%): exhaustion lock clears and sprint can resume
+            for (int t = 0; t < 100; t++) {
                 runner.aiStep();
             }
             helper.assertFalse(GameFunctions.isPlayerSprintExhausted(runner), "Exhaustion lock should clear at >= 20% stamina");
