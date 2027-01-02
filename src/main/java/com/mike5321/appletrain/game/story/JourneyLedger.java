@@ -242,6 +242,41 @@ final class JourneyLedger {
         remove(bill);
     }
 
+    String checkEscrow(ServerPlayer client, int clientId, int amount) {
+        if (amount <= 0) return "";
+        return checkMoney(client, clientId, amount, true);
+    }
+
+    void lockEscrow(int clientId, int amount, String detail) {
+        if (amount <= 0) return;
+        Account a = accounts.get(clientId);
+        if (a == null) return;
+        a.coins -= amount;
+        a.post("委托托管 · " + detail + " · 冻结 " + amount + " 枚 · 余 " + a.coins);
+    }
+
+    void releaseEscrow(int clientId, int contractorId, int amount, String clientDetail, String contractorDetail) {
+        Account client = accounts.get(clientId);
+        Account contractor = accounts.get(contractorId);
+        if (client != null) {
+            client.post("委托验收 · " + clientDetail + (amount > 0 ? " · 放款 " + amount + " 枚" : " · 无偿结案")
+                    + " · 余 " + client.coins);
+        }
+        if (contractor != null) {
+            contractor.coins += Math.max(0, amount);
+            contractor.post("委托酬劳 · " + contractorDetail + (amount > 0 ? " · 收入 " + amount + " 枚" : " · 无偿结案")
+                    + " · 余 " + contractor.coins);
+        }
+    }
+
+    void refundEscrow(int clientId, int amount, String detail) {
+        if (amount <= 0) return;
+        Account a = accounts.get(clientId);
+        if (a == null) return;
+        a.coins += amount;
+        a.post("委托退款 · " + detail + " · 退回 " + amount + " 枚 · 余 " + a.coins);
+    }
+
     static final class Bill {
         final Rule rule;
         final String action;

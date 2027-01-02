@@ -501,7 +501,7 @@
   "appletrain.gui.interaction.transfer": "Transfer",
   "appletrain.gui.interaction.transfer.desc": "Send copper coins voluntarily to help cover balances.",
   "appletrain.gui.interaction.commission": "Commission",
-  "appletrain.gui.interaction.commission.desc": "Offer or review a cooperative commission.",
+  "appletrain.gui.interaction.commission.desc": "Offer, track, or verify relay, escort, proxy, shift, and repair commissions with coin escrow.",
   "appletrain.gui.interaction.view": "View",
   "appletrain.gui.interaction.view.desc": "Inspect public details and status.",
   "appletrain.gui.interaction.controls": "↑↓ / Scroll select  ·  Enter / Click confirm  ·  Esc close",

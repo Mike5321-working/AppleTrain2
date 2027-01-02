@@ -502,7 +502,7 @@
   "appletrain.gui.interaction.transfer": "转账",
   "appletrain.gui.interaction.transfer.desc": "向对方自愿转出铜币，可跨案资助凑余额。",
   "appletrain.gui.interaction.commission": "委托",
-  "appletrain.gui.interaction.commission.desc": "向对方发起或查看协作委托。",
+  "appletrain.gui.interaction.commission.desc": "发起或验收托话、护送、代理、换班与抢修委托，支持履约条件与报酬托管。",
   "appletrain.gui.interaction.view": "查看",
   "appletrain.gui.interaction.view.desc": "查看对方当前公开的信息与状态。",
   "appletrain.gui.interaction.controls": "↑↓ / 滚轮 选择  ·  回车 / 点击 确认  ·  Esc 关闭",

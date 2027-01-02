@@ -12,6 +12,7 @@ import com.mike5321.appletrain.state.world.GameState;
 import com.mike5321.appletrain.train.Journey;
 import com.mike5321.appletrain.train.TrainRun;
 import com.mike5321.appletrain.train.TrainService;
+import net.minecraft.Util;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -36,6 +37,7 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
 
     private final Map<UUID,Entry> seats = new LinkedHashMap<>();
     private final JourneyContacts contacts = new JourneyContacts();
+    private final JourneyCommissions commissions = new JourneyCommissions();
     // The world clock keeps ticking while the round clock can be paused.
     private final Map<Integer,Long> offline = new HashMap<>();
     private final Set<Integer> absent = new HashSet<>();
@@ -225,6 +227,7 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         resolved = slowMask = restoreTicks = 0;
         voting = repaired = concluded = substitute = false;
         contacts.clear();
+        commissions.clear();
         offline.clear();
         absent.clear();
         var last = new HashMap<>(seats);
@@ -310,6 +313,8 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
             int id = other.card.id();
             var row = new CompoundTag();
             row.putInt("id",id);
+            UUID otherUuid = uuidOf(id);
+            if (otherUuid != null) row.putString("uuid", otherUuid.toString());
             row.putString("job",other.card.job());
             row.putString("name",other.card.name());
             row.putString("player",other.player);
@@ -361,8 +366,10 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
             }
         }
         for (var left : offline.entrySet()) {
-            if (now>=left.getValue() && absent.add(left.getKey()))
+            if (now>=left.getValue() && absent.add(left.getKey())) {
+                refundCommissionsForAbsent(level, left.getKey());
                 presenceChanged(level,find(left.getKey()),"仍缺席，请查看行动页或故交页。");
+            }
         }
         contacts.tick(now,id -> participant(level,id));
         flush(level);
@@ -374,6 +381,9 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         contacts.leave(id,level.getGameTime());
         if (ledger!=null) {
             for (var b:ledger.involving(id)) cancel(level,b,"一方离线，已取消请求。");
+        }
+        for (var c : commissions.proposalsInvolving(id)) {
+            cancelCommissionProposal(level, c, "一方离线，待接单委托已取消。");
         }
         presenceChanged(level,e,"离线。保留 30 秒，未签单据已取消。");
     }
@@ -555,7 +565,42 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
                 }
                 if (!locked.isEmpty()) wallet.put("lockedTrades", locked);
             }
+            wallet.putInt("escrowed", commissions.escrowedBy(c.id()));
             tag.put("wallet",wallet);
+            var commTag = commissions.project(c.id(), this::roleLabel,
+                    id -> {
+                        UUID u = uuidOf(id);
+                        return u == null ? null : u.toString();
+                    }, absent);
+            if (!concluded) {
+                var repairPeers = new ListTag();
+                for (var entry : seats.entrySet()) {
+                    if (canJointRepair(e, entry.getValue())) {
+                        repairPeers.add(net.minecraft.nbt.StringTag.valueOf(entry.getKey().toString()));
+                    }
+                }
+                if (!repairPeers.isEmpty()) commTag.put("repairEligible", repairPeers);
+                var handovers = new ListTag();
+                for (int i = 0; i < scene.getInt("count"); i++) {
+                    String cmd = scene.getString("cmd" + i);
+                    String rawLabel = scene.getString("label" + i);
+                    if (rawLabel.startsWith("◇ ")) rawLabel = rawLabel.substring(2);
+                    var r = JourneyLedger.rule(cmd);
+                    if (r != null && r.peer() != 0 && !r.isP2pTrade()) {
+                        UUID peerUuid = uuidOf(r.peer());
+                        if (peerUuid != null) {
+                            var h = new CompoundTag();
+                            h.putString("key", cmd);
+                            h.putString("title", r.title());
+                            h.putString("label", rawLabel);
+                            h.putString("peerUuid", peerUuid.toString());
+                            handovers.add(h);
+                        }
+                    }
+                }
+                if (!handovers.isEmpty()) commTag.put("handovers", handovers);
+            }
+            tag.put("commissions", commTag);
         }
         Entry friend = contact(e);
         tag.putString("friend", friend == null ? "另找一位乘客" : describe(friend));
@@ -638,7 +683,10 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
     public void tick(ServerLevel level) {
         var game=level.getData(ModAttachments.GAME_STATE);
         if (game.getGameStatus()!=GameState.GameStatus.ACTIVE) return;
-        if (!concluded) tickContacts(level);
+        if (!concluded) {
+            tickContacts(level);
+            tickCommissions(level);
+        }
         if (ledger != null) for (var bill : ledger.expired(level.getGameTime()))
             cancel(level,bill,"钱物请求已过期，未移交财物。");
         int remaining=level.getData(ModAttachments.GAME_TIME).getTime();
@@ -993,6 +1041,382 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         notifyBill(level,b,"已办妥「"+r.title()+"」。");
         return true;
     }
+
+    private String roleLabel(int cardId) {
+        Entry e = find(cardId);
+        return e == null ? "同行乘客" : e.card.job() + " " + e.player;
+    }
+
+    private boolean canJointRepair(Entry a, Entry b) {
+        return !concluded && !rehearsal && !repaired && delays() > 0
+                && a != null && b != null && a.card.scene() != b.card.scene()
+                && (isCrew(a, b) || isCrew(b, a));
+    }
+
+    private void notifyCommissionParty(ServerLevel level, int cardId, String text) {
+        long now = level.getGameTime();
+        contacts.notice(cardId, text, now);
+        ServerPlayer player = participant(level, cardId);
+        if (player != null) {
+            sync(player);
+            player.sendSystemMessage(Component.literal("§6白榆委托 · §r" + text));
+        }
+    }
+
+    private void notifyCommissionBoth(ServerLevel level, JourneyCommissions.Commission c,
+                                      String clientText, String contractorText) {
+        notifyCommissionParty(level, c.clientId, clientText);
+        notifyCommissionParty(level, c.contractorId, contractorText);
+    }
+
+    private void cancelCommissionProposal(ServerLevel level, JourneyCommissions.Commission c, String reason) {
+        commissions.remove(c);
+        notifyCommissionBoth(level, c, reason, reason);
+    }
+
+    private void refundCommissionsForAbsent(ServerLevel level, int absentCardId) {
+        for (var c : commissions.activeInvolving(absentCardId)) {
+            commissions.remove(c);
+            int refunded = c.escrow;
+            c.escrow = 0;
+            if (ledger != null && refunded > 0) {
+                ledger.refundEscrow(c.clientId, refunded, c.shortTitle());
+            }
+            String who = roleLabel(absentCardId);
+            String line = who + "缺席，委托「" + c.shortTitle() + "」已中止"
+                    + (refunded > 0 ? "，托管 " + refunded + " 枚已退回委托人。" : "。");
+            commissions.recordHistory(c.clientId, "中止 · " + c.shortTitle() + (refunded > 0 ? "（退 " + refunded + " 枚）" : ""));
+            commissions.recordHistory(c.contractorId, "中止 · " + c.shortTitle());
+            if (c.clientId != absentCardId) notifyCommissionParty(level, c.clientId, line);
+            if (c.contractorId != absentCardId) notifyCommissionParty(level, c.contractorId, line);
+        }
+    }
+
+    private void refundAllEscrow() {
+        for (var c : commissions.allOpen()) {
+            if (ledger != null && c.escrow > 0) {
+                ledger.refundEscrow(c.clientId, c.escrow, c.shortTitle());
+            }
+            c.escrow = 0;
+        }
+        commissions.clear();
+    }
+
+    private void tickCommissions(ServerLevel level) {
+        long now = level.getGameTime();
+        for (var expired : commissions.expiredProposals(now)) {
+            cancelCommissionProposal(level, expired, "委托「" + expired.shortTitle() + "」已过期（60 秒未接单）。");
+        }
+        List<JourneyCommissions.Commission> newlyMet = commissions.tickProgress(now, id -> participant(level, id));
+        for (var c : newlyMet) {
+            String msg = c.condition == JourneyCommissions.Condition.ESCORT_FOLLOW
+                    ? "同行护送条件已达标（「" + c.shortTitle() + "」），可面对面验收放款。"
+                    : "已会面指定对象（「" + c.shortTitle() + "」），可打卡转达或返回验收。";
+            notifyCommissionBoth(level, c, msg, msg);
+        }
+        if (now % 20 == 0) {
+            for (var c : commissions.allOpen()) {
+                if (c.status == JourneyCommissions.Status.ACTIVE
+                        && c.condition == JourneyCommissions.Condition.ESCORT_FOLLOW
+                        && !c.conditionMet && c.escortTicks > 0) {
+                    ServerPlayer client = participant(level, c.clientId);
+                    ServerPlayer contractor = participant(level, c.contractorId);
+                    if (client != null) sync(client);
+                    if (contractor != null) sync(contractor);
+                }
+            }
+        }
+    }
+
+    private void markSubjectMetIfApplicable(ServerLevel level, int a, int b) {
+        for (var c : commissions.allOpen()) {
+            if (c.status != JourneyCommissions.Status.ACTIVE || c.conditionMet
+                    || c.condition != JourneyCommissions.Condition.MEET_SUBJECT) continue;
+            if ((c.contractorId == a && c.subjectId == b) || (c.contractorId == b && c.subjectId == a)) {
+                c.conditionMet = true;
+                String msg = "受托人已与" + roleLabel(c.subjectId) + "会面，委托「" + c.shortTitle() + "」条件已达成。";
+                notifyCommissionBoth(level, c, msg, msg);
+            }
+        }
+    }
+
+    /** Creates a face-to-face commission proposal targeting the aimed peer. */
+    public boolean proposeCommission(ServerPlayer client, UUID targetUuid, int kindId, int conditionId,
+                                     int subjectCardId, int reward, String rawNote) {
+        if (ledger == null || !active(client)) return false;
+        ServerLevel level = client.serverLevel();
+        if (!(level.getPlayerByUUID(targetUuid) instanceof ServerPlayer contractor)
+                || !active(contractor) || !nearby(client, contractor)) {
+            return refuse(client, "请与受托对象保持在五格内、视线无遮挡。");
+        }
+        Entry clientEntry = seats.get(client.getUUID());
+        Entry contractorEntry = seats.get(contractor.getUUID());
+        int clientId = clientEntry.card.id();
+        int contractorId = contractorEntry.card.id();
+        if (clientId == contractorId) return refuse(client, "不能向自己发起委托。");
+        if (reward < 0 || reward > 99) return refuse(client, "委托报酬须为 0 至 99 枚铜币。");
+        if (commissions.countAsClient(clientId) >= JourneyCommissions.MAX_OPEN_PER_ROLE) {
+            return refuse(client, "你发出的未结委托已达上限（" + JourneyCommissions.MAX_OPEN_PER_ROLE + " 项）。");
+        }
+        if (commissions.countAsContractor(contractorId) >= JourneyCommissions.MAX_OPEN_PER_ROLE) {
+            return refuse(client, "对方承接的未结委托已达上限，请稍后再试。");
+        }
+        if (commissions.hasProposedBetween(clientId, contractorId)) {
+            return refuse(client, "你向对方已有一份待接单的委托，请先等候或撤回。");
+        }
+        var kind = JourneyCommissions.Kind.byId(kindId);
+        var condition = JourneyCommissions.Condition.byId(conditionId);
+        int subjectId = Math.max(0, subjectCardId);
+        if (condition == JourneyCommissions.Condition.MEET_SUBJECT) {
+            if (subjectId <= 0 || subjectId == clientId || subjectId == contractorId || find(subjectId) == null) {
+                return refuse(client, "「会面指定人」条件须指定一位在场的第三方乘客。");
+            }
+            if (absent.contains(subjectId)) {
+                return refuse(client, "指定乘客已缺席，请改选其他对象或验收方式。");
+            }
+        } else if (subjectId > 0 && (subjectId == clientId || subjectId == contractorId || find(subjectId) == null)) {
+            subjectId = 0;
+        }
+        if (reward > 0) {
+            if (ledger.bill(clientId) != null) return refuse(client, "请先处理当前待签单据，再发起含托管报酬的委托。");
+            String error = ledger.checkEscrow(client, clientId, reward);
+            if (!error.isEmpty()) return refuse(client, error);
+        }
+        long now = level.getGameTime();
+        String note = JourneyCommissions.sanitize(rawNote, kind.defaultNote);
+        var c = new JourneyCommissions.Commission(
+                UUID.randomUUID(), clientId, contractorId, subjectId, kind, condition, note,
+                reward, 0, JourneyCommissions.Status.PROPOSED, now, now + JourneyCommissions.PROPOSAL_LIFETIME_TICKS);
+        commissions.add(c);
+        String clientLabel = roleLabel(clientId);
+        String contractorLabel = roleLabel(contractorId);
+        String rewardTag = reward > 0 ? "（拟托管 " + reward + " 枚）" : "（无偿相托）";
+        notifyCommissionBoth(level, c,
+                "已向 " + contractorLabel + " 发出「" + c.shortTitle() + "」" + rewardTag + "，等待接单（60 秒内有效）。",
+                clientLabel + " 向你发起「" + c.shortTitle() + "」" + rewardTag + "，请面对对方长按 F 选择「委托」接单或婉拒。");
+        return true;
+    }
+
+    /** Contractor accepts a PROPOSED commission face-to-face, atomically locking escrow from the client. */
+    public boolean acceptCommission(ServerPlayer contractor, UUID targetUuid, String commissionId) {
+        if (ledger == null || !active(contractor)) return false;
+        ServerLevel level = contractor.serverLevel();
+        var c = commissions.findById(commissionId);
+        int contractorId = card(contractor.getUUID()).id();
+        if (c == null || c.status != JourneyCommissions.Status.PROPOSED || c.contractorId != contractorId) {
+            return refuse(contractor, "该委托单已失效或不属于你。");
+        }
+        if (level.getGameTime() >= c.expiresAt) {
+            cancelCommissionProposal(level, c, "委托「" + c.shortTitle() + "」已过期。");
+            return false;
+        }
+        ServerPlayer client = participant(level, c.clientId);
+        if (!active(client) || (targetUuid != null && !targetUuid.equals(Util.NIL_UUID) && !client.getUUID().equals(targetUuid))
+                || !nearby(contractor, client)) {
+            return refuse(contractor, "请与委托人保持在五格内、视线无遮挡时接单。");
+        }
+        if (c.reward > 0) {
+            if (ledger.bill(c.clientId) != null) {
+                return refuse(contractor, "委托人另有待签单据未处理，暂无法冻结托管报酬。");
+            }
+            String err = ledger.checkEscrow(client, c.clientId, c.reward);
+            if (!err.isEmpty()) {
+                cancelCommissionProposal(level, c, "委托人余额或钱袋不满足托管条件，委托已取消。");
+                return false;
+            }
+            ledger.lockEscrow(c.clientId, c.reward, roleLabel(contractorId) + " · " + c.shortTitle());
+            c.escrow = c.reward;
+        }
+        c.status = JourneyCommissions.Status.ACTIVE;
+        c.expiresAt = 0L;
+        String rewardTag = c.escrow > 0 ? "，报酬 " + c.escrow + " 枚已进入托管" : "";
+        notifyCommissionBoth(level, c,
+                roleLabel(contractorId) + " 已接下「" + c.shortTitle() + "」" + rewardTag + "。",
+                "已接下 " + roleLabel(c.clientId) + " 的「" + c.shortTitle() + "」" + rewardTag + "。履约后请返回面对面验收。");
+        return true;
+    }
+
+    /** Contractor declines a PROPOSED commission. */
+    public boolean declineCommission(ServerPlayer contractor, String commissionId) {
+        if (!active(contractor)) return false;
+        ServerLevel level = contractor.serverLevel();
+        var c = commissions.findById(commissionId);
+        int contractorId = card(contractor.getUUID()).id();
+        if (c == null || c.status != JourneyCommissions.Status.PROPOSED || c.contractorId != contractorId) {
+            return refuse(contractor, "该委托单已失效。");
+        }
+        commissions.remove(c);
+        notifyCommissionBoth(level, c,
+                roleLabel(contractorId) + " 婉拒了委托「" + c.shortTitle() + "」。",
+                "已婉拒委托「" + c.shortTitle() + "」。");
+        return true;
+    }
+
+    /** Client cancels a PROPOSED commission, or an ACTIVE commission before condition is met (or if contractor is absent). */
+    public boolean cancelCommission(ServerPlayer client, String commissionId) {
+        if (!active(client)) return false;
+        ServerLevel level = client.serverLevel();
+        var c = commissions.findById(commissionId);
+        int clientId = card(client.getUUID()).id();
+        if (c == null || c.clientId != clientId) {
+            return refuse(client, "该委托单不存在或你不是委托人。");
+        }
+        if (c.status == JourneyCommissions.Status.PROPOSED) {
+            commissions.remove(c);
+            notifyCommissionBoth(level, c,
+                    "已撤回委托「" + c.shortTitle() + "」。",
+                    roleLabel(clientId) + " 撤回了委托「" + c.shortTitle() + "」。");
+            return true;
+        }
+        if (c.status == JourneyCommissions.Status.SUBMITTED && !absent.contains(c.contractorId)) {
+            return refuse(client, "受托人已提交履约，请面对面验收放款或退回整改。");
+        }
+        if (c.status == JourneyCommissions.Status.ACTIVE && c.conditionMet
+                && c.condition != JourneyCommissions.Condition.VERIFY
+                && c.condition != JourneyCommissions.Condition.REPAIR_PACT
+                && !absent.contains(c.contractorId)) {
+            return refuse(client, "受托人已达成履约条件，请面对面验收放款或与对方协商放弃。");
+        }
+        commissions.remove(c);
+        int refunded = c.escrow;
+        c.escrow = 0;
+        if (ledger != null && refunded > 0) {
+            ledger.refundEscrow(clientId, refunded, c.shortTitle());
+        }
+        String suffix = refunded > 0 ? "，托管 " + refunded + " 枚已退回。" : "。";
+        commissions.recordHistory(c.clientId, "撤单 · " + c.shortTitle() + (refunded > 0 ? "（退 " + refunded + " 枚）" : ""));
+        commissions.recordHistory(c.contractorId, "撤单 · " + c.shortTitle());
+        notifyCommissionBoth(level, c,
+                "已撤回委托「" + c.shortTitle() + "」" + suffix,
+                roleLabel(clientId) + " 撤销了委托「" + c.shortTitle() + "」" + suffix);
+        return true;
+    }
+
+    /** Contractor checks in face-to-face with the designated third-party subject (delivering relay message if applicable). */
+    public boolean checkInCommissionSubject(ServerPlayer contractor, UUID subjectUuid, String commissionId) {
+        if (!active(contractor)) return false;
+        ServerLevel level = contractor.serverLevel();
+        var c = commissions.findById(commissionId);
+        int contractorId = card(contractor.getUUID()).id();
+        if (c == null || c.status != JourneyCommissions.Status.ACTIVE || c.contractorId != contractorId
+                || c.condition != JourneyCommissions.Condition.MEET_SUBJECT || c.subjectId <= 0) {
+            return refuse(contractor, "该委托无需向第三方打卡，或已提交验收。");
+        }
+        ServerPlayer subject = participant(level, c.subjectId);
+        if (!active(subject) || !subject.getUUID().equals(subjectUuid) || !nearby(contractor, subject)) {
+            return refuse(contractor, "请靠近指定对象五格内、视线无遮挡时打卡。");
+        }
+        c.conditionMet = true;
+        c.relayedToSubject = true;
+        c.status = JourneyCommissions.Status.SUBMITTED;
+        String subjectLabel = roleLabel(c.subjectId);
+        c.proofNote = "已与" + subjectLabel + (c.kind == JourneyCommissions.Kind.RELAY ? "当面转达口信" : "当面交接打卡");
+        String relayMsg = roleLabel(contractorId) + " 受 " + roleLabel(c.clientId) + " 所托（" + c.kind.label + "）：「" + c.note + "」";
+        notifyCommissionParty(level, c.subjectId, relayMsg);
+        notifyCommissionBoth(level, c,
+                roleLabel(contractorId) + " 已向 " + subjectLabel + " 打卡履约（「" + c.shortTitle() + "」），请面对面长按 F 验收放款。",
+                "已向 " + subjectLabel + " 完成打卡并提交履约，请返回找 " + roleLabel(c.clientId) + " 验收。");
+        return true;
+    }
+
+    /** Contractor submits an ACTIVE commission for client verification. */
+    public boolean submitCommission(ServerPlayer contractor, String commissionId, String proofNote) {
+        if (!active(contractor)) return false;
+        ServerLevel level = contractor.serverLevel();
+        var c = commissions.findById(commissionId);
+        int contractorId = card(contractor.getUUID()).id();
+        if (c == null || c.status != JourneyCommissions.Status.ACTIVE || c.contractorId != contractorId) {
+            return refuse(contractor, "该委托当前不可提交履约。");
+        }
+        if (c.condition == JourneyCommissions.Condition.MEET_SUBJECT && !c.conditionMet) {
+            return refuse(contractor, "尚未会面指定对象（" + roleLabel(c.subjectId) + "），请先靠近并打卡。");
+        }
+        c.status = JourneyCommissions.Status.SUBMITTED;
+        c.proofNote = JourneyCommissions.sanitize(proofNote, c.conditionMet ? "已完成委托条件，请验收" : "已完成事项，请面对面验收");
+        notifyCommissionBoth(level, c,
+                roleLabel(contractorId) + " 提交了「" + c.shortTitle() + "」履约申请，请面对对方长按 F 选择「委托」验收放款。",
+                "已提交「" + c.shortTitle() + "」履约申请，请面对 " + roleLabel(c.clientId) + " 等待验收。");
+        return true;
+    }
+
+    /** Client verifies face-to-face and releases escrowed reward to contractor (triggering joint repair if eligible). */
+    public boolean approveCommission(ServerPlayer client, UUID contractorUuid, String commissionId) {
+        if (ledger == null || !active(client)) return false;
+        ServerLevel level = client.serverLevel();
+        var c = commissions.findById(commissionId);
+        int clientId = card(client.getUUID()).id();
+        if (c == null || (c.status != JourneyCommissions.Status.ACTIVE && c.status != JourneyCommissions.Status.SUBMITTED)
+                || c.clientId != clientId) {
+            return refuse(client, "该委托当前不可验收。");
+        }
+        ServerPlayer contractor = participant(level, c.contractorId);
+        if (!active(contractor) || (contractorUuid != null && !contractorUuid.equals(Util.NIL_UUID)
+                && !contractor.getUUID().equals(contractorUuid)) || !nearby(client, contractor)) {
+            return refuse(client, "请与受托人保持在五格内、视线无遮挡时面对面验收。");
+        }
+        commissions.remove(c);
+        int paid = c.escrow;
+        c.escrow = 0;
+        ledger.releaseEscrow(clientId, c.contractorId, paid,
+                roleLabel(c.contractorId) + " · " + c.shortTitle(),
+                roleLabel(clientId) + " · " + c.shortTitle());
+        boolean didRepair = false;
+        if (c.condition == JourneyCommissions.Condition.REPAIR_PACT
+                && canJointRepair(seats.get(client.getUUID()), seats.get(contractor.getUUID()))) {
+            repaired = true;
+            didRepair = true;
+            announce(level, "抢修担保委托验收完成，追回一格误点。已作出的选择保留。");
+        }
+        String payText = paid > 0 ? "（托管放款 " + paid + " 枚）" : "（无偿结案）";
+        String repairText = didRepair ? "，并已联动抢修追回一格误点" : "";
+        commissions.recordHistory(clientId, "✓ 已验收 · " + roleLabel(c.contractorId) + " · " + c.shortTitle() + payText);
+        commissions.recordHistory(c.contractorId, "✓ 已结案 · " + roleLabel(clientId) + " · " + c.shortTitle() + payText);
+        notifyCommissionBoth(level, c,
+                "已验收「" + c.shortTitle() + "」" + payText + repairText + "。",
+                roleLabel(clientId) + " 已验收「" + c.shortTitle() + "」" + payText + repairText + "。");
+        return true;
+    }
+
+    /** Client returns a SUBMITTED commission to ACTIVE for revision without releasing escrow. */
+    public boolean returnCommission(ServerPlayer client, String commissionId) {
+        if (!active(client)) return false;
+        ServerLevel level = client.serverLevel();
+        var c = commissions.findById(commissionId);
+        int clientId = card(client.getUUID()).id();
+        if (c == null || c.status != JourneyCommissions.Status.SUBMITTED || c.clientId != clientId) {
+            return refuse(client, "该委托当前不可退回。");
+        }
+        c.status = JourneyCommissions.Status.ACTIVE;
+        notifyCommissionBoth(level, c,
+                "已将「" + c.shortTitle() + "」退回受托人继续履约，托管报酬维持冻结。",
+                roleLabel(clientId) + " 将「" + c.shortTitle() + "」退回整改，完成后可重新提交验收或放弃。");
+        return true;
+    }
+
+    /** Contractor abandons an ACTIVE or SUBMITTED commission, refunding 100% of escrowed coins to the client. */
+    public boolean abandonCommission(ServerPlayer contractor, String commissionId) {
+        if (!active(contractor)) return false;
+        ServerLevel level = contractor.serverLevel();
+        var c = commissions.findById(commissionId);
+        int contractorId = card(contractor.getUUID()).id();
+        if (c == null || c.status == JourneyCommissions.Status.PROPOSED || c.contractorId != contractorId) {
+            return refuse(contractor, "该委托当前不可放弃。");
+        }
+        commissions.remove(c);
+        int refunded = c.escrow;
+        c.escrow = 0;
+        if (ledger != null && refunded > 0) {
+            ledger.refundEscrow(c.clientId, refunded, c.shortTitle());
+        }
+        String refundText = refunded > 0 ? "，托管 " + refunded + " 枚已退回委托人。" : "。";
+        commissions.recordHistory(c.clientId, "受托放弃 · " + c.shortTitle() + (refunded > 0 ? "（退 " + refunded + " 枚）" : ""));
+        commissions.recordHistory(contractorId, "已放弃 · " + c.shortTitle());
+        notifyCommissionBoth(level, c,
+                roleLabel(contractorId) + " 放弃了委托「" + c.shortTitle() + "」" + refundText,
+                "已放弃委托「" + c.shortTitle() + "」" + refundText);
+        return true;
+    }
+
     private boolean needsWitness(Entry e) {
         return hasTask(e) && slot(e).task instanceof ScriptedCase script && script.needsWitness(e.card.id());
     }
@@ -1052,6 +1476,7 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
 
     private String completeMeeting(ServerPlayer p, ServerPlayer other, Entry left, Entry right,
                                    UUID a, UUID b, boolean repair, boolean attestation) {
+        markSubjectMetIfApplicable(p.serverLevel(), left.card.id(), right.card.id());
         if (repair) {
             repaired=true;
             announce(p.serverLevel(),"抢修完成，追回一格误点。已作出的选择保留。");
@@ -1122,6 +1547,7 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         offline.clear();
         absent.clear();
         concluded=true;
+        refundAllEscrow();
         if (ledger!=null) ledger.close();
         var game=level.getData(ModAttachments.GAME_STATE);
         for (ServerPlayer p : level.players()) {
@@ -1141,6 +1567,7 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
     @Override public @NotNull CompoundTag serializeNBT(@NotNull HolderLookup.Provider provider) {
         CompoundTag t=new CompoundTag();
         if (ledger!=null) t.put("ledger",ledger.save());
+        t.put("commissions", commissions.save());
         t.putBoolean("rehearsal", rehearsal);
         t.putBoolean("practice", practice);
         if (requested != null) t.putString("trial",requested.code());
@@ -1183,6 +1610,7 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         resetHost();
         seats.clear();
         contacts.clear();
+        commissions.clear();
         offline.clear();
         absent.clear();
         cases.clear();
@@ -1196,6 +1624,7 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         trialDeadline = t.getInt("trialDeadline");
         chapter=Math.floorMod(t.getInt("chapter"),3);
         ledger = t.contains("ledger") ? JourneyLedger.restore(book(),t.getCompound("ledger")) : null;
+        if (t.contains("commissions", Tag.TAG_COMPOUND)) commissions.restore(t.getCompound("commissions"));
         setNext(t.getInt("next"));
         duration=t.getInt("duration");
         resolved=Math.clamp(t.getInt("resolved"),0,3);

@@ -90,7 +90,7 @@ public final class PassengerScreen extends Screen implements MenuAccess<Inventor
     public static void hotbar(GuiGraphics g) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.screen instanceof PassengerScreen || mc.screen instanceof PlayerInteractionScreen
-                || mc.screen instanceof PlayerTradeScreen
+                || mc.screen instanceof PlayerTradeScreen || mc.screen instanceof PlayerCommissionScreen
                 || mc.options.hideGui || mc.player == null) return;
         var inv = mc.player.getInventory();
         int start = (g.guiWidth() - 20 * PassengerInventory.SIZE) / 2;

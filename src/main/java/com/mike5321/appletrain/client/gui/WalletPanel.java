@@ -370,16 +370,19 @@ public final class WalletPanel {
         boolean finished = data.getBoolean("finished");
         int coins = w.getInt("coins");
         int reserve = w.getInt("reserve");
+        int escrowed = w.getInt("escrowed");
         int spendable = Math.max(0, coins - reserve);
 
         // Header strip
         String title = finished ? "白榆钱袋  ·  已结算" : "白榆钱袋  ·  本趟有效";
         g.drawString(font, Component.literal(title).withStyle(ChatFormatting.BOLD), left + 2, top, white(renderAlpha), false);
         String status = finished ? "本趟已结算，账本仅供回看"
+                : escrowed > 0 && reserve > 0 ? "托管 " + escrowed + " 枚  ·  退款金 " + reserve + " 枚"
+                : escrowed > 0 ? "委托托管 " + escrowed + " 枚  ·  可转 " + spendable + " 枚"
                 : reserve > 0 ? "须留退款金 " + reserve + " 枚  ·  可自由转 " + spendable + " 枚"
                 : "可自由转账 " + spendable + " 枚";
         g.drawString(font, status, left + span - font.width(status) - 2, top,
-                reserve > 0 && !finished ? tint(ALERT_RGB, .92f * renderAlpha) : white(.68f * renderAlpha), false);
+                (reserve > 0 || escrowed > 0) && !finished ? tint(ALERT_RGB, .92f * renderAlpha) : white(.68f * renderAlpha), false);
         g.fill(left, top + 14, left + span, top + 15, white(.28f * renderAlpha));
 
         int bodyTop = top + 23;
@@ -427,7 +430,9 @@ public final class WalletPanel {
             }
             g.fill(sx, railY, sx + segW, railY + 3, color);
         }
-        String subCaption = reserve > 0 && !finished
+        String subCaption = escrowed > 0 && !finished
+                ? "另有 " + escrowed + " 枚在委托托管中 · 验收放款或放弃退回"
+                : reserve > 0 && !finished
                 ? "暖色段为退款准备金 · 其余可自由转账"
                 : "初始 12 枚 · 余额仅本趟有效";
         g.drawString(font, font.plainSubstrByWidth(subCaption, railW), railX, bodyTop + 57, white(.58f * renderAlpha), false);
@@ -496,12 +501,16 @@ public final class WalletPanel {
         boolean finished = data.getBoolean("finished");
         int coins = w.getInt("coins");
         int reserve = w.getInt("reserve");
+        int escrowed = w.getInt("escrowed");
 
         String headline = "白榆钱袋  " + coins + " 枚铜币";
         g.drawString(font, Component.literal(headline).withStyle(ChatFormatting.BOLD), left + 2, top, white(renderAlpha), false);
-        String rightTag = finished ? "已结算" : reserve > 0 ? "留 " + reserve + " 枚" : "本趟有效";
+        String rightTag = finished ? "已结算"
+                : escrowed > 0 ? "托管 " + escrowed + " 枚"
+                : reserve > 0 ? "留 " + reserve + " 枚"
+                : "本趟有效";
         g.drawString(font, rightTag, left + span - font.width(rightTag) - 2, top,
-                reserve > 0 && !finished ? tint(ALERT_RGB, .92f * renderAlpha) : white(.68f * renderAlpha), false);
+                (reserve > 0 || escrowed > 0) && !finished ? tint(ALERT_RGB, .92f * renderAlpha) : white(.68f * renderAlpha), false);
         g.fill(left, top + 13, left + span, top + 14, white(.28f * renderAlpha));
 
         int y = top + 19;

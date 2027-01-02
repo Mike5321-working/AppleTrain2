@@ -1189,4 +1189,164 @@ public final class BaiyuGameTests {
             trip.requestRehearsal(null);
         }
     }
+
+    @GameTest(template = "empty", batch = "baiyu_commission", timeoutTicks = 400)
+    public static void faceToFaceCommissionEscrowAndVerification(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        var clock = (net.minecraft.world.level.storage.ServerLevelData) level.getLevelData();
+        long initialTime = clock.getGameTime();
+        resetWorldState(level);
+        var game = level.getData(ModAttachments.GAME_STATE);
+        var trip = level.getData(ModAttachments.JOURNEY);
+        var clients = new ArrayList<Phase5MultiplayerGameTests.TestClient>();
+        try {
+            Vec3 at = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(2, 1, 2)));
+            for (int i = 0; i < 4; i++) {
+                clients.add(connectTestClient(level, UUID.randomUUID(), "Com" + i, at, GameType.ADVENTURE));
+            }
+            var players = clients.stream().map(Phase5MultiplayerGameTests.TestClient::player).toList();
+            game.setGameMode(ModGameModes.BAIYU);
+            game.setGameStatus(GameState.GameStatus.ACTIVE);
+            level.getData(ModAttachments.GAME_TIME).setTime(12000);
+            trip.requestRehearsal(StoryBook.Rehearsal.parse("B02"));
+            trip.begin(level, game, players);
+
+            var cast = new java.util.HashMap<Integer, ServerPlayer>();
+            for (var p : players) cast.put(trip.card(p.getUUID()).id(), p);
+            var client = cast.get(5);
+            var contractor = cast.get(6);
+            var subject = cast.get(7);
+            var bystander = cast.get(8);
+            int subjectId = trip.card(subject.getUUID()).id();
+
+            // Invalid proposals rejected: self, excess reward, missing subject for MEET_SUBJECT.
+            helper.assertFalse(trip.proposeCommission(client, client.getUUID(), 0, 0, 0, 1, "self"),
+                    "Cannot commission self");
+            helper.assertFalse(trip.proposeCommission(client, contractor.getUUID(), 0, 0, 0, 20, "too rich"),
+                    "Cannot escrow more coins than available");
+            helper.assertFalse(trip.proposeCommission(client, contractor.getUUID(), 0, 1, 0, 2, "missing subject"),
+                    "MEET_SUBJECT requires a valid third-party passenger");
+
+            // Propose RELAY (kind=0) with MEET_SUBJECT (cond=1), reward=4.
+            helper.assertTrue(trip.proposeCommission(client, contractor.getUUID(), 0, 1, subjectId, 4, "代转平安口信"),
+                    "Propose face-to-face relay commission");
+            var contractorItems = trip.view(contractor.getUUID()).getCompound("commissions")
+                    .getList("items", net.minecraft.nbt.Tag.TAG_COMPOUND);
+            helper.assertTrue(contractorItems.size() == 1, "Contractor sees incoming commission proposal");
+            helper.assertTrue(trip.view(subject.getUUID()).getCompound("commissions")
+                    .getList("items", net.minecraft.nbt.Tag.TAG_COMPOUND).isEmpty()
+                    && trip.view(bystander.getUUID()).getCompound("commissions")
+                    .getList("items", net.minecraft.nbt.Tag.TAG_COMPOUND).isEmpty(),
+                    "Commission proposals remain private to client and contractor");
+            String relayId = contractorItems.getCompound(0).getString("id");
+
+            // Contractor accepts -> escrow locks 4 coins immediately.
+            helper.assertTrue(trip.acceptCommission(contractor, client.getUUID(), relayId),
+                    "Contractor accepts commission face-to-face");
+            helper.assertTrue(wallet(trip, client).getInt("coins") == 8
+                    && wallet(trip, client).getInt("escrowed") == 4
+                    && wallet(trip, contractor).getInt("coins") == 12,
+                    "Escrow deducts 4 coins from client on acceptance");
+
+            // Move subject away so auto-proximity hasn't fired, verify submit is blocked until check-in.
+            // (Reset a fresh MEET_SUBJECT commission while subject is far away to test strict gating.)
+            subject.teleportTo(at.x + 12, at.y, at.z);
+            helper.assertFalse(trip.submitCommission(contractor, relayId, "还没见到人"),
+                    "MEET_SUBJECT cannot be submitted before meeting subject");
+            helper.assertFalse(trip.checkInCommissionSubject(contractor, subject.getUUID(), relayId),
+                    "Remote 3rd-party check-in must be rejected");
+
+            // Contractor walks to subject and checks in -> delivers relay message and submits.
+            contractor.teleportTo(at.x + 12, at.y, at.z);
+            helper.assertTrue(trip.checkInCommissionSubject(contractor, subject.getUUID(), relayId),
+                    "Face-to-face 3rd-party check-in succeeds");
+            helper.assertTrue(trip.liveView(subject).getString("notice").contains("代转平安口信"),
+                    "Third-party subject receives relayed commission message");
+            helper.assertFalse(trip.cancelCommission(client, relayId),
+                    "Client cannot unilaterally cancel after submission");
+
+            // Client returns for revision, contractor re-submits, then client approves face-to-face.
+            helper.assertTrue(trip.returnCommission(client, relayId), "Client can return submitted commission");
+            helper.assertTrue(trip.submitCommission(contractor, relayId, "已确认口信送达"),
+                    "Contractor can re-submit after condition met");
+            helper.assertFalse(trip.approveCommission(client, contractor.getUUID(), relayId),
+                    "Remote approval rejected when contractor is far away");
+            contractor.teleportTo(at.x, at.y, at.z);
+            helper.assertTrue(trip.approveCommission(client, contractor.getUUID(), relayId),
+                    "Face-to-face approval releases escrow");
+            helper.assertTrue(wallet(trip, client).getInt("coins") == 8
+                    && wallet(trip, client).getInt("escrowed") == 0
+                    && wallet(trip, contractor).getInt("coins") == 16,
+                    "Escrowed 4 coins transferred to contractor on approval");
+
+            // Escort commission: live tick tracking, NBT persistence, and full refund on abandon.
+            helper.assertTrue(trip.proposeCommission(client, contractor.getUUID(), 1, 2, 0, 3, "陪同前往餐车"),
+                    "Propose escort commission");
+            String escortId = trip.view(contractor.getUUID()).getCompound("commissions")
+                    .getList("items", net.minecraft.nbt.Tag.TAG_COMPOUND).getCompound(0).getString("id");
+            helper.assertTrue(trip.acceptCommission(contractor, client.getUUID(), escortId),
+                    "Accept escort commission locking 3 coins");
+            helper.assertTrue(wallet(trip, client).getInt("coins") == 5
+                    && wallet(trip, client).getInt("escrowed") == 3,
+                    "3 coins escrowed for escort");
+
+            // Also create a transient PROPOSED offer to bystander to ensure reload drops PROPOSED but keeps ACTIVE.
+            helper.assertTrue(trip.proposeCommission(client, bystander.getUUID(), 3, 0, 0, 1, "临时换班"),
+                    "Create transient proposal");
+            var saved = trip.serializeNBT(level.registryAccess());
+            trip.deserializeNBT(level.registryAccess(), saved);
+            var afterReload = trip.view(client.getUUID()).getCompound("commissions")
+                    .getList("items", net.minecraft.nbt.Tag.TAG_COMPOUND);
+            helper.assertTrue(afterReload.size() == 1 && escortId.equals(afterReload.getCompound(0).getString("id"))
+                    && wallet(trip, client).getInt("escrowed") == 3,
+                    "Reload preserves active escrowed contract and drops transient proposal");
+
+            // Advance 160 ticks while together -> escort conditionMet becomes true.
+            long alignedBase = ((initialTime / 10L) + 1L) * 10L;
+            for (int step = 0; step < 16; step++) {
+                clock.setGameTime(alignedBase + step * 10L);
+                trip.tick(level);
+            }
+            var escortAfterTick = trip.view(client.getUUID()).getCompound("commissions")
+                    .getList("items", net.minecraft.nbt.Tag.TAG_COMPOUND).getCompound(0);
+            helper.assertTrue(escortAfterTick.getBoolean("conditionMet"),
+                    "Escort condition auto-completes after 160 ticks within 6 blocks");
+
+            // Contractor abandons -> full 3-coin refund to client.
+            helper.assertTrue(trip.abandonCommission(contractor, escortId), "Contractor abandons escort commission");
+            helper.assertTrue(wallet(trip, client).getInt("coins") == 8
+                    && wallet(trip, client).getInt("escrowed") == 0,
+                    "Abandon refunds 100% of escrowed coins to client");
+
+            // Contractor decline + client cancel on active VERIFY commission both preserve coin totals.
+            helper.assertTrue(trip.proposeCommission(client, bystander.getUUID(), 3, 0, 0, 2, "替我换班"),
+                    "Propose shift commission");
+            String shiftId = trip.view(bystander.getUUID()).getCompound("commissions")
+                    .getList("items", net.minecraft.nbt.Tag.TAG_COMPOUND).getCompound(0).getString("id");
+            helper.assertTrue(trip.declineCommission(bystander, shiftId), "Contractor can decline proposal");
+            helper.assertTrue(wallet(trip, client).getInt("coins") == 8 && wallet(trip, client).getInt("escrowed") == 0,
+                    "Declined proposal never locks coins");
+
+            // Remaining escrow refunded cleanly on journey finish.
+            helper.assertTrue(trip.proposeCommission(client, contractor.getUUID(), 2, 0, 0, 2, "代办交付"),
+                    "Propose proxy commission");
+            String proxyId = trip.view(contractor.getUUID()).getCompound("commissions")
+                    .getList("items", net.minecraft.nbt.Tag.TAG_COMPOUND).getCompound(0).getString("id");
+            helper.assertTrue(trip.acceptCommission(contractor, client.getUUID(), proxyId),
+                    "Accept proxy commission locking 2 coins");
+            helper.assertTrue(wallet(trip, client).getInt("coins") == 6 && wallet(trip, client).getInt("escrowed") == 2,
+                    "2 coins locked before finish");
+            trip.finish(level);
+            helper.assertTrue(wallet(trip, client).getInt("coins") == 8 && wallet(trip, client).getInt("escrowed") == 0,
+                    "Journey finish refunds remaining escrowed coins");
+            helper.succeed();
+        } catch (Exception e) {
+            helper.fail("Face-to-face commission test threw: " + e.getMessage());
+        } finally {
+            clock.setGameTime(initialTime);
+            Phase5MultiplayerGameTests.disconnectTestClients(level, clients);
+            resetWorldState(level);
+            trip.requestRehearsal(null);
+        }
+    }
 }

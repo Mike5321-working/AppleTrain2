@@ -56,6 +56,9 @@ public final class PlayerInteractionScreen extends Screen {
         if (wallet.contains("bill") && targetUuid.equals(wallet.getString("partnerUuid"))) {
             return wallet.getBoolean("gift") ? Action.TRANSFER.ordinal() : Action.TRADE.ordinal();
         }
+        if (PlayerCommissionScreen.hasUrgentForTarget(card, targetUuid)) {
+            return Action.COMMISSION.ordinal();
+        }
         if (countTradesFor(wallet, "trades", targetUuid) > 0) {
             return Action.TRADE.ordinal();
         }
@@ -146,13 +149,17 @@ public final class PlayerInteractionScreen extends Screen {
             } else {
                 badges[Action.TRADE.ordinal()] = tag;
             }
-            return badges;
+        } else {
+            int unlocked = countTradesFor(wallet, "trades", targetUuid);
+            if (unlocked > 0) {
+                badges[Action.TRADE.ordinal()] = "可办 " + unlocked;
+            } else if (countTradesFor(wallet, "lockedTrades", targetUuid) > 0) {
+                badges[Action.TRADE.ordinal()] = "待条件";
+            }
         }
-        int unlocked = countTradesFor(wallet, "trades", targetUuid);
-        if (unlocked > 0) {
-            badges[Action.TRADE.ordinal()] = "可办 " + unlocked;
-        } else if (countTradesFor(wallet, "lockedTrades", targetUuid) > 0) {
-            badges[Action.TRADE.ordinal()] = "待条件";
+        String commissionBadge = PlayerCommissionScreen.resolveInteractionBadge(card, targetUuid);
+        if (commissionBadge != null) {
+            badges[Action.COMMISSION.ordinal()] = commissionBadge;
         }
         return badges;
     }
@@ -212,6 +219,19 @@ public final class PlayerInteractionScreen extends Screen {
                     ? PlayerTradeScreen.Mode.TRANSFER
                     : PlayerTradeScreen.Mode.TRADE;
             minecraft.setScreen(new PlayerTradeScreen(target, mode));
+            return;
+        }
+        if (action == Action.COMMISSION) {
+            CompoundTag card = ClientStateCache.story;
+            if (card == null || !card.contains("wallet")) {
+                motion.showFeedback(now, Component.translatable(PREFIX + "no_ledger"));
+                return;
+            }
+            if (card.getBoolean("finished")) {
+                motion.showFeedback(now, Component.translatable(PREFIX + "finished"));
+                return;
+            }
+            minecraft.setScreen(new PlayerCommissionScreen(target));
             return;
         }
         // Future actions use this screen's target, never the current crosshair hit.

@@ -16,6 +16,7 @@ import com.mike5321.appletrain.client.screen.AppleTrainTitleScreen;
 import com.mike5321.appletrain.client.screen.LimitedInventoryScreen;
 import com.mike5321.appletrain.client.screen.NoteScreen;
 import com.mike5321.appletrain.client.screen.PassengerScreen;
+import com.mike5321.appletrain.client.screen.PlayerCommissionScreen;
 import com.mike5321.appletrain.client.screen.PlayerInteractionScreen;
 import com.mike5321.appletrain.client.screen.PlayerTradeScreen;
 import com.mike5321.appletrain.client.screen.TrainJoin;
@@ -126,6 +127,7 @@ public final class ClientEventHandler {
         NeoForge.EVENT_BUS.addListener(PassengerScreen::zoom);
         NeoForge.EVENT_BUS.addListener(PlayerInteractionScreen::zoom);
         NeoForge.EVENT_BUS.addListener(PlayerTradeScreen::zoom);
+        NeoForge.EVENT_BUS.addListener(PlayerCommissionScreen::zoom);
         NeoForge.EVENT_BUS.addListener(TrainJoin::onOpening);
         NeoForge.EVENT_BUS.addListener(TrainJoin::onRender);
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onRenderGuiLayerPre);
@@ -172,7 +174,7 @@ public final class ClientEventHandler {
     private static void renderCustomCrosshair(GuiGraphics guiGraphics, DeltaTracker deltaTracker) {
         Minecraft client = Minecraft.getInstance();
         if (client.screen instanceof PassengerScreen || client.screen instanceof PlayerInteractionScreen
-                || client.screen instanceof PlayerTradeScreen
+                || client.screen instanceof PlayerTradeScreen || client.screen instanceof PlayerCommissionScreen
                 || client.options.hideGui || !ClientStateCache.isPlayerAliveAndInSurvival()) {
             return;
         }

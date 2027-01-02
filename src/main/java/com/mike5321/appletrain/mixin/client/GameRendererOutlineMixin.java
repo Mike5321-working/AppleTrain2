@@ -3,6 +3,7 @@ package com.mike5321.appletrain.mixin.client;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.mike5321.appletrain.client.screen.PassengerScreen;
+import com.mike5321.appletrain.client.screen.PlayerCommissionScreen;
 import com.mike5321.appletrain.client.screen.PlayerInteractionScreen;
 import com.mike5321.appletrain.client.screen.PlayerTradeScreen;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -36,6 +37,9 @@ public class GameRendererOutlineMixin {
             return screen.blurRadius();
         }
         if (minecraft.screen instanceof PlayerTradeScreen screen) {
+            return screen.blurRadius();
+        }
+        if (minecraft.screen instanceof PlayerCommissionScreen screen) {
             return screen.blurRadius();
         }
         return normal;
