@@ -287,6 +287,30 @@ public final class SupportFoundationBuilder {
                 .setMirror(Mirror.NONE)
                 .setIgnoreEntities(false);
         blueprint.template().placeInWorld(level, origin, origin, settings, random, FLAGS);
+
+        // Blanket exposed top surfaces of the ruin & retaining apron in fresh multi-layer snowdrifts
+        Vec3i rSize = blueprint.rotatedSize(rotation);
+        BlockPos.MutableBlockPos scan = new BlockPos.MutableBlockPos();
+        int maxTopY = Math.min(level.getMaxBuildHeight() - 2, floorWorldY + rSize.getY() + 2);
+        for (int dx = -1; dx <= rSize.getX(); dx++) {
+            for (int dz = -1; dz <= rSize.getZ(); dz++) {
+                int wx = minWorldX + dx;
+                int wz = minWorldZ + dz;
+                for (int y = maxTopY; y >= floorWorldY - 1; y--) {
+                    BlockState cur = level.getBlockState(scan.set(wx, y, wz));
+                    if (cur.isAir()) continue;
+                    if (cur.is(Blocks.SNOW)) break;
+                    if (cur.isFaceSturdy(level, scan, Direction.UP)
+                            && level.getBlockState(scan.set(wx, y + 1, wz)).isAir()
+                            && random.nextFloat() < 0.85F) {
+                        int layers = 1 + random.nextInt(3);
+                        level.setBlock(scan, Blocks.SNOW.defaultBlockState()
+                                .setValue(net.minecraft.world.level.block.SnowLayerBlock.LAYERS, layers), FLAGS);
+                    }
+                    break;
+                }
+            }
+        }
     }
 
     /**

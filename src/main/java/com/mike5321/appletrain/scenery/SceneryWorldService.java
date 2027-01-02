@@ -447,12 +447,12 @@ public final class SceneryWorldService {
                 .then(Commands.literal("stop")
                         .executes(c -> cmdStopPreview(c.getSource())))
                 .then(Commands.literal("visit")
-                        .executes(c -> cmdVisitDimension(c.getSource(), "alpine"))
-                        .then(Commands.literal("falls").executes(c -> cmdVisitDimension(c.getSource(), "falls")))
+                        .executes(c -> cmdVisitDimension(c.getSource(), "glacier"))
+                        .then(Commands.literal("glacier").executes(c -> cmdVisitDimension(c.getSource(), "glacier")))
+                        .then(Commands.literal("rift").executes(c -> cmdVisitDimension(c.getSource(), "rift")))
                         .then(Commands.literal("tunnel").executes(c -> cmdVisitDimension(c.getSource(), "tunnel")))
-                        .then(Commands.literal("meadow").executes(c -> cmdVisitDimension(c.getSource(), "meadow")))
-                        .then(Commands.literal("highlands").executes(c -> cmdVisitDimension(c.getSource(), "meadow")))
-                        .then(Commands.literal("cherry").executes(c -> cmdVisitDimension(c.getSource(), "cherry"))))
+                        .then(Commands.literal("snowfield").executes(c -> cmdVisitDimension(c.getSource(), "snowfield")))
+                        .then(Commands.literal("lake").executes(c -> cmdVisitDimension(c.getSource(), "lake"))))
                 .then(Commands.literal("leave")
                         .executes(c -> cmdLeaveDimension(c.getSource())))
                 .then(Commands.literal("config")
@@ -559,17 +559,17 @@ public final class SceneryWorldService {
         SeamlessTerrainField field = cachedSceneryField;
         if (field == null) {
             return switch (chapterKey) {
-                case "falls" -> ScenerySegmentKind.B;
-                case "meadow" -> ScenerySegmentKind.C;
-                case "cherry" -> ScenerySegmentKind.D;
+                case "rift" -> ScenerySegmentKind.B;
+                case "snowfield" -> ScenerySegmentKind.C;
+                case "lake" -> ScenerySegmentKind.D;
                 default -> ScenerySegmentKind.A;
             };
         }
         return switch (chapterKey) {
-            case "falls" -> field.segmentForS(field.gorgeCenterS());
-            case "meadow" -> field.segmentForS(field.meadowCenterS());
-            case "cherry" -> field.segmentForS(field.fjordCenterS());
-            default -> field.segmentForS(field.alpineCenterS());
+            case "rift" -> field.segmentForS(field.riftCenterS());
+            case "snowfield" -> field.segmentForS(field.snowfieldCenterS());
+            case "lake" -> field.segmentForS(field.frozenLakeCenterS());
+            default -> field.segmentForS(field.glacierCenterS());
         };
     }
 

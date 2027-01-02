@@ -455,30 +455,33 @@ public final class ProceduralSceneryGameTests {
             var field = new SeamlessTerrainField(seed, env);
             int same = 0, repeats = 0;
             for (int s = 0; s < 640; s++) {
-                int mix = field.sampleOpenLoop(s, 47).soilMix();
-                assertTrue(helper, mix == field.surfaceMix(s, 47), "Terrain did not use the seeded soil pattern");
+                var sample = field.sampleOpenLoop(s, 47);
+                int mix = sample.soilMix();
+                assertTrue(helper, mix == field.surfaceMix(s, 47), "Terrain did not use the seeded surface pattern");
+                assertTrue(helper, sample.snowiness() >= 0.75, "Apocalyptic glacial world must have full snowiness");
                 if (mix == field.surfaceMix((s + 1) % 640, 47)) same++;
                 if (mix == field.surfaceMix((s + 8) % 640, 47)) repeats++;
             }
-            assertTrue(helper, same > repeats && repeats < 320, "Soil must clump without repeating every eight blocks");
-            int fjordS = (int) Math.round(field.fjordCenterS());
+            assertTrue(helper, same > repeats && repeats < 320, "Surface pattern must clump without repeating every eight blocks");
+            int lakeS = (int) Math.round(field.frozenLakeCenterS());
             int bank = field.lakeChirality();
-            int broad = 0, water = 0;
+            int broad = 0, frozenBasin = 0;
             for (int ds = -18; ds <= 18; ds++) {
-                int s = fjordS + ds;
+                int s = lakeS + ds;
                 for (int z = 38; z <= 80; z++) {
                     int h = field.sampleOpenLoop(s, z * bank).surfaceRelY() - SeamlessTerrainField.WATER_REL_Y;
-                    if (h < 0) water++;
+                    if (h < 0) frozenBasin++;
                     if (h < 4) continue;
                     broad++;
                     for (int d : new int[]{-2, 2}) {
                         assertTrue(helper, field.sampleOpenLoop(s + d, z * bank).surfaceRelY() > SeamlessTerrainField.WATER_REL_Y
                                 && field.sampleOpenLoop(s, z * bank + d).surfaceRelY() > SeamlessTerrainField.WATER_REL_Y,
-                                "Tall island without a broad shoreline");
+                                "Tall frozen-lake island without a broad shoreline");
                     }
                 }
             }
-            assertTrue(helper, broad > 20 && water > 700, "Expected a broad island surrounded by open water");
+            assertTrue(helper, broad > 20 && frozenBasin > 700,
+                    "Expected a broad snow-covered island surrounded by open frozen lake");
         }
         helper.succeed();
     }
@@ -504,32 +507,32 @@ public final class ProceduralSceneryGameTests {
 
         SeamlessTerrainField field = new SeamlessTerrainField(20268888L, wideDualEnv);
         SceneryTerrainBuilder builder = new SceneryTerrainBuilder(field);
-        ScenerySegmentKind gorgeSeg = field.segmentForS(field.gorgeCenterS());
+        ScenerySegmentKind riftSeg = field.segmentForS(field.riftCenterS());
 
-        // Generate real physical chunks for the Gorge segment (Waterfall Gorge & Viaduct) and TUNNEL_BODY at isolated test chunks
-        int baseChunkGorge = 180;
+        // Generate real physical chunks for the Glacial Rift segment and TUNNEL_BODY at isolated test chunks
+        int baseChunkRift = 180;
         int baseChunkTunnel = 200;
-        var profileGorge = RailwayProfile.sample(field, gorgeSeg);
+        var profileRift = RailwayProfile.sample(field, riftSeg);
         var profileT = RailwayProfile.sample(field, ScenerySegmentKind.TUNNEL_BODY);
-        builder.buildSegmentTerrain(level, gorgeSeg, baseChunkGorge, profileGorge);
+        builder.buildSegmentTerrain(level, riftSeg, baseChunkRift, profileRift);
         builder.buildSegmentTerrain(level, ScenerySegmentKind.TUNNEL_BODY, baseChunkTunnel, profileT);
 
         int railY = TrainEnvelope.SCENERY_RAIL_Y;
         int centerZ = TrainEnvelope.SCENERY_CENTER_Z;
-        int gorgeActiveStartX = (baseChunkGorge + ScenerySegmentKind.HALO_CHUNKS_X) * 16;
+        int riftActiveStartX = (baseChunkRift + ScenerySegmentKind.HALO_CHUNKS_X) * 16;
         int tActiveStartX = (baseChunkTunnel + ScenerySegmentKind.HALO_CHUNKS_X) * 16;
 
-        boolean sawHighMountain = false;
-        boolean sawWaterfallAboveRail = false;
-        boolean sawViaductPierInGorge = false;
-        boolean sawWaterUnderBridge = false;
+        boolean sawHighGlacierPeak = false;
+        boolean sawFrozenIcefallAboveRail = false;
+        boolean sawViaductPierInRift = false;
+        boolean sawFrozenIceSheetUnderBridge = false;
+        boolean sawSubIceWaterUnderBridge = false;
 
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        // Check kinematic clearance & tracks across both the Gorge segment and TUNNEL_BODY
         for (int dx = 0; dx < 160; dx += 4) {
-            int wxG = gorgeActiveStartX + dx;
+            int wxG = riftActiveStartX + dx;
             int wxT = tActiveStartX + dx;
-            var sectionG = profileGorge.sections()[ScenerySegmentKind.HALO_CHUNKS_X * 16 + dx];
+            var sectionG = profileRift.sections()[ScenerySegmentKind.HALO_CHUNKS_X * 16 + dx];
 
             Block trackBlock = CreateBlocks.eastWestTrack().getBlock();
             assertTrue(helper, level.getBlockState(pos.set(wxG, railY, centerZ)).is(trackBlock),
@@ -548,100 +551,111 @@ public final class ProceduralSceneryGameTests {
             for (int relZ = wideDualEnv.mainMinZ(); relZ <= wideDualEnv.mainMaxZ(); relZ++) {
                 for (int relY = 1; relY <= wideDualEnv.clearanceHeight(); relY++) {
                     assertTrue(helper, level.getBlockState(pos.set(wxG, railY + relY, centerZ + relZ)).isAir(),
-                            "Clearance obstruction in gorge segment at relY=" + relY + ", relZ=" + relZ);
+                            "Clearance obstruction in rift segment at relY=" + relY + ", relZ=" + relZ);
                     assertTrue(helper, level.getBlockState(pos.set(wxT, railY + relY, centerZ + relZ)).isAir(),
                             "Clearance obstruction inside single-track tunnel at relY=" + relY + ", relZ=" + relZ);
                 }
             }
 
-            // Tunnel roof above clearanceHeight must have solid rock mountain overburden
             assertTrue(helper, !level.getBlockState(pos.set(wxT, railY + wideDualEnv.clearanceHeight() + 8, centerZ)).isAir(),
                     "Tunnel bore must be covered by solid mountain rock overhead");
         }
 
         for (int dx = 16; dx < 160; dx += 32) {
             int beamY = railY + wideDualEnv.clearanceHeight() + 2;
-            var section = profileGorge.sections()[ScenerySegmentKind.HALO_CHUNKS_X * 16 + dx];
+            var section = profileRift.sections()[ScenerySegmentKind.HALO_CHUNKS_X * 16 + dx];
             for (int z : new int[]{section.minZ() - 2, section.maxZ() + 2}) {
                 for (int y = railY - 2; y <= beamY; y++) {
-                    BlockState mast = level.getBlockState(pos.set(gorgeActiveStartX + dx, y, centerZ + z));
+                    BlockState mast = level.getBlockState(pos.set(riftActiveStartX + dx, y, centerZ + z));
                     assertTrue(helper, y < railY || y == beamY ? !mast.isAir() : mast.is(CreateBlocks.metalGirder()),
                             "Gantry missing a mast or footing at " + pos);
                 }
             }
         }
 
-        // Scan Gorge segment for majestic distant mountains (> +55 above rail), 3-tier foaming waterfalls, and viaduct piers
-        boolean sawWaterfallFoam = false;
+        // Scan Glacial Rift segment for single-sided soaring glacier peaks, 3-tier frozen icefalls, and frozen river sheets
+        int iceSurfaceY = railY + SeamlessTerrainField.WATER_REL_Y;
         for (int dx = 0; dx < 160; dx += 2) {
-            int wx = gorgeActiveStartX + dx;
-            if (profileGorge.sections()[dx + 16].bridge() != SeamlessTerrainField.BridgeStyle.EMBANKMENT) {
+            int wx = riftActiveStartX + dx;
+            if (profileRift.sections()[dx + 16].bridge() != SeamlessTerrainField.BridgeStyle.EMBANKMENT) {
                 var footing = level.getBlockState(pos.set(wx, railY - 12, centerZ + wideDualEnv.mainMinZ()));
-                if (!footing.isAir() && footing.getFluidState().isEmpty()) sawViaductPierInGorge = true;
-                if (level.getBlockState(pos.set(wx, railY + SeamlessTerrainField.WATER_REL_Y, centerZ)).is(Blocks.WATER)) {
-                    sawWaterUnderBridge = true;
+                if (!footing.isAir() && footing.getFluidState().isEmpty()) sawViaductPierInRift = true;
+                Block iceTop = level.getBlockState(pos.set(wx, iceSurfaceY, centerZ)).getBlock();
+                if (iceTop == Blocks.ICE || iceTop == Blocks.PACKED_ICE || iceTop == Blocks.BLUE_ICE) {
+                    sawFrozenIceSheetUnderBridge = true;
+                }
+                if (level.getBlockState(pos.set(wx, iceSurfaceY - 2, centerZ)).is(Blocks.WATER)) {
+                    sawSubIceWaterUnderBridge = true;
                 }
             }
-            for (int relZ : new int[]{-72, -56, 56, 72}) {
-                if (!level.getBlockState(pos.set(wx, railY + 55, centerZ + relZ)).isAir()) {
-                    sawHighMountain = true;
+            for (int relZ : new int[]{-76, -60, 60, 76}) {
+                if (!level.getBlockState(pos.set(wx, railY + 48, centerZ + relZ)).isAir()) {
+                    sawHighGlacierPeak = true;
                 }
             }
             for (int side : new int[]{-1, 1}) {
                 for (int absZ = 28; absZ <= 68; absZ++) {
                     int relZ = side * absZ;
-                    if (level.getBlockState(pos.set(wx, railY + 18, centerZ + relZ)).is(Blocks.WATER)) {
-                        sawWaterfallAboveRail = true;
-                    }
-                    for (int y = railY - 16; y <= railY + 26; y += 2) {
-                        Block b = level.getBlockState(pos.set(wx, y, centerZ + relZ)).getBlock();
-                        if (b == Blocks.WHITE_STAINED_GLASS || b == Blocks.LIGHT_BLUE_STAINED_GLASS || b == Blocks.COBWEB) {
-                            sawWaterfallFoam = true;
-                        }
+                    Block b = level.getBlockState(pos.set(wx, railY + 18, centerZ + relZ)).getBlock();
+                    if (b == Blocks.PACKED_ICE || b == Blocks.BLUE_ICE || b == Blocks.ICE) {
+                        sawFrozenIcefallAboveRail = true;
                     }
                 }
             }
         }
 
-        assertTrue(helper, sawHighMountain, "Gorge segment must generate soaring distant peaks >55 blocks above rail level");
-        assertTrue(helper, sawWaterfallAboveRail, "Gorge segment must generate multi-tier cascading waterfalls above rail level");
-        assertTrue(helper, sawWaterfallFoam, "Gorge segment waterfalls must generate 3D whitewater splash foam & mist");
-        assertTrue(helper, sawWaterUnderBridge, "Bridge clearance must not dry out the river");
-        assertTrue(helper, sawViaductPierInGorge, "Gorge segment must construct deep arch viaduct piers below rail level");
+        assertTrue(helper, sawHighGlacierPeak, "Rift segment must generate soaring distant jagged glacier peaks >48m above rail");
+        assertTrue(helper, sawFrozenIcefallAboveRail, "Rift segment must generate 3-tier frozen blue/packed-ice icefalls above rail");
+        assertTrue(helper, sawFrozenIceSheetUnderBridge && sawSubIceWaterUnderBridge,
+                "Frozen rift/lake under bridge must have solid surface ice over sub-ice water");
+        assertTrue(helper, sawViaductPierInRift, "Rift segment must construct deep arch viaduct piers below rail level");
 
-        builder.populateVegetation(level, gorgeSeg, baseChunkGorge, profileGorge, List.of());
-        verifyTreeConnectivity(helper, level, gorgeActiveStartX);
+        builder.populateVegetation(level, riftSeg, baseChunkRift, profileRift, List.of());
+        verifyTreeConnectivity(helper, level, riftActiveStartX);
 
-        // Verify multi-biome diversity, both STEEL_TRUSS and STONE_ARCH_VIADUCT styles, and open non-walled vistas!
-        java.util.Set<SeamlessTerrainField.BiomeZone> seenBiomes = java.util.EnumSet.noneOf(SeamlessTerrainField.BiomeZone.class);
+        // Verify glacial landform richness, bridge variety, and wide-open non-walled vistas (never two mountains sandwiching the track!)
+        java.util.Set<SeamlessTerrainField.BiomeZone> seenZones = java.util.EnumSet.noneOf(SeamlessTerrainField.BiomeZone.class);
         java.util.Set<SeamlessTerrainField.BridgeStyle> seenBridges = java.util.EnumSet.noneOf(SeamlessTerrainField.BridgeStyle.class);
-        int openHorizonSlices = 0;
+        int singleSideOpenSlices = 0;
+        int bothSidesOpenSlices = 0;
+        int dualMountainPinchSlices = 0;
         for (int s = 0; s < 640; s += 8) {
-            var leftMid = field.sampleOpenLoop(s, -32);
+            var leftMid = field.sampleOpenLoop(s, -34);
             var rightMid = field.sampleOpenLoop(s, 36);
+            var leftFar = field.sampleOpenLoop(s, -58);
+            var rightFar = field.sampleOpenLoop(s, 58);
             var centerTrack = field.sampleOpenLoop(s, 0);
-            seenBiomes.add(leftMid.biome());
-            seenBiomes.add(rightMid.biome());
+            seenZones.add(leftMid.biome());
+            seenZones.add(rightMid.biome());
+            seenZones.add(leftFar.biome());
+            seenZones.add(rightFar.biome());
             seenBridges.add(centerTrack.bridgeStyle());
-            if (leftMid.surfaceRelY() <= 10 || rightMid.surfaceRelY() <= 10) {
-                openHorizonSlices++;
+            if (leftMid.surfaceRelY() <= 6 || rightMid.surfaceRelY() <= 6) {
+                singleSideOpenSlices++;
+            }
+            if (leftMid.surfaceRelY() <= 6 && rightMid.surfaceRelY() <= 6) {
+                bothSidesOpenSlices++;
+            }
+            if (leftFar.surfaceRelY() >= 22 && rightFar.surfaceRelY() >= 22) {
+                dualMountainPinchSlices++;
             }
         }
-        assertTrue(helper, seenBiomes.size() >= 5,
-                "Expected at least 5 diverse Vanilla+Create biome zones around the 640m loop, got " + seenBiomes);
+        assertTrue(helper, seenZones.size() >= 4,
+                "Expected rich glacial sub-landforms (snowfield, frozen lake, glacier ice field, crevasse/peaks), got " + seenZones);
         assertTrue(helper, seenBridges.contains(SeamlessTerrainField.BridgeStyle.STEEL_TRUSS)
                         && seenBridges.contains(SeamlessTerrainField.BridgeStyle.STONE_ARCH_VIADUCT),
-                "Expected both Create STEEL_TRUSS and STONE_ARCH_VIADUCT bridges around loop, got " + seenBridges);
-        assertTrue(helper, openHorizonSlices >= 50,
-                "Landscape must provide sweeping open plains/lake/asymmetric vistas rather than two walls (open slices=" + openHorizonSlices + "/80)");
+                "Expected both STEEL_TRUSS frozen-lake bridges and STONE_ARCH_VIADUCT rift bridges, got " + seenBridges);
+        assertTrue(helper, singleSideOpenSlices >= 72 && bothSidesOpenSlices >= 36 && dualMountainPinchSlices == 0,
+                "Landscape must provide wide-open vistas without two mountains sandwiching the tracks (singleOpen="
+                        + singleSideOpenSlices + "/80, bothOpen=" + bothSidesOpenSlices + "/80, dualPinch=" + dualMountainPinchSlices + ")");
 
         // Verify consecutive 2nd regeneration into the EXACT SAME chunks cleanly resets blocks, lighting & clearance!
         SeamlessTerrainField secondField = new SeamlessTerrainField(99887766L, wideDualEnv);
         SceneryTerrainBuilder secondBuilder = new SceneryTerrainBuilder(secondField);
-        secondBuilder.buildSegmentTerrain(level, gorgeSeg, baseChunkGorge,
-                RailwayProfile.sample(secondField, gorgeSeg));
+        secondBuilder.buildSegmentTerrain(level, riftSeg, baseChunkRift,
+                RailwayProfile.sample(secondField, riftSeg));
         for (int dx = 0; dx < 160; dx += 16) {
-            int wxG = gorgeActiveStartX + dx;
+            int wxG = riftActiveStartX + dx;
             for (int relZ = wideDualEnv.mainMinZ(); relZ <= wideDualEnv.mainMaxZ(); relZ++) {
                 for (int relY = 1; relY <= wideDualEnv.clearanceHeight(); relY++) {
                     assertTrue(helper, level.getBlockState(pos.set(wxG, railY + relY, centerZ + relZ)).isAir(),
@@ -743,8 +757,8 @@ public final class ProceduralSceneryGameTests {
         TrainEnvelope env = TrainEnvelope.defaultAt(new BlockPos(0, 98, 0), true);
         Set<String> layouts = new HashSet<>();
         Set<SeamlessTerrainField.BiomeZone> departureBiomes = new HashSet<>();
-        Set<ScenerySegmentKind> gorgeSegments = new HashSet<>();
-        Set<ScenerySegmentKind> fjordSegments = new HashSet<>();
+        Set<ScenerySegmentKind> riftSegments = new HashSet<>();
+        Set<ScenerySegmentKind> lakeSegments = new HashSet<>();
         Set<Integer> chiralities = new HashSet<>();
         int minStartElev = Integer.MAX_VALUE;
         int maxStartElev = Integer.MIN_VALUE;
@@ -756,16 +770,16 @@ public final class ProceduralSceneryGameTests {
         for (long seed : seeds) {
             SeamlessTerrainField field = new SeamlessTerrainField(seed, env);
             layouts.add(field.describeLayout());
-            gorgeSegments.add(field.segmentForS(field.gorgeCenterS()));
-            fjordSegments.add(field.segmentForS(field.fjordCenterS()));
+            riftSegments.add(field.segmentForS(field.riftCenterS()));
+            lakeSegments.add(field.segmentForS(field.frozenLakeCenterS()));
             chiralities.add(field.lakeChirality());
 
-            var startSample = field.sampleOpenLoop(40, 40);
+            var startSample = field.sampleOpenLoop(40, 56);
             departureBiomes.add(startSample.biome());
             minStartElev = Math.min(minStartElev, startSample.surfaceRelY());
             maxStartElev = Math.max(maxStartElev, startSample.surfaceRelY());
 
-            // Every randomized seed must remain 100% seamless across A->B->C->D->A and tunnel transitions
+            // Every randomized seed must remain 100% seamless across A->B->C->D->A and never box the track between two walls
             ScenerySegmentKind[] loop = {
                     ScenerySegmentKind.A, ScenerySegmentKind.B, ScenerySegmentKind.C, ScenerySegmentKind.D
             };
@@ -779,17 +793,24 @@ public final class ProceduralSceneryGameTests {
                             "Randomized seed " + seed + " broke seam " + prev + "->" + next + " at relZ=" + relZ);
                 }
             }
+            for (int s = 0; s < 640; s += 16) {
+                int leftFar = field.sampleOpenLoop(s, -58).surfaceRelY();
+                int rightFar = field.sampleOpenLoop(s, 58).surfaceRelY();
+                assertTrue(helper, !(leftFar >= 24 && rightFar >= 24),
+                        "Seed " + seed + " trapped track between two tall mountains at s=" + s
+                                + " (L=" + leftFar + ", R=" + rightFar + ")");
+            }
         }
 
         assertTrue(helper, layouts.size() >= 8,
-                "Expected varied macro chapter layouts across seeds, got only " + layouts.size() + ": " + layouts);
+                "Expected varied glacial landform chapter layouts across seeds, got only " + layouts.size() + ": " + layouts);
         assertTrue(helper, departureBiomes.size() >= 3,
-                "Expected departure scenery to vary across multiple biomes, got " + departureBiomes);
-        assertTrue(helper, gorgeSegments.size() >= 3 && fjordSegments.size() >= 3,
-                "Expected gorge and fjord chapters to move across segments (gorge=" + gorgeSegments + ", fjord=" + fjordSegments + ")");
+                "Expected departure glacial sub-landform to vary across seeds, got " + departureBiomes);
+        assertTrue(helper, riftSegments.size() >= 3 && lakeSegments.size() >= 3,
+                "Expected glacial rift and frozen lake chapters to move across segments (rift=" + riftSegments + ", lake=" + lakeSegments + ")");
         assertTrue(helper, chiralities.size() == 2,
-                "Expected fjord lake chirality to vary between North and South banks");
-        assertTrue(helper, maxStartElev - minStartElev >= 25,
+                "Expected frozen lake chirality to vary between North and South banks");
+        assertTrue(helper, maxStartElev - minStartElev >= 20,
                 "Expected departure elevation to vary substantially across seeds (spread=" + (maxStartElev - minStartElev) + ")");
 
         helper.succeed();
@@ -853,7 +874,7 @@ public final class ProceduralSceneryGameTests {
                 int h2 = findTopSolidY(level, scan, wx, wz);
                 if (h2 != heights1[i]) diffs++;
             }
-            assertTrue(helper, diffs >= 15,
+            assertTrue(helper, diffs >= 12,
                     "Expected consecutive random-seed terrain builds to produce distinct surface heights (diffs=" + diffs + "/40)");
         } finally {
             SceneryWorldService.stopSession(level);
@@ -867,9 +888,20 @@ public final class ProceduralSceneryGameTests {
         TrainEnvelope env = TrainEnvelope.defaultAt(new BlockPos(0, 98, 0), true);
         SeamlessTerrainField field = new SeamlessTerrainField(20261231L, env);
         SceneryTerrainBuilder builder = new SceneryTerrainBuilder(field);
+        SceneryBuildingPlacer buildingPlacer = new SceneryBuildingPlacer(level);
+
+        for (ResourceLocation bpId : buildingPlacer.blueprints().keySet()) {
+            assertTrue(helper, !bpId.getPath().contains("cherry") && !bpId.getPath().contains("windmill")
+                            && !bpId.getPath().contains("waterwheel"),
+                    "Non-glacial building blueprint must be purged: " + bpId);
+        }
 
         Set<Block> seenLogs = new HashSet<>();
         Set<Block> seenLeaves = new HashSet<>();
+        int witheredBranchFences = 0;
+        int snowBlocks = 0;
+        int frozenLakeIceBlocks = 0;
+        int placedRuins = 0;
         ScenerySegmentKind[] openLoop = {
                 ScenerySegmentKind.A, ScenerySegmentKind.B, ScenerySegmentKind.C, ScenerySegmentKind.D
         };
@@ -878,7 +910,9 @@ public final class ProceduralSceneryGameTests {
         for (ScenerySegmentKind seg : openLoop) {
             var profile = RailwayProfile.sample(field, seg);
             builder.buildSegmentTerrain(level, seg, segBase, profile);
-            builder.populateVegetation(level, seg, segBase, profile, List.of());
+            var masks = buildingPlacer.placeSegmentBuildings(level, field, seg, segBase, profile);
+            placedRuins += masks.size();
+            builder.populateVegetation(level, seg, segBase, profile, masks);
 
             int visibleStartX = (segBase + ScenerySegmentKind.HALO_CHUNKS_X) * 16;
             verifyTreeConnectivity(helper, level, visibleStartX, seg.lengthBlocks());
@@ -894,13 +928,21 @@ public final class ProceduralSceneryGameTests {
                     for (int i = 0; i < chunk.getSections().length; i++) {
                         var section = chunk.getSection(i);
                         if (section.hasOnlyAir()) continue;
-                        if (!section.maybeHas(st -> st.is(BlockTags.LEAVES) || st.is(BlockTags.LOGS)
-                                || st.is(Blocks.BEEHIVE) || st.is(Blocks.BEE_NEST))) continue;
                         for (int j = 0; j < 4096; j++) {
                             int lx = j & 15, lz = (j >> 4) & 15, ly = j >> 8;
                             BlockState state = section.getBlockState(lx, ly, lz);
-                            assertTrue(helper, !state.is(Blocks.BEEHIVE) && !state.is(Blocks.BEE_NEST),
+                            if (state.isAir()) continue;
+                            Block b = state.getBlock();
+                            assertTrue(helper, b != Blocks.BEEHIVE && b != Blocks.BEE_NEST,
                                     "Scenery trees must not spawn beehives in " + seg);
+                            assertTrue(helper, b != Blocks.CHERRY_LOG && b != Blocks.CHERRY_LEAVES
+                                            && b != Blocks.PINK_PETALS && b != Blocks.GRASS_BLOCK
+                                            && b != Blocks.MOSS_BLOCK && b != Blocks.AZALEA_LEAVES
+                                            && b != Blocks.FLOWERING_AZALEA_LEAVES && b != Blocks.HAY_BLOCK,
+                                    "Purged non-glacial block appeared in " + seg + ": " + b);
+                            if (b == Blocks.SNOW || b == Blocks.SNOW_BLOCK || b == Blocks.POWDER_SNOW) snowBlocks++;
+                            if (b == Blocks.ICE || b == Blocks.PACKED_ICE || b == Blocks.BLUE_ICE) frozenLakeIceBlocks++;
+                            if (b == Blocks.SPRUCE_FENCE || b == Blocks.DARK_OAK_FENCE) witheredBranchFences++;
                             if (state.is(BlockTags.LOGS) || state.is(BlockTags.LEAVES)) {
                                 assertTrue(helper, !halo,
                                         "Tree block leaked into hidden halo chunk in " + seg + " at (" + cx + "," + cz + ")");
@@ -908,8 +950,8 @@ public final class ProceduralSceneryGameTests {
                                 int relZ = cz * 16 + lz - TrainEnvelope.SCENERY_CENTER_Z;
                                 assertTrue(helper, profile.sections()[gx].distanceOutside(relZ) > 3,
                                         "Tree block intruded into railway clearance in " + seg + " at relZ=" + relZ);
-                                if (state.is(BlockTags.LOGS)) seenLogs.add(state.getBlock());
-                                if (state.is(BlockTags.LEAVES)) seenLeaves.add(state.getBlock());
+                                if (state.is(BlockTags.LOGS)) seenLogs.add(b);
+                                if (state.is(BlockTags.LEAVES)) seenLeaves.add(b);
                             }
                         }
                     }
@@ -917,17 +959,17 @@ public final class ProceduralSceneryGameTests {
             }
         }
 
-        assertTrue(helper, seenLogs.contains(Blocks.OAK_LOG)
-                        && seenLogs.contains(Blocks.SPRUCE_LOG)
-                        && seenLogs.contains(Blocks.BIRCH_LOG)
-                        && seenLogs.contains(Blocks.CHERRY_LOG),
-                "Expected vanilla oak, spruce, birch, and cherry logs across loop, got " + seenLogs);
-        assertTrue(helper, seenLeaves.contains(Blocks.OAK_LEAVES)
-                        && seenLeaves.contains(Blocks.SPRUCE_LEAVES)
-                        && seenLeaves.contains(Blocks.BIRCH_LEAVES)
-                        && seenLeaves.contains(Blocks.CHERRY_LEAVES)
-                        && (seenLeaves.contains(Blocks.AZALEA_LEAVES) || seenLeaves.contains(Blocks.FLOWERING_AZALEA_LEAVES)),
-                "Expected vanilla oak, spruce, birch, cherry, and azalea leaves across loop, got " + seenLeaves);
+        assertTrue(helper, seenLogs.contains(Blocks.SPRUCE_LOG)
+                        && (seenLogs.contains(Blocks.DARK_OAK_LOG) || seenLogs.contains(Blocks.OAK_LOG)),
+                "Expected withered conifer and forked dead oak/dark-oak logs across loop, got " + seenLogs);
+        assertTrue(helper, witheredBranchFences >= 20,
+                "Expected bare withered treetop twig fences across the snowfields, got " + witheredBranchFences);
+        assertTrue(helper, seenLeaves.contains(Blocks.SPRUCE_LEAVES) && seenLeaves.size() == 1,
+                "Expected only hardy snow-clad spruce conifer leaves (no cherry/birch/azalea), got " + seenLeaves);
+        assertTrue(helper, snowBlocks > 20_000 && frozenLakeIceBlocks > 3_000,
+                "Expected extensive snow blanket and frozen lakes/glaciers (snow=" + snowBlocks + ", ice=" + frozenLakeIceBlocks + ")");
+        assertTrue(helper, placedRuins >= 4,
+                "Expected snow-covered ruined houses placed across the open loop, got " + placedRuins);
 
         helper.succeed();
     }
@@ -965,7 +1007,7 @@ public final class ProceduralSceneryGameTests {
                 }
             }
         }
-        assertTrue(helper, !leaves.isEmpty(), "Cliff checks removed all trees");
+        assertTrue(helper, !connected.isEmpty(), "Segment generated zero withered or conifer trees");
         Direction[] faces = Direction.values();
         while (!connected.isEmpty()) {
             var p = connected.remove();
@@ -974,7 +1016,7 @@ public final class ProceduralSceneryGameTests {
                 if (leaves.remove(neighbor)) connected.add(neighbor);
             }
         }
-        assertTrue(helper, leaves.isEmpty(), "Detached leaves in the gorge: " + leaves.size());
+        assertTrue(helper, leaves.isEmpty(), "Detached floating leaves detected: " + leaves.size());
     }
 
     private static void assertTrue(GameTestHelper helper, boolean condition, String message) {

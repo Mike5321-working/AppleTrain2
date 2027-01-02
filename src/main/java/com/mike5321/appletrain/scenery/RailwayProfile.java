@@ -272,8 +272,8 @@ public record RailwayProfile(ColumnSample[][] terrain, Section[] sections, List<
         for (int z = minZ - 2; z <= maxZ + 2; z++) {
             ColumnSample col = row[CENTER + z];
             int y = col.naturalRelY();
-            if (y < -4 || y > 8 || col.viaductZone() || col.waterfallChannel() || col.waterfallSprayZone()
-                    || col.biome() == BiomeZone.FJORD_LAKE || col.biome() == BiomeZone.WATERFALL_GORGE) return false;
+            if (y < -4 || y > 8 || col.viaductZone() || col.icefallChannel() || col.icefallRimeZone()
+                    || col.biome() == BiomeZone.FROZEN_LAKE || col.biome() == BiomeZone.FROZEN_CREVASSE) return false;
             low = Math.min(low, y);
             high = Math.max(high, y);
         }

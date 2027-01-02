@@ -56,23 +56,23 @@ public final class StructureSupportAnalyzer {
     public enum FoundationStyle {
         CREATE_ANDESITE,
         INDUSTRIAL_DEEPSLATE,
-        LIMESTONE_ALPINE,
+        WEATHERED_STONE,
         TIMBER_TRUSS;
 
         public Block plinthBlock() {
             return switch (this) {
                 case CREATE_ANDESITE -> CreateBlocks.smallAndesiteBricks();
                 case INDUSTRIAL_DEEPSLATE -> CreateBlocks.smallDeepslateBricks();
-                case LIMESTONE_ALPINE -> CreateBlocks.smallLimestoneBricks();
-                case TIMBER_TRUSS -> CreateBlocks.polishedCutAndesite();
+                case WEATHERED_STONE -> Blocks.COBBLESTONE;
+                case TIMBER_TRUSS -> Blocks.COBBLESTONE;
             };
         }
 
         public Block pillarBlock() {
             return switch (this) {
                 case CREATE_ANDESITE -> CreateBlocks.andesiteCasing();
-                case INDUSTRIAL_DEEPSLATE -> CreateBlocks.industrialIron();
-                case LIMESTONE_ALPINE -> CreateBlocks.limestonePillar();
+                case INDUSTRIAL_DEEPSLATE -> CreateBlocks.deepslatePillar();
+                case WEATHERED_STONE -> Blocks.STONE_BRICKS;
                 case TIMBER_TRUSS -> Blocks.STRIPPED_SPRUCE_LOG;
             };
         }
@@ -81,29 +81,27 @@ public final class StructureSupportAnalyzer {
             return switch (this) {
                 case CREATE_ANDESITE -> CreateBlocks.polishedCutAndesite();
                 case INDUSTRIAL_DEEPSLATE -> CreateBlocks.polishedCutDeepslate();
-                case LIMESTONE_ALPINE -> CreateBlocks.polishedLimestone();
-                case TIMBER_TRUSS -> CreateBlocks.smallAndesiteBricks();
+                case WEATHERED_STONE -> Blocks.CRACKED_STONE_BRICKS;
+                case TIMBER_TRUSS -> Blocks.STONE_BRICKS;
             };
         }
 
         public Block beamBlock() {
             return switch (this) {
                 case CREATE_ANDESITE -> CreateBlocks.andesiteCasing();
-                case INDUSTRIAL_DEEPSLATE -> CreateBlocks.brassCasing();
-                case LIMESTONE_ALPINE -> CreateBlocks.polishedLimestone();
+                case INDUSTRIAL_DEEPSLATE -> CreateBlocks.polishedCutDeepslate();
+                case WEATHERED_STONE -> Blocks.STONE_BRICKS;
                 case TIMBER_TRUSS -> Blocks.SPRUCE_PLANKS;
             };
         }
     }
 
     public enum SiteRole {
-        WATER_MILL,
         TRACKSIDE_SIGNAL,
-        HIGHLAND_WINDMILL,
-        ALPINE_LODGE,
-        LAKESIDE_BEACON,
-        CHERRY_PAVILION,
-        GENERAL_BUILDING
+        LAKESIDE_RUIN,
+        WATCHTOWER_RUIN,
+        RAILWAY_DEPOT,
+        RUINED_HOUSE
     }
 
     public record BuildingBlueprint(
@@ -193,9 +191,9 @@ public final class StructureSupportAnalyzer {
 
             if (blockKey.contains("water_wheel")) waterWheelVotes += 12;
             if (blockKey.contains("windmill") || blockKey.contains("_sail")) windmillVotes += 12;
-            if (blockKey.contains("industrial_iron") || blockKey.contains("deepslate") || blockKey.contains("brick")) {
+            if (blockKey.contains("industrial_iron") || blockKey.contains("deepslate")) {
                 industrialVotes++;
-            } else if (blockKey.contains("limestone") || blockKey.contains("calcite")) {
+            } else if (blockKey.contains("stone_brick") || blockKey.contains("cobblestone") || blockKey.contains("limestone") || blockKey.contains("calcite")) {
                 limestoneVotes++;
             } else if (blockKey.contains("spruce") || blockKey.contains("oak") || blockKey.contains("planks")) {
                 timberVotes++;
@@ -384,15 +382,15 @@ public final class StructureSupportAnalyzer {
                 && b != Blocks.CAMPFIRE && !state.canBeReplaced();
     }
 
-    private static FoundationStyle inferStyle(int industrial, int limestone, int timber) {
-        if (industrial > limestone && industrial > timber + 20) {
+    private static FoundationStyle inferStyle(int industrial, int stoneMasonry, int timber) {
+        if (industrial > stoneMasonry + 15 && industrial > timber + 20) {
             return FoundationStyle.INDUSTRIAL_DEEPSLATE;
         }
-        if (limestone > industrial && limestone >= timber) {
-            return FoundationStyle.LIMESTONE_ALPINE;
-        }
-        if (timber > industrial * 2 && timber > 60) {
+        if (timber > industrial && timber >= stoneMasonry) {
             return FoundationStyle.TIMBER_TRUSS;
+        }
+        if (stoneMasonry > 20) {
+            return FoundationStyle.WEATHERED_STONE;
         }
         return FoundationStyle.CREATE_ANDESITE;
     }
@@ -403,28 +401,22 @@ public final class StructureSupportAnalyzer {
             int sz,
             int waterWheelVotes,
             int windmillVotes,
-            int limestoneVotes
+            int stoneVotes
     ) {
         String name = id.getPath().toLowerCase(Locale.ROOT);
-        if (waterWheelVotes > 0 || name.contains("waterwheel") || name.contains("mill") || name.contains("hydro")) {
-            return SiteRole.WATER_MILL;
-        }
-        if (name.contains("lighthouse") || name.contains("beacon") || name.contains("harbor") || name.contains("pier")) {
-            return SiteRole.LAKESIDE_BEACON;
-        }
-        if (name.contains("cherry") || name.contains("pavilion") || name.contains("pagoda")) {
-            return SiteRole.CHERRY_PAVILION;
-        }
-        if (name.contains("signal") || name.contains("water_tower") || (sx <= 10 && sz <= 10 && name.contains("tower"))) {
+        if (name.contains("signal") || name.contains("water_tower") || (sx <= 10 && sz <= 10 && name.contains("box"))) {
             return SiteRole.TRACKSIDE_SIGNAL;
         }
-        if (windmillVotes > 0 || name.contains("windmill")) {
-            return SiteRole.HIGHLAND_WINDMILL;
+        if (name.contains("boathouse") || name.contains("lakeside") || name.contains("lighthouse") || name.contains("pier")) {
+            return SiteRole.LAKESIDE_RUIN;
         }
-        if (name.contains("alpine") || name.contains("chalet") || limestoneVotes > 80) {
-            return SiteRole.ALPINE_LODGE;
+        if (name.contains("watchtower") || name.contains("beacon") || name.contains("tower")) {
+            return SiteRole.WATCHTOWER_RUIN;
         }
-        return SiteRole.GENERAL_BUILDING;
+        if (name.contains("depot") || name.contains("workshop") || name.contains("station")) {
+            return SiteRole.RAILWAY_DEPOT;
+        }
+        return SiteRole.RUINED_HOUSE;
     }
 
     private static List<BlockState> readPalette(CompoundTag saved, HolderGetter<Block> blockLookup) {

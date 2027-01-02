@@ -14,6 +14,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ThreadedLevelLightEngine;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.flag.FeatureFlagSet;
@@ -26,10 +27,10 @@ import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.EntityBlock;
+import net.minecraft.world.level.block.FenceBlock;
 import net.minecraft.world.level.block.LeavesBlock;
-import net.minecraft.world.level.block.LiquidBlock;
-import net.minecraft.world.level.block.PinkPetalsBlock;
 import net.minecraft.world.level.block.RotatedPillarBlock;
+import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
@@ -37,6 +38,7 @@ import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -56,15 +58,23 @@ import java.util.function.BiConsumer;
 import java.util.function.Predicate;
 
 /**
- * High-throughput real-chunk terrain, waterfall, Create railway bridge/tunnel, and Vanilla biome
- * flora generator writing directly into {@code LevelChunkSection} palettes in
- * {@code ServerLevel(appletrain:scenery)}.
+ * High-throughput real-chunk generator for the Apocalyptic Glacial railway world
+ * (末日冰川、冰封湖泊、全雪覆盖、冰刺、枯萎树梢与破败废墟), writing directly into
+ * {@code LevelChunkSection} palettes in {@code ServerLevel(appletrain:scenery)}.
  */
 public final class SceneryTerrainBuilder {
     /** Lowest solid sub-crust Y generated in scenery chunks (eliminates 104 invisible underground layers). */
     public static final int MIN_SOLID_WORLD_Y = 40;
     static final int MAX_BUILD_Y = 256;
-    private static final BlockState FALLING_WATER = Blocks.WATER.defaultBlockState().setValue(LiquidBlock.LEVEL, 8);
+
+    private static final BlockState[] SNOW_LAYERS = new BlockState[9];
+
+    static {
+        SNOW_LAYERS[0] = Blocks.AIR.defaultBlockState();
+        for (int layers = 1; layers <= 8; layers++) {
+            SNOW_LAYERS[layers] = Blocks.SNOW.defaultBlockState().setValue(SnowLayerBlock.LAYERS, layers);
+        }
+    }
 
     private final SeamlessTerrainField field;
     private final TrainEnvelope env;
@@ -74,7 +84,6 @@ public final class SceneryTerrainBuilder {
     public SceneryTerrainBuilder(SeamlessTerrainField field) {
         this.field = field;
         this.env = field.envelope();
-        // Resolve the Create palette once, outside the inner loop over millions of rock blocks.
         for (var zone : SeamlessTerrainField.BiomeZone.values()) {
             var palette = strata[zone.ordinal()];
             for (int band = 0; band < palette.length; band++) {
@@ -168,8 +177,8 @@ public final class SceneryTerrainBuilder {
     }
 
     /**
-     * O(1) section reset + BlockEntity purge + LightEngine section reset so 2nd+ regenerations
-     * allocate fresh single-value AIR palettes in nanoseconds and re-propagate skylight cleanly.
+     * O(1) section reset + BlockEntity purge + snowy biome assignment + LightEngine section reset
+     * so every scenery chunk renders with Vanilla snowy_plains atmosphere and clean skylight.
      */
     private static void resetChunkInstant(
             ServerLevel level,
@@ -212,13 +221,14 @@ public final class SceneryTerrainBuilder {
             RailwayProfile profile
     ) {
         int railY = TrainEnvelope.SCENERY_RAIL_Y;
-        int waterWorldY = railY + SeamlessTerrainField.WATER_REL_Y;
-        int meadowCreekWaterY = railY - 4;
+        int lakeIceWorldY = railY + SeamlessTerrainField.WATER_REL_Y;
+        int snowPondIceWorldY = railY + SeamlessTerrainField.SNOW_POND_REL_Y;
         var sampleGrid = profile.terrain();
 
         for (int lx = 0; lx < 16; lx++) {
             int gx = relChunkX * 16 + lx;
             int localX = gx - ScenerySegmentKind.HALO_CHUNKS_X * 16;
+            int canonicalS = SeamlessTerrainField.surfaceCoordinate(segment, localX);
             RailwayProfile.Section section = profile.sections()[gx];
             for (int lz = 0; lz < 16; lz++) {
                 int gz = (chunkZ - (-ScenerySegmentKind.HALF_CHUNKS_Z)) * 16 + lz;
@@ -236,84 +246,159 @@ public final class SceneryTerrainBuilder {
                 int topWorldY = Math.min(MAX_BUILD_Y, railY + topRelY);
                 int bottomWorldY = Math.min(MIN_SOLID_WORLD_Y, topWorldY - 4);
 
-                boolean meadowCreekBed = !col.tunnelRoofed()
-                        && col.biome() == SeamlessTerrainField.BiomeZone.MEADOW_PLAINS
+                boolean perchedSnowPond = !col.tunnelRoofed()
+                        && col.biome() == SeamlessTerrainField.BiomeZone.SNOWY_WASTELAND
                         && !col.viaductZone()
-                        && topWorldY < meadowCreekWaterY
+                        && topWorldY < snowPondIceWorldY
                         && section.distanceOutside(relZ) > 8;
-                int localWaterLevel = meadowCreekBed ? meadowCreekWaterY : waterWorldY;
+                int localIceLevel = perchedSnowPond ? snowPondIceWorldY : lakeIceWorldY;
 
-                // 1. Geological strata & biome-specific surface soil, beaches, podzol, snow, glaciers & moss
+                // 1. Cold Vanilla geological strata, glacier ice beds & full snow-block mantle
                 for (int y = bottomWorldY; y <= topWorldY; y++) {
                     int relY = y - railY;
-                    BlockState state = pickStratumBlock(y, bottomWorldY, relY, topRelY, slope, localWaterLevel, col);
+                    BlockState state = pickStratumBlock(y, bottomWorldY, relY, topRelY, slope, localIceLevel, col);
                     setFast(chunk, lx, y, lz, state);
                 }
 
-                // 2. 3D natural rock overhangs on distant crags & coastal bluffs
+                // 2. 3D natural ice-and-crag overhangs on distant glacial ridges (capped with snow)
+                int highestPlacedY = topWorldY;
                 if (!col.tunnelRoofed() && slope >= 3) {
                     boolean belowSolid = true;
                     int highestNeighbor = Math.max(Math.max(sx0, sx1), Math.max(sz0, sz1));
                     for (int dy = 1; dy <= 6 && topWorldY + dy <= MAX_BUILD_Y; dy++) {
                         int relY = topRelY + dy;
-                        // Each ledge must touch its own base or solid terrain on a neighboring face.
                         if (!belowSolid && relY > highestNeighbor) break;
                         belowSolid = field.hasCliffOverhang(segment, localX, relY, relZ, col);
                         if (belowSolid) {
-                            setFast(chunk, lx, topWorldY + dy, lz, selectCliffStratum(relY, col));
+                            BlockState ledge = dy >= 4 ? Blocks.SNOW_BLOCK.defaultBlockState() : selectCliffStratum(relY, col);
+                            setFast(chunk, lx, topWorldY + dy, lz, ledge);
+                            highestPlacedY = topWorldY + dy;
                         }
                     }
                 }
 
-                // 3. Fjord lakes, meadow creeks, canyon rivers & 3-tier foaming split-stream waterfalls!
+                // 3. Frozen Lakes, Cracked Pack-Ice Bays, Tundra Ice Ponds & 3-Tier Frozen Glacial Icefalls!
                 if (!col.tunnelRoofed()) {
-                    for (int y = topWorldY + 1; y <= localWaterLevel; y++) {
-                        setFast(chunk, lx, y, lz, Blocks.WATER.defaultBlockState());
+                    if (topWorldY < localIceLevel) {
+                        populateFrozenWaterColumn(chunk, lx, lz, canonicalS, relZ, topWorldY, localIceLevel,
+                                section.distanceOutside(relZ), col);
                     }
 
-                    if (section.distanceOutside(relZ) > 2 && col.waterfallChannel() && col.waterfallWaterTopRelY() > topRelY) {
-                        int wfTopWorld = Math.min(MAX_BUILD_Y, railY + col.waterfallWaterTopRelY());
-                        int wfStart = Math.max(waterWorldY + 1, topWorldY + 1);
-                        for (int y = wfStart; y <= wfTopWorld; y++) {
-                            boolean poolSurface = (y == wfTopWorld && (wfTopWorld - topWorldY) <= 3);
-                            setFast(chunk, lx, y, lz, poolSurface ? Blocks.WATER.defaultBlockState() : FALLING_WATER);
+                    // 3-Tier Frozen Glacial Icefall (冰川冰瀑: PACKED_ICE + BLUE_ICE + ICE + SNOW_BLOCK)
+                    if (section.distanceOutside(relZ) > 2 && col.icefallChannel() && col.icefallTopRelY() > topRelY) {
+                        int icfTopWorld = Math.min(MAX_BUILD_Y - 2, railY + col.icefallTopRelY());
+                        int icfStart = Math.max(lakeIceWorldY + 1, topWorldY + 1);
+                        for (int y = icfStart; y <= icfTopWorld; y++) {
+                            Block iceMat;
+                            if (y == icfTopWorld && ((canonicalS + relZ) & 3) == 0) {
+                                iceMat = Blocks.SNOW_BLOCK;
+                            } else if (((y + canonicalS) & 3) == 0 || col.iceSheetMix() > 0.70) {
+                                iceMat = Blocks.BLUE_ICE;
+                            } else if (((y + relZ) & 3) == 1) {
+                                iceMat = Blocks.ICE;
+                            } else {
+                                iceMat = Blocks.PACKED_ICE;
+                            }
+                            setFast(chunk, lx, y, lz, iceMat.defaultBlockState());
+                        }
+                        if (icfTopWorld + 1 < MAX_BUILD_Y) {
+                            setFast(chunk, lx, icfTopWorld + 1, lz, SNOW_LAYERS[Math.min(4, col.snowLayers())]);
                         }
                     }
 
-                    // 3D Whitewater Foam, Splash Mist & Submerged Illumination at Tier 1/2/3 Cascade Impacts!
-                    if (section.distanceOutside(relZ) > 2 && col.waterfallFoam() > 0.42) {
-                        int impactBaseY = col.waterfallChannel()
-                                ? Math.max(waterWorldY, Math.min(MAX_BUILD_Y - 4, railY + col.waterfallWaterTopRelY()))
-                                : Math.max(waterWorldY, topWorldY);
-                        double foamRoll = field.hashUnit(localX * 4933L + relZ * 8191L + 37L);
-                        // Subtle submerged glow beneath churning whitewater so waterfalls shimmer day & night
-                        if (topWorldY <= waterWorldY + 3 && ((localX + relZ) & 3) == 0) {
-                            setFast(chunk, lx, Math.max(bottomWorldY + 1, topWorldY), lz, Blocks.SEA_LANTERN.defaultBlockState());
-                        }
-                        if (foamRoll < col.waterfallFoam() * 0.82) {
-                            Block foamLow = foamRoll < 0.48 ? Blocks.WHITE_STAINED_GLASS : Blocks.LIGHT_BLUE_STAINED_GLASS;
-                            setFast(chunk, lx, impactBaseY, lz, foamLow.defaultBlockState());
-                            if (col.waterfallFoam() > 0.72 && foamRoll < 0.45) {
-                                Block mistMid = foamRoll < 0.22 ? Blocks.COBWEB : Blocks.WHITE_STAINED_GLASS;
-                                setFast(chunk, lx, impactBaseY + 1, lz, mistMid.defaultBlockState());
-                                if (col.waterfallFoam() > 0.90 && foamRoll < 0.16) {
-                                    setFast(chunk, lx, impactBaseY + 2, lz, Blocks.WHITE_STAINED_GLASS_PANE.defaultBlockState());
+                    // Frozen ice-rime mounds & icicle shards at the base of frozen icefall tiers
+                    if (section.distanceOutside(relZ) > 2 && col.icefallFrost() > 0.44) {
+                        int frostBaseY = col.icefallChannel()
+                                ? Math.max(lakeIceWorldY, Math.min(MAX_BUILD_Y - 4, railY + col.icefallTopRelY()))
+                                : Math.max(lakeIceWorldY, highestPlacedY);
+                        double frostRoll = field.hashUnit(canonicalS * 4933L + relZ * 8191L + 37L);
+                        if (frostRoll < col.icefallFrost() * 0.78) {
+                            Block rimeLow = frostRoll < 0.40 ? Blocks.PACKED_ICE
+                                    : frostRoll < 0.68 ? Blocks.BLUE_ICE
+                                    : Blocks.SNOW_BLOCK;
+                            setFast(chunk, lx, frostBaseY, lz, rimeLow.defaultBlockState());
+                            if (col.icefallFrost() > 0.74 && frostRoll < 0.42) {
+                                Block rimeMid = frostRoll < 0.22 ? Blocks.LIGHT_BLUE_STAINED_GLASS_PANE : Blocks.PACKED_ICE;
+                                setFast(chunk, lx, frostBaseY + 1, lz, rimeMid.defaultBlockState());
+                                if (rimeMid == Blocks.PACKED_ICE) {
+                                    setFast(chunk, lx, frostBaseY + 2, lz, SNOW_LAYERS[2]);
                                 }
+                            } else {
+                                setFast(chunk, lx, frostBaseY + 1, lz, SNOW_LAYERS[2]);
                             }
                         }
                     }
                 }
 
-                // 4. Biome-authentic Vanilla wildflowers, cherry pink petals, snow layers, ferns & shoreline flora
-                if (!col.tunnelRoofed() && topWorldY >= localWaterLevel + 1 && slope <= 2
-                        && section.distanceOutside(relZ) > 5
-                        && !col.waterfallChannel() && col.waterfallFoam() < 0.2) {
-                    decorateGroundCover(chunk, segment, lx, lz, localX, relZ, topWorldY, localWaterLevel, col);
+                // 4. Universal Multi-Layer Vanilla Snow Blanket & Sparse Withered Permafrost Shrubs
+                if (!col.tunnelRoofed() && highestPlacedY >= localIceLevel + 1 && slope <= 3
+                        && section.distanceOutside(relZ) > 3
+                        && !col.icefallChannel() && col.icefallFrost() < 0.25) {
+                    decorateSnowCover(chunk, lx, lz, canonicalS, relZ, highestPlacedY, slope,
+                            section.distanceOutside(relZ), col);
                 }
 
-                // 5. Civil Engineering: Create Steel Warren-Truss Bridges, Multi-Arch Stone Viaducts,
-                //    Portal Catenary Gantries, Recessed Arch Retaining Walls, and Lit Railway Tunnels!
-                buildRailwayEngineeringColumn(chunk, segment, lx, lz, localX, relZ, topWorldY, waterWorldY, col, section);
+                // 5. Cold Weathered Railway Engineering: Frozen-Collar Steel Warren-Truss Bridges,
+                //    Weathered Stone-Arch Viaducts, Catenary Portal Gantries & Lit Mountain Tunnels!
+                buildRailwayEngineeringColumn(chunk, segment, lx, lz, localX, relZ, highestPlacedY, lakeIceWorldY, col, section);
+            }
+        }
+    }
+
+    /**
+     * Builds realistic frozen lakes, shattered pack-ice bays, and tundra ponds:
+     * cold sub-ice water beneath a solid cracked surface sheet of {@link Blocks#ICE},
+     * {@link Blocks#PACKED_ICE}, {@link Blocks#BLUE_ICE} pressure fractures, snow-drifted floes,
+     * and occasional protruding ice pressure ridges.
+     */
+    private void populateFrozenWaterColumn(
+            LevelChunk chunk,
+            int lx,
+            int lz,
+            int canonicalS,
+            int relZ,
+            int bedWorldY,
+            int iceWorldY,
+            int distanceOutsideCorridor,
+            SeamlessTerrainField.ColumnSample col
+    ) {
+        int waterDepth = iceWorldY - bedWorldY;
+        double mix = col.iceSheetMix();
+        int soil = col.soilMix();
+        double floeRoll = field.hashUnit(canonicalS * 6151L + relZ * 3571L + 113L);
+
+        // Thick pack/blue ice floes freeze 2 blocks deep; clear translucent lake ice sits 1 block over dark sub-ice water
+        boolean blueFracture = mix > 0.77 || (waterDepth >= 5 && soil == 0 && mix > 0.66);
+        boolean packedFloe = !blueFracture && (mix > 0.46 || waterDepth == 1);
+        boolean snowShelf = waterDepth == 1 && soil >= 5;
+
+        int iceThickness = (waterDepth <= 1) ? 1 : ((blueFracture || packedFloe) ? Math.min(2, waterDepth) : 1);
+        int waterTop = iceWorldY - iceThickness;
+
+        for (int y = bedWorldY + 1; y <= waterTop; y++) {
+            setFast(chunk, lx, y, lz, Blocks.WATER.defaultBlockState());
+        }
+
+        Block surfaceIce = snowShelf ? Blocks.SNOW_BLOCK
+                : blueFracture ? Blocks.BLUE_ICE
+                : packedFloe ? Blocks.PACKED_ICE
+                : Blocks.ICE;
+        for (int y = waterTop + 1; y <= iceWorldY; y++) {
+            Block layerMat = (y < iceWorldY && surfaceIce == Blocks.SNOW_BLOCK) ? Blocks.PACKED_ICE : surfaceIce;
+            setFast(chunk, lx, y, lz, layerMat.defaultBlockState());
+        }
+
+        // Wind-blown snow patches & occasional heaved pack-ice pressure ridges out on the frozen lake
+        if (distanceOutsideCorridor > 6) {
+            if (snowShelf) {
+                setFast(chunk, lx, iceWorldY + 1, lz, SNOW_LAYERS[Math.min(3, col.snowLayers())]);
+            } else if (packedFloe && mix > 0.54 && mix < 0.66) {
+                setFast(chunk, lx, iceWorldY + 1, lz, SNOW_LAYERS[1 + (soil & 1)]);
+            } else if (blueFracture && waterDepth >= 4 && distanceOutsideCorridor > 14 && floeRoll < 0.032) {
+                // Protruding shattered pressure-ridge ice hummock on the frozen lake!
+                Block ridgeIce = floeRoll < 0.012 ? Blocks.BLUE_ICE : Blocks.PACKED_ICE;
+                setFast(chunk, lx, iceWorldY + 1, lz, ridgeIce.defaultBlockState());
+                setFast(chunk, lx, iceWorldY + 2, lz, SNOW_LAYERS[1]);
             }
         }
     }
@@ -324,7 +409,7 @@ public final class SceneryTerrainBuilder {
             int relY,
             int topRelY,
             int slope,
-            int localWaterLevel,
+            int localIceLevel,
             SeamlessTerrainField.ColumnSample col
     ) {
         if (worldY <= bottomWorldY) {
@@ -332,75 +417,81 @@ public final class SceneryTerrainBuilder {
         }
         int depth = topRelY - relY;
         int surfaceWorldY = TrainEnvelope.SCENERY_RAIL_Y + topRelY;
-        boolean underwater = surfaceWorldY < localWaterLevel;
+        boolean underIce = surfaceWorldY < localIceLevel;
         int mix = col.soilMix();
 
         if (depth == 0) {
-            if (underwater) {
-                int waterDepth = localWaterLevel - surfaceWorldY;
-                if (col.biome() == SeamlessTerrainField.BiomeZone.FJORD_LAKE) {
-                    if (waterDepth <= 2) {
-                        return (mix < 4 ? Blocks.SAND : Blocks.GRAVEL).defaultBlockState();
-                    }
-                    return (mix == 0 ? CreateBlocks.asurine() : mix < 4 ? Blocks.CLAY : Blocks.GRAVEL).defaultBlockState();
+            if (underIce) {
+                int waterDepth = localIceLevel - surfaceWorldY;
+                if (waterDepth <= 2) {
+                    return (mix < 2 ? Blocks.PACKED_ICE : mix < 6 ? Blocks.GRAVEL : Blocks.COBBLESTONE).defaultBlockState();
                 }
-                if (waterDepth >= 4 && mix < 2) {
-                    return CreateBlocks.asurine().defaultBlockState();
-                }
-                return (mix < 3 ? Blocks.MOSSY_COBBLESTONE : Blocks.GRAVEL).defaultBlockState();
+                return (mix == 0 ? Blocks.BLUE_ICE
+                        : mix < 3 ? Blocks.PACKED_ICE
+                        : mix < 5 ? Blocks.CLAY
+                        : Blocks.GRAVEL).defaultBlockState();
             }
 
-            // Wet mossy cliff & boulder spray zone around waterfalls
-            if (col.waterfallSprayZone()) {
+            // Frozen rime cliff halo around glacial icefalls
+            if (col.icefallRimeZone()) {
                 if (slope >= 3) {
-                    return (mix < 3 ? Blocks.MOSSY_COBBLESTONE
-                            : mix < 5 ? CreateBlocks.veridium()
-                            : Blocks.MOSSY_STONE_BRICKS).defaultBlockState();
+                    return (mix < 2 ? Blocks.BLUE_ICE
+                            : mix < 5 ? Blocks.PACKED_ICE
+                            : Blocks.CALCITE).defaultBlockState();
                 }
-                return (mix < 5 ? Blocks.MOSS_BLOCK : Blocks.GRASS_BLOCK).defaultBlockState();
+                return (mix < 3 ? Blocks.PACKED_ICE : Blocks.SNOW_BLOCK).defaultBlockState();
             }
 
-            // Sandy & pebbly Fjord Lake beaches right above water level
-            if (col.biome() == SeamlessTerrainField.BiomeZone.FJORD_LAKE
-                    && surfaceWorldY <= localWaterLevel + 2 && slope <= 2) {
-                return (mix < 5 ? Blocks.SAND : mix < 7 ? Blocks.SMOOTH_SANDSTONE : Blocks.GRAVEL).defaultBlockState();
-            }
-
-            // High-altitude snow & Vanilla Jagged/Frozen Peak blue/packed ice glaciers
-            if (col.snowiness() > 0.84 && relY > 46 && slope <= 5) {
-                return (mix == 0 ? Blocks.BLUE_ICE : mix < 4 ? Blocks.PACKED_ICE : Blocks.SNOW_BLOCK).defaultBlockState();
-            }
-            if (col.snowiness() > 0.68 && slope <= 3) {
-                return Blocks.SNOW_BLOCK.defaultBlockState();
-            }
-
-            // Steep cliff rock faces
+            // Steep Vanilla frozen_peaks / jagged_peaks rock & ice cliff faces (slope >= 4)
             if (slope >= 4) {
+                if (col.biome() == SeamlessTerrainField.BiomeZone.GLACIER_ICE_FIELD && mix < 4) {
+                    return (mix == 0 ? Blocks.BLUE_ICE : Blocks.PACKED_ICE).defaultBlockState();
+                }
                 return selectCliffStratum(relY, col);
             }
 
-            // Biome-authentic Vanilla surface soils!
-            return switch (col.biome()) {
-                case OLD_GROWTH_TAIGA -> (mix < 3 ? Blocks.PODZOL
-                        : mix == 3 ? Blocks.COARSE_DIRT
-                        : mix == 4 ? Blocks.MOSS_BLOCK
-                        : Blocks.GRASS_BLOCK).defaultBlockState();
-                case CHERRY_GROVE -> (mix == 0 ? Blocks.MOSS_BLOCK : Blocks.GRASS_BLOCK).defaultBlockState();
-                case WATERFALL_GORGE -> (relY < 10 && mix < 3 ? Blocks.MOSS_BLOCK : Blocks.GRASS_BLOCK).defaultBlockState();
-                case ALPINE_SNOW -> (col.snowiness() > 0.44 ? Blocks.SNOW_BLOCK
-                        : mix < 2 ? Blocks.CALCITE : Blocks.GRASS_BLOCK).defaultBlockState();
-                default -> Blocks.GRASS_BLOCK.defaultBlockState();
-            };
+            // Glacier ice-field ribbons & high jagged glacier blue/packed ice streaks
+            if (col.biome() == SeamlessTerrainField.BiomeZone.GLACIER_ICE_FIELD) {
+                if (mix == 0) return Blocks.BLUE_ICE.defaultBlockState();
+                if (mix <= 2) return Blocks.PACKED_ICE.defaultBlockState();
+                if (slope <= 1 && mix == 7) return Blocks.POWDER_SNOW.defaultBlockState();
+                return Blocks.SNOW_BLOCK.defaultBlockState();
+            }
+
+            if (col.biome() == SeamlessTerrainField.BiomeZone.JAGGED_GLACIER_PEAKS && relY > 28) {
+                if (mix == 0) return Blocks.BLUE_ICE.defaultBlockState();
+                if (mix <= 2) return Blocks.PACKED_ICE.defaultBlockState();
+                if (slope == 3 && mix == 6) return Blocks.CALCITE.defaultBlockState();
+                return Blocks.SNOW_BLOCK.defaultBlockState();
+            }
+
+            // Wind-scoured rocky shoulder accents (still topped by snow layers in decorateSnowCover!)
+            if (slope == 3 && mix >= 6) {
+                return (mix == 6 ? Blocks.CALCITE : Blocks.STONE).defaultBlockState();
+            }
+
+            // Frozen lake shoreline frost crust
+            if (surfaceWorldY == localIceLevel + 1 && slope <= 1 && mix == 0) {
+                return Blocks.PACKED_ICE.defaultBlockState();
+            }
+
+            // Deep powder-snow drift pockets across the snow wasteland
+            if (slope <= 1 && mix == 7 && relY >= -4) {
+                return Blocks.POWDER_SNOW.defaultBlockState();
+            }
+
+            return Blocks.SNOW_BLOCK.defaultBlockState();
         }
 
         if (depth <= 3 && slope < 4) {
-            if (col.biome() == SeamlessTerrainField.BiomeZone.FJORD_LAKE && surfaceWorldY <= localWaterLevel + 2) {
-                return Blocks.SANDSTONE.defaultBlockState();
+            if (col.biome() == SeamlessTerrainField.BiomeZone.GLACIER_ICE_FIELD
+                    || (col.biome() == SeamlessTerrainField.BiomeZone.JAGGED_GLACIER_PEAKS && relY > 24)) {
+                return (mix < 3 ? Blocks.PACKED_ICE : Blocks.CALCITE).defaultBlockState();
             }
-            if (col.snowiness() > 0.78 && relY > 42) {
-                return Blocks.CALCITE.defaultBlockState();
+            if (depth == 1) {
+                return (mix < 5 ? Blocks.SNOW_BLOCK : Blocks.COARSE_DIRT).defaultBlockState();
             }
-            return Blocks.DIRT.defaultBlockState();
+            return (mix < 3 ? Blocks.COARSE_DIRT : mix < 6 ? Blocks.GRAVEL : Blocks.TUFF).defaultBlockState();
         }
 
         return selectCliffStratum(relY, col);
@@ -413,132 +504,74 @@ public final class SceneryTerrainBuilder {
         return palette[Math.floorMod(layer, palette.length)];
     }
 
+    /** Vanilla-authentic cold alpine/glacial rock & ice strata (no lush green or warm desert rocks). */
     private static Block stratumMaterial(SeamlessTerrainField.BiomeZone biome, int band) {
         return switch (biome) {
-            case ALPINE_SNOW -> {
+            case GLACIER_ICE_FIELD -> {
+                if (band < 4) yield Blocks.PACKED_ICE;
+                if (band < 6) yield Blocks.BLUE_ICE;
+                if (band < 10) yield Blocks.CALCITE;
+                if (band < 14) yield CreateBlocks.layeredCalcite();
+                yield Blocks.STONE;
+            }
+            case JAGGED_GLACIER_PEAKS -> {
                 if (band < 4) yield Blocks.CALCITE;
                 if (band < 7) yield CreateBlocks.layeredCalcite();
-                if (band < 10) yield CreateBlocks.asurine();
-                if (band < 13) yield CreateBlocks.layeredAsurine();
+                if (band < 10) yield Blocks.PACKED_ICE;
+                if (band < 14) yield Blocks.ANDESITE;
                 yield Blocks.STONE;
             }
-            case WATERFALL_GORGE -> {
-                if (band < 3) yield CreateBlocks.veridium();
-                if (band < 6) yield CreateBlocks.layeredVeridium();
-                if (band < 9) yield Blocks.MOSSY_COBBLESTONE;
-                if (band < 13) yield CreateBlocks.layeredTuff();
-                yield Blocks.ANDESITE;
-            }
-            case FJORD_LAKE, CHERRY_GROVE -> {
-                if (band < 4) yield CreateBlocks.limestone();
-                if (band < 8) yield CreateBlocks.layeredLimestone();
-                if (band < 11) yield Blocks.CALCITE;
-                if (band < 14) yield CreateBlocks.ochrum();
-                yield Blocks.STONE;
-            }
-            case MEADOW_PLAINS -> {
-                if (band < 5) yield CreateBlocks.limestone();
-                if (band < 9) yield CreateBlocks.ochrum();
-                if (band < 13) yield CreateBlocks.layeredOchrum();
-                yield Blocks.STONE;
-            }
-            case OLD_GROWTH_TAIGA -> {
-                if (band < 3) yield CreateBlocks.crimsite();
-                if (band < 6) yield CreateBlocks.layeredCrimsite();
-                if (band < 10) yield Blocks.ANDESITE;
-                if (band < 14) yield CreateBlocks.layeredTuff();
+            case FROZEN_CREVASSE -> {
+                if (band < 3) yield Blocks.DEEPSLATE;
+                if (band < 6) yield CreateBlocks.layeredTuff();
+                if (band < 9) yield Blocks.PACKED_ICE;
+                if (band < 13) yield Blocks.ANDESITE;
                 yield Blocks.TUFF;
+            }
+            case FROZEN_LAKE, SNOWY_WASTELAND -> {
+                if (band < 5) yield Blocks.STONE;
+                if (band < 9) yield Blocks.ANDESITE;
+                if (band < 12) yield Blocks.CALCITE;
+                if (band < 15) yield Blocks.TUFF;
+                yield Blocks.COBBLESTONE;
             }
         };
     }
 
-    private void decorateGroundCover(
+    private void decorateSnowCover(
             LevelChunk chunk,
-            ScenerySegmentKind segment,
             int lx,
             int lz,
-            int localX,
+            int canonicalS,
             int relZ,
             int topWorldY,
-            int localWaterLevel,
+            int slope,
+            int distanceOutside,
             SeamlessTerrainField.ColumnSample col
     ) {
-        if (col.snowiness() > 0.50) {
-            setFast(chunk, lx, topWorldY + 1, lz, Blocks.SNOW.defaultBlockState());
+        if (topWorldY + 1 >= MAX_BUILD_Y) return;
+        double roll = field.hashUnit(canonicalS * 7349L + relZ * 9157L);
+
+        // Sparse withered dead shrub poking through wind-scoured permafrost on the open wasteland
+        if (slope <= 1 && distanceOutside > 9 && roll < 0.0085
+                && (col.biome() == SeamlessTerrainField.BiomeZone.SNOWY_WASTELAND
+                || col.biome() == SeamlessTerrainField.BiomeZone.FROZEN_LAKE)) {
+            setFast(chunk, lx, topWorldY, lz, Blocks.COARSE_DIRT.defaultBlockState());
+            setFast(chunk, lx, topWorldY + 1, lz, Blocks.DEAD_BUSH.defaultBlockState());
             return;
         }
-        double roll = field.hashUnit(SeamlessTerrainField.surfaceCoordinate(segment, localX) * 7349L + relZ * 9157L);
 
-        // Shoreline reeds along calm fjord lake beaches & meadow creeks
-        if (topWorldY == localWaterLevel + 1 && roll < 0.08
-                && (col.biome() == SeamlessTerrainField.BiomeZone.FJORD_LAKE
-                || col.biome() == SeamlessTerrainField.BiomeZone.MEADOW_PLAINS)) {
-            Block ground = chunk.getBlockState(new net.minecraft.core.BlockPos(lx, topWorldY, lz)).getBlock();
-            if (ground == Blocks.GRASS_BLOCK || ground == Blocks.SAND) {
-                setFast(chunk, lx, topWorldY + 1, lz, Blocks.FERN.defaultBlockState());
-                return;
-            }
-        }
-
-        switch (col.biome()) {
-            case CHERRY_GROVE -> {
-                if (roll < 0.30) {
-                    int petals = 1 + ((localX + relZ) & 3);
-                    BlockState petalState = Blocks.PINK_PETALS.defaultBlockState()
-                            .setValue(PinkPetalsBlock.AMOUNT, petals);
-                    setFast(chunk, lx, topWorldY + 1, lz, petalState);
-                } else if (roll < 0.40) {
-                    setFast(chunk, lx, topWorldY + 1, lz,
-                            (roll < 0.34 ? Blocks.ALLIUM : Blocks.SHORT_GRASS).defaultBlockState());
-                }
-            }
-            case MEADOW_PLAINS -> {
-                if (roll < 0.28) {
-                    Block flower = roll < 0.04 ? Blocks.CORNFLOWER
-                            : roll < 0.08 ? Blocks.OXEYE_DAISY
-                            : roll < 0.11 ? Blocks.POPPY
-                            : roll < 0.15 ? Blocks.DANDELION
-                            : roll < 0.18 ? Blocks.AZURE_BLUET
-                            : Blocks.SHORT_GRASS;
-                    setFast(chunk, lx, topWorldY + 1, lz, flower.defaultBlockState());
-                }
-            }
-            case OLD_GROWTH_TAIGA -> {
-                if (roll < 0.22) {
-                    Block cover = roll < 0.03 ? Blocks.SWEET_BERRY_BUSH
-                            : roll < 0.06 ? Blocks.RED_MUSHROOM
-                            : roll < 0.15 ? Blocks.FERN
-                            : Blocks.SHORT_GRASS;
-                    setFast(chunk, lx, topWorldY + 1, lz, cover.defaultBlockState());
-                }
-            }
-            case WATERFALL_GORGE -> {
-                if (roll < 0.24) {
-                    Block lush = roll < 0.05 ? Blocks.FLOWERING_AZALEA
-                            : roll < 0.09 ? Blocks.AZALEA
-                            : roll < 0.18 ? Blocks.FERN
-                            : Blocks.MOSS_CARPET;
-                    setFast(chunk, lx, topWorldY + 1, lz, lush.defaultBlockState());
-                }
-            }
-            default -> {
-                if (roll < 0.14) {
-                    setFast(chunk, lx, topWorldY + 1, lz, Blocks.SHORT_GRASS.defaultBlockState());
-                }
-            }
-        }
+        int layers = slope >= 3 ? 1 : col.snowLayers();
+        setFast(chunk, lx, topWorldY + 1, lz, SNOW_LAYERS[Mth.clamp(layers, 1, 5)]);
     }
 
     /**
-     * Builds authentic Create Mod railway engineering strictly respecting {@link TrainEnvelope}:
+     * Builds cold, weathered railway civil engineering strictly respecting {@link TrainEnvelope}:
      * <ul>
-     *   <li><b>Create Steel Warren-Truss Bridge</b> across open Fjord Lakes & Meadow Rivers (32m span modules,
-     *       under-deck diagonal girder truss, brass gusset nodes, caisson lake piers, open window sightlines!).</li>
-     *   <li><b>Swiss / Create Multi-Arch Stone Viaduct</b> across deep Canyons & Waterfall Gorges (16m semicircular
-     *       arches, open spandrel relief arches, lower second-tier gorge arcade, cantilevered lantern refuges!).</li>
-     *   <li><b>Overhead Electrified Catenary Portal Gantries</b> spanning cleanly above {@code clearanceHeight + 2}
-     *       every 32m with twin outer lattice masts and track-aligned chain insulators.</li>
-     *   <li><b>Recessed Blind-Arch Retaining Walls</b> & <b>Monumental Create Tunnel Portals / Lit Bores</b>.</li>
+     *   <li><b>Ice-Bound Steel Warren-Truss Bridge</b> across vast Frozen Lakes &amp; Snowfield Basins.</li>
+     *   <li><b>Weathered Stone &amp; Deepslate Multi-Arch Viaduct</b> across Frozen Crevasse Gorges.</li>
+     *   <li><b>Overhead Electrified Catenary Portal Gantries</b> spanning cleanly above {@code clearanceHeight + 2}.</li>
+     *   <li><b>Frosted Retaining Walls</b> &amp; <b>Lit Mountain Railway Tunnels</b>.</li>
      * </ul>
      */
     private void buildRailwayEngineeringColumn(
@@ -549,7 +582,7 @@ public final class SceneryTerrainBuilder {
             int localX,
             int relZ,
             int naturalTopWorldY,
-            int waterWorldY,
+            int iceWorldY,
             SeamlessTerrainField.ColumnSample col,
             RailwayProfile.Section section
     ) {
@@ -565,8 +598,8 @@ public final class SceneryTerrainBuilder {
 
         int outside = section.distanceOutside(relZ);
         if (outside > 2) return;
-        // The main cut is already graded. Excavate any remaining bank at a turnout or shoulder.
-        for (int y = railY; y <= naturalTopWorldY; y++) {
+        // Clear any snow layers or embankment shoulder inside the active track cut
+        for (int y = railY; y <= Math.min(MAX_BUILD_Y - 1, naturalTopWorldY + 2); y++) {
             setFast(chunk, lx, y, lz, Blocks.AIR.defaultBlockState());
         }
 
@@ -583,9 +616,9 @@ public final class SceneryTerrainBuilder {
             boolean sleeper = section.sleeperAt(relZ);
             switch (section.bridge()) {
                 case STEEL_TRUSS -> buildSteelWarrenTrussColumn(chunk, lx, lz, localX, relZ, railY,
-                        deckMinZ, deckMaxZ, minCorr, maxCorr, naturalTopWorldY, waterWorldY, curb, sleeper);
+                        deckMinZ, deckMaxZ, minCorr, maxCorr, naturalTopWorldY, iceWorldY, curb, sleeper);
                 case STONE_ARCH_VIADUCT -> buildGrandStoneArchViaductColumn(chunk, lx, lz, localX, relZ, railY,
-                        deckMinZ, deckMaxZ, minCorr, maxCorr, naturalTopWorldY, waterWorldY, curb, sleeper);
+                        deckMinZ, deckMaxZ, minCorr, maxCorr, naturalTopWorldY, iceWorldY, curb, sleeper);
                 case EMBANKMENT -> buildBallastedEmbankmentColumn(chunk, lx, lz, localX, relZ, railY,
                         naturalTopWorldY, curb, sleeper);
             }
@@ -594,6 +627,9 @@ public final class SceneryTerrainBuilder {
                 int slope = onBranch ? section.slope() : 0;
                 boolean turn = onBranch ? section.branchTurn() : section.junction();
                 setFast(chunk, lx, railY, lz, CreateBlocks.track(slope, turn));
+            } else if (curb && Math.floorMod(localX + relZ * 3, 5) != 0) {
+                // Light frost/snow dusting along the outer railway deck curb (strictly outside track & train body!)
+                setFast(chunk, lx, railY, lz, SNOW_LAYERS[1]);
             }
         }
 
@@ -602,7 +638,7 @@ public final class SceneryTerrainBuilder {
         }
     }
 
-    /** Create Industrial Steel Warren-Truss Bridge (32m major caisson span / 8m diagonal Warren truss bays). */
+    /** Create Industrial Steel Warren-Truss Bridge with ice-encrusted caisson piers locked in the frozen lake. */
     private void buildSteelWarrenTrussColumn(
             LevelChunk chunk,
             int lx,
@@ -615,7 +651,7 @@ public final class SceneryTerrainBuilder {
             int minCorr,
             int maxCorr,
             int naturalTopWorldY,
-            int waterWorldY,
+            int iceWorldY,
             boolean isEdgeCurb,
             boolean underRail
     ) {
@@ -623,7 +659,6 @@ public final class SceneryTerrainBuilder {
         int distFromCaisson = Math.min(mod32, 32 - mod32); // 0..16
         int mod8 = Math.floorMod(localX, 8);
 
-        // Deck sub-floor & sleepers
         Block subDeck = (mod8 == 0) ? CreateBlocks.industrialIron() : CreateBlocks.railwayCasing();
         setFast(chunk, lx, railY - 2, lz, subDeck.defaultBlockState());
 
@@ -635,27 +670,23 @@ public final class SceneryTerrainBuilder {
                     : ((localX & 3) == 0 ? CreateBlocks.girderAxis(Direction.Axis.Z).getBlock() : Blocks.GRAVEL);
             setFast(chunk, lx, railY - 1, lz,
                     sleeper == CreateBlocks.metalGirder() ? CreateBlocks.girderAxis(Direction.Axis.Z) : sleeper.defaultBlockState());
-            // Transverse steel floor-beams tying North & South trusses every 4m
             if ((mod8 & 3) == 0) {
                 setFast(chunk, lx, railY - 3, lz, CreateBlocks.girderAxis(Direction.Axis.Z));
             }
         }
 
-        // Under-deck Warren diagonal steel truss girders along BOTH outer fascia planes (deckMinZ & deckMaxZ)
         if (isEdgeCurb && distFromCaisson > 2) {
             int trussTopY = railY - 3;
             int trussBotY = railY - 8;
             setFast(chunk, lx, trussTopY, lz, CreateBlocks.girderAxis(Direction.Axis.X));
             setFast(chunk, lx, trussBotY, lz, CreateBlocks.industrialIron().defaultBlockState());
 
-            // Warren V-diagonal & vertical web members across 8-block bays (depth = 4 blocks: dy in 1..4)
-            int dyDiag = (mod8 <= 4) ? mod8 : (8 - mod8); // 0 -> 4 -> 0 V-shape!
+            int dyDiag = (mod8 <= 4) ? mod8 : (8 - mod8);
             int diagWorldY = trussTopY - dyDiag;
             for (int y = trussBotY + 1; y < trussTopY; y++) {
                 if (mod8 == 0 || mod8 == 4) {
-                    // Vertical steel posts & brass gusset plates at joints
                     BlockState post = (y == trussTopY - 1 || y == trussBotY + 1)
-                            ? CreateBlocks.brassCasing().defaultBlockState()
+                            ? CreateBlocks.andesiteCasing().defaultBlockState()
                             : CreateBlocks.girderAxis(Direction.Axis.Y);
                     setFast(chunk, lx, y, lz, post);
                 } else if (Math.abs(y - diagWorldY) <= 0) {
@@ -663,11 +694,10 @@ public final class SceneryTerrainBuilder {
                 }
             }
         } else if (!isEdgeCurb && mod8 == 4 && distFromCaisson > 2) {
-            // Bottom lateral sway-bracing tie beam every 8m
             setFast(chunk, lx, railY - 8, lz, CreateBlocks.girderAxis(Direction.Axis.Z));
         }
 
-        // Monumental Create Masonry & Copper-Collar Caisson Piers in lake/river every 32m
+        // Ice-locked masonry caisson piers every 32m
         boolean inPierZ = (relZ >= deckMinZ && relZ <= deckMinZ + 3)
                 || (relZ >= deckMaxZ - 3 && relZ <= deckMaxZ)
                 || (maxCorr - minCorr + 1 >= 16 && Math.abs(relZ - (minCorr + maxCorr) / 2) <= 1);
@@ -676,12 +706,12 @@ public final class SceneryTerrainBuilder {
             for (int y = footingBottom; y <= railY - 3; y++) {
                 Block pierMat;
                 if (y == railY - 3) {
-                    pierMat = CreateBlocks.brassCasing();
-                } else if (y >= waterWorldY - 1 && y <= waterWorldY + 1) {
-                    // Waterline copper anti-erosion caisson collar!
-                    pierMat = CreateBlocks.copperCasing();
+                    pierMat = CreateBlocks.industrialIron();
+                } else if (y >= iceWorldY - 1 && y <= iceWorldY + 1 && distFromCaisson == 2) {
+                    // Frozen ice collar gripping the bridge caisson at the lake surface!
+                    pierMat = Blocks.PACKED_ICE;
                 } else if (distFromCaisson == 2) {
-                    pierMat = (y <= Math.max(naturalTopWorldY + 4, waterWorldY + 2))
+                    pierMat = (y <= Math.max(naturalTopWorldY + 4, iceWorldY + 2))
                             ? CreateBlocks.polishedCutDeepslate()
                             : Blocks.AIR;
                 } else {
@@ -696,7 +726,7 @@ public final class SceneryTerrainBuilder {
         }
     }
 
-    /** Grand Swiss / Create Multi-Arch Stone Viaduct with Open Spandrel Relief Arches & 2nd-Tier Gorge Arcade! */
+    /** Weathered Cold Stone & Deepslate Multi-Arch Viaduct spanning Frozen Crevasse Gorges. */
     private void buildGrandStoneArchViaductColumn(
             LevelChunk chunk,
             int lx,
@@ -709,17 +739,16 @@ public final class SceneryTerrainBuilder {
             int minCorr,
             int maxCorr,
             int naturalTopWorldY,
-            int waterWorldY,
+            int iceWorldY,
             boolean isEdgeCurb,
             boolean underRail
     ) {
         int periodicX = Math.floorMod(localX, 16);
-        int distFromPier = Math.min(periodicX, 16 - periodicX); // 0..8 (0 = pier center, 8 = arch crown)
+        int distFromPier = Math.min(periodicX, 16 - periodicX); // 0..8
 
-        // Upper deck cornice & roadbed
-        setFast(chunk, lx, railY - 2, lz, CreateBlocks.polishedLimestone().defaultBlockState());
+        setFast(chunk, lx, railY - 2, lz, CreateBlocks.polishedCutAndesite().defaultBlockState());
         if (isEdgeCurb) {
-            Block cornice = (distFromPier == 8) ? CreateBlocks.brassCasing() : CreateBlocks.andesiteCasing();
+            Block cornice = (distFromPier == 8) ? CreateBlocks.industrialIron() : CreateBlocks.andesiteCasing();
             setFast(chunk, lx, railY - 1, lz, cornice.defaultBlockState());
         } else {
             Block sleeper = (underRail && (localX & 1) == 0)
@@ -728,40 +757,36 @@ public final class SceneryTerrainBuilder {
             setFast(chunk, lx, railY - 1, lz, sleeper.defaultBlockState());
         }
 
-        // Semicircular main arch ring (crown at railY - 4, springing down to railY - 10 at piers)
-        double u = (8.0 - distFromPier) / 7.0; // 0 at crown -> ~1 at pier face
+        double u = (8.0 - distFromPier) / 7.0;
         int archBottomY = railY - 4 - (int) Math.round(u * u * 6.0);
-        // Open spandrel relief arch window above haunches (distFromPier in 3..4, y in railY-5..railY-4)
         boolean openSpandrelWindow = (distFromPier == 3 || distFromPier == 4);
 
         for (int y = archBottomY; y <= railY - 3; y++) {
             if (isEdgeCurb || y == railY - 3 || y == archBottomY) {
                 if (openSpandrelWindow && (y == railY - 5 || y == railY - 4) && y > archBottomY + 1) {
-                    continue; // lacy open spandrel relief cutout!
+                    continue;
                 }
                 Block mat;
                 if (y == archBottomY) {
-                    mat = (distFromPier == 8) ? CreateBlocks.brassCasing() : CreateBlocks.andesiteCasing();
+                    mat = CreateBlocks.andesiteCasing();
                 } else {
-                    mat = CreateBlocks.smallLimestoneBricks();
+                    mat = ((localX + y) & 3) == 0 ? Blocks.CRACKED_STONE_BRICKS : Blocks.STONE_BRICKS;
                 }
                 setFast(chunk, lx, y, lz, mat.defaultBlockState());
             }
         }
 
-        // Lower Second-Tier Gorge Arcade when viaduct towers > 20m above canyon floor (Pont du Gard style!)
         if (naturalTopWorldY < railY - 20 && distFromPier > 1 && isEdgeCurb) {
             int lowerArchTop = railY - 17;
             int lowerArchBot = lowerArchTop - (int) Math.round(u * u * 3.5);
             for (int y = lowerArchBot; y <= lowerArchTop; y++) {
                 Block lowerMat = (y == lowerArchTop)
                         ? CreateBlocks.andesiteCasing()
-                        : CreateBlocks.smallAndesiteBricks();
+                        : CreateBlocks.smallDeepslateBricks();
                 setFast(chunk, lx, y, lz, lowerMat.defaultBlockState());
             }
         }
 
-        // Tapered Masonry Viaduct Piers with Cutwater River Footings
         boolean inPierZ = (relZ >= deckMinZ && relZ <= deckMinZ + 3)
                 || (relZ >= deckMaxZ - 3 && relZ <= deckMaxZ)
                 || (maxCorr - minCorr + 1 >= 16 && Math.abs(relZ - (minCorr + maxCorr) / 2) <= 1);
@@ -772,23 +797,25 @@ public final class SceneryTerrainBuilder {
                 Block pierBlock;
                 if (depthBelowRail % 8 == 0) {
                     pierBlock = CreateBlocks.andesiteCasing();
-                } else if (depthBelowRail > 18) {
+                } else if (depthBelowRail > 16) {
                     pierBlock = distFromPier == 1 ? CreateBlocks.deepslatePillar() : CreateBlocks.smallDeepslateBricks();
                 } else {
-                    pierBlock = distFromPier == 1 ? CreateBlocks.limestonePillar() : CreateBlocks.smallLimestoneBricks();
+                    pierBlock = distFromPier == 1 ? CreateBlocks.andesitePillar()
+                            : (((y + relZ) & 3) == 0 ? Blocks.CRACKED_STONE_BRICKS : Blocks.STONE_BRICKS);
                 }
                 setFast(chunk, lx, y, lz, pierBlock.defaultBlockState());
             }
-            // Transverse girder cross-bracing deep inside tall gorge piers
             if (distFromPier == 0 && naturalTopWorldY < railY - 18) {
                 setFast(chunk, lx, railY - 17, lz, CreateBlocks.girderAxis(Direction.Axis.Z));
             }
         } else if (distFromPier == 2 && inPierZ) {
-            // Tapered cutwater plinth at base of tall piers
-            int footingTop = Math.max(naturalTopWorldY + 4, waterWorldY + 2);
+            int footingTop = Math.max(naturalTopWorldY + 4, iceWorldY + 2);
             if (footingTop < railY - 7) {
                 for (int y = Math.max(MIN_SOLID_WORLD_Y + 1, naturalTopWorldY - 2); y <= footingTop; y++) {
-                    setFast(chunk, lx, y, lz, CreateBlocks.polishedCutDeepslate().defaultBlockState());
+                    Block plinth = (y == iceWorldY || y == iceWorldY + 1)
+                            ? Blocks.PACKED_ICE
+                            : CreateBlocks.polishedCutDeepslate();
+                    setFast(chunk, lx, y, lz, plinth.defaultBlockState());
                 }
             }
         }
@@ -814,11 +841,12 @@ public final class SceneryTerrainBuilder {
             setFast(chunk, lx, railY - 1, lz, ballast.defaultBlockState());
         }
         for (int y = Math.min(naturalTopWorldY, railY - 3); y <= railY - 3; y++) {
-            setFast(chunk, lx, y, lz, CreateBlocks.smallAndesiteBricks().defaultBlockState());
+            Block fill = ((localX + y) & 3) == 0 ? Blocks.COBBLESTONE : CreateBlocks.smallAndesiteBricks();
+            setFast(chunk, lx, y, lz, fill.defaultBlockState());
         }
     }
 
-    /** Cantilevered pier refuge balconies & low non-obstructing bridge parapet strictly outside clearance. */
+    /** Frosted cantilevered pier refuges & low non-obstructing bridge guardrails strictly outside clearance. */
     private static void buildOuterBridgeBalconyOrGuardrail(
             LevelChunk chunk,
             int lx,
@@ -833,26 +861,23 @@ public final class SceneryTerrainBuilder {
             if (mod8 == 0) {
                 setFast(chunk, lx, railY - 1, lz, CreateBlocks.industrialIron().defaultBlockState());
                 setFast(chunk, lx, railY, lz, CreateBlocks.girderAxis(Direction.Axis.Y));
-                if (Math.floorMod(localX, 16) == 0) {
-                    setFast(chunk, lx, railY + 1, lz, Blocks.LANTERN.defaultBlockState());
-                }
             }
         } else {
             int distFromPier = Math.min(Math.floorMod(localX, 16), 16 - Math.floorMod(localX, 16));
             if (distFromPier <= 1) {
-                // Corbelled stone pier refuge balcony with warm lantern!
-                setFast(chunk, lx, railY - 3, lz, CreateBlocks.polishedLimestone().defaultBlockState());
-                setFast(chunk, lx, railY - 2, lz, CreateBlocks.smallLimestoneBricks().defaultBlockState());
+                setFast(chunk, lx, railY - 3, lz, CreateBlocks.polishedCutAndesite().defaultBlockState());
+                setFast(chunk, lx, railY - 2, lz, Blocks.STONE_BRICKS.defaultBlockState());
                 setFast(chunk, lx, railY - 1, lz, CreateBlocks.andesiteCasing().defaultBlockState());
                 if (distFromPier == 0) {
                     setFast(chunk, lx, railY, lz, Blocks.COBBLESTONE_WALL.defaultBlockState());
-                    setFast(chunk, lx, railY + 1, lz, Blocks.LANTERN.defaultBlockState());
+                } else {
+                    setFast(chunk, lx, railY, lz, SNOW_LAYERS[2]);
                 }
             }
         }
     }
 
-    /** Recessed blind-arch masonry retaining wall along portal approaches. */
+    /** Weathered stone & deepslate retaining wall capped with snow along portal approaches. */
     private void buildArchedRetainingWallColumn(
             LevelChunk chunk,
             int lx,
@@ -871,13 +896,11 @@ public final class SceneryTerrainBuilder {
             } else if (pilaster || ry == wallHeight - 1) {
                 b = CreateBlocks.andesitePillar();
             } else {
-                b = (ry <= 0) ? Blocks.MOSSY_STONE_BRICKS : CreateBlocks.smallDeepslateBricks();
+                b = (ry <= 0) ? Blocks.CRACKED_STONE_BRICKS : CreateBlocks.smallDeepslateBricks();
             }
             setFast(chunk, lx, railY + ry, lz, b.defaultBlockState());
         }
-        if (bayX == 0) {
-            setFast(chunk, lx, railY + wallHeight + 1, lz, Blocks.LANTERN.defaultBlockState());
-        }
+        setFast(chunk, lx, railY + wallHeight + 1, lz, SNOW_LAYERS[2]);
     }
 
     /**
@@ -899,8 +922,6 @@ public final class SceneryTerrainBuilder {
         int beamWorldY = railY + env.clearanceHeight() + 2;
 
         if (relZ == northMastZ || relZ == southMastZ) {
-            // On bridges the existing steel beam or masonry balcony carries the mast.
-            // Its post replaces the parapet lamp, without a hanging footing underneath.
             int mastBase = section.bridge() == SeamlessTerrainField.BridgeStyle.EMBANKMENT
                     ? Math.min(naturalTopWorldY, railY - 1) : railY - 1;
             for (int y = mastBase; y <= railY - 1; y++) {
@@ -910,12 +931,14 @@ public final class SceneryTerrainBuilder {
                 setFast(chunk, lx, y, lz, CreateBlocks.girderAxis(Direction.Axis.Y));
             }
             setFast(chunk, lx, beamWorldY, lz, CreateBlocks.andesiteCasing().defaultBlockState());
-            setFast(chunk, lx, beamWorldY + 1, lz, Blocks.LANTERN.defaultBlockState());
+            setFast(chunk, lx, beamWorldY + 1, lz, SNOW_LAYERS[1]);
         } else if (relZ > northMastZ && relZ < southMastZ) {
             setFast(chunk, lx, beamWorldY, lz, CreateBlocks.girderAxis(Direction.Axis.Z));
             // Overhead contact-wire insulator dropper strictly at clearanceHeight + 1 above each track!
             if (section.catenaryAt(relZ)) {
                 setFast(chunk, lx, beamWorldY - 1, lz, Blocks.CHAIN.defaultBlockState());
+            } else if ((relZ & 1) == 0) {
+                setFast(chunk, lx, beamWorldY + 1, lz, SNOW_LAYERS[1]);
             }
         }
     }
@@ -936,7 +959,6 @@ public final class SceneryTerrainBuilder {
         if (relZ < wallMinZ || relZ > wallMaxZ) {
             return;
         }
-        double midZ = (minCorr + maxCorr) * 0.5;
         int ceilingRelY = env.tunnelCeiling(relZ);
         int roofShellTopRelY = env.clearanceHeight() + env.archRise() + 2;
 
@@ -958,45 +980,47 @@ public final class SceneryTerrainBuilder {
             }
         }
 
-        // Warm tunnel wall lighting & copper pipeline niches outside train clearance
+        // Emergency cold-weather tunnel wall lamps & weathered conduit pipes outside train clearance
         int nicheZNorth = minCorr - 1;
         int nicheZSouth = maxCorr + 1;
         if (relZ == nicheZNorth || relZ == nicheZSouth) {
-            if (Math.floorMod(localX, 8) == 4) {
+            if (Math.floorMod(localX, 12) == 4) {
                 int lampY = railY + Math.clamp(env.trainHeight() - 1, 2, 4);
-                setFast(chunk, lx, lampY - 1, lz, CreateBlocks.brassCasing().defaultBlockState());
-                setFast(chunk, lx, lampY, lz, Blocks.OCHRE_FROGLIGHT.defaultBlockState());
+                setFast(chunk, lx, lampY - 1, lz, CreateBlocks.industrialIron().defaultBlockState());
+                setFast(chunk, lx, lampY, lz, Blocks.SEA_LANTERN.defaultBlockState());
                 setFast(chunk, lx, lampY + 1, lz, CreateBlocks.girderAxis(Direction.Axis.Y));
             } else {
-                // Continuous industrial copper conduit pipe along lower tunnel wall!
-                setFast(chunk, lx, railY + 1, lz, CreateBlocks.copperCasing().defaultBlockState());
+                setFast(chunk, lx, railY + 1, lz, CreateBlocks.weatheredIron().defaultBlockState());
             }
         }
 
         if (relZ == 0) setFast(chunk, lx, railY, lz, CreateBlocks.eastWestTrack());
 
-        // Monumental Create Portal Headwall Facade with Brass Crest & Stepped Wing-Towers
+        // Frosted Stone & Iron Portal Headwall Facade
         boolean isPortalFace = (segment == ScenerySegmentKind.TUNNEL_ENTER && (localX == 24 || localX == 25))
                 || (segment == ScenerySegmentKind.TUNNEL_EXIT && (localX == 71 || localX == 72));
         if (isPortalFace) {
             for (int ry = roofShellTopRelY + 1; ry <= roofShellTopRelY + 7; ry++) {
-                Block crown = ry == roofShellTopRelY + 7 ? CreateBlocks.brassCasing()
+                Block crown = ry == roofShellTopRelY + 7 ? CreateBlocks.industrialIron()
                         : ry == roofShellTopRelY + 6 ? CreateBlocks.andesiteCasing()
                         : (relZ == wallMinZ || relZ == wallMaxZ) ? CreateBlocks.deepslatePillar()
                         : CreateBlocks.polishedCutDeepslate();
                 setFast(chunk, lx, railY + ry, lz, crown.defaultBlockState());
             }
-            if (relZ == wallMinZ || relZ == wallMaxZ || Math.abs(relZ - (int) Math.round(midZ)) <= 1) {
-                setFast(chunk, lx, railY + roofShellTopRelY + 8, lz, Blocks.OCHRE_FROGLIGHT.defaultBlockState());
-            }
+            setFast(chunk, lx, railY + roofShellTopRelY + 8, lz, SNOW_LAYERS[3]);
         }
     }
 
     /**
-     * Populates biome-authentic Vanilla trees grown from vanilla sapling {@link TreeFeatures}
-     * (Cherry Blossom, Spruce &amp; 2x2 Mega Spruce/Pine, Birch, Oak &amp; Fancy Oak, and Azalea),
-     * mossy erratic boulders, and meadow haystacks directly into {@link LevelChunkSection}s for
-     * ultra-fast pre-departure generation.
+     * Populates apocalyptic glacial surface features directly into {@link LevelChunkSection}s:
+     * <ul>
+     *   <li><b>Withered Bare Treetops &amp; Skeletal Dead Trees</b> (forked dead oak/dark-oak limbs,
+     *       snapped conifer snags, fence-twig crowns, snow-buried fallen logs &amp; stumps).</li>
+     *   <li><b>Sparse Snow-Laden Hardy Conifers</b> (bonemealed Vanilla {@link TreeFeatures#SPRUCE}
+     *       &amp; {@link TreeFeatures#PINE} blanketed in snow).</li>
+     *   <li><b>Vanilla-Style Tapering Glacial Ice Spikes / Seracs</b> ({@code PACKED_ICE} + {@code BLUE_ICE}).</li>
+     *   <li><b>Small Snow-Buried Ruined House Wall Corners &amp; Frosted Erratic Boulders</b>.</li>
+     * </ul>
      */
     public void populateVegetation(
             ServerLevel sceneryLevel,
@@ -1014,12 +1038,11 @@ public final class SceneryTerrainBuilder {
             return;
         }
         int totalChunksX = segment.totalGeneratedChunksX();
-        int widthX = totalChunksX * 16;
         int widthZ = ScenerySegmentKind.TOTAL_CHUNKS_Z * 16;
         int minBlockX = regionStartChunkX * 16;
         int minBlockZ = -ScenerySegmentKind.HALF_CHUNKS_Z * 16;
         int railY = TrainEnvelope.SCENERY_RAIL_Y;
-        int waterWorldY = railY + SeamlessTerrainField.WATER_REL_Y;
+        int lakeIceWorldY = railY + SeamlessTerrainField.WATER_REL_Y;
         var sampleGrid = profile.terrain();
         Registry<ConfiguredFeature<?, ?>> configuredFeatures =
                 sceneryLevel.registryAccess().registryOrThrow(Registries.CONFIGURED_FEATURE);
@@ -1040,21 +1063,19 @@ public final class SceneryTerrainBuilder {
                 minBlockZ + lastZ
         );
 
-        // Keep the original five-block lattice and visit order even when a tree crosses a slice.
-        for (int gx = firstX + 3; gx <= lastX && gx < firstX + end; gx += 5) {
+        // Airy 6-block lattice so trees and spikes punctuate the snowplain without blocking the wide horizon
+        for (int gx = firstX + 3; gx <= lastX && gx < firstX + end; gx += 6) {
             if (gx < firstX + start) continue;
-            for (int gz = firstZ + 5; gz <= lastZ; gz += 5) {
+            for (int gz = firstZ + 5; gz <= lastZ; gz += 6) {
                 int localX = gx - ScenerySegmentKind.HALO_CHUNKS_X * 16;
                 int canonicalS = SeamlessTerrainField.surfaceCoordinate(segment, localX);
                 int jitterDx = (int) (field.hashUnit(canonicalS * 311L + gz * 977L + 1) * 4) - 2;
                 int jitterDz = (int) (field.hashUnit(canonicalS * 613L + gz * 431L + 2) * 4) - 2;
                 int jitterX = gx + jitterDx;
                 int jitterZ = gz + jitterDz;
-                // A halo is never drawn. Keep each feature (including overhanging branches)
-                // in one visible segment, but let it freely span ordinary chunk borders.
                 int margin = Math.min(Math.min(jitterX - firstX, lastX - jitterX),
                         Math.min(jitterZ - firstZ, lastZ - jitterZ));
-                if (margin < 2) continue;
+                if (margin < 3) continue;
 
                 int treeS = SeamlessTerrainField.surfaceCoordinate(segment, jitterX - ScenerySegmentKind.HALO_CHUNKS_X * 16);
                 int worldX = minBlockX + jitterX;
@@ -1063,60 +1084,413 @@ public final class SceneryTerrainBuilder {
                 if (profile.sections()[jitterX].distanceOutside(relZ) <= 9) continue;
 
                 SeamlessTerrainField.ColumnSample col = sampleGrid[jitterX][jitterZ];
-                if (col.tunnelRoofed() || col.waterfallChannel() || col.snowiness() > 0.76) continue;
+                if (col.tunnelRoofed() || col.icefallChannel()) continue;
 
                 int groundY = railY + col.surfaceRelY();
-                if (groundY <= waterWorldY + 1 || groundY > railY + 68) continue;
+                int localIceLevel = (col.biome() == SeamlessTerrainField.BiomeZone.SNOWY_WASTELAND
+                        && !col.viaductZone() && groundY < railY + SeamlessTerrainField.SNOW_POND_REL_Y)
+                        ? (railY + SeamlessTerrainField.SNOW_POND_REL_Y)
+                        : lakeIceWorldY;
+                if (groundY <= localIceLevel || groundY > railY + 58) continue;
 
                 int slope = 0;
                 for (int dx = -1; dx <= 1; dx++) {
                     for (int dz = -1; dz <= 1; dz++) {
                         var neighbor = sampleGrid[jitterX + dx][jitterZ + dz];
                         int dy = Math.abs(col.surfaceRelY() - neighbor.surfaceRelY());
-                        slope = Math.max(slope, neighbor.tunnelRoofed() || neighbor.waterfallChannel() ? 10 : dy);
+                        slope = Math.max(slope, neighbor.tunnelRoofed() || neighbor.icefallChannel() ? 10 : dy);
                     }
                 }
-                if (slope > 2) continue;
+                if (slope > 3) continue;
 
-                boolean blocked = false;
+                boolean nearBuilding = false;
                 for (PlacedSiteMask mask : buildingMasks) {
                     if (mask.containsXZ(worldX, worldZ, 5)) {
-                        blocked = true;
+                        nearBuilding = true;
                         break;
                     }
                 }
-                if (blocked) continue;
+                if (nearBuilding) continue;
 
                 double densityRoll = field.hashUnit(treeS * 1301L + relZ * 2089L + 79L);
                 double variant = field.hashUnit(treeS * 4099L + relZ * 5171L + 9);
+                long featureSeed = field.seed()
+                        ^ (treeS * 0x9E3779B97F4A7C15L)
+                        ^ (relZ * 0xBF58476D1CE4E5B9L)
+                        ^ (segment.ordinal() * 0x94D049BB133111EBL);
+                RandomSource random = RandomSource.create(featureSeed);
 
-                // Biome-specific density so Meadow Plains stay airy & open while Taiga/Cherry feel lush!
-                double maxTreeThreshold = switch (col.biome()) {
-                    case MEADOW_PLAINS -> 0.14;
-                    case FJORD_LAKE -> 0.28;
-                    case CHERRY_GROVE -> 0.44;
-                    case WATERFALL_GORGE -> 0.42;
-                    case ALPINE_SNOW -> 0.34;
-                    case OLD_GROWTH_TAIGA -> 0.56;
+                // 1. Vanilla-style Glacial Ice Spikes / Seracs in Glacier Ice Fields & Frozen Crevasse rims
+                if (col.biome() == SeamlessTerrainField.BiomeZone.GLACIER_ICE_FIELD && densityRoll < 0.22 && margin >= 4) {
+                    placeGlacialIceSpike(growContext, worldX, groundY, worldZ, variant, random);
+                    continue;
+                }
+                if (col.biome() == SeamlessTerrainField.BiomeZone.FROZEN_CREVASSE
+                        && slope <= 2 && densityRoll < 0.10 && margin >= 4) {
+                    placeGlacialIceSpike(growContext, worldX, groundY, worldZ, variant * 0.7, random);
+                    continue;
+                }
+
+                if (slope > 2) continue;
+
+                // 2. Sparse Withered Dead Trees / Bare Treetops (~76%) + Hardy Snow-Blanketed Conifers (~24%)
+                double treeThreshold = switch (col.biome()) {
+                    case SNOWY_WASTELAND -> 0.18;
+                    case FROZEN_LAKE -> 0.22; // island & shoreline dead pines
+                    case GLACIER_ICE_FIELD -> 0.30; // densityRoll >= 0.22 already, so ~0.08 net
+                    case FROZEN_CREVASSE -> 0.24;
+                    case JAGGED_GLACIER_PEAKS -> (col.surfaceRelY() < 34 ? 0.14 : 0.04);
                 };
 
-                if (densityRoll <= maxTreeThreshold) {
-                    int radius = col.biome() == SeamlessTerrainField.BiomeZone.CHERRY_GROVE ? 5 : 3;
-                    if (margin >= radius) {
-                        long treeSeed = field.seed()
-                                ^ (treeS * 0x9E3779B97F4A7C15L)
-                                ^ (relZ * 0xBF58476D1CE4E5B9L)
-                                ^ (segment.ordinal() * 0x94D049BB133111EBL);
-                        growVanillaSaplingTree(growContext, worldX, groundY + 1, worldZ, col, variant, margin,
-                                RandomSource.create(treeSeed));
+                if (densityRoll <= treeThreshold) {
+                    if (variant < 0.36) {
+                        // Tall withered bare conifer snag & skeletal treetop
+                        placeWitheredConiferSnag(growContext, worldX, groundY + 1, worldZ, random);
+                    } else if (variant < 0.64 && margin >= 4) {
+                        // Gnarled forked withered oak / dark-oak skeleton with bare snow-dusted branches
+                        placeWitheredForkedTree(growContext, worldX, groundY + 1, worldZ, random);
+                    } else if (variant < 0.76 && margin >= 4) {
+                        // Broken dead tree stump + snow-buried fallen trunk
+                        placeFallenFrozenLogAndStump(growContext, worldX, groundY + 1, worldZ, random);
+                    } else if (margin >= 4) {
+                        // Lone hardy snow-covered Vanilla Pine / Spruce
+                        growSnowyVanillaConifer(growContext, worldX, groundY + 1, worldZ, variant, random);
                     }
-                } else if (col.biome() == SeamlessTerrainField.BiomeZone.OLD_GROWTH_TAIGA && densityRoll > 0.90 && slope <= 1) {
-                    placeMossyBoulderFast(sceneryLevel, worldX, groundY, worldZ, minBlockX, minBlockX + widthX - 1, variant);
-                } else if (col.biome() == SeamlessTerrainField.BiomeZone.MEADOW_PLAINS && densityRoll > 0.95 && slope <= 1) {
-                    placeMeadowHaystackFast(sceneryLevel, worldX, groundY + 1, worldZ, minBlockX, minBlockX + widthX - 1);
+                } else if (col.biome() == SeamlessTerrainField.BiomeZone.SNOWY_WASTELAND
+                        && densityRoll > 0.965 && slope <= 1 && margin >= 5
+                        && profile.sections()[jitterX].distanceOutside(relZ) > 14) {
+                    // Small half-buried collapsed stone-brick wall & chimney ruin out in the snowfield
+                    placeSnowBuriedWallRuin(growContext, worldX, groundY, worldZ, random);
+                } else if (densityRoll > 0.92 && densityRoll <= 0.955 && slope <= 1 && margin >= 3) {
+                    // Frosted glacial erratic boulder half-buried in snow
+                    placeFrostedGlacialBoulder(growContext, worldX, groundY, worldZ, variant);
                 }
             }
         }
+    }
+
+    /**
+     * Tall withered conifer snag (枯死针叶树干与树梢): bare {@code SPRUCE_LOG} trunk tapering to a
+     * splintered {@code SPRUCE_FENCE} dead spire with short skeletal branch stubs dusted in snow.
+     */
+    private static void placeWitheredConiferSnag(TreeGrowContext ctx, int x, int baseY, int z, RandomSource random) {
+        if (!isTreeGround(getWorldFast(ctx.level, x, baseY - 1, z).getBlock())) return;
+        int trunkHeight = 4 + random.nextInt(5); // 4..8 blocks of log
+        int spireFences = 1 + random.nextInt(3); // 1..3 blocks of bare fence treetop spire
+        if (baseY + trunkHeight + spireFences + 2 >= MAX_BUILD_Y) return;
+
+        for (int dy = 0; dy < trunkHeight + spireFences; dy++) {
+            if (ctx.isBlockedZone(x, baseY + dy, z)) return;
+            BlockState cur = getWorldFast(ctx.level, x, baseY + dy, z);
+            if (!cur.isAir() && !isReplaceableGroundCover(cur)) return;
+        }
+
+        // Trunk logs
+        for (int dy = 0; dy < trunkHeight; dy++) {
+            writeSafe(ctx, x, baseY + dy, z, Blocks.SPRUCE_LOG.defaultBlockState());
+        }
+        // Bare withered treetop spire
+        for (int f = 0; f < spireFences; f++) {
+            writeSafe(ctx, x, baseY + trunkHeight + f, z, Blocks.SPRUCE_FENCE.defaultBlockState());
+        }
+
+        // Withered horizontal branch stubs & fence twigs near the upper half of the trunk
+        Direction[] dirs = {Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST};
+        for (int dy = Math.max(2, trunkHeight - 4); dy < trunkHeight; dy++) {
+            for (Direction dir : dirs) {
+                if (random.nextFloat() < 0.42F) {
+                    int bx = x + dir.getStepX();
+                    int bz = z + dir.getStepZ();
+                    int by = baseY + dy;
+                    if (ctx.isBlockedZone(bx, by, bz)) continue;
+                    BlockState existing = getWorldFast(ctx.level, bx, by, bz);
+                    if (!existing.isAir() && !isReplaceableGroundCover(existing)) continue;
+
+                    if (dy < trunkHeight - 1 && random.nextFloat() < 0.45F) {
+                        BlockState limb = Blocks.SPRUCE_LOG.defaultBlockState()
+                                .setValue(RotatedPillarBlock.AXIS, dir.getAxis());
+                        writeSafe(ctx, bx, by, bz, limb);
+                        placeSnowOnTopIfAir(ctx, bx, by + 1, bz, 1);
+                        // Optional outer dead twig tip
+                        int tx = bx + dir.getStepX();
+                        int tz = bz + dir.getStepZ();
+                        if (random.nextBoolean() && isAirOrSnowCover(ctx, tx, by, tz)) {
+                            writeConnectedFence(ctx, tx, by, tz, Blocks.SPRUCE_FENCE, dir.getOpposite());
+                        }
+                    } else {
+                        writeConnectedFence(ctx, bx, by, bz, Blocks.SPRUCE_FENCE, dir.getOpposite());
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Vanilla-style gnarled forked withered tree (分叉枯树与枯萎树梢): crooked dark-oak or oak trunk
+     * splitting into 2–4 bare reaching wooden limbs tipped with skeletal fence twigs and snow layers.
+     */
+    private static void placeWitheredForkedTree(TreeGrowContext ctx, int x, int baseY, int z, RandomSource random) {
+        if (!isTreeGround(getWorldFast(ctx.level, x, baseY - 1, z).getBlock())) return;
+        boolean darkWood = random.nextFloat() < 0.65F;
+        Block logBlock = darkWood ? Blocks.DARK_OAK_LOG : Blocks.OAK_LOG;
+        Block fenceBlock = darkWood ? Blocks.DARK_OAK_FENCE : Blocks.SPRUCE_FENCE;
+
+        int stemHeight = 3 + random.nextInt(3); // 3..5
+        if (baseY + stemHeight + 6 >= MAX_BUILD_Y) return;
+        for (int dy = 0; dy <= stemHeight + 3; dy++) {
+            if (ctx.isBlockedZone(x, baseY + dy, z)) return;
+            BlockState cur = getWorldFast(ctx.level, x, baseY + dy, z);
+            if (!cur.isAir() && !isReplaceableGroundCover(cur)) return;
+        }
+
+        for (int dy = 0; dy < stemHeight; dy++) {
+            writeSafe(ctx, x, baseY + dy, z, logBlock.defaultBlockState());
+        }
+
+        // Fork 2..3 bare skeletal limbs reaching outward & upward into the cold sky
+        Direction[] horizontal = {Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST};
+        int startIdx = random.nextInt(4);
+        int branchCount = 2 + random.nextInt(2);
+        for (int b = 0; b < branchCount; b++) {
+            Direction dir = horizontal[(startIdx + b + (b == 2 ? 1 : 0)) & 3];
+            Direction sideDrift = dir.getClockWise();
+            int cx = x;
+            int cy = baseY + stemHeight - 1;
+            int cz = z;
+            int limbSteps = 2 + random.nextInt(2); // 2..3 steps
+            for (int step = 0; step < limbSteps; step++) {
+                cx += dir.getStepX();
+                cz += dir.getStepZ();
+                if (step == 1 && random.nextFloat() < 0.35F) {
+                    cx += sideDrift.getStepX();
+                    cz += sideDrift.getStepZ();
+                }
+                cy += 1;
+                if (!isAirOrSnowCover(ctx, cx, cy, cz)) break;
+                BlockState limbLog = logBlock.defaultBlockState()
+                        .setValue(RotatedPillarBlock.AXIS, step == limbSteps - 1 ? Direction.Axis.Y : dir.getAxis());
+                writeSafe(ctx, cx, cy, cz, limbLog);
+                if (step < limbSteps - 1) {
+                    placeSnowOnTopIfAir(ctx, cx, cy + 1, cz, 1);
+                } else {
+                    // Bare withered twig spire at the very tip of the treetop!
+                    if (isAirOrSnowCover(ctx, cx, cy + 1, cz)) {
+                        writeSafe(ctx, cx, cy + 1, cz, fenceBlock.defaultBlockState());
+                    } else {
+                        placeSnowOnTopIfAir(ctx, cx, cy + 1, cz, 1);
+                    }
+                    // Side fork twig
+                    int fx = cx + dir.getStepX();
+                    int fz = cz + dir.getStepZ();
+                    if (random.nextBoolean() && isAirOrSnowCover(ctx, fx, cy, fz)) {
+                        writeConnectedFence(ctx, fx, cy, fz, fenceBlock, dir.getOpposite());
+                    }
+                }
+            }
+        }
+        placeSnowOnTopIfAir(ctx, x, baseY + stemHeight, z, 1);
+    }
+
+    /** Broken dead tree stump + snow-drifted fallen trunk (Vanilla fallen-tree motif). */
+    private static void placeFallenFrozenLogAndStump(TreeGrowContext ctx, int x, int baseY, int z, RandomSource random) {
+        if (!isTreeGround(getWorldFast(ctx.level, x, baseY - 1, z).getBlock())) return;
+        int stumpH = 1 + random.nextInt(2);
+        for (int dy = 0; dy < stumpH; dy++) {
+            if (!isAirOrSnowCover(ctx, x, baseY + dy, z)) return;
+        }
+        for (int dy = 0; dy < stumpH; dy++) {
+            writeSafe(ctx, x, baseY + dy, z, Blocks.SPRUCE_LOG.defaultBlockState());
+        }
+        placeSnowOnTopIfAir(ctx, x, baseY + stumpH, z, 2);
+
+        Direction fallDir = Direction.Plane.HORIZONTAL.getRandomDirection(random);
+        BlockState horizontalLog = Blocks.SPRUCE_LOG.defaultBlockState()
+                .setValue(RotatedPillarBlock.AXIS, fallDir.getAxis());
+        int len = 3 + random.nextInt(2);
+        for (int step = 2; step < 2 + len; step++) {
+            int lx = x + fallDir.getStepX() * step;
+            int lz = z + fallDir.getStepZ() * step;
+            if (ctx.isBlockedZone(lx, baseY, lz)) break;
+            // Settle onto actual terrain height at (lx, lz)
+            int localY = baseY;
+            while (localY > baseY - 3 && isAirOrSnowCover(ctx, lx, localY - 1, lz)) {
+                localY--;
+            }
+            if (!isTreeGround(getWorldFast(ctx.level, lx, localY - 1, lz).getBlock())) break;
+            if (!isAirOrSnowCover(ctx, lx, localY, lz)) break;
+            writeSafe(ctx, lx, localY, lz, horizontalLog);
+            placeSnowOnTopIfAir(ctx, lx, localY + 1, lz, 1 + random.nextInt(2));
+        }
+    }
+
+    /**
+     * Vanilla-inspired tapering glacial ice spike / serac ({@code PACKED_ICE} + {@code BLUE_ICE})
+     * rising out of glacier ice fields and frozen lakeshores.
+     */
+    private static void placeGlacialIceSpike(
+            TreeGrowContext ctx,
+            int x,
+            int groundY,
+            int z,
+            double variant,
+            RandomSource random
+    ) {
+        int height = variant > 0.80 ? (10 + random.nextInt(5)) : (5 + random.nextInt(5)); // 5..14 blocks
+        if (groundY + height + 2 >= MAX_BUILD_Y) return;
+        int leanDirX = random.nextFloat() < 0.35F ? (random.nextBoolean() ? 1 : -1) : 0;
+        int leanDirZ = (leanDirX == 0 && random.nextFloat() < 0.35F) ? (random.nextBoolean() ? 1 : -1) : 0;
+
+        // Verify centerline clearance first
+        for (int dy = 1; dy <= height; dy++) {
+            int sx = x + (dy * leanDirX) / 5;
+            int sz = z + (dy * leanDirZ) / 5;
+            if (ctx.isBlockedZone(sx, groundY + dy, sz)) return;
+        }
+
+        for (int dy = -1; dy <= height; dy++) {
+            double progress = Math.max(0.0, dy) / (double) height;
+            int cx = x + (Math.max(0, dy) * leanDirX) / 5;
+            int cz = z + (Math.max(0, dy) * leanDirZ) / 5;
+            int radius = progress < 0.25 ? 2 : (progress < 0.68 ? 1 : 0);
+
+            for (int dx = -radius; dx <= radius; dx++) {
+                for (int dz = -radius; dz <= radius; dz++) {
+                    if (radius == 2 && Math.abs(dx) == 2 && Math.abs(dz) == 2) continue;
+                    if (radius == 2 && (Math.abs(dx) + Math.abs(dz) >= 3) && progress > 0.12) continue;
+                    if (radius == 1 && Math.abs(dx) == 1 && Math.abs(dz) == 1 && progress > 0.46) continue;
+
+                    int px = cx + dx;
+                    int py = groundY + dy;
+                    int pz = cz + dz;
+                    if (ctx.isBlockedZone(px, py, pz)) continue;
+                    BlockState existing = getWorldFast(ctx.level, px, py, pz);
+                    if (existing.is(BlockTags.LOGS) || existing.is(BlockTags.LEAVES)) continue;
+                    if (dy >= 1 && !existing.isAir() && !isReplaceableGroundCover(existing)
+                            && !existing.is(Blocks.SNOW_BLOCK) && !existing.is(Blocks.PACKED_ICE)) {
+                        continue;
+                    }
+
+                    boolean coreBlue = (dx == 0 && dz == 0 && progress < 0.55) || (dy <= 1 && ((dx + dz) & 1) == 0);
+                    Block ice = coreBlue ? Blocks.BLUE_ICE
+                            : (dy == height ? Blocks.ICE : Blocks.PACKED_ICE);
+                    writeSafe(ctx, px, py, pz, ice.defaultBlockState());
+
+                    // Snow collar banking around the lower base of the ice spike
+                    if (dy == 0 && radius >= 1 && (Math.abs(dx) == radius || Math.abs(dz) == radius)) {
+                        placeSnowOnTopIfAir(ctx, px, py + 1, pz, 2);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Small snow-buried ruined stone-brick house corner + broken chimney scattered in the open wasteland
+     * to complement the larger {@code .nbt} ruined buildings.
+     */
+    private static void placeSnowBuriedWallRuin(TreeGrowContext ctx, int x, int groundY, int z, RandomSource random) {
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dz = -2; dz <= 2; dz++) {
+                if (ctx.isBlockedZone(x + dx, groundY + 1, z + dz)) return;
+            }
+        }
+
+        // L-shaped broken stone-brick & cobblestone wall (height jaggedly decaying from 3 down to 1)
+        int[][] wallPlan = {
+                {-2, -1, 3}, {-1, -1, 2}, {0, -1, 2}, {1, -1, 1},
+                {-2, 0, 2}, {-2, 1, 1}, {-2, -2, 4} // (-2, -2) is the lone standing broken chimney stack!
+        };
+        for (int[] cell : wallPlan) {
+            int wx = x + cell[0];
+            int wz = z + cell[1];
+            int wallH = cell[2];
+            // Seat foundation 1 block into ground so no corner ever floats on a 1-block slope
+            for (int dy = -1; dy <= wallH; dy++) {
+                int wy = groundY + dy;
+                if (ctx.isBlockedZone(wx, wy, wz)) continue;
+                Block mat = (dy <= 0) ? Blocks.COBBLESTONE
+                        : (random.nextFloat() < 0.45F ? Blocks.CRACKED_STONE_BRICKS
+                        : (random.nextFloat() < 0.25F ? Blocks.COBBLESTONE : Blocks.STONE_BRICKS));
+                writeSafe(ctx, wx, wy, wz, mat.defaultBlockState());
+            }
+            placeSnowOnTopIfAir(ctx, wx, groundY + wallH + 1, wz, 1 + random.nextInt(2));
+        }
+
+        // Collapsed timber rafter & snowdrift banked inside the ruined corner
+        if (isAirOrSnowCover(ctx, x - 1, groundY + 1, z)) {
+            writeSafe(ctx, x - 1, groundY + 1, z, Blocks.SNOW_BLOCK.defaultBlockState());
+            placeSnowOnTopIfAir(ctx, x - 1, groundY + 2, z, 2);
+        }
+        if (isAirOrSnowCover(ctx, x, groundY + 1, z)) {
+            writeSafe(ctx, x, groundY + 1, z,
+                    Blocks.SPRUCE_LOG.defaultBlockState().setValue(RotatedPillarBlock.AXIS, Direction.Axis.X));
+            placeSnowOnTopIfAir(ctx, x, groundY + 2, z, 1);
+        }
+    }
+
+    private static void placeFrostedGlacialBoulder(
+            TreeGrowContext ctx,
+            int x,
+            int groundY,
+            int z,
+            double variant
+    ) {
+        int r = variant > 0.94 ? 2 : 1;
+        for (int dx = -r; dx <= r; dx++) {
+            for (int dz = -r; dz <= r; dz++) {
+                for (int dy = 0; dy <= r; dy++) {
+                    if (dx * dx + dz * dz + dy * dy > r * r + 1) continue;
+                    int px = x + dx, py = groundY + dy, pz = z + dz;
+                    if (ctx.isBlockedZone(px, py, pz)) continue;
+                    BlockState existing = getWorldFast(ctx.level, px, py, pz);
+                    if (existing.is(BlockTags.LOGS) || existing.is(BlockTags.LEAVES)) continue;
+                    Block rock = ((dx + dz + dy) & 3) == 0 ? Blocks.PACKED_ICE
+                            : (((dx + dz) & 1) == 0 ? Blocks.ANDESITE : Blocks.COBBLESTONE);
+                    writeSafe(ctx, px, py, pz, rock.defaultBlockState());
+                }
+            }
+        }
+        for (int dx = -r; dx <= r; dx++) {
+            for (int dz = -r; dz <= r; dz++) {
+                int topY = groundY + r;
+                while (topY >= groundY && isAirOrSnowCover(ctx, x + dx, topY, z + dz)) {
+                    topY--;
+                }
+                if (topY >= groundY) {
+                    placeSnowOnTopIfAir(ctx, x + dx, topY + 1, z + dz, 2);
+                }
+            }
+        }
+    }
+
+    private static void writeConnectedFence(TreeGrowContext ctx, int x, int y, int z, Block fenceBlock, Direction attachTo) {
+        BlockState state = fenceBlock.defaultBlockState();
+        state = switch (attachTo) {
+            case NORTH -> state.setValue(FenceBlock.NORTH, true);
+            case SOUTH -> state.setValue(FenceBlock.SOUTH, true);
+            case EAST -> state.setValue(FenceBlock.EAST, true);
+            case WEST -> state.setValue(FenceBlock.WEST, true);
+            default -> state;
+        };
+        writeSafe(ctx, x, y, z, state);
+    }
+
+    private static boolean isAirOrSnowCover(TreeGrowContext ctx, int x, int y, int z) {
+        if (ctx.isBlockedZone(x, y, z)) return false;
+        BlockState state = getWorldFast(ctx.level, x, y, z);
+        return state.isAir() || isReplaceableGroundCover(state);
+    }
+
+    private static void placeSnowOnTopIfAir(TreeGrowContext ctx, int x, int y, int z, int layers) {
+        if (ctx.isBlockedZone(x, y, z)) return;
+        if (getWorldFast(ctx.level, x, y, z).isAir()) {
+            writeSafe(ctx, x, y, z, SNOW_LAYERS[Mth.clamp(layers, 1, 4)]);
+        }
+    }
+
+    private static void writeSafe(TreeGrowContext ctx, int x, int y, int z, BlockState state) {
+        if (ctx.isBlockedZone(x, y, z)) return;
+        setFast(ctx.level.getChunk(x >> 4, z >> 4), x & 15, y, z & 15, state);
     }
 
     private record TreeGrowContext(
@@ -1144,11 +1518,9 @@ public final class SceneryTerrainBuilder {
     }
 
     /**
-     * Stages a single vanilla {@link TreeConfiguration} growth attempt into memory, acting as its
-     * {@link LevelSimulatedReader} and {@link LevelReader} (required by NeoForge's
-     * {@code TrunkPlacer.setDirtAt} hook) so vanilla {@code TrunkPlacer} and {@code FoliagePlacer}
-     * produce exact bonemealed-sapling geometry while respecting visible segment bounds, railway
-     * clearance, building footprints, and strict 6-face leaf connectivity with fast chunk-section writes.
+     * Stages a single vanilla {@link TreeConfiguration} growth attempt into memory, enforcing visible
+     * segment bounds, railway clearance, building footprints, and strict 6-face leaf connectivity,
+     * then blankets the entire conifer canopy in {@link Blocks#SNOW}.
      */
     private static final class TreePlan implements LevelSimulatedReader, LevelReader {
         private static final Direction[] FACES = Direction.values();
@@ -1330,7 +1702,6 @@ public final class SceneryTerrainBuilder {
             long originKey = origin.asLong();
             if (!wood.containsKey(originKey)) return false;
 
-            // Verify every log is 26-connected to the base trunk so no branch floats past a cliff wall.
             Long2ObjectOpenHashMap<BlockState> connectedWood = new Long2ObjectOpenHashMap<>(wood.size());
             LongArrayFIFOQueue woodQueue = new LongArrayFIFOQueue();
             connectedWood.put(originKey, wood.get(originKey));
@@ -1378,23 +1749,21 @@ public final class SceneryTerrainBuilder {
                     int nx = BlockPos.getX(next), ny = BlockPos.getY(next), nz = BlockPos.getZ(next);
                     if (ctx.isBlockedZone(nx, ny, nz)) continue;
                     BlockState existing = getWorldFast(ctx.level, nx, ny, nz);
-                    if (existing.isAir() || existing.is(Blocks.SNOW)) {
+                    if (existing.isAir() || isReplaceableGroundCover(existing)) {
                         canopy.put(next, leaf);
                         queue.enqueue(next);
                     } else if (existing.is(BlockTags.LEAVES)) {
-                        // Existing leaves are already face-connected to a trunk log in this segment;
-                        // preserve them while letting adjacent canopies blend cleanly.
                         queue.enqueue(next);
                     }
                 }
             }
-            if (canopy.size() < Math.max(10, planned / 2)) return false;
+            if (canopy.size() < Math.max(8, planned / 2)) return false;
 
             dirt.long2ObjectEntrySet().fastForEach(entry -> {
                 long p = entry.getLongKey();
                 Block existingGround = getWorldFast(ctx.level, BlockPos.getX(p), BlockPos.getY(p), BlockPos.getZ(p)).getBlock();
                 if (isTreeGround(existingGround)) {
-                    write(ctx.level, p, entry.getValue());
+                    write(ctx.level, p, Blocks.SNOW_BLOCK.defaultBlockState());
                 }
             });
             connectedWood.long2ObjectEntrySet().fastForEach(entry -> write(ctx.level, entry.getLongKey(), entry.getValue()));
@@ -1402,8 +1771,9 @@ public final class SceneryTerrainBuilder {
             if (snowy) {
                 for (long p : canopy.keySet()) {
                     long above = BlockPos.offset(p, Direction.UP);
-                    if (getWorldFast(ctx.level, BlockPos.getX(above), BlockPos.getY(above), BlockPos.getZ(above)).isAir()) {
-                        write(ctx.level, above, Blocks.SNOW.defaultBlockState());
+                    int ax = BlockPos.getX(above), ay = BlockPos.getY(above), az = BlockPos.getZ(above);
+                    if (!ctx.isBlockedZone(ax, ay, az) && getWorldFast(ctx.level, ax, ay, az).isAir()) {
+                        write(ctx.level, above, SNOW_LAYERS[1]);
                     }
                 }
             }
@@ -1416,84 +1786,25 @@ public final class SceneryTerrainBuilder {
         }
     }
 
-    private static void growVanillaSaplingTree(
+    private static void growSnowyVanillaConifer(
             TreeGrowContext ctx,
             int x,
             int baseY,
             int z,
-            SeamlessTerrainField.ColumnSample col,
             double variant,
-            int margin,
             RandomSource random
     ) {
         if (!isTreeGround(getWorldFast(ctx.level, x, baseY - 1, z).getBlock())) {
             return;
         }
-
         BlockPos origin = new BlockPos(x, baseY, z);
-        ResourceKey<ConfiguredFeature<?, ?>> primary;
-        @Nullable ResourceKey<ConfiguredFeature<?, ?>> fallback = null;
-        boolean snowyConifer = false;
-
-        switch (col.biome()) {
-            case CHERRY_GROVE -> primary = TreeFeatures.CHERRY;
-            case ALPINE_SNOW -> {
-                primary = TreeFeatures.SPRUCE;
-                snowyConifer = col.snowiness() > 0.45;
-            }
-            case OLD_GROWTH_TAIGA -> {
-                snowyConifer = col.snowiness() > 0.45;
-                if (variant < 0.22 && margin >= 5 && isFlatTwoByTwoSoil(ctx.level, x, baseY - 1, z)) {
-                    primary = random.nextBoolean() ? TreeFeatures.MEGA_SPRUCE : TreeFeatures.MEGA_PINE;
-                    fallback = TreeFeatures.SPRUCE;
-                } else {
-                    primary = TreeFeatures.SPRUCE;
-                }
-            }
-            case FJORD_LAKE -> {
-                if (variant < 0.72) {
-                    primary = TreeFeatures.SPRUCE;
-                    snowyConifer = col.snowiness() > 0.45;
-                } else {
-                    // Matches TreeGrower.OAK (10% Fancy Oak, 90% Oak)
-                    if (random.nextFloat() < 0.1F && margin >= 5) {
-                        primary = TreeFeatures.FANCY_OAK;
-                        fallback = TreeFeatures.OAK;
-                    } else {
-                        primary = TreeFeatures.OAK;
-                    }
-                }
-            }
-            case MEADOW_PLAINS -> {
-                if (variant > 0.55) {
-                    primary = TreeFeatures.BIRCH;
-                } else if (random.nextFloat() < 0.1F && margin >= 5) {
-                    primary = TreeFeatures.FANCY_OAK;
-                    fallback = TreeFeatures.OAK;
-                } else {
-                    primary = TreeFeatures.OAK;
-                }
-            }
-            case WATERFALL_GORGE -> {
-                if (variant < 0.60) {
-                    primary = TreeFeatures.AZALEA_TREE;
-                    fallback = TreeFeatures.OAK;
-                } else if (random.nextFloat() < 0.1F && margin >= 5) {
-                    primary = TreeFeatures.FANCY_OAK;
-                    fallback = TreeFeatures.OAK;
-                } else {
-                    primary = TreeFeatures.OAK;
-                }
-            }
-            default -> primary = TreeFeatures.OAK;
-        }
-
-        if (!tryGrowConfiguredTree(ctx, primary, origin, random, snowyConifer) && fallback != null) {
-            tryGrowConfiguredTree(ctx, fallback, origin, random, snowyConifer);
+        // Pine has a tall bare trunk with a high sparse crown (very wintry & open sightlines!); mix with Spruce
+        ResourceKey<ConfiguredFeature<?, ?>> primary = variant > 0.88 ? TreeFeatures.PINE : TreeFeatures.SPRUCE;
+        if (!tryGrowConfiguredTree(ctx, primary, origin, random, true) && primary != TreeFeatures.SPRUCE) {
+            tryGrowConfiguredTree(ctx, TreeFeatures.SPRUCE, origin, random, true);
         }
     }
 
-    /** Runs vanilla {@code TreeFeature.doPlace} against a staged {@link TreePlan}. */
     private static boolean tryGrowConfiguredTree(
             TreeGrowContext ctx,
             ResourceKey<ConfiguredFeature<?, ?>> featureKey,
@@ -1574,107 +1885,28 @@ public final class SceneryTerrainBuilder {
     }
 
     private static boolean isTreeGround(Block ground) {
-        return ground == Blocks.GRASS_BLOCK
+        return ground == Blocks.SNOW_BLOCK
+                || ground == Blocks.POWDER_SNOW
+                || ground == Blocks.COARSE_DIRT
                 || ground == Blocks.DIRT
                 || ground == Blocks.PODZOL
-                || ground == Blocks.COARSE_DIRT
-                || ground == Blocks.SNOW_BLOCK
-                || ground == Blocks.MOSS_BLOCK
-                || ground == Blocks.ROOTED_DIRT;
-    }
-
-    private static boolean isFlatTwoByTwoSoil(ServerLevel level, int x, int groundY, int z) {
-        for (int dx = 0; dx <= 1; dx++) {
-            for (int dz = 0; dz <= 1; dz++) {
-                if (!isTreeGround(getWorldFast(level, x + dx, groundY, z + dz).getBlock())) {
-                    return false;
-                }
-                BlockState above = getWorldFast(level, x + dx, groundY + 1, z + dz);
-                if (!above.isAir() && !isReplaceableGroundCover(above)) {
-                    return false;
-                }
-            }
-        }
-        return true;
+                || ground == Blocks.GRAVEL
+                || ground == Blocks.STONE
+                || ground == Blocks.CALCITE
+                || ground == Blocks.PACKED_ICE;
     }
 
     private static boolean isReplaceableGroundCover(BlockState state) {
         return state.is(Blocks.SNOW)
-                || state.is(Blocks.PINK_PETALS)
-                || state.is(Blocks.MOSS_CARPET)
+                || state.is(Blocks.DEAD_BUSH)
                 || state.is(Blocks.SHORT_GRASS)
-                || state.is(Blocks.FERN)
-                || state.is(Blocks.RED_MUSHROOM)
-                || state.is(Blocks.SWEET_BERRY_BUSH)
-                || state.is(Blocks.AZALEA)
-                || state.is(Blocks.FLOWERING_AZALEA)
-                || state.is(BlockTags.SMALL_FLOWERS);
-    }
-
-    private static void placeMossyBoulderFast(
-            ServerLevel level,
-            int x,
-            int groundY,
-            int z,
-            int minSegX,
-            int maxSegX,
-            double variant
-    ) {
-        int r = variant > 0.5 ? 2 : 1;
-        for (int dx = -r; dx <= r; dx++) {
-            for (int dz = -r; dz <= r; dz++) {
-                for (int dy = 0; dy <= r; dy++) {
-                    if (dx * dx + dz * dz + dy * dy > r * r + 1) continue;
-                    Block rock = ((dx + dz + dy) & 1) == 0 ? Blocks.MOSSY_COBBLESTONE : Blocks.ANDESITE;
-                    setWorldBounded(level, x + dx, groundY + dy, z + dz, minSegX, maxSegX, rock.defaultBlockState());
-                }
-            }
-        }
-        if (getWorldFast(level, x, groundY + r + 1, z).isAir()) {
-            setWorldBounded(level, x, groundY + r + 1, z, minSegX, maxSegX, Blocks.MOSS_CARPET.defaultBlockState());
-        }
-    }
-
-    private static void placeMeadowHaystackFast(
-            ServerLevel level,
-            int x,
-            int baseY,
-            int z,
-            int minSegX,
-            int maxSegX
-    ) {
-        BlockState hayY = Blocks.HAY_BLOCK.defaultBlockState();
-        BlockState hayX = Blocks.HAY_BLOCK.defaultBlockState().setValue(RotatedPillarBlock.AXIS, Direction.Axis.X);
-        setWorldBounded(level, x, baseY, z, minSegX, maxSegX, hayY);
-        setWorldBounded(level, x + 1, baseY, z, minSegX, maxSegX, hayX);
-        setWorldBounded(level, x, baseY, z + 1, minSegX, maxSegX, hayY);
-        setWorldBounded(level, x, baseY + 1, z, minSegX, maxSegX, hayY);
+                || state.is(Blocks.FERN);
     }
 
     public record PlacedSiteMask(int minX, int minZ, int maxX, int maxZ) {
         public boolean containsXZ(int x, int z, int margin) {
             return x >= minX - margin && x <= maxX + margin && z >= minZ - margin && z <= maxZ + margin;
         }
-    }
-
-    private static void setWorldBounded(
-            ServerLevel level,
-            int worldX,
-            int worldY,
-            int worldZ,
-            int minSegX,
-            int maxSegX,
-            BlockState state
-    ) {
-        if (worldX < minSegX || worldX > maxSegX) return;
-        int minZ = -ScenerySegmentKind.HALF_CHUNKS_Z * 16;
-        int maxZ = (ScenerySegmentKind.HALF_CHUNKS_Z + 1) * 16 - 1;
-        if (worldZ < minZ || worldZ > maxZ) return;
-        LevelChunk chunk = level.getChunk(worldX >> 4, worldZ >> 4);
-        // A later boulder or haystack must not cut through a previously connected canopy.
-        BlockState existing = chunk.getBlockState(new BlockPos(worldX, worldY, worldZ));
-        if (existing.is(BlockTags.LOGS) || existing.is(BlockTags.LEAVES)) return;
-        setFast(chunk, worldX & 15, worldY, worldZ & 15, state);
     }
 
     private static BlockState getWorldFast(ServerLevel level, int worldX, int worldY, int worldZ) {
@@ -1700,6 +1932,10 @@ public final class SceneryTerrainBuilder {
         }
         int sectionIndex = chunk.getSectionIndex(worldY);
         LevelChunkSection section = chunk.getSection(sectionIndex);
-        section.setBlockState(lx & 15, worldY & 15, lz & 15, state, false);
+        section.setBlockState(lx & 15, worldY & 15, worldZOrLocal(lz), state, false);
+    }
+
+    private static int worldZOrLocal(int lz) {
+        return lz & 15;
     }
 }
