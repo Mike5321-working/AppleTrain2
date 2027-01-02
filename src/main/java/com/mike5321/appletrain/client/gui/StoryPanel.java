@@ -3,6 +3,7 @@ package com.mike5321.appletrain.client.gui;
 import com.mike5321.appletrain.client.state.ClientStateCache;
 import com.mike5321.appletrain.state.ModAttachments;
 import net.minecraft.ChatFormatting;
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -124,6 +125,8 @@ public final class StoryPanel {
     private float renderAlpha = 1f;
     private @Nullable EditBox search;
     private final List<CompoundTag> matches = new ArrayList<>();
+    private String tradeGuideNotice = "";
+    private long tradeGuideUntil;
 
     public StoryPanel() {
         selectDefaultTab(false, false);
@@ -281,9 +284,29 @@ public final class StoryPanel {
             for (int i = 0; i < count; i++) {
                 int row = i / 2;
                 String key = scene.getString("cmd" + i);
+                boolean isP2pTrade = scene.getBoolean("trade" + i);
+                String label = scene.getString("label" + i);
                 int w = span / 2 - 2;
-                addWidget.accept(actionButton(left + i % 2 * (w + 4), bottom - 46 + row * 24, w,
-                        scene.getString("label" + i), true, () -> send("act " + key)));
+                if (isP2pTrade) {
+                    String peerJob = scene.getString("tradePeer" + i);
+                    String tradeTitle = scene.getString("tradeTitle" + i);
+                    String holdKey = ClientStateCache.REVIVE_KEY.getTranslatedKeyMessage().getString();
+                    String guideLabel = label + "（长按" + holdKey + "）";
+                    addWidget.accept(actionButton(left + i % 2 * (w + 4), bottom - 46 + row * 24, w,
+                            guideLabel, true, () -> {
+                                String targetJob = peerJob.isBlank() ? "交易对象" : peerJob;
+                                String itemTitle = tradeTitle.isBlank() ? label : tradeTitle;
+                                tradeGuideNotice = "「" + itemTitle + "」为面对面交易：请走近「" + targetJob
+                                        + "」，对准后长按 [" + holdKey + "] 选择「交易」发起与签收。";
+                                tradeGuideUntil = Util.getMillis() + 5500L;
+                                if (minecraft != null && minecraft.player != null) {
+                                    minecraft.player.displayClientMessage(Component.literal("§6白榆交易 · §r" + tradeGuideNotice), false);
+                                }
+                            }));
+                } else {
+                    addWidget.accept(actionButton(left + i % 2 * (w + 4), bottom - 46 + row * 24, w,
+                            label, true, () -> send("act " + key)));
+                }
             }
             if (count <= 2) {
                 choice(addWidget, 0, target.isEmpty() ? "对准乘客后重开卡片" : "见证 · " + target, "meet " + target, target.isEmpty());
@@ -443,7 +466,18 @@ public final class StoryPanel {
                 y = optionalLine(g, y, scene.getString("readers"), white(.74f * renderAlpha));
                 if (scene.contains("meetings")) y = optionalLine(g, y, "会面　" + scene.getString("meetings"), white(.80f * renderAlpha));
                 if (scene.getInt("count") > 0 && !wallet.contains("bill") && scene.contains("history")) {
-                    y = optionalLine(g, y, "普通选项提交即锁定。◇ 先看单据，确认成交才生效。", white(.66f * renderAlpha));
+                    boolean hasP2pTrade = false;
+                    for (int i = 0; i < scene.getInt("count"); i++) {
+                        if (scene.getBoolean("trade" + i)) {
+                            hasP2pTrade = true;
+                            break;
+                        }
+                    }
+                    String hint = hasP2pTrade
+                            ? "含钱物的乘客交易请面对对方长按 [" + ClientStateCache.REVIVE_KEY.getTranslatedKeyMessage().getString()
+                                    + "] 选「交易」办理；柜台与纯物品项可在此开单。"
+                            : "普通选项提交即锁定。◇ 先看单据，确认成交才生效。";
+                    y = optionalLine(g, y, hint, white(.66f * renderAlpha));
                 }
             }
             optionalLine(g, y, scene.getString("cast"), white(.68f * renderAlpha));
@@ -469,13 +503,19 @@ public final class StoryPanel {
             }
         }
 
+        String banner = "";
         if ((tab == 5 || tab == 3) && !data.getBoolean("finished") && wallet.contains("warning")
                 && minecraft.level != null && minecraft.level.getGameTime() < wallet.getLong("warnUntil")) {
-            String warning = wallet.getString("warning");
-            int start = bottom - 49 - font.split(Component.literal(warning), span - 14).size() * 12;
+            banner = wallet.getString("warning");
+        } else if (tab == 3 && !data.getBoolean("finished") && !tradeGuideNotice.isEmpty()
+                && Util.getMillis() < tradeGuideUntil) {
+            banner = tradeGuideNotice;
+        }
+        if (!banner.isEmpty()) {
+            int start = bottom - 49 - font.split(Component.literal(banner), span - 14).size() * 12;
             g.fill(left, start - 3, left + span, bottom - 47, black(.76f * renderAlpha));
             g.fill(left, start - 3, left + 2, bottom - 47, tint(ALERT_RGB, renderAlpha));
-            line(g, start, warning, tint(ALERT_RGB, renderAlpha));
+            line(g, start, banner, tint(ALERT_RGB, renderAlpha));
         }
     }
 

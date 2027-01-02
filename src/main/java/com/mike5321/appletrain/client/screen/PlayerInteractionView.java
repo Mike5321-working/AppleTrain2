@@ -28,11 +28,14 @@ final class PlayerInteractionView {
     private static final int PANEL_WIDTH = 220;
     private static final int HEADER_Y = 48;
     private static final int LIST_TOP = 114;
+    private static final int LIST_TOP_COMPACT = 108;
     private static final int ROW_STEP = 34;
+    private static final int ROW_STEP_COMPACT = 27;
     private static final int RAIL_X = 9;
     private static final int LABEL_X = 24;
-    private static final int DETAIL_Y = 254;
+    private static final int DETAIL_Y = 256;
     private static final int FOOTER_Y = 326;
+    private static final int ALERT_RGB = 0xF5DEC0;
 
     private final InteractionMotion motion;
     private final Font font = Minecraft.getInstance().font;
@@ -43,6 +46,14 @@ final class PlayerInteractionView {
 
     PlayerInteractionView(InteractionMotion motion) {
         this.motion = motion;
+    }
+
+    private static int listTop(int count) {
+        return count > 4 ? LIST_TOP_COMPACT : LIST_TOP;
+    }
+
+    private static int rowStep(int count) {
+        return count > 4 ? ROW_STEP_COMPACT : ROW_STEP;
     }
 
     // Vanilla's nearest sampling drops entire strokes of Chinese glyphs at fractional scales.
@@ -68,9 +79,9 @@ final class PlayerInteractionView {
         double localX = mouseX / scale - panelX;
         double localY = (mouseY - y0) / scale;
         if (localX < -10 || localX > PANEL_WIDTH + 10) return -1;
-        double relY = localY - (LIST_TOP - 4);
+        double relY = localY - (listTop(count) - 4);
         if (relY < 0) return -1;
-        int index = (int) Math.floor(relY / ROW_STEP);
+        int index = (int) Math.floor(relY / rowStep(count));
         return index >= 0 && index < count ? index : -1;
     }
 
@@ -82,7 +93,7 @@ final class PlayerInteractionView {
     }
 
     void render(GuiGraphics graphics, long time, boolean fromHold, Component headerTitle, Component targetLine,
-                @Nullable String badge, PlayerInteractionScreen.Action[] actions,
+                @Nullable String badge, PlayerInteractionScreen.Action[] actions, @Nullable String[] statusBadges,
                 Component detailHeader, Component controlsHint) {
         g = graphics;
         now = time;
@@ -91,7 +102,7 @@ final class PlayerInteractionView {
         leftBackdrop(fromHold ? Math.max(.45f * motion.fade(now, 240), motion.focus(now)) : motion.focus(now));
         filterText();
         try {
-            panel(fromHold, headerTitle, targetLine, badge, actions, detailHeader, controlsHint);
+            panel(fromHold, headerTitle, targetLine, badge, actions, statusBadges, detailHeader, controlsHint);
             g.flush();
         } finally {
             if (sampler != 0) GL33C.glBindSampler(0, originalSampler);
@@ -100,7 +111,8 @@ final class PlayerInteractionView {
     }
 
     private void panel(boolean fromHold, Component headerTitle, Component targetLine, @Nullable String badge,
-                       PlayerInteractionScreen.Action[] actions, Component detailHeader, Component controlsHint) {
+                       PlayerInteractionScreen.Action[] actions, @Nullable String[] statusBadges,
+                       Component detailHeader, Component controlsHint) {
         scale = Math.min(g.guiWidth() / 640f, g.guiHeight() / 360f);
         y0 = (g.guiHeight() - scale * 360f) / 2f;
 
@@ -123,8 +135,8 @@ final class PlayerInteractionView {
         g.pose().popPose();
 
         // Vertical railway action list
-        push(panelX, LIST_TOP, 1);
-        renderActionList(actions, listEnter * fade);
+        push(panelX, listTop(actions.length), 1);
+        renderActionList(actions, statusBadges, listEnter * fade);
         g.pose().popPose();
 
         // Action detail / feedback section
@@ -170,14 +182,15 @@ final class PlayerInteractionView {
         }
     }
 
-    private void renderActionList(PlayerInteractionScreen.Action[] actions, float a) {
+    private void renderActionList(PlayerInteractionScreen.Action[] actions, @Nullable String[] statusBadges, float a) {
         if (a <= .02f || actions.length == 0) return;
+        int step = rowStep(actions.length);
 
         // Draw segmented vertical rail between stops, echoing PassengerView's horizontal track segments.
         for (int i = 0; i < actions.length - 1; i++) {
             float segEnter = motion.enter(now, 120 + i * 38, 300);
-            int yStart = i * ROW_STEP + 18;
-            int fullLen = ROW_STEP - 12;
+            int yStart = i * step + 18;
+            int fullLen = Math.max(4, step - 12);
             int len = Math.round(fullLen * segEnter);
             line(RAIL_X, yStart, 1, len, .42f * a * segEnter);
         }
@@ -188,7 +201,7 @@ final class PlayerInteractionView {
             float rowAlpha = a * rowEnter;
             if (rowAlpha <= .02f) continue;
 
-            int nodeY = i * ROW_STEP + 12;
+            int nodeY = i * step + 12;
             float slide = -18f * (1f - rowEnter);
             float dist = Math.abs(motion.wheelSlot() - i);
             float focus = 1f - smoothRange(dist, 0f, .78f);
@@ -203,9 +216,25 @@ final class PlayerInteractionView {
                 g.pose().popPose();
             }
 
+            String statusBadge = statusBadges != null && i < statusBadges.length ? statusBadges[i] : null;
+            int badgeReserve = 38;
+            if (statusBadge != null && !statusBadge.isBlank()) {
+                float badgeScale = fit(statusBadge, .82f, 64);
+                int badgeW = Math.round(font.width(statusBadge) * badgeScale);
+                int badgeX = PANEL_WIDTH - 22 - badgeW + Math.round(slide * .5f);
+                badgeReserve = 28 + badgeW + 8;
+                int tintColor = (ALERT_RGB & 0xFFFFFF) | (Mth.clamp(Math.round(.95f * rowAlpha * 255f), 0, 255) << 24);
+                g.fill(badgeX - 4, nodeY - 5, badgeX + badgeW + 4, nodeY + 5,
+                        Mth.clamp(Math.round(.48f * rowAlpha * 255f), 0, 255) << 24);
+                g.fill(badgeX - 4, nodeY - 5, badgeX - 3, nodeY + 5, tintColor);
+                push(badgeX, nodeY - 3, badgeScale);
+                g.drawString(font, statusBadge, 0, 0, tintColor, false);
+                g.pose().popPose();
+            }
+
             float labelX = LABEL_X + slide + 6f * focus;
             String label = actions[i].label().getString();
-            float labelScale = fit(label, 1.12f, PANEL_WIDTH - LABEL_X - 38);
+            float labelScale = fit(label, 1.10f, Math.max(40, PANEL_WIDTH - LABEL_X - badgeReserve));
             float labelLight = Mth.lerp(focus, .68f, 1f);
             text(label, labelX, nodeY - 5, labelScale, labelLight * rowAlpha);
 
@@ -215,7 +244,7 @@ final class PlayerInteractionView {
                 line(Math.round(labelX), nodeY + 7, Math.round(underlineW * highlight), 1, .86f * rowAlpha);
             }
 
-            // Right-aligned stop number (01..04).
+            // Right-aligned stop number (01..05).
             String num = String.format("%02d", i + 1);
             float numLight = Mth.lerp(focus, .42f, .92f);
             right(num, PANEL_WIDTH + Math.round(slide * .5f), nodeY - 4, .84f, numLight * rowAlpha);
@@ -224,7 +253,7 @@ final class PlayerInteractionView {
         // Rolling spoked train wheel gliding along the vertical rail.
         float wheelAlpha = a * motion.enter(now, 95, 310);
         if (wheelAlpha > .02f) {
-            float wheelY = 12f + motion.wheelSlot() * ROW_STEP;
+            float wheelY = 12f + motion.wheelSlot() * step;
             push(RAIL_X, wheelY, 1);
             if (!ClientConfig.isScreenShakeDisabled()) {
                 g.pose().mulPose(Axis.ZP.rotationDegrees(motion.wheelAngle()));

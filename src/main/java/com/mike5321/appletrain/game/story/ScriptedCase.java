@@ -276,6 +276,41 @@ final class ScriptedCase implements PersonalTask {
         return p;
     }
 
+    record LockedTrade(String key, JourneyLedger.Rule rule, String label, String reason) {}
+
+    /**
+     * Returns P2P money trades on this player's current step that are not yet actionable,
+     * using only already-authorised status text so private answers are never disclosed.
+     */
+    List<LockedTrade> lockedP2pTrades(int id) {
+        Step s = next(id);
+        if (s == null) return List.of();
+        String wait = waiting(s);
+        String prefix = code + "_" + s.id + "_";
+        List<LockedTrade> out = new ArrayList<>();
+        for (int i = 0; i < s.choices.size(); i++) {
+            Option option = s.choices.get(i);
+            String key = prefix + (i + 1);
+            var rule = JourneyLedger.rule(key);
+            if (rule == null || !rule.isP2pTrade() || !includes(rule.peer())) continue;
+            if (absent.contains(rule.peer())) {
+                out.add(new LockedTrade(key, rule, option.label, job(rule.peer()) + "已缺席，相关交易暂停。"));
+                continue;
+            }
+            if (!wait.isEmpty()) {
+                out.add(new LockedTrade(key, rule, option.label, wait));
+                continue;
+            }
+            if (!allowed(id, option, false)) {
+                String reason = option.when.containsKey("witness") && !witnessed.contains(id) && allowed(id, option, true)
+                        ? witnessHint()
+                        : "前置条件尚未满足，请先按人物卡核对当前进度。";
+                out.add(new LockedTrade(key, rule, option.label, reason));
+            }
+        }
+        return out;
+    }
+
     private String label(Step step) { return step.choices.get(answers.get(step.id)-1).label; }
 
     @Override public String outcome(int id) {

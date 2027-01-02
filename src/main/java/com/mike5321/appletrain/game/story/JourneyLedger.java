@@ -27,6 +27,7 @@ final class JourneyLedger {
         int cost() { return cash + fee; }
         int otherCost() { return share - cash; }
         int origin() { return items > 0 ? actor : peer; }
+        boolean isP2pTrade() { return peer != 0 && (cash != 0 || fee != 0 || share != 0); }
     }
     private record Catalog(Map<String,Good> goods, Map<String,Rule> rules) {}
     private static final Catalog CATALOG = read();
@@ -279,14 +280,27 @@ final class JourneyLedger {
         return bills.values().stream().filter(b -> now >= b.expires).distinct().toList();
     }
     void close() { bills.clear(); }
-    private String summary(Bill b,int id) {
-        Rule r=b.rule;
-        boolean actor = r.actor == id;
+    String goodName(int origin) { return origin == 0 ? "" : good(origin).name; }
+    int coins(int id) { return accounts.get(id).coins; }
+    boolean holds(int id, int origin, int count) {
+        return origin == 0 || accounts.get(id).lots.getOrDefault(origin, 0) >= count;
+    }
+    String describeSummary(Rule r, boolean actor) {
         int n = actor ? r.items : -r.items;
         int cost = actor ? r.cost() : r.otherCost();
         String item = n==0 ? "" : (n>0 ? " · 交出" : " · 收入")+good(r.origin()).name+"×"+Math.abs(n);
         String money = cost==0 ? "" : (cost>0 ? " · 支付" : " · 收到")+Math.abs(cost)+" 枚";
         return r.title+item+money;
+    }
+    String describeTerms(Rule r, boolean actor) {
+        if (r.cash != 0) return (actor == (r.cash > 0) ? "你付给对方 " : "对方付给你 ") + Math.abs(r.cash)+" 枚";
+        if (r.fee + r.share < 0) return "柜台向"+(actor ? "你" : "对方")+"结转预付款 "+(-r.fee-r.share)+" 枚";
+        if (r.fee + r.share > 0) return "柜台代收 "+(r.fee+r.share)+" 枚" + (r.peer == 0 ? "" :
+                " · 你付 "+(actor ? r.fee : r.share)+" 枚，对方付 "+(actor ? r.share : r.fee)+" 枚");
+        return "仅交接物品，双方都无需付款";
+    }
+    private String summary(Bill b,int id) {
+        return describeSummary(b.rule, b.rule.actor == id);
     }
     CompoundTag view(int id) {
         var t = new CompoundTag();
@@ -307,16 +321,19 @@ final class JourneyLedger {
             Rule r=b.rule;
             boolean actor = r.actor == id;
             t.putString("bill",b.id.toString());
+            t.putString("title",r.title);
+            t.putBoolean("p2pTrade",r.isP2pTrade());
             t.putString("summary",summary(b,id));
             t.putBoolean("gift",b.gift());
+            t.putInt("items",actor ? r.items : -r.items);
+            if (r.items != 0) t.putString("itemName",good(r.origin()).name);
+            t.putInt("cost",actor ? r.cost() : r.otherCost());
+            t.putInt("cash",actor ? r.cash : -r.cash);
+            t.putInt("fee",actor ? r.fee : r.share);
+            t.putInt("share",actor ? r.share : r.fee);
+            if (!b.action.isEmpty()) t.putString("actionKey",b.action);
             t.putInt("after",a.coins - (actor ? r.cost() : r.otherCost()));
-            String terms;
-            if (r.cash != 0) terms = (actor == (r.cash > 0) ? "你付给对方" : "对方付给你") + Math.abs(r.cash)+" 枚";
-            else if (r.fee + r.share < 0) terms = "柜台向"+(actor ? "你" : "对方")+"结转预付款 "+(-r.fee-r.share)+" 枚";
-            else if (r.fee + r.share > 0) terms = "柜台代收 "+(r.fee+r.share)+" 枚" + (r.peer == 0 ? "" :
-                    " · 你付 "+(actor ? r.fee : r.share)+" 枚，对方付 "+(actor ? r.share : r.fee)+" 枚");
-            else terms = "仅交接物品，双方都无需付款";
-            t.putString("terms",terms);
+            t.putString("terms",describeTerms(r,actor));
             if (r.proof != 0 && actor) t.putString("proof",good(r.proof).name);
             t.putInt("other",actor ? r.peer : r.actor);
             t.putBoolean("waiting",actor && b.sent);

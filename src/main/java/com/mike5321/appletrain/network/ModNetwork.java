@@ -10,7 +10,7 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 /** Registers gameplay, train and state synchronization payloads on the same required protocol. */
 public final class ModNetwork {
-    public static final String PROTOCOL_VERSION = "10";
+    public static final String PROTOCOL_VERSION = "11";
 
     private ModNetwork() {
     }
@@ -98,6 +98,11 @@ public final class ModNetwork {
                 ShoveRequestC2SPayload.TYPE,
                 ShoveRequestC2SPayload.STREAM_CODEC,
                 ShoveRequestC2SPayload::handleServer
+        );
+        registrar.playToServer(
+                PlayerTradeActionPayload.TYPE,
+                PlayerTradeActionPayload.STREAM_CODEC,
+                PlayerTradeActionPayload::handleServer
         );
     }
 }

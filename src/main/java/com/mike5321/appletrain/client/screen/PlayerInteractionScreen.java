@@ -10,6 +10,8 @@ import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Player;
 import net.neoforged.neoforge.client.event.ViewportEvent;
@@ -27,8 +29,8 @@ public final class PlayerInteractionScreen extends Screen {
 
     private final Player target;
     private final boolean fromHold;
-    private final InteractionMotion motion = new InteractionMotion(Util.getMillis(), 0);
-    private final PlayerInteractionView view = new PlayerInteractionView(motion);
+    private final InteractionMotion motion;
+    private final PlayerInteractionView view;
     private int lastMouseX = Integer.MIN_VALUE;
     private int lastMouseY = Integer.MIN_VALUE;
 
@@ -40,6 +42,35 @@ public final class PlayerInteractionScreen extends Screen {
         super(Component.translatable(PREFIX + "title", target.getDisplayName()));
         this.target = target;
         this.fromHold = fromHold;
+        this.motion = new InteractionMotion(Util.getMillis(), initialSelection(target));
+        this.view = new PlayerInteractionView(motion);
+    }
+
+    private static int initialSelection(Player target) {
+        CompoundTag card = ClientStateCache.story;
+        if (card == null || card.getBoolean("finished") || !card.contains("wallet")) {
+            return 0;
+        }
+        String targetUuid = target.getStringUUID();
+        CompoundTag wallet = card.getCompound("wallet");
+        if (wallet.contains("bill") && targetUuid.equals(wallet.getString("partnerUuid"))) {
+            return wallet.getBoolean("gift") ? Action.TRANSFER.ordinal() : Action.TRADE.ordinal();
+        }
+        if (countTradesFor(wallet, "trades", targetUuid) > 0) {
+            return Action.TRADE.ordinal();
+        }
+        return 0;
+    }
+
+    static int countTradesFor(CompoundTag wallet, String listKey, String targetUuid) {
+        if (!wallet.contains(listKey, Tag.TAG_LIST)) return 0;
+        int count = 0;
+        for (Tag t : wallet.getList(listKey, Tag.TAG_COMPOUND)) {
+            if (targetUuid.equals(((CompoundTag) t).getString("peerUuid"))) {
+                count++;
+            }
+        }
+        return count;
     }
 
     public static boolean canInteract(Minecraft client, Player target) {
@@ -89,7 +120,7 @@ public final class PlayerInteractionScreen extends Screen {
                 ? super.getTitle() : HIDDEN_TITLE;
     }
 
-    private @Nullable String resolveBadge() {
+    static @Nullable String resolveBadge(Player target) {
         Player viewer = ClientStateCache.getLocalPlayer();
         GameState game = ClientStateCache.getGameState();
         if (viewer == null || !RoleNameRenderer.hasEnoughLight(viewer) || game == null || !game.isRunning()
@@ -98,6 +129,32 @@ public final class PlayerInteractionScreen extends Screen {
         }
         String badge = ClientStateCache.story.getCompound("badges").getString(target.getStringUUID());
         return badge.isBlank() ? null : badge;
+    }
+
+    private @Nullable String[] resolveStatusBadges() {
+        CompoundTag card = ClientStateCache.story;
+        if (card == null || card.getBoolean("finished") || !card.contains("wallet")) {
+            return null;
+        }
+        String[] badges = new String[ACTIONS.length];
+        String targetUuid = target.getStringUUID();
+        CompoundTag wallet = card.getCompound("wallet");
+        if (wallet.contains("bill") && targetUuid.equals(wallet.getString("partnerUuid"))) {
+            String tag = wallet.getBoolean("received") ? "待签" : wallet.getBoolean("waiting") ? "待对方" : "待确认";
+            if (wallet.getBoolean("gift")) {
+                badges[Action.TRANSFER.ordinal()] = tag;
+            } else {
+                badges[Action.TRADE.ordinal()] = tag;
+            }
+            return badges;
+        }
+        int unlocked = countTradesFor(wallet, "trades", targetUuid);
+        if (unlocked > 0) {
+            badges[Action.TRADE.ordinal()] = "可办 " + unlocked;
+        } else if (countTradesFor(wallet, "lockedTrades", targetUuid) > 0) {
+            badges[Action.TRADE.ordinal()] = "待条件";
+        }
+        return badges;
     }
 
     @Override
@@ -140,8 +197,25 @@ public final class PlayerInteractionScreen extends Screen {
             onClose();
             return;
         }
+        long now = Util.getMillis();
+        if (action == Action.TRADE || action == Action.TRANSFER) {
+            CompoundTag card = ClientStateCache.story;
+            if (card == null || !card.contains("wallet")) {
+                motion.showFeedback(now, Component.translatable(PREFIX + "no_ledger"));
+                return;
+            }
+            if (card.getBoolean("finished")) {
+                motion.showFeedback(now, Component.translatable(PREFIX + "finished"));
+                return;
+            }
+            PlayerTradeScreen.Mode mode = action == Action.TRANSFER
+                    ? PlayerTradeScreen.Mode.TRANSFER
+                    : PlayerTradeScreen.Mode.TRADE;
+            minecraft.setScreen(new PlayerTradeScreen(target, mode));
+            return;
+        }
         // Future actions use this screen's target, never the current crosshair hit.
-        motion.showFeedback(Util.getMillis(), Component.translatable(PREFIX + "unavailable", action.label));
+        motion.showFeedback(now, Component.translatable(PREFIX + "unavailable", action.label));
     }
 
     private void moveSelection(int delta) {
@@ -240,8 +314,8 @@ public final class PlayerInteractionScreen extends Screen {
         graphics.flush();
         renderBlurredBackground(partialTick);
         RenderSystem.enableDepthTest();
-        view.render(graphics, now, fromHold, HEADER_TITLE, getTitle(), resolveBadge(),
-                ACTIONS, DETAIL_HEADER, CONTROLS_HINT);
+        view.render(graphics, now, fromHold, HEADER_TITLE, getTitle(), resolveBadge(target),
+                ACTIONS, resolveStatusBadges(), DETAIL_HEADER, CONTROLS_HINT);
     }
 
     @Override
@@ -256,6 +330,7 @@ public final class PlayerInteractionScreen extends Screen {
     enum Action {
         GIFT("gift"),
         TRADE("trade"),
+        TRANSFER("transfer"),
         COMMISSION("commission"),
         VIEW("view");
 

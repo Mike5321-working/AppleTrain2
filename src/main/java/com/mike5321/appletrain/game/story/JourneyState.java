@@ -268,6 +268,10 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         for (Entry e : seats.values()) if (e.card.id() == id) return e;
         return null;
     }
+    private UUID uuidOf(int id) {
+        for (var seat : seats.entrySet()) if (seat.getValue().card.id() == id) return seat.getKey();
+        return null;
+    }
     private Entry contact(Entry self) {
         Entry other = find(self.card.friend());
         if (other != null) return other;
@@ -469,17 +473,89 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
             int other = wallet.getInt("other");
             if (wallet.contains("bill")) {
                 Entry otherEntry = other == 0 ? null : find(other);
+                UUID otherUuid = other == 0 ? null : uuidOf(other);
                 wallet.putString("partner",other == 0 ? "站务柜台" : otherEntry == null ? "同行乘客" : describe(otherEntry));
                 wallet.putString("party",other == 0 ? "站务柜台" : otherEntry == null ? "同行乘客" : otherEntry.card.job()+" "+otherEntry.player);
+                if (otherUuid != null) wallet.putString("partnerUuid", otherUuid.toString());
                 wallet.putBoolean("received",ledger.bill(c.id()).rule.actor()!=c.id());
             }
             wallet.remove("other");
-            tag.put("wallet",wallet);
             var scene = tag.getCompound("case");
+            var trades = new ListTag();
+            int coins = ledger.coins(c.id());
             for (int i=0;i<scene.getInt("count");i++) {
-                var r = JourneyLedger.rule(scene.getString("cmd"+i));
-                if (r != null) scene.putString("label"+i,"◇ "+scene.getString("label"+i));
+                String cmd = scene.getString("cmd"+i);
+                String rawLabel = scene.getString("label"+i);
+                var r = JourneyLedger.rule(cmd);
+                if (r != null) {
+                    scene.putString("label"+i,"◇ "+rawLabel);
+                    if (r.isP2pTrade()) {
+                        Entry peerEntry = find(r.peer());
+                        UUID peerUuid = uuidOf(r.peer());
+                        scene.putBoolean("trade"+i, true);
+                        scene.putString("tradePeer"+i, peerEntry == null ? "对方" : peerEntry.card.job());
+                        scene.putString("tradeTitle"+i, r.title());
+                        if (!concluded && peerEntry != null && peerUuid != null) {
+                            var entry = new CompoundTag();
+                            entry.putString("key", cmd);
+                            entry.putString("label", rawLabel);
+                            entry.putString("title", r.title());
+                            entry.putString("peerUuid", peerUuid.toString());
+                            entry.putString("peerJob", peerEntry.card.job());
+                            entry.putString("peerPlayer", peerEntry.player);
+                            entry.putString("peerName", peerEntry.card.job() + " " + peerEntry.player);
+                            entry.putInt("items", r.items());
+                            if (r.items() != 0) entry.putString("itemName", ledger.goodName(r.origin()));
+                            entry.putInt("cash", r.cash());
+                            entry.putInt("fee", r.fee());
+                            entry.putInt("share", r.share());
+                            entry.putInt("cost", r.cost());
+                            entry.putInt("otherCost", r.otherCost());
+                            entry.putInt("after", coins - r.cost());
+                            if (r.proof() != 0) entry.putString("proof", ledger.goodName(r.proof()));
+                            entry.putBoolean("hasProof", r.proof() == 0 || ledger.holds(c.id(), r.proof(), 1));
+                            entry.putBoolean("hasProp", r.items() <= 0 || (ledger.opened(c.id()) && ledger.holds(c.id(), r.origin(), Math.abs(r.items()))));
+                            entry.putString("terms", ledger.describeTerms(r, true));
+                            entry.putString("summary", ledger.describeSummary(r, true));
+                            entry.putBoolean("offline", offline.containsKey(r.peer()));
+                            trades.add(entry);
+                        }
+                    }
+                }
             }
+            if (!trades.isEmpty()) wallet.put("trades", trades);
+            if (!concluded && hasTask(e) && slot(e).task instanceof ScriptedCase script) {
+                var locked = new ListTag();
+                for (var lt : script.lockedP2pTrades(c.id())) {
+                    var r = lt.rule();
+                    Entry peerEntry = find(r.peer());
+                    UUID peerUuid = uuidOf(r.peer());
+                    if (peerEntry == null || peerUuid == null) continue;
+                    var entry = new CompoundTag();
+                    entry.putString("key", lt.key());
+                    entry.putString("label", lt.label());
+                    entry.putString("title", r.title());
+                    entry.putString("peerUuid", peerUuid.toString());
+                    entry.putString("peerJob", peerEntry.card.job());
+                    entry.putString("peerPlayer", peerEntry.player);
+                    entry.putString("peerName", peerEntry.card.job() + " " + peerEntry.player);
+                    entry.putInt("items", r.items());
+                    if (r.items() != 0) entry.putString("itemName", ledger.goodName(r.origin()));
+                    entry.putInt("cash", r.cash());
+                    entry.putInt("fee", r.fee());
+                    entry.putInt("share", r.share());
+                    entry.putInt("cost", r.cost());
+                    entry.putInt("otherCost", r.otherCost());
+                    if (r.proof() != 0) entry.putString("proof", ledger.goodName(r.proof()));
+                    entry.putString("terms", ledger.describeTerms(r, true));
+                    entry.putString("summary", ledger.describeSummary(r, true));
+                    entry.putString("reason", lt.reason());
+                    entry.putBoolean("offline", offline.containsKey(r.peer()));
+                    locked.add(entry);
+                }
+                if (!locked.isEmpty()) wallet.put("lockedTrades", locked);
+            }
+            tag.put("wallet",wallet);
         }
         Entry friend = contact(e);
         tag.putString("friend", friend == null ? "另找一位乘客" : describe(friend));
@@ -790,6 +866,91 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         sync(p);
         return true;
     }
+
+    /** Creates and immediately delivers a face-to-face P2P money story trade offer to the targeted peer. */
+    public boolean proposeFaceToFaceTrade(ServerPlayer actor, UUID targetUuid, String key) {
+        if (ledger == null || !active(actor)) return false;
+        ServerLevel level = actor.serverLevel();
+        if (!(level.getPlayerByUUID(targetUuid) instanceof ServerPlayer peer) || !active(peer) || !nearby(actor, peer)) {
+            return refuse(actor, "请与交易对象保持在五格内、视线无遮挡。");
+        }
+        Entry actorEntry = seats.get(actor.getUUID());
+        Entry peerEntry = seats.get(peer.getUUID());
+        int actorId = actorEntry.card.id();
+        int peerId = peerEntry.card.id();
+        if (ledger.bill(actorId) != null) return refuse(actor, "你还有待签单据未处理，请先办完或取消。");
+        if (ledger.bill(peerId) != null) return refuse(actor, "对方还有待签单据待处理，请稍候。");
+        var slot = slot(actorEntry);
+        if (slot == null || !slot.task.prompt(actorId, slot.lateClose).allows(key)) {
+            return refuse(actor, "该交易项目尚未解锁或已失效，请核对任务条件。");
+        }
+        String propError = ledger.checkProp(actor, actorId);
+        if (!propError.isEmpty()) return refuse(actor, propError);
+        var rule = JourneyLedger.rule(key);
+        if (rule == null || !rule.isP2pTrade() || rule.actor() != actorId || rule.peer() != peerId) {
+            return refuse(actor, "当前面对的乘客不是该交易的指定对象。");
+        }
+        var bill = new JourneyLedger.Bill(rule, key, level.getGameTime());
+        String error = ledger.validate(bill, actor, peer);
+        if (!error.isEmpty()) return refuse(actor, error);
+        ledger.preview(bill);
+        ledger.send(bill);
+        notifySentOffer(level, actor, peer, bill);
+        return true;
+    }
+
+    /** Creates and immediately delivers a face-to-face voluntary coin transfer offer to the targeted peer. */
+    public boolean proposeFaceToFaceTransfer(ServerPlayer actor, UUID targetUuid, int amount) {
+        if (ledger == null || amount < 1 || amount > 99 || !active(actor)) {
+            return refuse(actor, "转账金额须为 1 至 99 枚铜币。");
+        }
+        ServerLevel level = actor.serverLevel();
+        if (!(level.getPlayerByUUID(targetUuid) instanceof ServerPlayer peer) || !active(peer) || !nearby(actor, peer)) {
+            return refuse(actor, "请与收款对象保持在五格内、视线无遮挡。");
+        }
+        int actorId = card(actor.getUUID()).id();
+        int peerId = card(peer.getUUID()).id();
+        if (ledger.bill(actorId) != null) return refuse(actor, "你还有待签单据未处理，请先办完或取消。");
+        if (ledger.bill(peerId) != null) return refuse(actor, "对方还有待签单据待处理，请稍候。");
+        var rule = new JourneyLedger.Rule(actorId, peerId, 0, amount, 0, 0, "自愿转账", 0);
+        var bill = new JourneyLedger.Bill(rule, "", level.getGameTime());
+        String error = ledger.validate(bill, actor, peer);
+        if (!error.isEmpty()) return refuse(actor, error);
+        ledger.preview(bill);
+        ledger.send(bill);
+        notifySentOffer(level, actor, peer, bill);
+        return true;
+    }
+
+    private void notifySentOffer(ServerLevel level, ServerPlayer actor, ServerPlayer peer, JourneyLedger.Bill bill) {
+        long now = level.getGameTime();
+        Entry actorEntry = seats.get(actor.getUUID());
+        Entry peerEntry = seats.get(peer.getUUID());
+        String actorLabel = actorEntry == null ? actor.getGameProfile().getName()
+                : actorEntry.card.job() + " " + actorEntry.player;
+        String peerLabel = peerEntry == null ? peer.getGameProfile().getName()
+                : peerEntry.card.job() + " " + peerEntry.player;
+        String actorNotice;
+        String peerNotice;
+        if (bill.gift()) {
+            int coins = Math.abs(bill.rule.cash());
+            actorNotice = "已向 " + peerLabel + " 发起自愿转账 " + coins + " 枚，等待对方确认（30 秒内有效）。";
+            peerNotice = actorLabel + " 欲向你转账 " + coins + " 枚铜币，请面对对方长按 F 选择「转账」确认（30 秒内有效）。";
+        } else if (bill.rule.isP2pTrade()) {
+            actorNotice = "已向 " + peerLabel + " 发起「" + bill.rule.title() + "」，等待对方长按 F 确认（30 秒内有效）。";
+            peerNotice = actorLabel + " 向你发起交易「" + bill.rule.title() + "」，请面对对方长按 F 选择「交易」确认（30 秒内有效）。";
+        } else {
+            actorNotice = "已向 " + peerLabel + " 送交「" + bill.rule.title() + "」，等待对方确认。";
+            peerNotice = actorLabel + " 送交「" + bill.rule.title() + "」，请按 G 查看钱物页确认。";
+        }
+        contacts.notice(bill.rule.actor(), actorNotice, now);
+        contacts.notice(bill.rule.peer(), peerNotice, now);
+        sync(actor);
+        sync(peer);
+        actor.sendSystemMessage(Component.literal("§6白榆钱物 · §r" + actorNotice));
+        peer.sendSystemMessage(Component.literal("§6白榆钱物 · §r" + peerNotice));
+    }
+
     public boolean trade(ServerPlayer p,String token,boolean accept) {
         if (ledger==null || !active(p)) return false;
         int id=card(p.getUUID()).id();
@@ -824,7 +985,7 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         if (!error.isEmpty()) return refuse(p,error);
         if (peer!=null && !b.sent) {
             ledger.send(b);
-            notifyBill(level,b,"请按 G 查看钱物页，核对数量和收付方向。");
+            notifySentOffer(level, actor, peer, b);
             return true;
         }
         if (b.gift()) ledger.commit(b,actor,peer);

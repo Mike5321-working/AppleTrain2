@@ -358,8 +358,10 @@ public final class WalletPanel {
             g.fill(x, y + 1, left + span - 12, y + 2, white(.16f * renderAlpha));
             y += 8;
             String rule = w.getBoolean("waiting")
-                    ? "已送交。留在五格内，等对方打开金币钱物页确认；取消不扣款、不推进任务。"
-                    : "柜台由本人确认；与乘客交接须双方五格内、无遮挡。取消不扣款、不推进任务。";
+                    ? "已送交。留在五格内，等对方长按 F 选「" + (w.getBoolean("gift") ? "转账" : "交易") + "」或打开钱物页确认；取消不扣款。"
+                    : (w.getBoolean("p2pTrade") || w.getBoolean("gift"))
+                            ? "可在此确认，或面对对方长按 F 选「" + (w.getBoolean("gift") ? "转账" : "交易") + "」签收。取消不扣款、不推进任务。"
+                            : "柜台由本人确认；与乘客交接须双方五格内、无遮挡。取消不扣款、不推进任务。";
             wrapped(g, x, y, wText, rule, white(.68f * renderAlpha));
         }
     }

@@ -1084,4 +1084,109 @@ public final class BaiyuGameTests {
             trip.requestRehearsal(null);
         }
     }
+
+    @GameTest(template = "empty", batch = "baiyu_trade", timeoutTicks = 400)
+    public static void faceToFaceTradeAndTransfer(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        resetWorldState(level);
+        var game = level.getData(ModAttachments.GAME_STATE);
+        var trip = level.getData(ModAttachments.JOURNEY);
+        var clients = new ArrayList<Phase5MultiplayerGameTests.TestClient>();
+        try {
+            Vec3 at = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(2, 1, 2)));
+            for (int i = 0; i < 4; i++) {
+                clients.add(connectTestClient(level, UUID.randomUUID(), "F2F" + i, at, GameType.ADVENTURE));
+            }
+            var players = clients.stream().map(Phase5MultiplayerGameTests.TestClient::player).toList();
+            game.setGameMode(ModGameModes.BAIYU);
+            game.setGameStatus(GameState.GameStatus.ACTIVE);
+            level.getData(ModAttachments.GAME_TIME).setTime(12000);
+            trip.requestRehearsal(StoryBook.Rehearsal.parse("B02"));
+            trip.begin(level, game, players);
+
+            var cast = new java.util.HashMap<Integer, ServerPlayer>();
+            for (var p : players) cast.put(trip.card(p.getUUID()).id(), p);
+            var buyer = cast.get(5);
+            var smith = cast.get(6);
+            var clerk = cast.get(7);
+            var lawyer = cast.get(8);
+
+            // Start all four roles and complete meetings.
+            startStories(helper, trip, cast, false);
+            // Before prerequisites are met, buyer sees locked P2P trades for smith and cannot propose yet.
+            var earlyWallet = wallet(trip, buyer);
+            helper.assertTrue(earlyWallet.contains("lockedTrades", net.minecraft.nbt.Tag.TAG_LIST)
+                    && earlyWallet.getList("lockedTrades", net.minecraft.nbt.Tag.TAG_COMPOUND).size() == 2,
+                    "Locked P2P money trades must appear in wallet projection before unlock");
+            helper.assertFalse(trip.proposeFaceToFaceTrade(buyer, smith.getUUID(), "B02_5b_2"),
+                    "Locked story trade cannot be proposed face-to-face");
+            // Item-only handover (B02_7b_1) is not a P2P money trade.
+            helper.assertFalse(trip.proposeFaceToFaceTrade(clerk, buyer.getUUID(), "B02_7b_1"),
+                    "Item-only handover must not be proposed through P2P money trade");
+
+            // Deliver ticket via standard handover and authorize partnership.
+            helper.assertTrue(settle(helper, trip, clerk, "B02_7b_1", cast), "Deliver ticket");
+            helper.assertTrue(trip.act(smith, "B02_6b_1") && trip.act(lawyer, "B02_8b_1"), "Authorize partnership");
+
+            var buyerView = trip.view(buyer.getUUID());
+            var buyerCase = buyerView.getCompound("case");
+            int tradeFlagCount = 0;
+            for (int i = 0; i < buyerCase.getInt("count"); i++) {
+                if (buyerCase.getBoolean("trade" + i)) {
+                    tradeFlagCount++;
+                    helper.assertTrue("船匠".equals(buyerCase.getString("tradePeer" + i)),
+                            "Occupation case action must expose trade peer job for hold-F guidance");
+                }
+            }
+            helper.assertTrue(tradeFlagCount == 2, "Both B02 berth fee options must be marked as hold-F P2P trades");
+            var unlocked = buyerView.getCompound("wallet").getList("trades", net.minecraft.nbt.Tag.TAG_COMPOUND);
+            helper.assertTrue(unlocked.size() == 2, "Unlocked P2P trades must project to wallet.trades");
+            helper.assertTrue(smith.getStringUUID().equals(unlocked.getCompound(0).getString("peerUuid")),
+                    "Projected trade must target smith UUID");
+
+            // Wrong peer rejected.
+            helper.assertFalse(trip.proposeFaceToFaceTrade(buyer, lawyer.getUUID(), "B02_5b_2"),
+                    "Wrong peer must be rejected for face-to-face story trade");
+
+            // Face-to-face voluntary transfer creates AND sends immediately in one step.
+            helper.assertFalse(trip.proposeFaceToFaceTransfer(buyer, lawyer.getUUID(), 0)
+                    || trip.proposeFaceToFaceTransfer(buyer, lawyer.getUUID(), 13),
+                    "Invalid transfer amounts rejected");
+            helper.assertTrue(trip.proposeFaceToFaceTransfer(buyer, lawyer.getUUID(), 5),
+                    "Face-to-face transfer creates and sends offer immediately");
+            var lawyerWallet = wallet(trip, lawyer);
+            helper.assertTrue(lawyerWallet.getBoolean("received") && lawyerWallet.getBoolean("gift")
+                    && buyer.getStringUUID().equals(lawyerWallet.getString("partnerUuid")),
+                    "Recipient immediately receives face-to-face transfer bill with partnerUuid");
+            String transferToken = lawyerWallet.getString("bill");
+            helper.assertTrue(trip.trade(lawyer, transferToken, true), "Recipient confirms face-to-face transfer");
+            helper.assertTrue(wallet(trip, buyer).getInt("coins") == 7 && wallet(trip, lawyer).getInt("coins") == 17,
+                    "Transfer balances updated");
+
+            // Insufficient funds rejected for solo berth fee (8 > 7).
+            helper.assertFalse(trip.proposeFaceToFaceTrade(buyer, smith.getUUID(), "B02_5b_1"),
+                    "Insufficient balance blocks face-to-face solo berth trade");
+
+            // Face-to-face partnership trade (4 each) creates AND sends immediately to smith.
+            helper.assertTrue(trip.proposeFaceToFaceTrade(buyer, smith.getUUID(), "B02_5b_2"),
+                    "Face-to-face story trade creates and sends offer immediately");
+            var smithWallet = wallet(trip, smith);
+            helper.assertTrue(smithWallet.getBoolean("received") && smithWallet.getBoolean("p2pTrade")
+                    && buyer.getStringUUID().equals(smithWallet.getString("partnerUuid")),
+                    "Smith immediately receives P2P trade bill with partnerUuid");
+            String tradeToken = smithWallet.getString("bill");
+            helper.assertTrue(trip.trade(smith, tradeToken, true), "Smith confirms face-to-face partnership trade");
+            helper.assertTrue(wallet(trip, buyer).getInt("coins") == 3
+                    && wallet(trip, smith).getInt("coins") == 8
+                    && trip.view(buyer.getUUID()).getBoolean("personal"),
+                    "Face-to-face story trade settles coins, deed and personal wish");
+            helper.succeed();
+        } catch (Exception e) {
+            helper.fail("Face-to-face trade test threw: " + e.getMessage());
+        } finally {
+            Phase5MultiplayerGameTests.disconnectTestClients(level, clients);
+            resetWorldState(level);
+            trip.requestRehearsal(null);
+        }
+    }
 }
