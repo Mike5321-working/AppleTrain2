@@ -165,6 +165,10 @@ public final class TrainJoin {
         title.drawDeparture(g, stop, connection, status, age, pan, crossing);
     }
 
+    public static boolean isDeparting() {
+        return pending != null;
+    }
+
     public static boolean isArriving(Screen screen) {
         return screen instanceof Arrival || (pending != null && screen instanceof ReceivingLevelScreen);
     }
@@ -193,12 +197,18 @@ public final class TrainJoin {
         @Override
         public void tick() {
             if (ready < 0) super.tick();
-            else if (Util.getMillis() - ready >= finishedAt) super.onClose();
+            else if (Util.getMillis() - ready >= finishedAt) {
+                TitleMusicController.onTunnelFinished();
+                super.onClose();
+            }
         }
 
         @Override
         public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
             long ms = ready < 0 ? -1 : Util.getMillis() - ready;
+            if (ms >= 0) {
+                TitleMusicController.onTunnelCrossing(Mth.clamp((float) ms / (float) Math.max(1, coveredAt), 0.0F, 1.0F));
+            }
             if (ms < coveredAt) join.draw(g, null, Component.translatable("multiplayer.downloadingTerrain"), moving ? ms : -1);
             float dark = ms < coveredAt ? ease(ms, moving ? coveredAt - 200 : 0, coveredAt)
                     : 1 - ease(ms, coveredAt, finishedAt);

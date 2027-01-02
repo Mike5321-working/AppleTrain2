@@ -19,6 +19,7 @@ import com.mike5321.appletrain.client.screen.PassengerScreen;
 import com.mike5321.appletrain.client.screen.PlayerCommissionScreen;
 import com.mike5321.appletrain.client.screen.PlayerInteractionScreen;
 import com.mike5321.appletrain.client.screen.PlayerTradeScreen;
+import com.mike5321.appletrain.client.screen.TitleMusicController;
 import com.mike5321.appletrain.client.screen.TrainJoin;
 import com.mike5321.appletrain.client.stamina.StaminaClientController;
 import com.mike5321.appletrain.client.state.ClientStateCache;
@@ -130,6 +131,7 @@ public final class ClientEventHandler {
         NeoForge.EVENT_BUS.addListener(PlayerCommissionScreen::zoom);
         NeoForge.EVENT_BUS.addListener(TrainJoin::onOpening);
         NeoForge.EVENT_BUS.addListener(TrainJoin::onRender);
+        NeoForge.EVENT_BUS.addListener(TitleMusicController::onPlaySound);
         NeoForge.EVENT_BUS.addListener(ClientEventHandler::onRenderGuiLayerPre);
         NeoForge.EVENT_BUS.addListener(DownedWorldEffects::onRenderLevelStage);
     }
@@ -271,6 +273,7 @@ public final class ClientEventHandler {
         ClientStateCache.HAND_PARTICLE_MANAGER.tick();
         ClientOptionLocker.tick(minecraft);
         BackgroundAmbienceManager.tick(minecraft);
+        TitleMusicController.tick(minecraft);
     }
 
     private static void onClientLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {

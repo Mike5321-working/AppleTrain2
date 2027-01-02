@@ -312,6 +312,30 @@
     ],
     "subtitle": "subtitles.item.revolver.shoot"
   },
+  "music.menu.piano": {
+    "sounds": [
+      {
+        "name": "appletrain:music/menu_piano",
+        "preload": true
+      }
+    ]
+  },
+  "music.menu.suspense": {
+    "sounds": [
+      {
+        "name": "appletrain:music/menu_suspense",
+        "preload": true
+      }
+    ]
+  },
+  "music.menu.synth": {
+    "sounds": [
+      {
+        "name": "appletrain:music/menu_synth",
+        "preload": true
+      }
+    ]
+  },
   "shove.hit": {
     "sounds": [
       "appletrain:shove/hit_1",

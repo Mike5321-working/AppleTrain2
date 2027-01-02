@@ -1,6 +1,7 @@
 package com.mike5321.appletrain.client.startup;
 
 import com.mike5321.appletrain.client.screen.AppleTrainTitleScreen;
+import com.mike5321.appletrain.client.screen.TitleMusicController;
 import com.mike5321.appletrain.early.AppleTrainEarlyWindow;
 import com.mike5321.appletrain.early.StartupScene;
 import com.mojang.blaze3d.platform.GlConst;
@@ -78,6 +79,11 @@ public final class AppleTrainLoadingOverlay extends LoadingOverlay {
 
         float duration = this.minecraft.screen instanceof AppleTrainTitleScreen ? 1.5F : 1.0F;
         float progress = Mth.clamp((fadeOutTimer - 1.0F) / duration, 0.0F, 1.0F);
+        TitleMusicController.onStartupOverlay(
+                fadeOutTimer,
+                progress,
+                this.minecraft.screen == null || this.minecraft.screen instanceof AppleTrainTitleScreen
+        );
         float fade = 1 - progress;
         if (fadeOutTimer >= 1.0F) {
             if (this.minecraft.screen instanceof AppleTrainTitleScreen title) {
@@ -141,6 +147,7 @@ public final class AppleTrainLoadingOverlay extends LoadingOverlay {
         }
 
         if (progress >= 1.0F) {
+            TitleMusicController.onStartupOverlayFinished();
             this.progressMeter.complete();
             this.minecraft.setOverlay(null);
             closeResources();

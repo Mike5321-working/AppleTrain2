@@ -98,6 +98,11 @@ public final class ModSounds {
     public static final DeferredHolder<SoundEvent, SoundEvent> SHOVE_PUSH = register("shove.push");
     public static final DeferredHolder<SoundEvent, SoundEvent> SHOVE_HIT = register("shove.hit");
 
+    // Main Menu adaptive 3-layer seamless C-minor background music (composed via owoevan-dev/music-skill)
+    public static final DeferredHolder<SoundEvent, SoundEvent> MUSIC_MENU_PIANO = register("music.menu.piano");
+    public static final DeferredHolder<SoundEvent, SoundEvent> MUSIC_MENU_SYNTH = register("music.menu.synth");
+    public static final DeferredHolder<SoundEvent, SoundEvent> MUSIC_MENU_SUSPENSE = register("music.menu.suspense");
+
     private ModSounds() {
     }
 

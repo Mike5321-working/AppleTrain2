@@ -543,6 +543,7 @@
   "appletrain.configuration.performance": "性能",
   "appletrain.configuration.audio": "声音",
   "appletrain.configuration.voiceOcclusion": "隔墙和门缝语音效果",
+  "appletrain.configuration.titleMusicVolume": "主菜单背景音乐音量",
   "appletrain.configuration.visuals": "画面与舒适度",
   "appletrain.configuration.debug": "调试与强锁",
   "appletrain.configuration.restrictions": "游玩限制",

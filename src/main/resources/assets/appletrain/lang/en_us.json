@@ -574,6 +574,7 @@
   "appletrain.configuration.performance": "Performance",
   "appletrain.configuration.audio": "Audio",
   "appletrain.configuration.voiceOcclusion": "Muffle proximity voice behind walls and doors",
+  "appletrain.configuration.titleMusicVolume": "Main menu background music volume",
   "appletrain.configuration.visuals": "Visuals",
   "appletrain.configuration.debug": "Debug & Locks",
   "appletrain.configuration.restrictions": "Restrictions",

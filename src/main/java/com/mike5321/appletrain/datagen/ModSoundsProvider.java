@@ -78,6 +78,14 @@ final class ModSoundsProvider extends SoundDefinitionsProvider {
 
         variants(SHOVE_PUSH, "shove.push", "shove/push_", 3);
         variants(SHOVE_HIT, "shove.hit", "shove/hit_", 3);
+
+        musicLayer(MUSIC_MENU_PIANO, "music/menu_piano");
+        musicLayer(MUSIC_MENU_SYNTH, "music/menu_synth");
+        musicLayer(MUSIC_MENU_SUSPENSE, "music/menu_suspense");
+    }
+
+    private void musicLayer(DeferredHolder<SoundEvent, SoundEvent> event, String path) {
+        add(event, definition().with(sound(AppleTrainMod.id(path)).preload(true)));
     }
 
     private void single(DeferredHolder<SoundEvent, SoundEvent> event, String path) {

@@ -494,6 +494,7 @@ public final class AppleTrainTitleScreen extends Screen {
         drawWordmark(g, 1 - ease(travel, 0, .68f));
         float alpha = activeView != View.HOME ? ease(travel, MENU_SWAP, .96f) : 1 - ease(travel, 0, MENU_SWAP);
         drawControls(g, mouseX, mouseY, partialTick, alpha);
+        TitleMusicController.onTitleRender(travel);
     }
 
     boolean motionEnabled() {
@@ -504,6 +505,7 @@ public final class AppleTrainTitleScreen extends Screen {
     public float renderArrival(GuiGraphics g, float partialTick, float t) {
         boolean moving = motionEnabled();
         frameSeconds = 0;
+        TitleMusicController.onTitleRender(0.0F);
         drawNight(g, moving ? 1 - t : 0, 0);
         // Hold the frame clear of type while the headlamp emerges from the tunnel.
         drawWordmark(g, ease(t, .57f, .91f));

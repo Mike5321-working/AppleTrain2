@@ -1,0 +1,43 @@
+{
+ "made_by": "music-production 0.20.0",
+ "about": "Where the main menu background music layers came from. Keep this file with them: all three 90.0 s (4,320,000 samples @ 48 kHz) synchronized vertical loop layers are rendered from authored MIDI/score notes on public-domain / CC0 / built-in synthesis sources and need no attribution.",
+ "title": "Slate Viaduct Nocturne",
+ "key": "C minor",
+ "tempo_bpm": 64.0,
+ "meter": [4, 4],
+ "bars": 24,
+ "loop_seconds": 90.0,
+ "loop_samples_48k": 4320000,
+ "sounds": {
+  "menu_piano.ogg": {
+   "layer": "piano",
+   "tracks": ["piano_rh", "piano_lh"],
+   "from": "composed & rendered with owoevan-dev/music-skill (skills/music-production v0.20.0) on Salamander Grand Piano V3 (build b1 uncompressed SF2; public domain since 4 March 2022 by Alexander Holm)",
+   "loop": true,
+   "seconds": 90.0,
+   "rate": 48000,
+   "channels": 2,
+   "sha256": "9ab9d069fc720837d280af8eb69b6167405d53da35c5908f5c8cb0aba8094c15"
+  },
+  "menu_synth.ogg": {
+   "layer": "synth_bed",
+   "tracks": ["noir_pad", "train_sub"],
+   "from": "composed & rendered with owoevan-dev/music-skill (skills/music-production v0.20.0) on Surge XT 1.3.4 (Pads/Bell Pad.fxp) and built-in subtractive sub synthesizer",
+   "loop": true,
+   "seconds": 90.0,
+   "rate": 48000,
+   "channels": 2,
+   "sha256": "f285995f6ee481a725d98104894c4ccbfa871b9207b4cd3189a634cbd3e88205"
+  },
+  "menu_suspense.ogg": {
+   "layer": "suspense",
+   "tracks": ["ghost_pad", "clocktower_chime"],
+   "from": "composed & rendered with owoevan-dev/music-skill (skills/music-production v0.20.0) on Surge XT 1.3.4 (Pads/Ghost Pad.fxp and Plucks/Magic Music Box.fxp)",
+   "loop": true,
+   "seconds": 90.0,
+   "rate": 48000,
+   "channels": 2,
+   "sha256": "5e12d13ef7a2cf1fa76e61754a08eb447cc0a62e9fa22f776808d9bd939bc7ec"
+  }
+ }
+}

@@ -10,6 +10,7 @@ public final class ClientConfig {
     public static final ModConfigSpec SPEC;
 
     public static final ModConfigSpec.BooleanValue VOICE_OCCLUSION;
+    public static final ModConfigSpec.DoubleValue TITLE_MUSIC_VOLUME;
     public static final ModConfigSpec.BooleanValue ULTRA_PERF_MODE;
     public static final ModConfigSpec.BooleanValue DISABLE_SCREEN_SHAKE;
     public static final ModConfigSpec.BooleanValue SHOW_COLD_METER;
@@ -25,11 +26,15 @@ public final class ClientConfig {
                 .define("ultraPerfMode", false);
         builder.pop();
 
-        builder.comment("Simple Voice Chat proximity effects").push("audio");
+        builder.comment("Audio and Simple Voice Chat proximity effects").push("audio");
         VOICE_OCCLUSION = builder
                 .comment("Muffle nearby players behind walls and doors. Disable if another mod already filters voice chat.")
                 .translation("appletrain.configuration.voiceOcclusion")
                 .define("voiceOcclusion", true);
+        TITLE_MUSIC_VOLUME = builder
+                .comment("Volume multiplier for the custom AppleTrain main menu background music (0.0 disables menu music).")
+                .translation("appletrain.configuration.titleMusicVolume")
+                .defineInRange("titleMusicVolume", 1.0, 0.0, 1.0);
         builder.pop();
 
         builder.comment("Visual and camera comfort settings").push("visuals");
@@ -58,6 +63,10 @@ public final class ClientConfig {
 
     public static boolean isVoiceOcclusionEnabled() {
         return !SPEC.isLoaded() || VOICE_OCCLUSION.get();
+    }
+
+    public static float getTitleMusicVolume() {
+        return !SPEC.isLoaded() ? 1.0F : TITLE_MUSIC_VOLUME.get().floatValue();
     }
 
     public static boolean isUltraPerfMode() {
