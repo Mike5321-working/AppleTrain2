@@ -13,8 +13,9 @@ import java.util.concurrent.CompletableFuture;
 /** One server-thread job. Only the immutable terrain survey runs on a worker. */
 final class SceneryGeneration {
     private static final long WORK_NANOS = 22_000_000L;
-    private static final long BOARDING_NANOS = 6_000_000L;
-    // Start with the opening animation. Leave the final three seconds of selection for streaming.
+    private static final long BOARDING_NANOS = 10_000_000L;
+    static final int BOARDING_TERRAIN_BATCH = 10;
+    // Start with the opening animation. Leave the remaining boarding window for streaming.
     private static final int TERRAIN_TICKS = Boarding.SELECTION;
     private static final int DEPTH = ScenerySegmentKind.TOTAL_CHUNKS_Z;
     private static final int HALF_Z = ScenerySegmentKind.HALF_CHUNKS_Z;
@@ -64,8 +65,8 @@ final class SceneryGeneration {
     }
 
     private void prefetch(boolean boarding) {
-        int budget = boarding ? 4 : 2 * DEPTH;
-        int lookahead = boarding ? 3 * DEPTH : 10 * DEPTH;
+        int budget = boarding ? BOARDING_TERRAIN_BATCH : 2 * DEPTH;
+        int lookahead = boarding ? 8 * DEPTH : 10 * DEPTH;
         while (budget-- > 0 && ahead < lookahead && requestedSegment < order.size()) {
             var segment = order.get(requestedSegment);
             int start = base + SceneryWorldService.sceneryRegionStartChunkX(segment);
@@ -100,7 +101,7 @@ final class SceneryGeneration {
 
     void step() { step(0); }
 
-    // Give each segment a share of the 30 seconds proportional to its size. Reserve the last
+    // Give each segment a share of the selection window proportional to its size. Reserve the last
     // quarter of that share for buildings, trees and lighting so they don't cause a burst
     // at the start of the next segment. A late job keeps the same catch-up limit.
     private int terrainTarget(int boardingTicks, int count) {
@@ -110,7 +111,7 @@ final class SceneryGeneration {
         int end = TERRAIN_TICKS * (priorChunks + count) / totalChunks;
         int writeTicks = Math.max(1, (end - start) * 3 / 4);
         int elapsed = Math.clamp(Boarding.DURATION - boardingTicks + 1 - start, 0, writeTicks);
-        return Math.min(terrainIndex + 4, count * elapsed / writeTicks);
+        return Math.min(terrainIndex + BOARDING_TERRAIN_BATCH, count * elapsed / writeTicks);
     }
 
     void step(int boardingTicks) {
@@ -120,7 +121,7 @@ final class SceneryGeneration {
         ticks++;
         prefetch(boarding);
         // Spread first-use template loading and footprint analysis over the initial cold loads.
-        if (!buildings.loadBlueprints(level, boarding ? 1 : Integer.MAX_VALUE)) return;
+        if (!buildings.loadBlueprints(level, boarding ? 2 : Integer.MAX_VALUE)) return;
         var segment = order.get(completed);
         int start = base + SceneryWorldService.sceneryRegionStartChunkX(segment);
         int count = chunks(segment);
@@ -155,20 +156,20 @@ final class SceneryGeneration {
             }
         }
         if (batch == null) batch = buildings.planBuildings(level, field, segment, start, profile);
+        int buildingBudget = boarding ? 2 : Integer.MAX_VALUE;
         while (!batch.sites.isEmpty()) {
-            if (System.nanoTime() >= deadline) return;
+            if (buildingBudget-- <= 0 || System.nanoTime() >= deadline) return;
             batch.sites.removeFirst().run();
-            if (boarding) return;
         }
-        int vegetationBudget = boarding ? 4 : Integer.MAX_VALUE;
+        int vegetationBudget = boarding ? 6 : Integer.MAX_VALUE;
         while (vegetation < vegetationLength) {
             if (vegetationBudget-- <= 0 || System.nanoTime() >= deadline) return;
-            int end = Math.min(vegetationLength, vegetation + (boarding ? 5 : 40));
+            int end = Math.min(vegetationLength, vegetation + (boarding ? 10 : 40));
             terrain.populateVegetationSlice(level, segment, start, profile, batch.masks, vegetation, end);
             vegetation = end;
         }
         var lightEngine = level.getChunkSource().getLightEngine();
-        int end = boarding ? Math.min(count, lighting + DEPTH) : count;
+        int end = boarding ? Math.min(count, lighting + 2 * DEPTH) : count;
         while (lighting < end && System.nanoTime() < deadline) {
             int x = start + lighting / DEPTH, z = lighting % DEPTH - HALF_Z;
             var chunk = level.getChunkSource().getChunkNow(x, z);

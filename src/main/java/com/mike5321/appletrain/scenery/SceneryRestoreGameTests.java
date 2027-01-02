@@ -41,7 +41,7 @@ public final class SceneryRestoreGameTests {
             if (progress.ticks <= Boarding.SELECTION / 3) progress.earlyChunks = job.builtChunks();
             helper.assertTrue(job.completed() == order.size(), "Waiting for full scenery");
         }).thenExecute(() -> {
-            helper.assertTrue(progress.maxBatch <= 4, "Unbounded terrain catch-up");
+            helper.assertTrue(progress.maxBatch <= SceneryGeneration.BOARDING_TERRAIN_BATCH, "Unbounded terrain catch-up");
             helper.assertTrue(progress.earlyChunks <= total / 2, "Front-loaded terrain generation");
             helper.assertTrue(job.builtChunks() == total, "Paced generation skipped chunks");
             AppleTrainMod.LOGGER.info("[Scenery] Boarding test generated {} chunks in {} ticks, peak {} chunks, maxStepMs={}",

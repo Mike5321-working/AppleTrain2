@@ -20,7 +20,7 @@ import java.util.UUID;
 /** One per level. Only the clock is public, never the pending or delivered luggage. */
 public final class Boarding {
     public static final int INTRO = 60;
-    public static final int SELECTION = 600;
+    public static final int SELECTION = 160;
     public static final int CLOSING = 24;
     public static final int DURATION = INTRO + SELECTION + CLOSING;
 
