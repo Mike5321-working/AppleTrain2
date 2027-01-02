@@ -30,8 +30,10 @@ final class PlayerInteractionView {
     private static final int HEADER_Y = 48;
     private static final int LIST_TOP = 114;
     private static final int LIST_TOP_COMPACT = 108;
+    private static final int LIST_TOP_SIX = 104;
     private static final int ROW_STEP = 34;
     private static final int ROW_STEP_COMPACT = 27;
+    private static final int ROW_STEP_SIX = 23;
     private static final int RAIL_X = 9;
     private static final int LABEL_X = 24;
     private static final int DETAIL_Y = 256;
@@ -125,9 +127,10 @@ final class PlayerInteractionView {
         float detailEnter = motion.enter(now, fromHold ? 110 : 165, 400);
         float footerEnter = motion.enter(now, fromHold ? 155 : 210, 360);
 
+        boolean denseSix = !subMenu && maxVisible >= 6 && entries.size() >= 6;
         boolean compact = subMenu || entries.size() > 4;
-        lastListTop = compact ? LIST_TOP_COMPACT : LIST_TOP;
-        lastRowStep = compact ? ROW_STEP_COMPACT : ROW_STEP;
+        lastListTop = denseSix ? LIST_TOP_SIX : compact ? LIST_TOP_COMPACT : LIST_TOP;
+        lastRowStep = denseSix ? ROW_STEP_SIX : compact ? ROW_STEP_COMPACT : ROW_STEP;
         lastScrollOffset = scrollOffset;
         lastVisibleCount = Math.min(maxVisible, Math.max(0, entries.size() - scrollOffset));
         panelX = LEFT - 28f * (1f - listEnter) + exitShift;
@@ -143,7 +146,7 @@ final class PlayerInteractionView {
 
         // Vertical railway action list
         push(panelX, lastListTop, 1);
-        renderActionList(entries, scrollOffset, maxVisible, subMenu, compact, listEnter * fade);
+        renderActionList(entries, scrollOffset, maxVisible, subMenu, lastRowStep, denseSix, listEnter * fade);
         g.pose().popPose();
 
         // Action detail / feedback section
@@ -191,14 +194,13 @@ final class PlayerInteractionView {
     }
 
     private void renderActionList(List<PlayerInteractionScreen.MenuEntry> entries, int scrollOffset, int maxVisible,
-                                  boolean subMenu, boolean compact, float a) {
+                                  boolean subMenu, int rowStep, boolean denseSix, float a) {
         if (a <= .02f || entries.isEmpty()) return;
 
-        int rowStep = compact ? ROW_STEP_COMPACT : ROW_STEP;
         int visibleCount = Math.min(maxVisible, Math.max(0, entries.size() - scrollOffset));
         if (visibleCount <= 0) return;
 
-        int markerYOffset = subMenu ? 10 : 12;
+        int markerYOffset = (subMenu || denseSix) ? 10 : 12;
 
         // Subtle rail continuation indicators when the sub-menu scrolls.
         if (scrollOffset > 0) {

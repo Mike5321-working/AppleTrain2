@@ -147,7 +147,7 @@ final class JourneyContacts {
                 .orElseGet(() -> pending.stream().filter(i -> i.from==id).findFirst().orElse(null));
     }
 
-    void project(int id, CompoundTag view, IntFunction<String> display) {
+    void project(int id, CompoundTag view, IntFunction<String> display, IntFunction<UUID> uuidOf) {
         var list=new ListTag();
         // Incoming first, then outgoing. Only either participant can see an invitation.
         for (int pass=0;pass<2;pass++) for (Invite i : pending) {
@@ -157,6 +157,8 @@ final class JourneyContacts {
             row.putLong("expires",i.expires);
             row.putString("kind",i.kind.label);
             row.putString("who",display.apply(i.other(id)));
+            UUID peerUuid = uuidOf.apply(i.other(id));
+            if (peerUuid != null) row.putString("peerUuid", peerUuid.toString());
             row.putBoolean("incoming",i.to==id);
             list.add(row);
         }

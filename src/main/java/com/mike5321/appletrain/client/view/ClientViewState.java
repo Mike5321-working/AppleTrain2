@@ -145,8 +145,7 @@ public final class ClientViewState {
             if (wallet.contains("bill")) y += 17;
             if (!StoryPanel.invitations(card).isEmpty()) y += 17;
             if (!StoryPanel.guidance(card.getCompound("guide")).isEmpty()) y += 17;
-            String note = StoryPanel.notice(card);
-            if (!note.isEmpty() && !(wallet.contains("bill") && (note.startsWith("请按 G") || note.contains("待签：对准对方长按")))) {
+            if (com.mike5321.appletrain.client.gui.StoryScreen.shouldShowHudNotice(card)) {
                 y += 17;
             }
         }

@@ -43,16 +43,18 @@ public final class PlayerInteractionScreen extends Screen implements ClientViewS
     private static final String PREFIX = "appletrain.gui.interaction.";
     private static final Component HEADER_TITLE = Component.translatable(PREFIX + "header");
     private static final Component GIFT_HEADER = Component.translatable(PREFIX + "gift");
+    private static final Component WITNESS_HEADER = Component.translatable(PREFIX + "witness.header");
     private static final Component DETAIL_HEADER = Component.translatable(PREFIX + "detail_header");
     private static final Component CONTROLS_HINT = Component.translatable(PREFIX + "controls");
     private static final Component SUB_CONTROLS_HINT = Component.translatable(PREFIX + "controls.sub");
     private static final Component HIDDEN_TITLE = Component.translatable(PREFIX + "title", "???");
-    private static final int ROOT_VISIBLE = 5;
+    private static final int ROOT_VISIBLE = 6;
     private static final int SUB_VISIBLE = 5;
 
     private enum Page {
         ROOT,
-        GIFT
+        GIFT,
+        WITNESS
     }
 
     private enum RootSlot {
@@ -60,6 +62,7 @@ public final class PlayerInteractionScreen extends Screen implements ClientViewS
         TRADE,
         TRANSFER,
         COMMISSION,
+        WITNESS,
         VIEW
     }
 
@@ -107,12 +110,14 @@ public final class PlayerInteractionScreen extends Screen implements ClientViewS
     private static int initialSelection(Player target) {
         String targetUuid = target.getStringUUID();
         CompoundTag card = ClientStateCache.story;
-        if (card != null && !card.getBoolean("finished") && card.contains("wallet")) {
-            CompoundTag wallet = card.getCompound("wallet");
-            if (wallet.contains("bill") && targetUuid.equals(wallet.getString("partnerUuid"))) {
-                if (wallet.getBoolean("gift")) return RootSlot.TRANSFER.ordinal();
-                if (wallet.getBoolean("pureGift")) return RootSlot.GIFT.ordinal();
-                return RootSlot.TRADE.ordinal();
+        if (card != null && !card.getBoolean("finished")) {
+            if (card.contains("wallet")) {
+                CompoundTag wallet = card.getCompound("wallet");
+                if (wallet.contains("bill") && targetUuid.equals(wallet.getString("partnerUuid"))) {
+                    if (wallet.getBoolean("gift")) return RootSlot.TRANSFER.ordinal();
+                    if (wallet.getBoolean("pureGift")) return RootSlot.GIFT.ordinal();
+                    return RootSlot.TRADE.ordinal();
+                }
             }
             if (ClientGiftState.incomingFrom(target.getUUID()) != null) {
                 return RootSlot.GIFT.ordinal();
@@ -120,13 +125,24 @@ public final class PlayerInteractionScreen extends Screen implements ClientViewS
             if (ClientViewState.incomingFrom(target.getUUID()) != null) {
                 return RootSlot.VIEW.ordinal();
             }
-            if (PlayerCommissionScreen.hasUrgentForTarget(card, targetUuid)) {
+            if (findFaceToFaceInvite(card, targetUuid, true) != null) {
+                return RootSlot.WITNESS.ordinal();
+            }
+            if (card.contains("wallet") && PlayerCommissionScreen.hasUrgentForTarget(card, targetUuid)) {
                 return RootSlot.COMMISSION.ordinal();
             }
-            if (countTradesFor(wallet, "trades", targetUuid) > 0) {
+            if (hasActionableWitnessForTarget(card, targetUuid)) {
+                return RootSlot.WITNESS.ordinal();
+            }
+            if (card.contains("wallet") && countTradesFor(card.getCompound("wallet"), "trades", targetUuid) > 0) {
                 return RootSlot.TRADE.ordinal();
             }
-            return RootSlot.GIFT.ordinal();
+            if (hasStoryGiftForTarget(card, targetUuid)) {
+                return RootSlot.GIFT.ordinal();
+            }
+            if (findFaceToFaceInvite(card, targetUuid, false) != null) {
+                return RootSlot.WITNESS.ordinal();
+            }
         }
         if (ClientGiftState.incomingFrom(target.getUUID()) != null) {
             return RootSlot.GIFT.ordinal();
@@ -262,10 +278,14 @@ public final class PlayerInteractionScreen extends Screen implements ClientViewS
         view.release();
     }
 
+    private int returnSlotForPage() {
+        return page == Page.WITNESS ? RootSlot.WITNESS.ordinal() : RootSlot.GIFT.ordinal();
+    }
+
     @Override
     public void onClose() {
         if (page != Page.ROOT) {
-            switchPage(Page.ROOT, RootSlot.GIFT.ordinal());
+            switchPage(Page.ROOT, returnSlotForPage());
             return;
         }
         motion.close(Util.getMillis());
@@ -382,7 +402,7 @@ public final class PlayerInteractionScreen extends Screen implements ClientViewS
         }
         if (page != Page.ROOT && (keyCode == GLFW.GLFW_KEY_LEFT || keyCode == GLFW.GLFW_KEY_A
                 || keyCode == GLFW.GLFW_KEY_BACKSPACE)) {
-            switchPage(Page.ROOT, RootSlot.GIFT.ordinal());
+            switchPage(Page.ROOT, returnSlotForPage());
             return true;
         }
         if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER || keyCode == GLFW.GLFW_KEY_SPACE) {
@@ -427,8 +447,12 @@ public final class PlayerInteractionScreen extends Screen implements ClientViewS
         graphics.flush();
         renderBlurredBackground(partialTick);
         RenderSystem.enableDepthTest();
-        Component header = page == Page.GIFT ? GIFT_HEADER : HEADER_TITLE;
-        Component controls = page == Page.GIFT ? SUB_CONTROLS_HINT : CONTROLS_HINT;
+        Component header = switch (page) {
+            case GIFT -> GIFT_HEADER;
+            case WITNESS -> WITNESS_HEADER;
+            case ROOT -> HEADER_TITLE;
+        };
+        Component controls = page != Page.ROOT ? SUB_CONTROLS_HINT : CONTROLS_HINT;
         view.render(graphics, now, fromHold, page != Page.ROOT, header, getTitle(), resolveBadge(target),
                 entries, scrollOffset, maxVisible(), DETAIL_HEADER, controls);
     }
@@ -455,7 +479,11 @@ public final class PlayerInteractionScreen extends Screen implements ClientViewS
         trackedLit = local != null && RoleNameRenderer.hasEnoughLight(local);
         trackedInventoryHash = local != null ? computeInventoryHash(local) : 0;
 
-        entries = page == Page.GIFT ? buildGiftEntries(local) : buildRootEntries(local);
+        entries = switch (page) {
+            case GIFT -> buildGiftEntries(local);
+            case WITNESS -> buildWitnessEntries();
+            case ROOT -> buildRootEntries(local);
+        };
 
         if (previousId != null) {
             int match = -1;
@@ -551,6 +579,19 @@ public final class PlayerInteractionScreen extends Screen implements ClientViewS
                 true,
                 this::openCommissionScreen
         ));
+        String witnessTag = resolveRootWitnessTag(card, targetUuid);
+        Component witnessLabel = Component.translatable(PREFIX + "witness");
+        list.add(new MenuEntry(
+                "root.witness",
+                witnessLabel,
+                witnessTag,
+                witnessLabel,
+                resolveRootWitnessDescription(card, targetUuid),
+                null,
+                witnessTag != null && isAccentWitnessTag(witnessTag),
+                true,
+                this::openWitnessPage
+        ));
         Component viewLabel = Component.translatable(PREFIX + "view");
         String viewTag = resolveRootViewTag(card, targetUuid);
         list.add(new MenuEntry(
@@ -565,6 +606,21 @@ public final class PlayerInteractionScreen extends Screen implements ClientViewS
                 this::openViewScreen
         ));
         return list;
+    }
+
+    private void openWitnessPage() {
+        if (minecraft == null || motion.closing()) return;
+        long now = Util.getMillis();
+        CompoundTag card = ClientStateCache.story;
+        if (card == null || card.isEmpty() || !card.contains("directory")) {
+            motion.showFeedback(now, Component.translatable(PREFIX + "no_story"));
+            return;
+        }
+        if (card.getBoolean("finished")) {
+            motion.showFeedback(now, Component.translatable(PREFIX + "witness.finished"));
+            return;
+        }
+        switchPage(Page.WITNESS, 0);
     }
 
     private void openViewScreen() {
@@ -1017,7 +1073,519 @@ public final class PlayerInteractionScreen extends Screen implements ClientViewS
     private boolean hasActiveTimer() {
         return activePureGiftBillForTarget() != null
                 || ClientGiftState.incomingFrom(target.getUUID()) != null
-                || ClientGiftState.outgoingTo(target.getUUID()) != null;
+                || ClientGiftState.outgoingTo(target.getUUID()) != null
+                || findFaceToFaceInvite(trackedStory, target.getStringUUID(), true) != null
+                || findFaceToFaceInvite(trackedStory, target.getStringUUID(), false) != null;
+    }
+
+    private static boolean hasStoryGiftForTarget(@Nullable CompoundTag card, String targetUuid) {
+        if (card == null || card.isEmpty() || card.getBoolean("finished")
+                || !card.contains("storyGifts", Tag.TAG_LIST)) {
+            return false;
+        }
+        for (Tag t : card.getList("storyGifts", Tag.TAG_COMPOUND)) {
+            if (targetUuid.equals(((CompoundTag) t).getString("peerUuid"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean containsStringTag(CompoundTag holder, String key, String value) {
+        if (!holder.contains(key, Tag.TAG_LIST)) return false;
+        ListTag list = holder.getList(key, Tag.TAG_STRING);
+        for (int i = 0; i < list.size(); i++) {
+            if (value.equals(list.getString(i))) return true;
+        }
+        return false;
+    }
+
+    private static boolean isRepairEligibleTarget(@Nullable CompoundTag card, String targetUuid) {
+        if (card == null || card.getBoolean("finished") || !card.getBoolean("repair") || !card.contains("commissions")) {
+            return false;
+        }
+        return containsStringTag(card.getCompound("commissions"), "repairEligible", targetUuid);
+    }
+
+    private static @Nullable CompoundTag findFaceToFaceInvite(@Nullable CompoundTag card, String targetUuid, boolean incoming) {
+        if (card == null || card.isEmpty() || card.getBoolean("finished") || !card.contains("invites", Tag.TAG_LIST)) {
+            return null;
+        }
+        for (Tag t : card.getList("invites", Tag.TAG_COMPOUND)) {
+            CompoundTag row = (CompoundTag) t;
+            if (row.getBoolean("incoming") != incoming || "寻人".equals(row.getString("kind"))) {
+                continue;
+            }
+            if (targetUuid.equals(row.getString("peerUuid"))) {
+                return row;
+            }
+        }
+        return null;
+    }
+
+    private static List<CompoundTag> findFaceToFaceInvitesForTarget(@Nullable CompoundTag card, String targetUuid) {
+        if (card == null || card.isEmpty() || card.getBoolean("finished") || !card.contains("invites", Tag.TAG_LIST)) {
+            return List.of();
+        }
+        List<CompoundTag> out = new ArrayList<>();
+        for (Tag t : card.getList("invites", Tag.TAG_COMPOUND)) {
+            CompoundTag row = (CompoundTag) t;
+            if (!"寻人".equals(row.getString("kind")) && targetUuid.equals(row.getString("peerUuid"))) {
+                out.add(row);
+            }
+        }
+        return out;
+    }
+
+    private static @Nullable CompoundTag findOutgoingFaceToFaceInviteToOther(@Nullable CompoundTag card, String targetUuid) {
+        if (card == null || card.isEmpty() || card.getBoolean("finished") || !card.contains("invites", Tag.TAG_LIST)) {
+            return null;
+        }
+        for (Tag t : card.getList("invites", Tag.TAG_COMPOUND)) {
+            CompoundTag row = (CompoundTag) t;
+            if (!row.getBoolean("incoming") && !"寻人".equals(row.getString("kind"))
+                    && !targetUuid.equals(row.getString("peerUuid"))) {
+                return row;
+            }
+        }
+        return null;
+    }
+
+    private static @Nullable CompoundTag findDirectoryRow(@Nullable CompoundTag card, String targetUuid) {
+        if (card == null || card.isEmpty() || !card.contains("directory", Tag.TAG_LIST)) {
+            return null;
+        }
+        for (Tag t : card.getList("directory", Tag.TAG_COMPOUND)) {
+            CompoundTag row = (CompoundTag) t;
+            if (targetUuid.equals(row.getString("uuid"))) {
+                return row;
+            }
+        }
+        return null;
+    }
+
+    private static boolean hasActionableWitnessForTarget(@Nullable CompoundTag card, String targetUuid) {
+        if (card == null || card.isEmpty() || card.getBoolean("finished") || !card.contains("witness", Tag.TAG_COMPOUND)) {
+            return false;
+        }
+        if (isRepairEligibleTarget(card, targetUuid)) {
+            return true;
+        }
+        CompoundTag w = card.getCompound("witness");
+        boolean rehearsal = card.getBoolean("rehearsal");
+        boolean sameScene = containsStringTag(w, "sameScene", targetUuid);
+        boolean needsExtra = w.getBoolean("needsExtra");
+        if (sameScene) {
+            boolean expected = containsStringTag(w, "expectedMeets", targetUuid);
+            boolean completed = containsStringTag(w, "completedMeets", targetUuid);
+            if (expected && !completed && w.getBoolean("started")) {
+                return true;
+            }
+            return rehearsal && needsExtra;
+        }
+        if (!rehearsal && needsExtra) {
+            return true;
+        }
+        if (!rehearsal && !w.getBoolean("oldFriendDone") && !targetUuid.equals(w.getString("primaryUuid"))) {
+            return targetUuid.equals(w.getString("friendUuid"))
+                    || card.getBoolean("substitute")
+                    || card.getBoolean("friendAway");
+        }
+        return false;
+    }
+
+    private static boolean isAccentWitnessTag(String tag) {
+        return !"已会面".equals(tag) && !"已见证".equals(tag) && !"同案".equals(tag);
+    }
+
+    private static @Nullable String resolveRootWitnessTag(@Nullable CompoundTag card, String targetUuid) {
+        if (card == null || card.isEmpty() || card.getBoolean("finished") || !card.contains("directory")) {
+            return null;
+        }
+        CompoundTag incoming = findFaceToFaceInvite(card, targetUuid, true);
+        if (incoming != null) {
+            return "抢修".equals(incoming.getString("kind")) ? "待抢修" : "待确认";
+        }
+        if (findFaceToFaceInvite(card, targetUuid, false) != null) {
+            return "等候";
+        }
+        if (isRepairEligibleTarget(card, targetUuid)) {
+            return "可抢修";
+        }
+        if (!card.contains("witness", Tag.TAG_COMPOUND)) {
+            return null;
+        }
+        CompoundTag w = card.getCompound("witness");
+        boolean rehearsal = card.getBoolean("rehearsal");
+        boolean sameScene = containsStringTag(w, "sameScene", targetUuid);
+        boolean needsExtra = w.getBoolean("needsExtra");
+        if (sameScene) {
+            boolean expected = containsStringTag(w, "expectedMeets", targetUuid);
+            boolean completed = containsStringTag(w, "completedMeets", targetUuid);
+            if (rehearsal && needsExtra && (!expected || completed)) {
+                return "额外见证";
+            }
+            if (expected && !completed) {
+                return w.getBoolean("started") ? "待会面" : "同案";
+            }
+            if (!w.getBoolean("scripted") && !card.getBoolean("personal")) {
+                return expected ? "待会面" : "同案";
+            }
+            return null;
+        }
+        if (!rehearsal && needsExtra) {
+            return "案外见证";
+        }
+        if (!rehearsal && !w.getBoolean("oldFriendDone") && !targetUuid.equals(w.getString("primaryUuid"))) {
+            if (targetUuid.equals(w.getString("friendUuid"))) {
+                return "故交";
+            }
+            if (card.getBoolean("substitute") || card.getBoolean("friendAway")) {
+                return "可转托";
+            }
+        }
+        return null;
+    }
+
+    private Component resolveRootWitnessDescription(@Nullable CompoundTag card, String targetUuid) {
+        if (card == null || card.isEmpty() || !card.contains("directory")) {
+            return Component.translatable(PREFIX + "witness.desc");
+        }
+        if (card.getBoolean("finished")) {
+            return Component.translatable(PREFIX + "witness.finished");
+        }
+        CompoundTag incoming = findFaceToFaceInvite(card, targetUuid, true);
+        if (incoming != null) {
+            String kind = incoming.getString("kind");
+            long secs = StoryPanel.leftSeconds(incoming.getLong("expires"));
+            return Component.literal("对方发来「" + kind + "」邀请（剩余 " + secs + " 秒）。进入即可在五格内面对面确认或婉拒。");
+        }
+        CompoundTag outgoing = findFaceToFaceInvite(card, targetUuid, false);
+        if (outgoing != null) {
+            String kind = outgoing.getString("kind");
+            long secs = StoryPanel.leftSeconds(outgoing.getLong("expires"));
+            return Component.literal("已向对方发出「" + kind + "」邀请（剩余 " + secs + " 秒），等待对方确认，也可进入撤回。");
+        }
+        String peerSummary = describePublicPeer(card, targetUuid);
+        if (isRepairEligibleTarget(card, targetUuid)) {
+            return Component.literal(peerSummary + " · 双方符合跨案「抢修 + 担保」条件，进入可发起共同抢修追回 1 格误点。");
+        }
+        if (card.contains("witness", Tag.TAG_COMPOUND)) {
+            CompoundTag w = card.getCompound("witness");
+            boolean rehearsal = card.getBoolean("rehearsal");
+            boolean sameScene = containsStringTag(w, "sameScene", targetUuid);
+            boolean needsExtra = w.getBoolean("needsExtra");
+            if (sameScene) {
+                boolean expected = containsStringTag(w, "expectedMeets", targetUuid);
+                boolean completed = containsStringTag(w, "completedMeets", targetUuid);
+                if (rehearsal && needsExtra && (!expected || completed)) {
+                    return Component.literal(peerSummary + " · 单案试演当前步骤需要额外见证，进入即可发起面对面确认。");
+                }
+                if (expected && !completed) {
+                    return Component.literal(peerSummary + (w.getBoolean("started")
+                            ? " · 同案待会面对象，进入可在五格内双向确认会面见证。"
+                            : " · 同案会面对象（请先手持职业道具提交各自首步，再在此确认会面）。"));
+                }
+                if (completed) {
+                    return Component.literal(peerSummary + " · 本趟同案会面已记录完成。");
+                }
+            } else if (!rehearsal) {
+                if (needsExtra) {
+                    return Component.literal(peerSummary + " · 你的当前剧情步骤需案外额外见证（不占故交名额），进入即可发起。");
+                }
+                if (targetUuid.equals(w.getString("secondaryUuid"))) {
+                    return Component.literal(peerSummary + " · 本趟故交见证已完成；若对方需要案外见证仍可进入配合。");
+                }
+                if (!w.getBoolean("oldFriendDone") && targetUuid.equals(w.getString("friendUuid"))) {
+                    return Component.literal(peerSummary + " · 你的本趟故交对象，进入即可面对面双向确认故交见证。");
+                }
+                if (!w.getBoolean("oldFriendDone") && (card.getBoolean("substitute") || card.getBoolean("friendAway"))) {
+                    return Component.literal(peerSummary + " · 当前可与案外乘客转托完成故交见证。");
+                }
+            }
+        }
+        return Component.literal(peerSummary + " · 面对面办理同案会面、故交见证、案外额外见证或跨案共同抢修。");
+    }
+
+    private String describePublicPeer(@Nullable CompoundTag card, String targetUuid) {
+        CompoundTag row = findDirectoryRow(card, targetUuid);
+        if (row == null) {
+            return target.getGameProfile().getName();
+        }
+        String rel = switch (row.getInt("relation")) {
+            case 0 -> "先找";
+            case 1 -> "同案";
+            case 2 -> "故交";
+            default -> "乘客";
+        };
+        return row.getInt("room") + " 号房 · " + row.getString("job") + " " + row.getString("name") + "（" + rel + "）";
+    }
+
+    private List<MenuEntry> buildWitnessEntries() {
+        List<MenuEntry> list = new ArrayList<>();
+        UUID targetUuidObj = target.getUUID();
+        String targetUuid = target.getStringUUID();
+        CompoundTag card = trackedStory;
+        if (card == null || card.isEmpty() || card.getBoolean("finished")) {
+            list.add(new MenuEntry(
+                    "witness.back",
+                    Component.translatable(PREFIX + "back"),
+                    "上级",
+                    Component.translatable(PREFIX + "back"),
+                    Component.translatable(PREFIX + "witness.finished"),
+                    null,
+                    false,
+                    true,
+                    () -> switchPage(Page.ROOT, RootSlot.WITNESS.ordinal())
+            ));
+            return list;
+        }
+
+        String peerSummary = describePublicPeer(card, targetUuid);
+        String holdKey = ClientStateCache.REVIVE_KEY.getTranslatedKeyMessage().getString();
+        String storyKey = ClientStateCache.STORY_KEY.getTranslatedKeyMessage().getString();
+
+        // 1. Active incoming / outgoing face-to-face witness & repair invites with this target.
+        boolean hasPendingWitnessInvite = false;
+        boolean hasPendingRepairInvite = false;
+        for (CompoundTag invite : findFaceToFaceInvitesForTarget(card, targetUuid)) {
+            String token = invite.getString("token");
+            String kind = invite.getString("kind");
+            String who = invite.getString("who");
+            boolean incoming = invite.getBoolean("incoming");
+            long secs = StoryPanel.leftSeconds(invite.getLong("expires"));
+            if ("抢修".equals(kind)) {
+                hasPendingRepairInvite = true;
+            } else {
+                hasPendingWitnessInvite = true;
+            }
+            if (incoming) {
+                String confirmLabel = switch (kind) {
+                    case "抢修" -> "确认共同抢修";
+                    case "案外见证" -> "确认案外见证";
+                    default -> "确认见证";
+                };
+                String confirmDesc = switch (kind) {
+                    case "抢修" -> "来自 " + who + " · 双方五格内无遮挡确认共同抢修，追回 1 格误点（全车限一次） · 剩余 " + secs + " 秒。";
+                    case "案外见证" -> "来自 " + who + " · 确认案外额外见证，不占用故交名额，也不替对方签收或付款 · 剩余 " + secs + " 秒。";
+                    default -> "来自 " + who + " · 五格内无遮挡确认会面或故交见证（会面不等于交物或付款） · 剩余 " + secs + " 秒。";
+                };
+                list.add(new MenuEntry(
+                        "witness.accept." + token,
+                        Component.literal(confirmLabel),
+                        "抢修".equals(kind) ? "待抢修" : "待确认",
+                        Component.literal(kind + " · 待确认"),
+                        Component.literal(confirmDesc),
+                        null,
+                        true,
+                        true,
+                        () -> sendGiftAction(GiftActionC2SPayload.WITNESS_ACCEPT, targetUuidObj, 0, token)
+                ));
+                list.add(new MenuEntry(
+                        "witness.decline." + token,
+                        Component.literal("婉拒 · " + kind),
+                        "取消",
+                        Component.literal(kind + " · 婉拒"),
+                        Component.literal("婉拒来自 " + who + " 的" + kind + "邀请，不记录会面或抢修。"),
+                        null,
+                        false,
+                        true,
+                        () -> sendGiftAction(GiftActionC2SPayload.WITNESS_DECLINE, targetUuidObj, 0, token)
+                ));
+            } else {
+                list.add(new MenuEntry(
+                        "witness.wait." + token,
+                        Component.literal("等候确认 · " + kind),
+                        secs + "s",
+                        Component.literal(kind + " · 等候"),
+                        Component.literal("已向 " + who + " 发出" + kind + "邀请（剩余 " + secs + " 秒）。请留在五格内无遮挡，等对方长按 ["
+                                + holdKey + "] 或按 [" + storyKey + "] 确认。"),
+                        null,
+                        true,
+                        false,
+                        () -> motion.showFeedback(Util.getMillis(), Component.literal("已发出邀请，请等待对方确认，或选择下方撤回。"))
+                ));
+                list.add(new MenuEntry(
+                        "witness.withdraw." + token,
+                        Component.literal("撤回 · " + kind + "邀请"),
+                        "撤回",
+                        Component.literal(kind + " · 撤回"),
+                        Component.literal("撤回已向 " + who + " 发出的" + kind + "邀请。"),
+                        null,
+                        false,
+                        true,
+                        () -> sendGiftAction(GiftActionC2SPayload.WITNESS_DECLINE, targetUuidObj, 0, token)
+                ));
+            }
+        }
+
+        // 2. Initiate same-case meeting / old-friend witness / extra external witness.
+        CompoundTag w = card.getCompound("witness");
+        boolean rehearsal = card.getBoolean("rehearsal");
+        boolean sameScene = containsStringTag(w, "sameScene", targetUuid);
+        boolean needsExtra = w.getBoolean("needsExtra");
+        if (!hasPendingWitnessInvite) {
+            String label;
+            String tag;
+            String detail;
+            String desc;
+            boolean accent;
+            if (sameScene) {
+                boolean expected = containsStringTag(w, "expectedMeets", targetUuid);
+                boolean completed = containsStringTag(w, "completedMeets", targetUuid);
+                boolean started = w.getBoolean("started");
+                if (rehearsal && needsExtra && (!expected || completed)) {
+                    label = "发起额外见证";
+                    tag = "额外见证";
+                    detail = "试演 · 额外见证";
+                    desc = "单案试演额外见证：与同案乘客「" + peerSummary + "」在五格内双向确认（30 秒内有效）。";
+                    accent = true;
+                } else if (w.getBoolean("scripted")) {
+                    label = "同案会面见证";
+                    if (completed) {
+                        tag = "已会面";
+                        detail = "同案 · 已会面";
+                        desc = "你与「" + peerSummary + "」本趟同案会面已记录。若需交物或收付，请使用赠送或交易。";
+                        accent = false;
+                    } else if (expected && !started) {
+                        tag = "先做首步";
+                        detail = "同案 · 待首步";
+                        desc = "请先手持职业道具在人物卡提交各自首条行动，再与「" + peerSummary + "」五格内双向确认会面。";
+                        accent = false;
+                    } else if (expected) {
+                        tag = "待会面";
+                        detail = "同案 · 待会面";
+                        desc = "与同案乘客「" + peerSummary + "」在五格内无遮挡双向确认会面（30 秒内有效，会面不等于付款或交物）。";
+                        accent = true;
+                    } else {
+                        tag = "同案";
+                        detail = "同案 · 见证";
+                        desc = "与同案乘客「" + peerSummary + "」在五格内双向确认会面见证（30 秒内有效）。";
+                        accent = false;
+                    }
+                } else {
+                    label = "同案会面见证";
+                    tag = expected ? "待会面" : "同案";
+                    detail = "同案 · 会面";
+                    desc = "按寻亲行动提示，与「" + peerSummary + "」在五格内无遮挡双向确认会面、陪同或口信交接（30 秒内有效）。";
+                    accent = expected;
+                }
+            } else if (!rehearsal && needsExtra) {
+                label = "发起案外见证";
+                tag = "案外见证";
+                detail = "跨案 · 案外见证";
+                desc = "请案外乘客「" + peerSummary + "」为你的剧情提供额外见证（30 秒内双向确认，不占故交名额，也不替对方签收）。";
+                accent = true;
+            } else if (!rehearsal && targetUuid.equals(w.getString("secondaryUuid"))) {
+                label = "故交见证";
+                tag = "已见证";
+                detail = "故交 · 已完成";
+                desc = "你与「" + peerSummary + "」已完成本趟故交见证；若对方当前步骤需要案外额外见证，仍可发起配合。";
+                accent = false;
+            } else if (!rehearsal && !w.getBoolean("oldFriendDone") && !targetUuid.equals(w.getString("primaryUuid"))
+                    && targetUuid.equals(w.getString("friendUuid"))) {
+                label = "故交见证";
+                tag = "故交";
+                detail = "跨案 · 故交见证";
+                desc = "与你的本趟故交「" + peerSummary + "」在五格内无遮挡双向确认故交见证（30 秒内有效）。";
+                accent = true;
+            } else if (!rehearsal && !w.getBoolean("oldFriendDone") && !targetUuid.equals(w.getString("primaryUuid"))
+                    && (card.getBoolean("substitute") || card.getBoolean("friendAway"))) {
+                label = "转托故交见证";
+                tag = "可转托";
+                detail = "跨案 · 故交转托";
+                desc = (card.getBoolean("friendAway") ? "原定故交缺席，" : "已开放末段转托，")
+                        + "可与案外乘客「" + peerSummary + "」在五格内双向确认完成故交见证（30 秒内有效）。";
+                accent = true;
+            } else {
+                label = "面对面见证";
+                tag = w.getBoolean("oldFriendDone") ? "配合见证" : "跨案";
+                detail = "跨案 · 面对面见证";
+                desc = "向「" + peerSummary + "」发起面对面见证（可用于配合对方的故交见证或案外额外见证；末段开放跨案转托）。";
+                accent = false;
+            }
+            list.add(new MenuEntry(
+                    "witness.initiate.meet",
+                    Component.literal(label),
+                    tag,
+                    Component.literal(detail),
+                    Component.literal(desc),
+                    null,
+                    accent,
+                    true,
+                    () -> sendGiftAction(GiftActionC2SPayload.WITNESS_MEET, targetUuidObj, 0, "")
+            ));
+        }
+
+        // 3. Cross-case joint repair (抢修 + 担保).
+        if (!hasPendingRepairInvite && !rehearsal) {
+            if (card.getBoolean("repair")) {
+                boolean eligible = isRepairEligibleTarget(card, targetUuid);
+                list.add(new MenuEntry(
+                        "witness.initiate.repair",
+                        Component.literal("发起共同抢修"),
+                        eligible ? "可抢修" : "需搭档",
+                        Component.literal("抢修 · " + (eligible ? "可发起" : "跨案")),
+                        Component.literal(eligible
+                                ? "与跨案搭档「" + peerSummary + "」符合「抢修 + 担保」条件！双方 30 秒内面对面确认即可追回 1 格误点（全车限一次）。"
+                                : "跨案「抢修」与「担保」两人在列车误点后面对面双向确认，可追回 1 格误点（全车限一次）。"),
+                        null,
+                        eligible,
+                        true,
+                        () -> sendGiftAction(GiftActionC2SPayload.WITNESS_REPAIR, targetUuidObj, 0, "")
+                ));
+            } else if (w.getBoolean("hasRepairRole")) {
+                boolean alreadyRepaired = w.getBoolean("repaired");
+                list.add(new MenuEntry(
+                        "witness.repair.status",
+                        Component.literal("共同抢修"),
+                        alreadyRepaired ? "已抢修" : "未误点",
+                        Component.literal("抢修 · 状态"),
+                        Component.literal(alreadyRepaired
+                                ? "本趟列车已完成过共同抢修（全车限一次）。"
+                                : "当前列车未发生误点；出现误点后，可在此与跨案「抢修 / 担保」搭档共同抢修追回 1 格误点。"),
+                        null,
+                        false,
+                        false,
+                        () -> motion.showFeedback(Util.getMillis(), Component.literal(alreadyRepaired
+                                ? "本趟列车已完成过共同抢修（全车限一次）。"
+                                : "当前列车未误点，暂无需抢修。"))
+                ));
+            }
+        }
+
+        // 4. Convenient withdrawal if local player has an outgoing witness/repair invite to another passenger.
+        CompoundTag otherOutgoing = findOutgoingFaceToFaceInviteToOther(card, targetUuid);
+        if (otherOutgoing != null) {
+            String otherToken = otherOutgoing.getString("token");
+            String otherKind = otherOutgoing.getString("kind");
+            String otherWho = otherOutgoing.getString("who");
+            list.add(new MenuEntry(
+                    "witness.withdraw.other." + otherToken,
+                    Component.literal("撤回对 " + otherWho + " 的邀请"),
+                    "撤回",
+                    Component.literal(otherKind + " · 撤回他处"),
+                    Component.literal("你当前有一份发给 " + otherWho + " 的「" + otherKind + "」待回应邀请，可在此直接撤回。"),
+                    null,
+                    false,
+                    true,
+                    () -> sendGiftAction(GiftActionC2SPayload.WITNESS_DECLINE, targetUuidObj, 0, otherToken)
+            ));
+        }
+
+        // 5. Return stop (also displays target's public passenger identity in detail footer).
+        list.add(new MenuEntry(
+                "witness.back",
+                Component.translatable(PREFIX + "back"),
+                "上级",
+                Component.translatable(PREFIX + "back"),
+                Component.literal("当前乘客：" + peerSummary + "。返回玩家交互主菜单。"),
+                null,
+                false,
+                true,
+                () -> switchPage(Page.ROOT, RootSlot.WITNESS.ordinal())
+        ));
+        return list;
     }
 
     private static int computeInventoryHash(Player player) {

@@ -70,6 +70,35 @@ final class ReunionCase implements PersonalTask {
         return false;
     }
 
+    java.util.Set<Integer> pendingMeetCards(int card) {
+        if (complete(card) || archived) return java.util.Set.of();
+        return switch (card) {
+            case CLOCK -> !arrived && route == Route.BROTHER ? java.util.Set.of(SINGER)
+                    : !arrived && route == Route.RELAY ? java.util.Set.of(LEADER)
+                    : java.util.Set.of();
+            case SINGER -> {
+                if (route == Route.WAITING || route == Route.REFUSED) yield java.util.Set.of();
+                if (!arrived) {
+                    if (route == Route.RELAY) {
+                        yield service == Service.NONE ? java.util.Set.of(LEADER) : java.util.Set.of();
+                    }
+                    int dest = route == Route.BROTHER ? CLOCK : EDITOR;
+                    yield service == Service.NONE ? java.util.Set.of(LEADER, dest) : java.util.Set.of(dest);
+                }
+                yield service == Service.ESCORT ? java.util.Set.of(LEADER) : java.util.Set.of();
+            }
+            case LEADER -> {
+                if (route == Route.WAITING || route == Route.REFUSED) yield java.util.Set.of();
+                if (service == Service.NONE && !arrived) yield java.util.Set.of(SINGER);
+                if (service == Service.ESCORT && route == Route.RELAY && !arrived) yield java.util.Set.of(CLOCK);
+                if (service == Service.ESCORT && route != Route.RELAY && arrived) yield java.util.Set.of(SINGER);
+                yield java.util.Set.of();
+            }
+            case EDITOR -> consulted && route == Route.EDITOR && !arrived ? java.util.Set.of(SINGER) : java.util.Set.of();
+            default -> java.util.Set.of();
+        };
+    }
+
     @Override public Prompt prompt(int card, boolean late) {
         Prompt p = new Prompt();
         late |= blocked(card);

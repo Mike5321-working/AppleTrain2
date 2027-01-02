@@ -250,6 +250,49 @@ public final class ClientCompatVerifier {
             if (!"待签".equals(com.mike5321.appletrain.client.gui.WalletPanel.navBadge(billCard))) {
                 throw new AssertionError("Expected pending bill nav badge on page 03");
             }
+            var counterBill = new CompoundTag();
+            counterBill.putString("bill", "counter-1");
+            if (StoryScreen.isFaceToFaceBill(counterBill)) {
+                throw new AssertionError("Station counter bill must not show Hold-F HUD prefix");
+            }
+            for (String flag : new String[]{"pureGift", "p2pTrade", "gift"}) {
+                var f2fBill = new CompoundTag();
+                f2fBill.putString("bill", "f2f-" + flag);
+                f2fBill.putBoolean(flag, true);
+                if (!StoryScreen.isFaceToFaceBill(f2fBill)) {
+                    throw new AssertionError("Face-to-face bill flag " + flag + " must show Hold-F HUD prefix");
+                }
+            }
+            var findInvite = new CompoundTag();
+            findInvite.putString("kind", "寻人");
+            if (StoryScreen.isFaceToFaceInvite(findInvite)) {
+                throw new AssertionError("Remote locate invite must keep G prefix");
+            }
+            for (String kind : new String[]{"见证", "案外见证", "抢修"}) {
+                var f2fInvite = new CompoundTag();
+                f2fInvite.putString("kind", kind);
+                if (!StoryScreen.isFaceToFaceInvite(f2fInvite)) {
+                    throw new AssertionError("Face-to-face invite " + kind + " must show Hold-F / G prefix");
+                }
+            }
+            var f2fGuideCard = new CompoundTag();
+            var f2fScene = new CompoundTag();
+            f2fScene.putString("history", "test");
+            f2fScene.putInt("count", 2);
+            f2fScene.putString("label0", "◇ 交易项");
+            f2fScene.putBoolean("trade0", true);
+            f2fScene.putString("tradePeer0", "船匠");
+            f2fScene.putString("label1", "◇ 交物项");
+            f2fScene.putBoolean("gift1", true);
+            f2fScene.putString("giftPeer1", "裁缝");
+            f2fGuideCard.put("case", f2fScene);
+            ClientStateCache.story = f2fGuideCard;
+            var guideScreen = new StoryScreen();
+            guideScreen.init(client, 320, 240);
+            storyButton(guideScreen, "职业行动").onPress();
+            String holdKey = ClientStateCache.REVIVE_KEY.getTranslatedKeyMessage().getString();
+            storyButton(guideScreen, "◇ 交易项（长按" + holdKey + "）").onPress();
+            storyButton(guideScreen, "◇ 交物项（长按" + holdKey + "）").onPress();
             var missing=client.getModelManager().getMissingModel();
             for (int model=0;model<=55;model++) {
                 var stack=new ItemStack(model==0 ? ModItems.STORY_PURSE.get() : ModItems.STORY_PROP.get());

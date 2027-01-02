@@ -127,6 +127,16 @@ public final class GiftGameTests {
             helper.assertTrue(trip.act(tailor, "A06_19b_2"), "Tailor step 19b (keeps dress)");
 
             CompoundTag floristView = trip.view(florist.getUUID());
+            CompoundTag floristCase = floristView.getCompound("case");
+            boolean foundCaseGiftFlag = false;
+            for (int i = 0; i < floristCase.getInt("count"); i++) {
+                if ("A06_20b_1".equals(floristCase.getString("cmd" + i))) {
+                    foundCaseGiftFlag = floristCase.getBoolean("gift" + i)
+                            && "裁缝".equals(floristCase.getString("giftPeer" + i))
+                            && !floristCase.getString("giftTitle" + i).isBlank();
+                }
+            }
+            helper.assertTrue(foundCaseGiftFlag, "Florist case action must expose gift flag and peer job for Hold-F Gift guidance");
             ListTag storyGifts = floristView.getList("storyGifts", Tag.TAG_COMPOUND);
             boolean foundTailorGift = false;
             for (int i = 0; i < storyGifts.size(); i++) {
@@ -318,6 +328,142 @@ public final class GiftGameTests {
 
             helper.succeed();
         } finally {
+            clients.forEach(c -> level.getServer().getPlayerList().remove(c.player()));
+            resetWorld(level);
+        }
+    }
+
+    @GameTest(template = "empty", batch = "hold_f_witness", timeoutTicks = 400)
+    public static void holdFWitnessExtraWitnessAndJointRepair(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        JourneyState trip = level.getData(ModAttachments.JOURNEY);
+        int nextBefore = trip.nextChapter();
+        List<TestClient> clients = new ArrayList<>();
+        try {
+            resetWorld(level);
+            Vec3 at = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(2, 2, 2)));
+            for (int i = 0; i < 40; i++) {
+                clients.add(connect(level, "WitnessF_" + i, at));
+            }
+            List<ServerPlayer> players = clients.stream().map(TestClient::player).toList();
+            GameState game = level.getData(ModAttachments.GAME_STATE);
+            var time = level.getData(ModAttachments.GAME_TIME);
+            game.setGameMode(ModGameModes.BAIYU);
+            game.setMapEffect(ModMapEffects.HARPY_EXPRESS_DAY);
+            game.setGameStatus(GameState.GameStatus.ACTIVE);
+            time.setTime(12000);
+            trip.setNext(0);
+            ModGameModes.BAIYU.initializeGame(level, game, players);
+
+            Map<Integer, ServerPlayer> byId = new TreeMap<>();
+            players.forEach(p -> byId.put(trip.card(p.getUUID()).id(), p));
+
+            // A08: card 25 meets card 27, then step 25b requires extra external witness (witness=true).
+            ServerPlayer p25 = byId.get(25);
+            ServerPlayer p27 = byId.get(27);
+            ServerPlayer bystander = byId.get(1);
+            ServerPlayer friend25 = byId.get(trip.card(p25.getUUID()).friend());
+
+            CompoundTag earlyWitness = trip.view(p25.getUUID()).getCompound("witness");
+            helper.assertFalse(earlyWitness.getBoolean("started"), "Card 25 not started before first step");
+
+            holdOwnProp(p25);
+            holdOwnProp(p27);
+            helper.assertTrue(trip.act(p25, "A08_25a_1") && trip.act(p27, "A08_27a_1"), "Open A08 steps for 25 and 27");
+            helper.assertTrue(trip.view(p25.getUUID()).getCompound("witness").getBoolean("started"),
+                    "Witness projection marks started after first step");
+
+            // 1. Same-case meeting witness via Hold-F (initiate + peerUuid projection + wrong-target guard + accept)
+            JourneyState.GiftOutcome meetOffer = trip.initiateFaceToFaceWitness(p25, p27, false);
+            helper.assertTrue(meetOffer.success(), "Hold-F same-case witness offer should succeed: " + meetOffer.message());
+            CompoundTag incomingMeet = trip.view(p27.getUUID()).getList("invites", Tag.TAG_COMPOUND).getCompound(0);
+            String meetToken = incomingMeet.getString("token");
+            helper.assertTrue(incomingMeet.getBoolean("incoming")
+                    && "见证".equals(incomingMeet.getString("kind"))
+                    && p25.getStringUUID().equals(incomingMeet.getString("peerUuid")),
+                    "Incoming Hold-F witness invite must expose peerUuid of initiator");
+            helper.assertFalse(trip.respondFaceToFaceWitness(p27, bystander, meetToken, true).success(),
+                    "Confirming witness while aimed at wrong passenger must be rejected");
+            JourneyState.GiftOutcome meetAccept = trip.respondFaceToFaceWitness(p27, p25, meetToken, true);
+            helper.assertTrue(meetAccept.success(), "Hold-F same-case witness confirm should succeed: " + meetAccept.message());
+
+            CompoundTag afterMeetWitness = trip.view(p25.getUUID()).getCompound("witness");
+            boolean foundCompleted27 = false;
+            ListTag completedMeets = afterMeetWitness.getList("completedMeets", Tag.TAG_STRING);
+            for (int i = 0; i < completedMeets.size(); i++) {
+                if (p27.getStringUUID().equals(completedMeets.getString(i))) foundCompleted27 = true;
+            }
+            helper.assertTrue(foundCompleted27 && afterMeetWitness.getBoolean("needsExtra"),
+                    "After meeting card 27, card 25 witness projection records meeting and flags needsExtra");
+
+            // 2. Extra external witness via Hold-F (must NOT consume old-friend slot even with designated old friend)
+            JourneyState.GiftOutcome extraOffer = trip.initiateFaceToFaceWitness(p25, friend25, false);
+            helper.assertTrue(extraOffer.success(), "Hold-F extra witness offer should succeed: " + extraOffer.message());
+            CompoundTag incomingExtra = trip.view(friend25.getUUID()).getList("invites", Tag.TAG_COMPOUND).getCompound(0);
+            helper.assertTrue("案外见证".equals(incomingExtra.getString("kind"))
+                    && p25.getStringUUID().equals(incomingExtra.getString("peerUuid")),
+                    "Cross-case witness when needsExtra=true must project as 案外见证");
+            JourneyState.GiftOutcome extraAccept = trip.respondFaceToFaceWitness(
+                    friend25, p25, incomingExtra.getString("token"), true);
+            helper.assertTrue(extraAccept.success(), "Hold-F extra witness confirm should succeed: " + extraAccept.message());
+            CompoundTag afterExtraWitness = trip.view(p25.getUUID()).getCompound("witness");
+            helper.assertTrue(!afterExtraWitness.getBoolean("needsExtra")
+                    && !afterExtraWitness.getBoolean("oldFriendDone"),
+                    "Extra witness clears needsExtra without consuming oldFriendDone");
+
+            // 3. Old-friend witness via Hold-F (test decline first, then confirm)
+            helper.assertTrue(trip.initiateFaceToFaceWitness(p25, friend25, false).success(), "Offer old-friend witness");
+            String declineToken = trip.view(friend25.getUUID()).getList("invites", Tag.TAG_COMPOUND)
+                    .getCompound(0).getString("token");
+            helper.assertTrue(trip.respondFaceToFaceWitness(friend25, p25, declineToken, false).success(),
+                    "Hold-F decline witness invite should succeed");
+            helper.assertFalse(trip.view(p25.getUUID()).getCompound("witness").getBoolean("oldFriendDone"),
+                    "Declined old-friend witness must not record completion");
+
+            helper.assertTrue(trip.initiateFaceToFaceWitness(p25, friend25, false).success(), "Re-offer old-friend witness");
+            String friendToken = trip.view(friend25.getUUID()).getList("invites", Tag.TAG_COMPOUND)
+                    .getCompound(0).getString("token");
+            helper.assertTrue(trip.respondFaceToFaceWitness(friend25, p25, friendToken, true).success(),
+                    "Hold-F old-friend witness confirm should succeed");
+            CompoundTag afterFriendWitness = trip.view(p25.getUUID()).getCompound("witness");
+            helper.assertTrue(afterFriendWitness.getBoolean("oldFriendDone")
+                    && friend25.getStringUUID().equals(afterFriendWitness.getString("secondaryUuid")),
+                    "Old-friend witness records oldFriendDone and secondaryUuid");
+
+            // 4. Cross-case joint repair via Hold-F after 1 poll delay
+            time.setTime(12000 - 2400);
+            trip.tick(level);
+            players.forEach(p -> trip.vote(p, true));
+            time.setTime(12000 - 3000);
+            trip.tick(level);
+            helper.assertTrue(trip.delays() == 1, "Slow poll creates 1 delay");
+
+            ServerPlayer engineer = players.stream()
+                    .filter(p -> "抢修".equals(trip.card(p.getUUID()).action()))
+                    .findFirst().orElseThrow();
+            ServerPlayer guarantor = players.stream()
+                    .filter(p -> "担保".equals(trip.card(p.getUUID()).action())
+                            && trip.card(p.getUUID()).scene() != trip.card(engineer.getUUID()).scene())
+                    .findFirst().orElseThrow();
+
+            helper.assertFalse(trip.initiateFaceToFaceWitness(engineer, bystander, true).success()
+                    && !"担保".equals(trip.card(bystander.getUUID()).action()),
+                    "Non-guarantor or same-scene cannot complete joint repair");
+            JourneyState.GiftOutcome repairOffer = trip.initiateFaceToFaceWitness(engineer, guarantor, true);
+            helper.assertTrue(repairOffer.success(), "Hold-F joint repair offer should succeed: " + repairOffer.message());
+            CompoundTag incomingRepair = trip.view(guarantor.getUUID()).getList("invites", Tag.TAG_COMPOUND).getCompound(0);
+            helper.assertTrue("抢修".equals(incomingRepair.getString("kind"))
+                    && engineer.getStringUUID().equals(incomingRepair.getString("peerUuid")),
+                    "Joint repair invite exposes 抢修 kind and engineer peerUuid");
+            JourneyState.GiftOutcome repairAccept = trip.respondFaceToFaceWitness(
+                    guarantor, engineer, incomingRepair.getString("token"), true);
+            helper.assertTrue(repairAccept.success() && trip.delays() == 0
+                    && trip.view(engineer.getUUID()).getCompound("witness").getBoolean("repaired"),
+                    "Hold-F joint repair recovers 1 delay and marks repaired");
+
+            helper.succeed();
+        } finally {
+            trip.setNext(nextBefore);
             clients.forEach(c -> level.getServer().getPlayerList().remove(c.player()));
             resetWorld(level);
         }

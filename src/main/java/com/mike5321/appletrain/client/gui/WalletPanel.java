@@ -357,11 +357,13 @@ public final class WalletPanel {
         if (y + 12 < cardBottom - 8) {
             g.fill(x, y + 1, left + span - 12, y + 2, white(.16f * renderAlpha));
             y += 8;
+            String holdKey = ClientStateCache.REVIVE_KEY.getTranslatedKeyMessage().getString();
+            String f2fMenu = w.getBoolean("gift") ? "转账" : w.getBoolean("pureGift") ? "赠送" : "交易";
             String rule = w.getBoolean("waiting")
-                    ? "已送交。留在五格内，等对方长按 F 选「" + (w.getBoolean("gift") ? "转账" : "交易") + "」或打开钱物页确认；取消不扣款。"
-                    : (w.getBoolean("p2pTrade") || w.getBoolean("gift"))
-                            ? "可在此确认，或面对对方长按 F 选「" + (w.getBoolean("gift") ? "转账" : "交易") + "」签收。取消不扣款、不推进任务。"
-                            : "柜台由本人确认；与乘客交接须双方五格内、无遮挡。取消不扣款、不推进任务。";
+                    ? "已送交。留在五格内，等对方长按 [" + holdKey + "] 选「" + f2fMenu + "」或打开钱物页确认；取消不扣款。"
+                    : StoryScreen.isFaceToFaceBill(w)
+                            ? "可在此确认，或面对对方长按 [" + holdKey + "] 选「" + f2fMenu + "」签收。取消不扣款、不推进任务。"
+                            : "站务柜台项由本人确认；取消不扣款、不推进任务。";
             wrapped(g, x, y, wText, rule, white(.68f * renderAlpha));
         }
     }
@@ -456,8 +458,9 @@ public final class WalletPanel {
 
         // Left column: Transfer header above buttons
         if (!finished) {
+            String holdKey = ClientStateCache.REVIVE_KEY.getTranslatedKeyMessage().getString();
             String targetLine = target.isEmpty()
-                    ? "对准五格内乘客开包即可自愿转账"
+                    ? "对准乘客长按 [" + holdKey + "] 选「转账」（或对准开包）"
                     : "转账对象  ·  " + target + "（不抵任务款）";
             g.drawString(font, font.plainSubstrByWidth(targetLine, leftW), left, bottom - 90,
                     target.isEmpty() ? white(.62f * renderAlpha) : white(.95f * renderAlpha), false);
@@ -515,7 +518,10 @@ public final class WalletPanel {
 
         int y = top + 19;
         if (!finished) {
-            String targetLine = target.isEmpty() ? "对准乘客开包可转账 · ◇ 代表要办理收付" : "自愿转账给 " + target + " · 不抵任务款";
+            String holdKey = ClientStateCache.REVIVE_KEY.getTranslatedKeyMessage().getString();
+            String targetLine = target.isEmpty()
+                    ? "对准乘客长按 [" + holdKey + "] 可转账 · ◇ 代表收付或交物"
+                    : "自愿转账给 " + target + " · 不抵任务款";
             g.drawString(font, font.plainSubstrByWidth(targetLine, span - 8), left + 4, y, white(.76f * renderAlpha), false);
             y += 13;
         }

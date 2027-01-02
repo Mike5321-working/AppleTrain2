@@ -117,6 +117,12 @@ final class ScriptedCase implements PersonalTask {
     }
     boolean witness(int id) { return needsWitness(id) && witnessed.add(id); }
 
+    boolean hasStarted(int id) { return includes(id) && started(id); }
+    Set<Integer> expectedContacts(int id) {
+        return contacts.containsKey(id) ? Collections.unmodifiableSet(contacts.get(id)) : Set.of();
+    }
+    boolean hasMet(int a, int b) { return pairs.contains(pair(a, b)); }
+
     @Override public boolean meet(int a, int b) {
         if (!includes(a) || !includes(b) || !started(a) || !started(b)) return false;
         boolean changed = contacts.get(a).contains(b) && pairs.add(pair(a,b));

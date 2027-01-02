@@ -61,11 +61,38 @@ public final class StoryScreen extends Screen {
         g.drawString(font, text, x + 6, y + 3, textColor, false);
     }
 
+    public static boolean isFaceToFaceBill(net.minecraft.nbt.CompoundTag wallet) {
+        return wallet.getBoolean("pureGift")
+                || wallet.getBoolean("p2pTrade")
+                || wallet.getBoolean("gift")
+                || wallet.contains("partnerUuid");
+    }
+
+    public static boolean isFaceToFaceInvite(net.minecraft.nbt.CompoundTag invite) {
+        return !"寻人".equals(invite.getString("kind"));
+    }
+
+    public static boolean shouldShowHudNotice(net.minecraft.nbt.CompoundTag card) {
+        String note = StoryPanel.notice(card);
+        if (note.isEmpty()) return false;
+        var wallet = card.getCompound("wallet");
+        if (wallet.contains("bill") && (note.startsWith("请按 G")
+                || note.contains("待签：对准对方长按")
+                || note.contains("请面对对方长按")
+                || note.contains("等待对方长按")
+                || note.contains("等待对方确认"))) {
+            return false;
+        }
+        return true;
+    }
+
     public static void hud(GuiGraphics g) {
         var mc = Minecraft.getInstance();
         var card = ClientStateCache.story;
         if (mc.screen != null || card.isEmpty() || card.getBoolean("finished") || mc.player == null || mc.player.isSpectator()) return;
         String key = ClientStateCache.STORY_KEY.getTranslatedKeyMessage().getString();
+        String holdKey = ClientStateCache.REVIVE_KEY.getTranslatedKeyMessage().getString();
+        String holdOrCard = "长按 " + holdKey + " / " + key;
         if (card.contains("question")) {
             String hint = key + " · 行车表决 " + StoryPanel.secondsLeft() + "s";
             int w = mc.font.width(hint);
@@ -78,9 +105,7 @@ public final class StoryScreen extends Screen {
         var wallet = card.getCompound("wallet");
         if (wallet.contains("bill")) {
             String status = wallet.getBoolean("received") ? "待签" : wallet.getBoolean("waiting") ? "等待签收" : "待确认";
-            String prefix = wallet.getBoolean("pureGift")
-                    ? "长按 " + ClientStateCache.REVIVE_KEY.getTranslatedKeyMessage().getString() + " / " + key
-                    : key;
+            String prefix = isFaceToFaceBill(wallet) ? holdOrCard : key;
             banner(g, y, prefix + " · " + status + "　" + wallet.getString("party") + "　" + StoryPanel.leftSeconds(wallet.getLong("expires")) + "s",
                     0xFFFFFFFF, 0xFFFFFFFF);
             y += 17;
@@ -88,7 +113,8 @@ public final class StoryScreen extends Screen {
         var invites = StoryPanel.invitations(card);
         if (!invites.isEmpty()) {
             var i = invites.getCompound(0);
-            banner(g, y, key + " · " + i.getString("kind") + (i.getBoolean("incoming") ? "邀请　" : "已发　") + i.getString("who")
+            String invitePrefix = isFaceToFaceInvite(i) ? holdOrCard : key;
+            banner(g, y, invitePrefix + " · " + i.getString("kind") + (i.getBoolean("incoming") ? "邀请　" : "已发　") + i.getString("who")
                     + "　" + StoryPanel.leftSeconds(i.getLong("expires")) + "s" + (invites.size() > 1 ? "　共 " + invites.size() + " 条" : ""),
                     0xFFFFFFFF, 0xFFF2F2F2);
             y += 17;
@@ -98,9 +124,8 @@ public final class StoryScreen extends Screen {
             banner(g, y, "寻人 · " + guide, 0xC8FFFFFF, 0xFFE6E6E6);
             y += 17;
         }
-        String note = StoryPanel.notice(card);
-        if (!note.isEmpty() && !(wallet.contains("bill") && (note.startsWith("请按 G") || note.contains("待签：对准对方长按")))) {
-            banner(g, y, note, 0x99FFFFFF, 0xFFDCDCDC);
+        if (shouldShowHudNotice(card)) {
+            banner(g, y, StoryPanel.notice(card), 0x99FFFFFF, 0xFFDCDCDC);
         }
     }
 

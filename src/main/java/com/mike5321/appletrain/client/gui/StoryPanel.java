@@ -281,26 +281,30 @@ public final class StoryPanel {
         } else if (tab == 3) {
             var scene = data.getCompound("case");
             int count = scene.getInt("count");
+            String holdKey = ClientStateCache.REVIVE_KEY.getTranslatedKeyMessage().getString();
             for (int i = 0; i < count; i++) {
                 int row = i / 2;
                 String key = scene.getString("cmd" + i);
                 boolean isP2pTrade = scene.getBoolean("trade" + i);
+                boolean isPureGift = scene.getBoolean("gift" + i);
                 String label = scene.getString("label" + i);
                 int w = span / 2 - 2;
-                if (isP2pTrade) {
-                    String peerJob = scene.getString("tradePeer" + i);
-                    String tradeTitle = scene.getString("tradeTitle" + i);
-                    String holdKey = ClientStateCache.REVIVE_KEY.getTranslatedKeyMessage().getString();
+                if (isP2pTrade || isPureGift) {
+                    String peerJob = scene.getString((isP2pTrade ? "tradePeer" : "giftPeer") + i);
+                    String itemTitleRaw = scene.getString((isP2pTrade ? "tradeTitle" : "giftTitle") + i);
+                    String menuName = isP2pTrade ? "交易" : "赠送";
+                    String kindLabel = isP2pTrade ? "面对面交易" : "面对面无偿交物";
+                    String prefixTag = isP2pTrade ? "§6白榆交易 · §r" : "§6白榆交物 · §r";
                     String guideLabel = label + "（长按" + holdKey + "）";
                     addWidget.accept(actionButton(left + i % 2 * (w + 4), bottom - 46 + row * 24, w,
                             guideLabel, true, () -> {
-                                String targetJob = peerJob.isBlank() ? "交易对象" : peerJob;
-                                String itemTitle = tradeTitle.isBlank() ? label : tradeTitle;
-                                tradeGuideNotice = "「" + itemTitle + "」为面对面交易：请走近「" + targetJob
-                                        + "」，对准后长按 [" + holdKey + "] 选择「交易」发起与签收。";
+                                String targetJob = peerJob.isBlank() ? "对应乘客" : peerJob;
+                                String itemTitle = itemTitleRaw.isBlank() ? label : itemTitleRaw;
+                                tradeGuideNotice = "「" + itemTitle + "」为" + kindLabel + "：请走近「" + targetJob
+                                        + "」，对准后长按 [" + holdKey + "] 选择「" + menuName + "」发起与签收。";
                                 tradeGuideUntil = Util.getMillis() + 5500L;
                                 if (minecraft != null && minecraft.player != null) {
-                                    minecraft.player.displayClientMessage(Component.literal("§6白榆交易 · §r" + tradeGuideNotice), false);
+                                    minecraft.player.displayClientMessage(Component.literal(prefixTag + tradeGuideNotice), false);
                                 }
                             }));
                 } else {
@@ -309,11 +313,12 @@ public final class StoryPanel {
                 }
             }
             if (count <= 2) {
-                choice(addWidget, 0, target.isEmpty() ? "对准乘客后重开卡片" : "见证 · " + target, "meet " + target, target.isEmpty());
+                choice(addWidget, 0, target.isEmpty() ? "长按 " + holdKey + " 面对面见证" : "见证 · " + target, "meet " + target, target.isEmpty());
                 choice(addWidget, 1, rehearsal ? "试演进度" : "行车与结局", "", false);
             }
         } else if (tab != 2) {
-            choice(addWidget, 0, target.isEmpty() ? "先对准一位乘客" : "见证 · " + target, "meet " + target, target.isEmpty());
+            String holdKey = ClientStateCache.REVIVE_KEY.getTranslatedKeyMessage().getString();
+            choice(addWidget, 0, target.isEmpty() ? "长按 " + holdKey + " 面对面见证" : "见证 · " + target, "meet " + target, target.isEmpty());
             if (personal && tab == 0) {
                 addWidget.accept(actionButton(left + span / 2 + 2, bottom - 22, span / 2 - 2,
                         actionTab + " →", true, () -> openPage(3)));
@@ -419,24 +424,26 @@ public final class StoryPanel {
             y = line(g, y, data.getString("line"), white(.82f * renderAlpha));
             y = line(g, y, "同一件事  " + data.getString("cast"), white(.72f * renderAlpha));
             if (!data.getBoolean("finished")) {
+                String holdKey = ClientStateCache.REVIVE_KEY.getTranslatedKeyMessage().getString();
                 if (first) y = accentedLine(g, y, "手持「" + wallet.getString("prop") + "」右键，或选上方行动页。", white(.96f * renderAlpha), false);
                 var scene = data.getCompound("case");
                 if (scene.contains("history")) {
                     y = optionalLine(g, y, "会面　" + scene.getString("meetings"), white(.78f * renderAlpha));
-                    optionalLine(g, y, "先提交首步。五格内点见证，对方可在「提醒」回应。", white(.66f * renderAlpha));
+                    optionalLine(g, y, "先提交首步，再走近对准乘客长按 [" + holdKey + "] 选「见证」双向确认。", white(.66f * renderAlpha));
                 } else if (!first) {
-                    line(g, y, "按行动页提示，在五格内对准彼此，30 秒内互点见证。", white(.78f * renderAlpha));
+                    line(g, y, "按行动页提示，五格内对准彼此长按 [" + holdKey + "] 选「见证」确认。", white(.78f * renderAlpha));
                 }
             }
         } else if (tab == 1) {
+            String holdKey = ClientStateCache.REVIVE_KEY.getTranslatedKeyMessage().getString();
             y = accentedLine(g, y, "故交  " + data.getString("friend"), white(renderAlpha), true);
             y = line(g, y, data.getString("memory"), white(.86f * renderAlpha));
             y = line(g, y, data.getString("action"), white(.96f * renderAlpha));
-            y = line(g, y, data.getBoolean("friendAway") ? "故交已缺席，可另找一位案外乘客互相见证。" :
+            y = line(g, y, data.getBoolean("friendAway") ? "故交已缺席，可另找一位案外乘客长按 [" + holdKey + "] 选「见证」。" :
                     data.contains("case") ? "末段可找案外乘客转托故交。心愿须亲自决定。" :
-                    data.getBoolean("substitute") ? "已开放转托，可请新乘客见证尚未完成的一项。" : "最后三成时间可转托。心愿和故交需不同的人见证。",
+                    data.getBoolean("substitute") ? "已开放转托，可请新乘客长按 [" + holdKey + "] 见证尚未完成的一项。" : "最后三成时间可转托。心愿和故交需不同的人见证。",
                     white(.72f * renderAlpha));
-            line(g, y, "误点后，抢修和担保两人可跨事件互点抢修，全车限一次。", white(.66f * renderAlpha));
+            line(g, y, "误点后，抢修与担保两人可面对面长按 [" + holdKey + "] 选「见证 → 共同抢修」，全车限一次。", white(.66f * renderAlpha));
         } else if (tab == 4) {
             var lines = historyLines();
             int rows = historyRows();
@@ -467,16 +474,30 @@ public final class StoryPanel {
                 if (scene.contains("meetings")) y = optionalLine(g, y, "会面　" + scene.getString("meetings"), white(.80f * renderAlpha));
                 if (scene.getInt("count") > 0 && !wallet.contains("bill") && scene.contains("history")) {
                     boolean hasP2pTrade = false;
+                    boolean hasPureGift = false;
+                    boolean hasCounterBill = false;
                     for (int i = 0; i < scene.getInt("count"); i++) {
                         if (scene.getBoolean("trade" + i)) {
                             hasP2pTrade = true;
-                            break;
+                        } else if (scene.getBoolean("gift" + i)) {
+                            hasPureGift = true;
+                        } else if (scene.getString("label" + i).startsWith("◇")) {
+                            hasCounterBill = true;
                         }
                     }
-                    String hint = hasP2pTrade
-                            ? "含钱物的乘客交易请面对对方长按 [" + ClientStateCache.REVIVE_KEY.getTranslatedKeyMessage().getString()
-                                    + "] 选「交易」办理；柜台与纯物品项可在此开单。"
-                            : "普通选项提交即锁定。◇ 先看单据，确认成交才生效。";
+                    String holdKey = ClientStateCache.REVIVE_KEY.getTranslatedKeyMessage().getString();
+                    String hint;
+                    if (hasP2pTrade && hasPureGift) {
+                        hint = "乘客交易与交物请面对对方长按 [" + holdKey + "] 选「交易 / 赠送」；普通与柜台项在此提交。";
+                    } else if (hasP2pTrade) {
+                        hint = "含钱物的乘客交易请面对对方长按 [" + holdKey + "] 选「交易」办理；普通与柜台项在此提交。";
+                    } else if (hasPureGift) {
+                        hint = "乘客间无偿交物请面对对方长按 [" + holdKey + "] 选「赠送」办理；普通与柜台项在此提交。";
+                    } else if (hasCounterBill) {
+                        hint = "普通选项提交即锁定。◇ 站务柜台项先看单据，本人确认后生效。";
+                    } else {
+                        hint = "普通选项提交即锁定。需要会面见证时对准乘客长按 [" + holdKey + "] 选「见证」。";
+                    }
                     y = optionalLine(g, y, hint, white(.66f * renderAlpha));
                 }
             }
@@ -577,6 +598,7 @@ public final class StoryPanel {
 
     private void renderWallet(GuiGraphics g, int y) {
         var w = data.getCompound("wallet");
+        String holdKey = ClientStateCache.REVIVE_KEY.getTranslatedKeyMessage().getString();
         y = accentedLine(g, y, "白榆钱袋　" + w.getInt("coins") + " 枚铜币　·　本趟有效", white(renderAlpha), true);
         if (w.contains("bill")) {
             y = line(g, y, (w.getBoolean("gift") ? "自愿转账 · " : "办理对象 · ") + w.getString("partner"), white(.92f * renderAlpha));
@@ -591,11 +613,17 @@ public final class StoryPanel {
             }
             long leftTicks = minecraft.level == null ? 600 : w.getLong("expires") - minecraft.level.getGameTime();
             y = line(g, y, "剩余 " + Math.max(0, (leftTicks + 19) / 20) + " 秒　·　取消不扣款、不推进任务", white(.92f * renderAlpha));
-            line(g, y, w.getBoolean("waiting") ? "已送交。留在五格内，等对方打开待签并确认。"
-                    : "柜台由本人确认。与乘客交接须双方五格内、无遮挡。", white(.74f * renderAlpha));
+            String f2fMenu = w.getBoolean("gift") ? "转账" : w.getBoolean("pureGift") ? "赠送" : "交易";
+            line(g, y, w.getBoolean("waiting")
+                    ? "已送交。留在五格内，等对方长按 [" + holdKey + "] 选「" + f2fMenu + "」或打开待签确认。"
+                    : StoryScreen.isFaceToFaceBill(w)
+                            ? "可在此确认，或面对对方长按 [" + holdKey + "] 选「" + f2fMenu + "」签收。"
+                            : "站务柜台项由本人在此确认。", white(.74f * renderAlpha));
         } else {
             if (!data.getBoolean("finished")) {
-                y = line(g, y, target.isEmpty() ? "转账请先对准乘客再开卡。◇ 代表要办理收付。" : "自愿转账给 " + target + " · 不抵任务款",
+                y = line(g, y, target.isEmpty()
+                                ? "转账请对准乘客长按 [" + holdKey + "] 选「转账」（或对准开卡）。◇ 代表收付或交物。"
+                                : "自愿转账给 " + target + " · 不抵任务款",
                         white(.74f * renderAlpha));
             }
             var lines = receipts();
@@ -804,6 +832,7 @@ public final class StoryPanel {
     private void renderInvites(GuiGraphics g, int y) {
         var list = invitations(data);
         String guide = guidance(data.getCompound("guide"));
+        String holdKey = ClientStateCache.REVIVE_KEY.getTranslatedKeyMessage().getString();
         if (!list.isEmpty()) {
             var i = list.getCompound(invitePage);
             String kind = i.getString("kind");
@@ -813,28 +842,31 @@ public final class StoryPanel {
             y = line(g, y, (incoming ? "来自　" : "已发给　") + i.getString("who"), white(.92f * renderAlpha));
             y = line(g, y, switch (kind) {
                 case "寻人" -> "同意后双方共享方向和距离 60 秒。随时可结束，见面后仍须另做见证。";
-                case "抢修" -> "双方同意共同抢修，追回一格误点。全车限一次。";
-                case "案外见证" -> "只为案外剧情作证，不计入故交，也不替对方签收。";
-                default -> "请在五格内、视线无遮挡时确认。会面不等于签字、付款或交接。";
+                case "抢修" -> "双方同意共同抢修，追回一格误点（也可面对面长按 [" + holdKey + "] 选「见证」确认）。";
+                case "案外见证" -> "只为案外剧情作证，不计入故交，也不替对方签收（也可面对面长按 [" + holdKey + "] 确认）。";
+                default -> "请在五格内、视线无遮挡时确认（也可面对面长按 [" + holdKey + "] 选「见证」）。会面不等于付款或交物。";
             }, white(.78f * renderAlpha));
-            if (!incoming) y = line(g, y, "等待对方回应，也可以随时撤回。", white(.68f * renderAlpha));
+            if (!incoming) y = line(g, y, "等待对方长按 [" + holdKey + "] 或在「提醒」回应，也可以随时撤回。", white(.68f * renderAlpha));
         } else if (data.getCompound("wallet").contains("bill")) {
             var bill = data.getCompound("wallet");
-            y = accentedLine(g, y, "交易 · " + bill.getString("party") + "　剩余 " + leftSeconds(bill.getLong("expires")) + " 秒",
+            String f2fMenu = bill.getBoolean("gift") ? "转账" : bill.getBoolean("pureGift") ? "赠送" : "交易";
+            y = accentedLine(g, y, f2fMenu + " · " + bill.getString("party") + "　剩余 " + leftSeconds(bill.getLong("expires")) + " 秒",
                     white(renderAlpha), true);
             y = line(g, y, bill.getString("summary"), white(.88f * renderAlpha));
-            y = line(g, y, embedded && openWalletCallback != null
-                    ? "请在「03 金币钱物」核对并处理这笔交易。"
-                    : "请在「待签」核对并处理这笔交易。", white(.76f * renderAlpha));
+            y = line(g, y, StoryScreen.isFaceToFaceBill(bill)
+                    ? "可面对对方长按 [" + holdKey + "] 选「" + f2fMenu + "」，或在"
+                            + (embedded && openWalletCallback != null ? "「03 金币钱物」" : "「待签」") + "核对处理。"
+                    : (embedded && openWalletCallback != null
+                            ? "请在「03 金币钱物」核对并处理这笔柜台单据。"
+                            : "请在「待签」核对并处理这笔柜台单据。"), white(.76f * renderAlpha));
         } else if (guide.isEmpty()) {
             y = accentedLine(g, y, "当前没有待回应的邀请", white(renderAlpha), true);
-            y = line(g, y, embedded && openWalletCallback != null
-                    ? "约见和见证在这里回应。交易请在「03 金币钱物」核对。"
-                    : "约见和见证在这里回应。交易请在「待签」核对钱物。", white(.74f * renderAlpha));
+            y = line(g, y, "寻人约见在此回应；面对面见证、赠送、交易、转账与委托均可对准乘客长按 [" + holdKey + "] 办理。",
+                    white(.74f * renderAlpha));
         }
         if (!guide.isEmpty()) {
             y = optionalLine(g, y, "寻人中　" + guide, white(renderAlpha));
-            y = optionalLine(g, y, "关闭后看左上方指引。到达后，对准乘客按 G 或打开背包发起见证。", white(.74f * renderAlpha));
+            y = optionalLine(g, y, "关闭后看左上方指引。到达后，对准乘客长按 [" + holdKey + "] 选「见证」发起确认。", white(.74f * renderAlpha));
         }
         optionalLine(g, y, notice(data), white(.88f * renderAlpha));
     }

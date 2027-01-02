@@ -327,7 +327,7 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
             list.add(row);
         }
         view.put("directory", list);
-        contacts.project(e.card.id(),view,id -> find(id).card.job()+" "+find(id).player);
+        contacts.project(e.card.id(),view,id -> find(id).card.job()+" "+find(id).player, this::uuidOf);
         if (lostFriend(e)) view.putBoolean("friendAway",true);
     }
 
@@ -534,9 +534,13 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
                             entry.putBoolean("offline", offline.containsKey(r.peer()));
                             trades.add(entry);
                         }
-                    } else if (!concluded && r.pureGift() && r.actor() == c.id()) {
+                    } else if (r.pureGift()) {
+                        Entry peerEntry = find(r.peer());
                         UUID peerUuid = uuidOf(r.peer());
-                        if (peerUuid != null) {
+                        scene.putBoolean("gift"+i, true);
+                        scene.putString("giftPeer"+i, peerEntry == null ? "对方" : peerEntry.card.job());
+                        scene.putString("giftTitle"+i, r.title());
+                        if (!concluded && r.actor() == c.id() && peerUuid != null) {
                             var item = ledger.good(r.origin());
                             var gift = new CompoundTag();
                             gift.putString("cmd", cmd);
@@ -714,6 +718,9 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         tag.putBoolean("substitute", substitute);
         tag.putBoolean("repair", !rehearsal && !repaired && delays()>0 && (c.action().equals("担保")||c.action().equals("抢修")));
         tag.putBoolean("finished", concluded);
+        if (!concluded) {
+            tag.put("witness", buildWitnessProjection(e, friend));
+        }
         if (concluded) tag.putString("end", (practice ? "测试局结束" : rehearsal ? "试演结束" : ending() + " · " + score + "/3") +
                 (success ? " · 此行如愿" : " · 未完待续"));
         if (rehearsal) {
@@ -740,6 +747,58 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         }
         tag.putString("log", String.join("\n",log));
         return tag;
+    }
+
+    private CompoundTag buildWitnessProjection(Entry e, Entry friend) {
+        Card c = e.card;
+        CompoundTag w = new CompoundTag();
+        CaseSlot caseSlot = slot(e);
+        boolean scripted = caseSlot != null && caseSlot.task instanceof ScriptedCase;
+        boolean started = caseSlot == null || caseSlot.task.progress(c.id()).started();
+        w.putBoolean("scripted", scripted);
+        w.putBoolean("started", started);
+        w.putBoolean("needsExtra", needsWitness(e));
+        w.putBoolean("oldFriendDone", e.secondary != null);
+        w.putBoolean("hasRepairRole", !rehearsal && ("抢修".equals(c.action()) || "担保".equals(c.action())));
+        w.putBoolean("repaired", repaired);
+        w.putInt("delays", delays());
+        if (!rehearsal && friend != null) {
+            UUID friendUuid = uuidOf(friend.card.id());
+            if (friendUuid != null) w.putString("friendUuid", friendUuid.toString());
+        }
+        if (e.primary != null) w.putString("primaryUuid", e.primary.toString());
+        if (e.secondary != null) w.putString("secondaryUuid", e.secondary.toString());
+
+        ListTag sameScene = new ListTag();
+        seats.values().stream()
+                .filter(other -> other != e && other.card.scene() == c.scene())
+                .sorted(Comparator.comparingInt(other -> other.card.id()))
+                .forEach(other -> {
+                    UUID u = uuidOf(other.card.id());
+                    if (u != null) sameScene.add(net.minecraft.nbt.StringTag.valueOf(u.toString()));
+                });
+        if (!sameScene.isEmpty()) w.put("sameScene", sameScene);
+
+        ListTag expectedMeets = new ListTag();
+        ListTag completedMeets = new ListTag();
+        if (caseSlot != null && caseSlot.task instanceof ScriptedCase script) {
+            for (int peerCard : script.expectedContacts(c.id()).stream().sorted().toList()) {
+                UUID u = uuidOf(peerCard);
+                if (u == null) continue;
+                expectedMeets.add(net.minecraft.nbt.StringTag.valueOf(u.toString()));
+                if (script.hasMet(c.id(), peerCard)) {
+                    completedMeets.add(net.minecraft.nbt.StringTag.valueOf(u.toString()));
+                }
+            }
+        } else if (caseSlot != null && caseSlot.task instanceof ReunionCase reunion) {
+            for (int peerCard : reunion.pendingMeetCards(c.id()).stream().sorted().toList()) {
+                UUID u = uuidOf(peerCard);
+                if (u != null) expectedMeets.add(net.minecraft.nbt.StringTag.valueOf(u.toString()));
+            }
+        }
+        if (!expectedMeets.isEmpty()) w.put("expectedMeets", expectedMeets);
+        if (!completedMeets.isEmpty()) w.put("completedMeets", completedMeets);
+        return w;
     }
 
     private int pollNumber() { return rehearsal ? trialPoll : resolved + 1; }
@@ -1747,6 +1806,59 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         if (((ScriptedCase)slot.task).witness(e.card.id())) syncCase(p,slot,before);
     }
 
+    /**
+     * Initiates or completes a face-to-face witness (same-case meeting, old friend, extra external witness)
+     * or cross-case joint repair from the Hold-F interaction menu.
+     */
+    public GiftOutcome initiateFaceToFaceWitness(ServerPlayer actor, ServerPlayer target, boolean repair) {
+        if (!active(actor) || !active(target)) {
+            return new GiftOutcome(false, "当前对局无法发起见证。");
+        }
+        if (GameFunctions.isPlayerDowned(actor) || GameFunctions.isPlayerDowned(target)) {
+            return new GiftOutcome(false, "倒地状态下无法进行见证或抢修。");
+        }
+        String msg = meet(actor, target, repair);
+        boolean ok = msg.startsWith("已邀请 ")
+                || msg.startsWith("已共同抢修")
+                || msg.startsWith("会面已记录")
+                || msg.startsWith("案外见证已记录")
+                || msg.startsWith("已互相见证");
+        return new GiftOutcome(ok, msg);
+    }
+
+    /**
+     * Confirms, declines, or withdraws a pending face-to-face witness / extra-witness / joint-repair
+     * invitation from the Hold-F interaction menu.
+     */
+    public GiftOutcome respondFaceToFaceWitness(ServerPlayer actor, ServerPlayer target, String token, boolean accept) {
+        if (!active(actor)) {
+            return new GiftOutcome(false, "当前无法回应见证邀请。");
+        }
+        int id = card(actor.getUUID()).id();
+        long now = actor.level().getGameTime();
+        var invite = contacts.byToken(id, token, now);
+        if (invite == null || invite.kind() == Kind.FIND) {
+            return new GiftOutcome(false, "该见证邀请已失效或已处理。");
+        }
+        if (accept) {
+            if (target == null || !active(target) || GameFunctions.isPlayerDowned(actor) || GameFunctions.isPlayerDowned(target)) {
+                return new GiftOutcome(false, "请与对方保持在场且未倒地时面对面确认。");
+            }
+            Card targetCard = card(target.getUUID());
+            if (targetCard == null || targetCard.id() != invite.from()) {
+                return new GiftOutcome(false, "请对准发出邀请的乘客面对面确认。");
+            }
+        }
+        String msg = respond(actor, token, accept);
+        boolean ok = accept
+                ? (msg.startsWith("已共同抢修")
+                        || msg.startsWith("会面已记录")
+                        || msg.startsWith("案外见证已记录")
+                        || msg.startsWith("已互相见证"))
+                : (msg.contains("已撤回") || msg.contains("已婉拒"));
+        return new GiftOutcome(ok, msg);
+    }
+
     public String meet(ServerPlayer p, ServerPlayer other, boolean repair) {
         return meet(p,other,repair,null);
     }
@@ -1783,7 +1895,7 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
             }
             flush(p.serverLevel());
             String action=repair?"联手抢修":attestation ? "提供案外见证（不计故交）" : "互相见证";
-            other.sendSystemMessage(Component.literal("§6"+left.player+" 邀你"+action+"，30 秒内打开人物卡的提醒回应。"));
+            other.sendSystemMessage(Component.literal("§6"+left.player+" 邀你"+action+"，请 30 秒内对准对方长按 [F] 选「见证」（或按 [G] 进「提醒」）确认。"));
             return "已邀请 "+right.player+"，请对方在 30 秒内回应。";
         }
         contacts.remove(mutual);

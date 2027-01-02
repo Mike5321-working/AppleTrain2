@@ -26,6 +26,10 @@ public record GiftActionC2SPayload(int kind, UUID targetUuid, int slot, String t
     public static final int STORY_OFFER = 3;
     public static final int STORY_CONFIRM = 4;
     public static final int STORY_CANCEL = 5;
+    public static final int WITNESS_MEET = 6;
+    public static final int WITNESS_REPAIR = 7;
+    public static final int WITNESS_ACCEPT = 8;
+    public static final int WITNESS_DECLINE = 9;
 
     public static final Type<GiftActionC2SPayload> TYPE = new Type<>(AppleTrainMod.id("gift_action"));
 
@@ -90,6 +94,30 @@ public record GiftActionC2SPayload(int kind, UUID targetUuid, int slot, String t
                     JourneyState journey = actor.serverLevel().getData(ModAttachments.JOURNEY);
                     boolean accept = payload.kind() == STORY_CONFIRM;
                     JourneyState.GiftOutcome outcome = journey.respondStoryGift(actor, target, payload.tokenOrKey(), accept);
+                    PlayerGiftService.syncPlayer(actor, outcome.message());
+                }
+                case WITNESS_MEET, WITNESS_REPAIR -> {
+                    if (target == null || target.level() != actor.level()) {
+                        PlayerGiftService.syncPlayer(actor, "对方已离开附近。");
+                        return;
+                    }
+                    JourneyState journey = actor.serverLevel().getData(ModAttachments.JOURNEY);
+                    boolean repair = payload.kind() == WITNESS_REPAIR;
+                    JourneyState.GiftOutcome outcome = journey.initiateFaceToFaceWitness(actor, target, repair);
+                    PlayerGiftService.syncPlayer(actor, outcome.message());
+                }
+                case WITNESS_ACCEPT -> {
+                    if (target == null || target.level() != actor.level()) {
+                        PlayerGiftService.syncPlayer(actor, "对方已离开附近。");
+                        return;
+                    }
+                    JourneyState journey = actor.serverLevel().getData(ModAttachments.JOURNEY);
+                    JourneyState.GiftOutcome outcome = journey.respondFaceToFaceWitness(actor, target, payload.tokenOrKey(), true);
+                    PlayerGiftService.syncPlayer(actor, outcome.message());
+                }
+                case WITNESS_DECLINE -> {
+                    JourneyState journey = actor.serverLevel().getData(ModAttachments.JOURNEY);
+                    JourneyState.GiftOutcome outcome = journey.respondFaceToFaceWitness(actor, target, payload.tokenOrKey(), false);
                     PlayerGiftService.syncPlayer(actor, outcome.message());
                 }
                 default -> {
