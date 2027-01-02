@@ -77,7 +77,7 @@ public final class TitleTrainScene {
             RenderSystem.setShaderTexture(0, NIGHT);
             BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
             // Sweep the existing portal across the visible crop, including the arch's far lip.
-            double entrance = portal > 0 ? 960 * panX / zoom - 26 + (960 / zoom + 186) * portal : -1;
+            double entrance = portal > 0 ? 960 * panX / zoom - 32 + (960 / zoom + 232) * portal : Double.NEGATIVE_INFINITY;
             new Layers(buffer, g.pose().last().pose()).draw(seconds, camera, close, entrance);
             BufferUploader.drawWithShader(buffer.buildOrThrow());
         } finally {
@@ -120,12 +120,12 @@ public final class TitleTrainScene {
                 quad(2, 1480, 1, 1, 0, 0, 960, 540, 0, darkness);
                 quad(1024, 1476, 736, 270, 112 + fromTunnel * ROCK_SPEED, 270, 736, 270, 0, darkness);
             }
-            if (extent > -26) {
-                quad(entering ? 524 : 614, 1476, entering ? 90 : -90, 120,
-                        entering ? extent - 64 : 934 - extent, 304, 90, 120, 0, 1 - close);
+            if (extent > -32) {
+                quad(entering ? 524 : 620, 1476, entering ? 96 : -96, 136,
+                        entering ? extent - 64 : 928 - extent, 300, 96, 136, 0, 1 - close);
             }
-            if (entrance > 0) {
-                quad(524, 1476, 90, 120, entrance - 64, 304, 90, 120, 0, 1);
+            if (entrance > -32) {
+                quad(524, 1476, 96, 136, entrance - 64, 300, 96, 136, 0, 1);
             }
             exhaust(leg, offset, 1 - darkness);
             sprite(486, 1066, 468, 80, 530 + offset, 346);
@@ -140,12 +140,15 @@ public final class TitleTrainScene {
         }
 
         private void tunnel(boolean entering, double extent, double fromTunnel, double opacity) {
-            // Mirror only the facing stonework. Both portals travel left to right.
+            // Mirror only the facing stonework. Share the exact float seam with the rock fill.
+            double portalX = entering ? extent - 512 : 960 - extent;
             if (extent > 512) {
-                quad(2, 1480, 1, 1, entering ? 0 : 960 + 512 - extent, 0, extent - 512, 540, 0, opacity);
+                double fillX = entering ? 0 : (float) (portalX + 512);
+                double fillW = entering ? (float) portalX : 960 - fillX;
+                if (fillW > 0) quad(2, 1480, 1, 1, fillX, 0, fillW, 540, 0, opacity);
             }
             quad(entering ? 0 : 512, 1476, entering ? 512 : -512, 540,
-                    entering ? extent - 512 : 960 - extent, 0, 512, 540, 0, opacity);
+                    portalX, 0, 512, 540, 0, opacity);
             // The moving pool of light crosses the cut without reversing or resetting.
             double lamp = 112 + fromTunnel * ROCK_SPEED;
             if (lamp > -736) quad(1024, 1476, 736, 270, lamp, 270, 736, 270, 0, opacity);
