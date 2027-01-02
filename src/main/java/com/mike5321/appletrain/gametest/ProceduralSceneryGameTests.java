@@ -310,12 +310,14 @@ public final class ProceduralSceneryGameTests {
     @GameTest(template = "empty", batch = "procedural_scenery", timeoutTicks = 400)
     public static void valleyPassingLoopSplitsAndRejoins(GameTestHelper helper) {
         var env = TrainEnvelope.defaultAt(BlockPos.ZERO, true);
+        assertTrue(helper, Math.abs(env.parallelTrackRelZ()) >= 14,
+                "Expected wider lateral siding spacing, got " + env.parallelTrackRelZ());
         SeamlessTerrainField field = null;
         ScenerySegmentKind segment = null;
         RailwayProfile profile = null;
         RailwayProfile unsuitable = null;
         long matchedSeed = 42L;
-        for (long candidateSeed = 42L; candidateSeed < 96L && (profile == null || unsuitable == null); candidateSeed++) {
+        for (long candidateSeed = 42L; candidateSeed < 128L && (profile == null || unsuitable == null); candidateSeed++) {
             var candidate = new SeamlessTerrainField(candidateSeed, env);
             for (var seg : List.of(ScenerySegmentKind.A, ScenerySegmentKind.B, ScenerySegmentKind.C, ScenerySegmentKind.D)) {
                 var prof = RailwayProfile.sample(candidate, seg);
@@ -343,42 +345,54 @@ public final class ProceduralSceneryGameTests {
         var level = helper.getLevel();
         int baseChunk = 220;
         var builder = new SceneryTerrainBuilder(field);
-        // Build the two halves in reverse order to exercise a siding crossing chunk slice boundaries.
+        // Build the two halves in reverse order to exercise a siding and its Bezier turnouts crossing chunk slice boundaries.
         int middle = segment.totalGeneratedChunksX() / 2;
         builder.buildSegmentTerrainSlice(level, segment, baseChunk, middle, segment.totalGeneratedChunksX(), profile);
         builder.buildSegmentTerrainSlice(level, segment, baseChunk, 0, middle, profile);
         int railY = TrainEnvelope.SCENERY_RAIL_Y;
         int center = TrainEnvelope.SCENERY_CENTER_Z;
         Block track = CreateBlocks.eastWestTrack().getBlock();
-        int points = 0, parallel = 0, last = 0;
+        int points = 0, parallel = 0, diagonal = 0, lastGuide = 0;
         var pos = new BlockPos.MutableBlockPos();
         for (int x = 0; x < profile.sections().length; x++) {
             var section = profile.sections()[x];
             int z = section.branchZ();
-            assertTrue(helper, noPassing.sections()[x].branchZ() == 0 && !noPassing.sections()[x].junction(),
+            int guideZ = section.guideZ();
+            assertTrue(helper, noPassing.sections()[x].branchZ() == 0 && !noPassing.sections()[x].junction()
+                            && noPassing.turnEndpoints().isEmpty(),
                     "Passing disabled must keep a single straight line");
-            assertTrue(helper, unsuitable.sections()[x].branchZ() == 0, "Unsuitable valley must remain single track");
-            assertTrue(helper, Math.abs(z - last) <= 1, "Gap in diagonal track at " + x);
-            last = z;
+            assertTrue(helper, unsuitable.sections()[x].branchZ() == 0 && unsuitable.turnEndpoints().isEmpty(),
+                    "Unsuitable valley must remain single track");
+            assertTrue(helper, Math.abs(guideZ - lastGuide) <= 1, "Gap in curved/diagonal roadbed guide at " + x);
+            lastGuide = guideZ;
             int wx = baseChunk * 16 + x;
             BlockState main = level.getBlockState(pos.set(wx, railY, center));
             assertTrue(helper, main.is(track), "Broken main line at " + x);
-            if (section.junction() && z == 0) {
+            if (section.junction()) {
                 points++;
-                assertTrue(helper, !main.equals(CreateBlocks.eastWestTrack()), "Expected an X/diagonal crossing");
+                assertTrue(helper, z == 0 && main.equals(CreateBlocks.track(0, true)),
+                        "Main turnout must remain shape=xo with turn=true (never a hard-overlapping crossing) at " + x);
+                assertTrue(helper, level.getBlockEntity(pos) != null, "Missing Create TrackBlockEntity at main turnout " + x);
             } else {
                 assertTrue(helper, main.equals(CreateBlocks.eastWestTrack()), "Main line must stay straight");
             }
-            if (z == env.parallelTrackRelZ()) parallel++;
-            if (z != 0) {
-                assertTrue(helper, x >= 32 && x < profile.sections().length - 32
+            if (guideZ != 0) {
+                assertTrue(helper, x >= 20 && x < profile.sections().length - 20
                                 && section.bridge() == SeamlessTerrainField.BridgeStyle.EMBANKMENT,
                         "Passing track reached a seam or bridge");
+                assertTrue(helper, !level.getBlockState(pos.set(wx, railY - 1, center + guideZ)).isAir(),
+                        "Curved or parallel siding roadbed is unsupported at " + x);
+            }
+            if (z == env.parallelTrackRelZ()) parallel++;
+            if (z != 0) {
+                assertTrue(helper, Math.abs(z) >= RailwayProfile.CURVE_DZ,
+                        "Branch track block placed too close to main line (hard sleeper overlap) at z=" + z);
+                if (section.slope() != 0) diagonal++;
                 var branch = level.getBlockState(pos.set(wx, railY, center + z));
-                assertTrue(helper, branch.is(track) && (section.slope() == 0) == branch.equals(CreateBlocks.eastWestTrack()),
-                        "Missing Create diagonal or tangent at " + x);
-                assertTrue(helper, !level.getBlockState(pos.set(wx, railY - 1, center + z)).isAir(),
-                        "Branch is unsupported");
+                assertTrue(helper, branch.equals(CreateBlocks.track(section.slope(), section.branchTurn())),
+                        "Expected authentic Create diagonal/parallel track state at " + x + ", got " + branch);
+                assertTrue(helper, section.branchTurn() == (level.getBlockEntity(pos) != null),
+                        "TrackBlockEntity presence must match branchTurn at " + x);
             }
             for (int dz = section.minZ(); dz <= section.maxZ(); dz++) {
                 for (int y = 1; y <= env.clearanceHeight(); y++) {
@@ -387,7 +401,50 @@ public final class ProceduralSceneryGameTests {
                 }
             }
         }
-        assertTrue(helper, points == 2 && parallel >= 24 && last == 0, "Expected one complete valley passing loop");
+        assertTrue(helper, points == 2 && diagonal >= 16 && parallel >= 56 && lastGuide == 0,
+                "Expected one long valley passing loop with diagonals (points=" + points
+                        + ", diagonal=" + diagonal + ", parallel=" + parallel + ")");
+
+        // Invoke Create 6.0.10's own TrackBlockEntity.validateConnections() on every turnout endpoint
+        // to prove all 4 primary + 4 secondary BezierConnections conform 100% to Create's track rules!
+        assertTrue(helper, profile.turnEndpoints().size() == 8,
+                "Expected 8 Bezier curve endpoints (4 primary + 4 secondary), got " + profile.turnEndpoints().size());
+        int primaryCurves = 0;
+        int secondaryCurves = 0;
+        try {
+            Class<?> trackBeClass = Class.forName("com.simibubi.create.content.trains.track.TrackBlockEntity");
+            Class<?> bezierClass = Class.forName("com.simibubi.create.content.trains.track.BezierConnection");
+            var validateMethod = trackBeClass.getMethod("validateConnections");
+            var getConnectionsMethod = trackBeClass.getMethod("getConnections");
+            var isPrimaryMethod = bezierClass.getMethod("isPrimary");
+            var getLengthMethod = bezierClass.getMethod("getLength");
+            var getRadiusMethod = bezierClass.getMethod("getRadius");
+
+            for (var ep : profile.turnEndpoints()) {
+                BlockPos bePos = new BlockPos(baseChunk * 16 + ep.gx(), railY, center + ep.relZ());
+                var be = level.getBlockEntity(bePos);
+                assertTrue(helper, trackBeClass.isInstance(be), "Expected Create TrackBlockEntity at " + bePos);
+                validateMethod.invoke(be);
+                java.util.Map<?, ?> connections = (java.util.Map<?, ?>) getConnectionsMethod.invoke(be);
+                assertTrue(helper, !connections.isEmpty(),
+                        "Create validateConnections() rejected Bezier turnout at " + bePos);
+                for (Object bc : connections.values()) {
+                    boolean primary = (Boolean) isPrimaryMethod.invoke(bc);
+                    double len = (Double) getLengthMethod.invoke(bc);
+                    double radius = (Double) getRadiusMethod.invoke(bc);
+                    assertTrue(helper, len > 6.0 && radius >= 7.5,
+                            "Unexpected Bezier curve geometry (len=" + len + ", radius=" + radius + ") at " + bePos);
+                    if (primary) primaryCurves++;
+                    else secondaryCurves++;
+                }
+            }
+        } catch (ReflectiveOperationException e) {
+            helper.fail("Failed to validate Create TrackBlockEntity BezierConnections: " + e);
+            return;
+        }
+        assertTrue(helper, primaryCurves == 4 && secondaryCurves == 4,
+                "Expected 4 primary and 4 secondary validated Create BezierConnections, got "
+                        + primaryCurves + " / " + secondaryCurves);
         helper.succeed();
     }
 

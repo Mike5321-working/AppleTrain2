@@ -25,6 +25,7 @@ import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.PinkPetalsBlock;
@@ -113,7 +114,40 @@ public final class SceneryTerrainBuilder {
                 level.getChunkSource().getLightEngine());
         populateChunkTerrain(chunk, segment, cx, cz, segment.totalGeneratedChunksX() * 16,
                 ScenerySegmentKind.TOTAL_CHUNKS_Z * 16, -ScenerySegmentKind.HALF_CHUNKS_Z * 16, profile);
+        populateTrackTurnBlockEntities(level, chunk, cx, profile);
         chunk.setUnsaved(true);
+    }
+
+    private static void populateTrackTurnBlockEntities(
+            ServerLevel level,
+            LevelChunk chunk,
+            int relChunkX,
+            RailwayProfile profile
+    ) {
+        if (profile.turnEndpoints().isEmpty()) return;
+        int minGx = relChunkX * 16;
+        int minWorldX = chunk.getPos().getMinBlockX();
+        int minWorldZ = chunk.getPos().getMinBlockZ();
+        int railY = TrainEnvelope.SCENERY_RAIL_Y;
+        for (RailwayProfile.TurnEndpoint endpoint : profile.turnEndpoints()) {
+            int lx = endpoint.gx() - minGx;
+            if (lx < 0 || lx >= 16) continue;
+            int worldZ = TrainEnvelope.SCENERY_CENTER_Z + endpoint.relZ();
+            int lz = worldZ - minWorldZ;
+            if (lz < 0 || lz >= 16) continue;
+            BlockPos worldPos = new BlockPos(minWorldX + lx, railY, worldZ);
+            BlockState state = chunk.getBlockState(worldPos);
+            if (state.getBlock() instanceof EntityBlock entityBlock) {
+                BlockEntity be = entityBlock.newBlockEntity(worldPos, state);
+                if (be != null) {
+                    // Attach ServerLevel before loadWithComponents so Create's client-dist WorldAttached
+                    // hooks never see a null LevelAccessor on an integrated singleplayer server.
+                    be.setLevel(level);
+                    be.loadWithComponents(endpoint.toBlockEntityTag(), level.registryAccess());
+                    chunk.setBlockEntity(be);
+                }
+            }
+        }
     }
 
     /** Full single-call segment terrain builder (used by synchronous immediate generation & GameTests). */
@@ -556,9 +590,10 @@ public final class SceneryTerrainBuilder {
                         naturalTopWorldY, curb, sleeper);
             }
             if (section.trackAt(relZ)) {
-                // Main remains straight except at the two actual points of divergence/convergence.
-                int slope = relZ == section.branchZ() ? section.slope() : 0;
-                setFast(chunk, lx, railY, lz, CreateBlocks.track(slope, section.junction()));
+                boolean onBranch = relZ != 0;
+                int slope = onBranch ? section.slope() : 0;
+                boolean turn = onBranch ? section.branchTurn() : section.junction();
+                setFast(chunk, lx, railY, lz, CreateBlocks.track(slope, turn));
             }
         }
 
@@ -879,7 +914,7 @@ public final class SceneryTerrainBuilder {
         } else if (relZ > northMastZ && relZ < southMastZ) {
             setFast(chunk, lx, beamWorldY, lz, CreateBlocks.girderAxis(Direction.Axis.Z));
             // Overhead contact-wire insulator dropper strictly at clearanceHeight + 1 above each track!
-            if (section.trackAt(relZ)) {
+            if (section.catenaryAt(relZ)) {
                 setFast(chunk, lx, beamWorldY - 1, lz, Blocks.CHAIN.defaultBlockState());
             }
         }

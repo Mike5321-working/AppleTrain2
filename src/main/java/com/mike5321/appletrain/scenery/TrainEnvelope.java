@@ -44,6 +44,8 @@ public record TrainEnvelope(
     private static final int LATERAL_MARGIN = 2;
     private static final int VERTICAL_MARGIN = 3;
     private static final int DEFAULT_BRIDGE_GAP = 3;
+    private static final int DEFAULT_SIDING_GAP = 6;
+    private static final int MIN_SIDING_SPACING = 14;
 
     public TrainEnvelope {
         trainLength = Math.max(16, trainLength);
@@ -217,9 +219,12 @@ public record TrainEnvelope(
 
         if (enableDualTrack) {
             int dir = parallelSide >= 0 ? 1 : -1;
-            int offset = dir * (trainWidth + DEFAULT_BRIDGE_GAP);
-            // Never truncate the main train to make room for a siding. Leave space on both banks.
-            if (minCorridorRelZ + offset >= -36 && maxCorridorRelZ + offset <= 36) {
+            int minSpacing = trainWidth + DEFAULT_BRIDGE_GAP;
+            int maxAllowed = dir > 0 ? (36 - maxCorridorRelZ) : (36 + minCorridorRelZ);
+            if (maxAllowed >= minSpacing) {
+                int spacing = Math.min(maxAllowed, Math.max(MIN_SIDING_SPACING, trainWidth + DEFAULT_SIDING_GAP));
+                int offset = dir * spacing;
+                // Never truncate the main train to make room for a siding. Leave space on both banks.
                 parallelRelZ = offset;
                 minCorridorRelZ += Math.min(0, offset);
                 maxCorridorRelZ += Math.max(0, offset);

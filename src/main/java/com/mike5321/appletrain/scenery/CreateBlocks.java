@@ -1,7 +1,12 @@
 package com.mike5321.appletrain.scenery;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.DoubleTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtUtils;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -12,6 +17,7 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.Half;
 import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.level.block.state.properties.SlabType;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * Typed registry lookup and block-state builders for Create 6.0.10 architectural, geological,
@@ -109,16 +115,75 @@ public final class CreateBlocks {
         return track(0, false);
     }
 
-    /** Create's PD follows (+X,+Z), ND follows (+X,-Z). A crossing preserves the X rail. */
-    public static BlockState track(int slope, boolean crossing) {
+    /**
+     * Create single-axis track ({@code xo} straight, {@code pd} (+X,+Z) diagonal, {@code nd} (+X,-Z) diagonal).
+     * Turnouts and curves keep their single-axis {@code shape} and set {@code turn=true} ({@code TrackBlock.HAS_BE})
+     * so {@code TrackBlockEntity} owns the smooth {@code BezierConnection} without hard-overlapping crossing rails.
+     */
+    public static BlockState track(int slope, boolean turn) {
         Block track = get("track", Blocks.RAIL);
         BlockState state = track.defaultBlockState();
-        String shape = slope == 0 ? "xo" : slope > 0 ? (crossing ? "cr_pdx" : "pd") : (crossing ? "cr_ndx" : "nd");
+        String shape = slope == 0 ? "xo" : slope > 0 ? "pd" : "nd";
         state = setStringProperty(state, "shape", shape);
+        state = setBooleanProperty(state, "turn", turn);
         if (state.hasProperty(BlockStateProperties.RAIL_SHAPE)) {
             state = state.setValue(BlockStateProperties.RAIL_SHAPE, net.minecraft.world.level.block.state.properties.RailShape.EAST_WEST);
         }
         return state;
+    }
+
+    /**
+     * Builds one entry for {@code TrackBlockEntity}'s {@code Connections} NBT list in Create 6.0.x format,
+     * with positions and curve start points expressed relative to the owning block entity's lower corner.
+     */
+    public static CompoundTag bezierConnectionTag(
+            BlockPos otherRelPos,
+            Vec3 localStartSelf,
+            Vec3 localStartOther,
+            Vec3 normedAxisSelf,
+            Vec3 normedAxisOther,
+            boolean primary
+    ) {
+        CompoundTag tag = new CompoundTag();
+        tag.putBoolean("Girder", false);
+        tag.putBoolean("Primary", primary);
+        tag.putString("Material", "create:andesite");
+
+        ListTag positions = new ListTag();
+        CompoundTag pos0 = new CompoundTag();
+        pos0.put("Pos", NbtUtils.writeBlockPos(BlockPos.ZERO));
+        CompoundTag pos1 = new CompoundTag();
+        pos1.put("Pos", NbtUtils.writeBlockPos(otherRelPos));
+        positions.add(pos0);
+        positions.add(pos1);
+        tag.put("Positions", positions);
+
+        ListTag starts = new ListTag();
+        starts.add(vecCompound(localStartSelf));
+        starts.add(vecCompound(localStartOther));
+        tag.put("Starts", starts);
+
+        ListTag axes = new ListTag();
+        axes.add(vecCompound(normedAxisSelf));
+        axes.add(vecCompound(normedAxisOther));
+        tag.put("Axes", axes);
+
+        Vec3 up = new Vec3(0.0, 1.0, 0.0);
+        ListTag normals = new ListTag();
+        normals.add(vecCompound(up));
+        normals.add(vecCompound(up));
+        tag.put("Normals", normals);
+        return tag;
+    }
+
+    private static CompoundTag vecCompound(Vec3 v) {
+        ListTag list = new ListTag();
+        list.add(DoubleTag.valueOf(v.x));
+        list.add(DoubleTag.valueOf(v.y));
+        list.add(DoubleTag.valueOf(v.z));
+        CompoundTag wrapper = new CompoundTag();
+        wrapper.put("V", list);
+        return wrapper;
     }
 
     /** Create metal girder aligned along a specific axis ({@code X}, {@code Y}, or {@code Z}). */

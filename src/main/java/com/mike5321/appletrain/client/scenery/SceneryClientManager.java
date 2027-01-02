@@ -87,6 +87,7 @@ public final class SceneryClientManager {
         SceneryNetwork.installClientHandlers(SceneryClientManager::onSession, SceneryClientManager::onChunk);
         NeoForge.EVENT_BUS.addListener(SceneryClientManager::onClientTickPost);
         NeoForge.EVENT_BUS.addListener(SceneryClientManager::onRenderFramePre);
+        NeoForge.EVENT_BUS.addListener(SceneryTrackTurns::onRenderLevelStage);
         NeoForge.EVENT_BUS.addListener(SceneryClientManager::onComputeFogColor);
         NeoForge.EVENT_BUS.addListener(SceneryClientManager::onRenderFog);
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> resetForDisconnectOrUnload());
@@ -201,6 +202,7 @@ public final class SceneryClientManager {
             dropStagedChunksWithLightReset(level, mc);
         } else if (!active) {
             PENDING_CHUNKS.clear();
+            SceneryTrackTurns.clear();
         }
 
         active = true;
@@ -323,7 +325,12 @@ public final class SceneryClientManager {
                 cz,
                 data.getReadBuffer(),
                 data.getHeightmaps(),
-                data.getBlockEntitiesTagsConsumer(cx, cz)
+                output -> data.getBlockEntitiesTagsConsumer(cx, cz).accept((bePos, beType, beTag) -> {
+                    if (SceneryTrackTurns.captureStagedTurn(anchorChunkX, anchorChunkZ, cx, cz, bePos, beType, beTag)) {
+                        return;
+                    }
+                    output.accept(bePos, beType, beTag);
+                })
         );
         if (mounted == null) {
             return false;
@@ -628,6 +635,7 @@ public final class SceneryClientManager {
         MESHABLE.clear();
         STAGED_CHUNKS.clear();
         STAGED_NON_EMPTY_SECTIONS.clear();
+        SceneryTrackTurns.clear();
     }
 
     private static void stopActiveSessionAndRestoreVanilla() {
@@ -669,6 +677,7 @@ public final class SceneryClientManager {
         MESHABLE.clear();
         STAGED_CHUNKS.clear();
         STAGED_NON_EMPTY_SECTIONS.clear();
+        SceneryTrackTurns.clear();
     }
 
     private static void resetForDisconnectOrUnload() {
