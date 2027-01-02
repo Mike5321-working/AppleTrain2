@@ -161,34 +161,49 @@ public final class TitleTrainScene {
 
         private void wheels(double distance, double offset) {
             double crank = -distance / DRIVER_RADIUS;
+            double smallAngle = -distance / 6;
             for (int i = 0; i < 3; i++) {
-                wheel(580 + offset + 24 * i, DRIVER_RADIUS, crank);
+                driverWheel(580 + offset + 24 * i, crank);
             }
-            wheel(553 + offset, 6, -distance / 6);
-            wheel(565 + offset, 6, -distance / 6);
-            wheel(647 + offset, 6, -distance / 6);
+            smallWheel(553 + offset, smallAngle);
+            smallWheel(565 + offset, smallAngle);
+            smallWheel(647 + offset, smallAngle);
             for (int i = 0; i < 2; i++) {
                 double tender = offset + 671 + i * 35;
-                wheel(tender, 6, -distance / 6);
-                wheel(tender + 12, 6, -distance / 6);
+                smallWheel(tender, smallAngle);
+                smallWheel(tender + 12, smallAngle);
                 for (int car = 0; car < 2; car++) {
                     double bogie = offset + 746 + car * 178 + i * 122;
                     if (bogie > 966) break;
-                    wheel(bogie, 6, -distance / 6);
-                    wheel(bogie + 17, 6, -distance / 6);
+                    smallWheel(bogie, smallAngle);
+                    smallWheel(bogie + 17, smallAngle);
                 }
             }
-            // Coupled pins share the same phase. The piston slides horizontally with a fixed-length rod.
-            double pinX = offset + 580 + 6 * Math.cos(crank);
-            double pinY = 411 + 6 * Math.sin(crank);
-            quad(910, 1192, 108, 12, pinX - 3, pinY - 3, 54, 6, 0, 1);
-            double dy = pinY - 405;
-            double dx = Math.sqrt(23 * 23 - dy * dy);
-            quad(910, 1208, 64, 8, pinX - dx / 2 - 11.5, pinY - dy / 2 - 1.5, 23, 3, Math.atan2(dy, dx), 1);
+            // Steam cylinder, slidebars, running-board lip and bogie sideframes sit in front of the wheels.
+            sprite(1024, 1224, 468, 32, 530 + offset, 394);
+            // Coupled pins share the same phase; the main rod drives a horizontal crosshead & piston rod.
+            double pinX = offset + 580 + 5.5 * Math.cos(crank);
+            double pinY = 411 + 5.5 * Math.sin(crank);
+            quad(816, 1232, 56, 6, pinX - 4, pinY - 3, 56, 6, 0, 1);
+            double midPinX = pinX + 24;
+            double cylY = 410;
+            double dy = pinY - cylY;
+            double dx = Math.sqrt(33 * 33 - dy * dy);
+            double crossX = midPinX - dx;
+            double pistonStart = 564 + offset;
+            double pistonW = Math.max(2, crossX - pistonStart);
+            quad(860, 1246, Math.min(20, pistonW), 4, pistonStart, cylY - 2, pistonW, 4, 0, 1);
+            quad(886, 1246, 8, 6, crossX - 4, cylY - 3, 8, 6, 0, 1);
+            quad(816, 1246, 36, 6, (crossX + midPinX) / 2 - 18, (cylY + pinY) / 2 - 3,
+                    36, 6, Math.atan2(dy, dx), 1);
         }
 
-        private void wheel(double x, double r, double angle) {
-            quad(810, 1192, 96, 96, x - r, 423 - 2 * r, 2 * r, 2 * r, angle, 1);
+        private void driverWheel(double x, double angle) {
+            quad(816, 1196, 26, 26, x - 13, 411 - 13, 26, 26, angle, 1);
+        }
+
+        private void smallWheel(double x, double angle) {
+            quad(852, 1196, 14, 14, x - 7, 417 - 7, 14, 14, angle, 1);
         }
 
         private void windows(double cycle, double offset) {
