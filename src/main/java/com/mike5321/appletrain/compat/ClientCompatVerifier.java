@@ -78,6 +78,7 @@ public final class ClientCompatVerifier {
 
             verifyStoryControls();
             verifyHostControls();
+            verifyWeaponAnimations();
             if (sodiumLoaded) {
                 SodiumVerifier.verify();
             }
@@ -348,6 +349,32 @@ public final class ClientCompatVerifier {
         for (var item:screen.children()) if (item instanceof Button b &&
                 (b.getX()<0 || b.getY()<0 || b.getRight()>320 || b.getBottom()>240)) throw new AssertionError("Host layout");
         AppleTrainMod.LOGGER.info("[CompatVerify] Host handbook, launch confirmation, paging, case detail and reminders passed");
+    }
+
+    private static void verifyWeaponAnimations() throws ClassNotFoundException {
+        Class.forName("net.minecraft.client.renderer.ItemInHandRenderer");
+        Class.forName("net.minecraft.client.model.HumanoidModel");
+        Class.forName("net.minecraft.client.model.PlayerModel");
+
+        ItemStack knife = new ItemStack(ModItems.KNIFE.get());
+        if (knife.getUseAnimation() != net.minecraft.world.item.UseAnim.NONE) {
+            throw new AssertionError("Expected KnifeItem UseAnim.NONE, got " + knife.getUseAnimation());
+        }
+        var defaultExt = net.neoforged.neoforge.client.extensions.common.IClientItemExtensions.DEFAULT;
+        for (ItemStack stack : new ItemStack[]{
+                new ItemStack(ModItems.REVOLVER.get()),
+                new ItemStack(ModItems.DERRINGER.get()),
+                knife
+        }) {
+            if (net.neoforged.neoforge.client.extensions.common.IClientItemExtensions.of(stack) == defaultExt) {
+                throw new AssertionError("Missing custom IClientItemExtensions for " + stack.getItem());
+            }
+        }
+        float peak = com.mike5321.appletrain.client.weapon.WeaponAnimationController.evaluateRecoilEnvelope(0.12F);
+        if (peak < 0.95F || com.mike5321.appletrain.client.weapon.WeaponAnimationController.evaluateRecoilEnvelope(1.0F) != 0.0F) {
+            throw new AssertionError("Invalid gun recoil envelope curve");
+        }
+        AppleTrainMod.LOGGER.info("[CompatVerify] Weapon 1P/3P recoil & close-quarters knife extensions verified.");
     }
 
     private static Button storyButton(net.minecraft.client.gui.screens.Screen screen, String label) {

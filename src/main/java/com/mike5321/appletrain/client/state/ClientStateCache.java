@@ -131,6 +131,7 @@ public final class ClientStateCache {
         PENDING_PLAYER_STATES.clear();
         HAND_PARTICLE_MANAGER.clear();
         MatrixParticleManager.clear();
+        com.mike5321.appletrain.client.weapon.WeaponAnimationController.clear();
         prevGameRunning = false;
         enforceGameplayRestrictions = true;
 
@@ -406,6 +407,7 @@ public final class ClientStateCache {
             if (shooter == null) {
                 return;
             }
+            com.mike5321.appletrain.client.weapon.WeaponAnimationController.onShootMuzzle(shooter);
             if (shooter.getUUID().equals(client.player.getUUID())
                     && client.options.getCameraType() == CameraType.FIRST_PERSON) {
                 return;
@@ -493,6 +495,7 @@ public final class ClientStateCache {
         public void onPistolShootClient(@NotNull Player player, @NotNull ItemStack stack, ClientHooks.GunKind kind, int targetEntityId) {
             PacketDistributor.sendToServer(new GunShootPayload(targetEntityId));
             boolean used = stack.getOrDefault(ModDataComponents.USED.get(), false);
+            com.mike5321.appletrain.client.weapon.WeaponAnimationController.triggerLocalGunShot(player, kind, used);
             if (used) {
                 return;
             }

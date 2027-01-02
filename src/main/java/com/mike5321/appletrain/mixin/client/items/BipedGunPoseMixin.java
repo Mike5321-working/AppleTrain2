@@ -33,26 +33,21 @@ public class BipedGunPoseMixin<T extends LivingEntity> {
     @Inject(method = "poseRightArm", at = @At("TAIL"))
     private void appletrain$holdGunRightArm(T entity, CallbackInfo ci) {
         if (appletrain$isHoldingGun(entity) && entity.getMainArm() == HumanoidArm.RIGHT) {
-            appletrain$holdGun(this.rightArm, this.leftArm, this.head, true);
+            com.mike5321.appletrain.client.weapon.WeaponAnimationController.applyGunThirdPersonArmPose(
+                    entity, this.rightArm, this.leftArm, this.head, true);
         }
     }
 
     @Inject(method = "poseLeftArm", at = @At("TAIL"))
     private void appletrain$holdGunLeftArm(T entity, CallbackInfo ci) {
         if (appletrain$isHoldingGun(entity) && entity.getMainArm() != HumanoidArm.RIGHT) {
-            appletrain$holdGun(this.rightArm, this.leftArm, this.head, false);
+            com.mike5321.appletrain.client.weapon.WeaponAnimationController.applyGunThirdPersonArmPose(
+                    entity, this.rightArm, this.leftArm, this.head, false);
         }
     }
 
     @Unique
     private boolean appletrain$isHoldingGun(T entity) {
         return entity.getMainHandItem().is(ModItemTags.GUNS);
-    }
-
-    @Unique
-    private static void appletrain$holdGun(ModelPart rightArm, ModelPart leftArm, ModelPart head, boolean rightArmed) {
-        ModelPart arm = rightArmed ? rightArm : leftArm;
-        arm.yRot = (rightArmed ? -0.3F : 0.3F) + head.yRot;
-        arm.xRot = (float) (-Math.PI / 2.0) + head.xRot + 0.1F;
     }
 }

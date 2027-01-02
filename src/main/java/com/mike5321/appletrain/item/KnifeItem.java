@@ -76,7 +76,7 @@ public class KnifeItem extends Item {
 
     @Override
     public @NotNull UseAnim getUseAnimation(ItemStack stack) {
-        return UseAnim.SPEAR;
+        return UseAnim.NONE;
     }
 
     @Override

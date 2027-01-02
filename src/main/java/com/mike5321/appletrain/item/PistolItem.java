@@ -2,7 +2,6 @@ package com.mike5321.appletrain.item;
 
 import com.mike5321.appletrain.AppleTrainMod;
 import com.mike5321.appletrain.game.WeaponTargeting;
-import com.mike5321.appletrain.registry.ModDataComponents;
 import com.mike5321.appletrain.util.ClientHooks;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
@@ -31,15 +30,11 @@ public abstract class PistolItem extends Item implements AttackUseItem {
     public void triggerAttackUseClient(Player player) {
         ItemStack stack = player.getMainHandItem();
         if (!player.getCooldowns().isOnCooldown(stack.getItem())) {
-            boolean used = stack.getOrDefault(ModDataComponents.USED.get(), false);
             HitResult collision = getGunTarget(player);
             int targetId = -1;
             if (collision instanceof EntityHitResult entityHitResult) {
                 Entity target = entityHitResult.getEntity();
                 targetId = target.getId();
-            }
-            if (!used) {
-                player.setXRot(player.getXRot() - 4);
             }
             ClientHooks.onPistolShootClient(player, stack, this.getGunKind(), targetId);
         }

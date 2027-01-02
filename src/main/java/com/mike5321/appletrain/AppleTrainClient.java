@@ -74,6 +74,7 @@ public class AppleTrainClient {
         modEventBus.addListener(this::onRegisterRenderers);
         modEventBus.addListener(WeaponPerspectiveModelLoader::onRegisterAdditional);
         modEventBus.addListener(WeaponPerspectiveModelLoader::onModifyBakingResult);
+        modEventBus.addListener(com.mike5321.appletrain.client.weapon.WeaponAnimationController::onRegisterClientExtensions);
         modEventBus.addListener(ClientEventHandler::onRegisterGuiLayers);
         modEventBus.addListener(TitleTrainScene::registerShader);
         modEventBus.addListener(WindowFrost::registerShader);
