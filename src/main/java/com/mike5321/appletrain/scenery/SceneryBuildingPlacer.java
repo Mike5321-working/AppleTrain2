@@ -1,18 +1,16 @@
 package com.mike5321.appletrain.scenery;
 
 import com.mike5321.appletrain.AppleTrainMod;
-import net.minecraft.core.HolderGetter;
 import net.minecraft.core.Vec3i;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.RandomSource;
-import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
-import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -44,10 +42,28 @@ public final class SceneryBuildingPlacer {
 
     private static final Set<ResourceLocation> EXTRA_REGISTERED_IDS = new LinkedHashSet<>();
 
-    private final Map<ResourceLocation, StructureSupportAnalyzer.BuildingBlueprint> blueprints;
+    private final Map<ResourceLocation, StructureSupportAnalyzer.BuildingBlueprint> blueprints = new LinkedHashMap<>();
+    private final ArrayDeque<ResourceLocation> pending;
 
     public SceneryBuildingPlacer(ServerLevel level) {
-        this.blueprints = discoverBlueprints(level);
+        this(level, false);
+    }
+
+    SceneryBuildingPlacer(ServerLevel level, boolean incremental) {
+        pending = new ArrayDeque<>(discoverIds(level));
+        if (!incremental) loadBlueprints(level, pending.size());
+    }
+
+    boolean loadBlueprints(ServerLevel level, int limit) {
+        while (limit-- > 0 && !pending.isEmpty()) {
+            ResourceLocation id = pending.removeFirst();
+            Optional<StructureTemplate> opt = level.getStructureManager().get(id);
+            if (opt.isPresent() && opt.get().getSize().getX() > 0) {
+                blueprints.put(id, StructureSupportAnalyzer.analyze(id, opt.get(),
+                        level.registryAccess().lookupOrThrow(Registries.BLOCK)));
+            }
+        }
+        return pending.isEmpty();
     }
 
     /**
@@ -65,11 +81,8 @@ public final class SceneryBuildingPlacer {
         return blueprints;
     }
 
-    private static Map<ResourceLocation, StructureSupportAnalyzer.BuildingBlueprint> discoverBlueprints(ServerLevel level) {
+    private static Set<ResourceLocation> discoverIds(ServerLevel level) {
         MinecraftServer server = level.getServer();
-        StructureTemplateManager manager = level.getStructureManager();
-        HolderGetter<Block> blockLookup = level.registryAccess().lookupOrThrow(Registries.BLOCK);
-
         Set<ResourceLocation> candidateIds = new LinkedHashSet<>(BUILTIN_IDS);
         synchronized (EXTRA_REGISTERED_IDS) {
             candidateIds.addAll(EXTRA_REGISTERED_IDS);
@@ -88,15 +101,7 @@ public final class SceneryBuildingPlacer {
                     }
                 });
 
-        Map<ResourceLocation, StructureSupportAnalyzer.BuildingBlueprint> loaded = new LinkedHashMap<>();
-        for (ResourceLocation id : candidateIds) {
-            Optional<StructureTemplate> opt = manager.get(id);
-            if (opt.isPresent() && opt.get().getSize().getX() > 0) {
-                StructureSupportAnalyzer.BuildingBlueprint bp = StructureSupportAnalyzer.analyze(id, opt.get(), blockLookup);
-                loaded.put(id, bp);
-            }
-        }
-        return loaded;
+        return candidateIds;
     }
 
     /**
@@ -111,10 +116,21 @@ public final class SceneryBuildingPlacer {
             int regionStartChunkX,
             RailwayProfile profile
     ) {
-        List<SceneryTerrainBuilder.PlacedSiteMask> masks = new ArrayList<>();
-        if (blueprints.isEmpty() || segment == ScenerySegmentKind.TUNNEL_BODY) {
-            return masks;
-        }
+        var batch = planBuildings(sceneryLevel, field, segment, regionStartChunkX, profile);
+        while (!batch.sites.isEmpty()) batch.sites.removeFirst().run();
+        return batch.masks;
+    }
+
+    // Split foundation and template work while retaining candidate order and the shared random stream.
+    static final class BuildingBatch {
+        final ArrayDeque<Runnable> sites = new ArrayDeque<>();
+        final List<SceneryTerrainBuilder.PlacedSiteMask> masks = new ArrayList<>();
+    }
+
+    BuildingBatch planBuildings(ServerLevel sceneryLevel, SeamlessTerrainField field, ScenerySegmentKind segment,
+                                int regionStartChunkX, RailwayProfile profile) {
+        BuildingBatch batch = new BuildingBatch();
+        if (blueprints.isEmpty() || segment == ScenerySegmentKind.TUNNEL_BODY) return batch;
 
         var sampleGrid = profile.terrain();
         int activeStartMinWorldX = (regionStartChunkX + ScenerySegmentKind.HALO_CHUNKS_X) * 16;
@@ -140,8 +156,8 @@ public final class SceneryBuildingPlacer {
                         int targetRelZ = wf.side() < 0
                                 ? Math.max(-72, wf.lipRelZ() + 1)
                                 : Math.min(72 - rSize.getZ(), wf.lipRelZ() - rSize.getZ());
-                        tryPlaceAt(sceneryLevel, mill, activeStartMinWorldX, minBlockZ, railY,
-                                millLocalX, targetRelZ, rot, profile, masks, random, true);
+                        batch.sites.addLast(() -> tryPlaceAt(sceneryLevel, mill, activeStartMinWorldX, minBlockZ, railY,
+                                millLocalX, targetRelZ, rot, profile, batch, random, true));
                     }
                 }
             }
@@ -162,8 +178,8 @@ public final class SceneryBuildingPlacer {
             int targetRelZ = side < 0
                     ? section.minZ() - 7 - rSize.getZ()
                     : section.maxZ() + 7;
-            tryPlaceAt(sceneryLevel, signal, activeStartMinWorldX, minBlockZ, railY,
-                    targetLocalX, targetRelZ, rot, profile, masks, random, false);
+            batch.sites.addLast(() -> tryPlaceAt(sceneryLevel, signal, activeStartMinWorldX, minBlockZ, railY,
+                    targetLocalX, targetRelZ, rot, profile, batch, random, false));
         }
 
         // 3. Candidate hillside, terrace & ridge settlement buildings on BOTH North and South banks!
@@ -197,12 +213,12 @@ public final class SceneryBuildingPlacer {
                 int minRelZ = side < 0 ? (-distOut - rSize.getZ()) : distOut;
                 int clampedLocalX = Math.clamp(approxLocalX, 6, segLen - rSize.getX() - 6);
 
-                tryPlaceAt(sceneryLevel, chosen, activeStartMinWorldX, minBlockZ, railY,
-                        clampedLocalX, minRelZ, rot, profile, masks, random, false);
+                batch.sites.addLast(() -> tryPlaceAt(sceneryLevel, chosen, activeStartMinWorldX, minBlockZ, railY,
+                        clampedLocalX, minRelZ, rot, profile, batch, random, false));
             }
         }
 
-        return masks;
+        return batch;
     }
 
     private void tryPlaceAt(
@@ -215,7 +231,7 @@ public final class SceneryBuildingPlacer {
             int minRelZ,
             Rotation rot,
             RailwayProfile profile,
-            List<SceneryTerrainBuilder.PlacedSiteMask> masks,
+            BuildingBatch batch,
             RandomSource random,
             boolean waterMillSite
     ) {
@@ -233,7 +249,7 @@ public final class SceneryBuildingPlacer {
 
         int worldMinX = activeStartMinWorldX + localX;
         int worldMinZ = TrainEnvelope.SCENERY_CENTER_Z + minRelZ;
-        for (SceneryTerrainBuilder.PlacedSiteMask existing : masks) {
+        for (SceneryTerrainBuilder.PlacedSiteMask existing : batch.masks) {
             if (existing.containsXZ(worldMinX, worldMinZ, 5)
                     || existing.containsXZ(worldMinX + rSize.getX() - 1, worldMinZ + rSize.getZ() - 1, 5)) {
                 return;
@@ -293,8 +309,10 @@ public final class SceneryBuildingPlacer {
             return;
         }
 
-        SupportFoundationBuilder.placeWithSupports(level, bp, worldMinX, floorWorldY, worldMinZ, rot, random);
-        masks.add(new SceneryTerrainBuilder.PlacedSiteMask(
+        SupportFoundationBuilder.buildFoundation(level, bp, worldMinX, floorWorldY, worldMinZ, rot);
+        batch.sites.addFirst(() -> SupportFoundationBuilder.placeTemplate(
+                level, bp, worldMinX, floorWorldY, worldMinZ, rot, random));
+        batch.masks.add(new SceneryTerrainBuilder.PlacedSiteMask(
                 worldMinX, worldMinZ, worldMinX + rSize.getX() - 1, worldMinZ + rSize.getZ() - 1));
     }
 

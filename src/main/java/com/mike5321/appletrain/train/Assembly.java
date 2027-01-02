@@ -53,6 +53,7 @@ final class Assembly implements AutoCloseable {
     private int minY = Integer.MAX_VALUE, maxY = Integer.MIN_VALUE;
     private int minZ = Integer.MAX_VALUE, maxZ = Integer.MIN_VALUE;
     private boolean prepared;
+    private boolean placed;
     private int verifiedCars;
     private int verifiedCells;
 
@@ -381,9 +382,11 @@ final class Assembly implements AutoCloseable {
 
     boolean place(TrainRun run) {
         for (CarInstance car : cars) SiteCheck.checkPlayers(world, car.box(), plan.name() + " #" + car.number());
+        if (placed) return true;
         if (!placement.tick(world, run.body)) return false;
         if (!verifyPlacement()) return false;
         for (CarInstance car : cars) TemplateTick.apply(world, snapshots.get(car.template()), car.box());
+        placed = true;
         return true;
     }
 

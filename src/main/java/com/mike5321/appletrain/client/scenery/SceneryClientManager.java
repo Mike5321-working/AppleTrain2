@@ -261,6 +261,10 @@ public final class SceneryClientManager {
         int mountedCount = 0;
 
         int attempts = Math.min(PENDING_CHUNKS.size(), mountBudget);
+        var game = ClientStateCache.getGameState();
+        boolean packing = !standalonePreview && game != null && game.boarding().ticks() > 0;
+        if (packing) attempts = Math.min(attempts, 4);
+        long deadline = System.nanoTime() + 3_000_000L;
         while (attempts-- > 0) {
             SceneryNetwork.ChunkPayload payload = PENDING_CHUNKS.pollFirst();
             if (payload == null || payload.generationId() != generationId) {
@@ -273,6 +277,7 @@ public final class SceneryClientManager {
                 // A cache recenter/resize must not permanently lose a one-shot server packet.
                 PENDING_CHUNKS.addLast(payload);
             }
+            if (packing && System.nanoTime() >= deadline) break;
         }
 
         if (mountedCount > 0) {

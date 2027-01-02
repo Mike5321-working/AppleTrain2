@@ -1,5 +1,6 @@
 package com.mike5321.appletrain.scenery;
 
+import com.mike5321.appletrain.game.Boarding;
 import net.minecraft.Util;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
@@ -12,6 +13,10 @@ import java.util.concurrent.CompletableFuture;
 /** One server-thread job. Only the immutable terrain survey runs on a worker. */
 final class SceneryGeneration {
     private static final long WORK_NANOS = 22_000_000L;
+    private static final long BOARDING_NANOS = 6_000_000L;
+    // Start with the opening animation. Leave the final three seconds of selection for streaming.
+    private static final int TERRAIN_TICKS = Boarding.SELECTION;
+    private static final int DEPTH = ScenerySegmentKind.TOTAL_CHUNKS_Z;
     private static final int HALF_Z = ScenerySegmentKind.HALF_CHUNKS_Z;
     private static final int TICKET_TICKS = 120;
     // FULL, without block/entity ticking. Expiration also covers aborted runs and disconnected viewers.
@@ -26,9 +31,11 @@ final class SceneryGeneration {
     private final SceneryBuildingPlacer buildings;
     private CompletableFuture<RailwayProfile> survey;
     private RailwayProfile profile;
-    private List<SceneryTerrainBuilder.PlacedSiteMask> masks;
-    private int completed, column, vegetation, lighting;
-    private int requestedSegment, requestedColumn;
+    private SceneryBuildingPlacer.BuildingBatch batch;
+    private final int totalChunks;
+    private int builtChunks;
+    private int completed, terrainIndex, vegetation, lighting;
+    private int requestedSegment, requestedIndex;
     private int ahead;
     private int ticks;
 
@@ -36,10 +43,11 @@ final class SceneryGeneration {
         this.level = level;
         this.base = base;
         this.order = List.copyOf(order);
+        this.totalChunks = order.stream().mapToInt(SceneryGeneration::chunks).sum();
         this.field = field;
         this.survey = survey(field, order.getFirst());
         this.terrain = new SceneryTerrainBuilder(field);
-        this.buildings = new SceneryBuildingPlacer(level);
+        this.buildings = new SceneryBuildingPlacer(level, true);
     }
 
     private static CompletableFuture<RailwayProfile> survey(SeamlessTerrainField field, ScenerySegmentKind segment) {
@@ -51,87 +59,132 @@ final class SceneryGeneration {
         level.getChunkSource().addRegionTicket(LOAD, pos, 0, pos);
     }
 
-    private void prefetch() {
-        // Bound new tickets per tick and the amount of speculative work if generation is cancelled.
-        for (int i = 0; i < 2 && ahead < 10 && requestedSegment < order.size(); i++) {
+    private static int chunks(ScenerySegmentKind segment) {
+        return segment.totalGeneratedChunksX() * DEPTH;
+    }
+
+    private void prefetch(boolean boarding) {
+        int budget = boarding ? 4 : 2 * DEPTH;
+        int lookahead = boarding ? 3 * DEPTH : 10 * DEPTH;
+        while (budget-- > 0 && ahead < lookahead && requestedSegment < order.size()) {
             var segment = order.get(requestedSegment);
-            int x = base + SceneryWorldService.sceneryRegionStartChunkX(segment) + requestedColumn;
-            for (int z = -HALF_Z; z <= HALF_Z; z++) request(level, x, z);
+            int start = base + SceneryWorldService.sceneryRegionStartChunkX(segment);
+            request(level, start + requestedIndex / DEPTH, requestedIndex % DEPTH - HALF_Z);
             ahead++;
-            if (++requestedColumn == segment.totalGeneratedChunksX()) {
-                requestedColumn = 0;
+            if (++requestedIndex == chunks(segment)) {
+                requestedIndex = 0;
                 requestedSegment++;
             }
         }
-    }
-
-    private boolean ready(int x, int count) {
-        boolean loaded = true;
-        for (int dx = 0; dx < count; dx++) {
-            for (int z = -HALF_Z; z <= HALF_Z; z++) {
-                if (level.getChunkSource().getChunkNow(x + dx, z) == null) {
-                    request(level, x + dx, z);
-                    loaded = false;
-                }
+        // Stagger renewals so the entire segment never needs a new ticket on one tick.
+        int period = TICKET_TICKS / 2;
+        for (int i = completed; i <= requestedSegment && i < order.size(); i++) {
+            var segment = order.get(i);
+            int start = base + SceneryWorldService.sceneryRegionStartChunkX(segment);
+            int count = i == requestedSegment ? requestedIndex : chunks(segment);
+            for (int index = ticks % period; index < count; index += period) {
+                request(level, start + index / DEPTH, index % DEPTH - HALF_Z);
             }
         }
-        return loaded;
+    }
+
+    private boolean ready(int x, int z) {
+        if (level.getChunkSource().getChunkNow(x, z) != null) return true;
+        request(level, x, z);
+        return false;
     }
 
     int completed() { return completed; }
+    int builtChunks() { return builtChunks; }
     int buildingCount() { return buildings.blueprints().size(); }
 
-    void step() {
+    void step() { step(0); }
+
+    // Give each segment a share of the 30 seconds proportional to its size. Reserve the last
+    // quarter of that share for buildings, trees and lighting so they don't cause a burst
+    // at the start of the next segment. A late job keeps the same catch-up limit.
+    private int terrainTarget(int boardingTicks, int count) {
+        if (boardingTicks <= 0) return count;
+        int priorChunks = builtChunks - terrainIndex;
+        int start = TERRAIN_TICKS * priorChunks / totalChunks;
+        int end = TERRAIN_TICKS * (priorChunks + count) / totalChunks;
+        int writeTicks = Math.max(1, (end - start) * 3 / 4);
+        int elapsed = Math.clamp(Boarding.DURATION - boardingTicks + 1 - start, 0, writeTicks);
+        return Math.min(terrainIndex + 4, count * elapsed / writeTicks);
+    }
+
+    void step(int boardingTicks) {
         if (completed == order.size()) return;
-        long deadline = System.nanoTime() + WORK_NANOS;
-        prefetch();
+        boolean boarding = boardingTicks > 0;
+        long deadline = System.nanoTime() + (boarding ? BOARDING_NANOS : WORK_NANOS);
+        ticks++;
+        prefetch(boarding);
+        // Spread first-use template loading and footprint analysis over the initial cold loads.
+        if (!buildings.loadBlueprints(level, boarding ? 1 : Integer.MAX_VALUE)) return;
         var segment = order.get(completed);
         int start = base + SceneryWorldService.sceneryRegionStartChunkX(segment);
-        int width = segment.totalGeneratedChunksX();
-        // Slow loads can outlast a ticket. Renew both written and pending columns until decoration ends.
-        if (++ticks % (TICKET_TICKS / 2) == 0) {
-            for (int i = completed; i <= requestedSegment && i < order.size(); i++) {
-                var pending = order.get(i);
-                int first = base + SceneryWorldService.sceneryRegionStartChunkX(pending);
-                int count = i == requestedSegment ? requestedColumn : pending.totalGeneratedChunksX();
-                for (int dx = 0; dx < count; dx++) {
-                    for (int z = -HALF_Z; z <= HALF_Z; z++) request(level, first + dx, z);
-                }
-            }
-        }
+        int count = chunks(segment);
         if (profile == null) {
             if (!survey.isDone()) return;
             profile = survey.join();
             if (completed + 1 < order.size()) survey = survey(field, order.get(completed + 1));
         }
-        // Never wait on disk or worldgen here. Decoration may read across every column of the segment.
-        while (column < width) {
-            if (ahead == 0 || !ready(start + column, 1)) return;
-            terrain.buildSegmentTerrainSlice(level, segment, start, column, column + 1, profile);
-            column++;
+
+        int target = terrainTarget(boardingTicks, count);
+        while (terrainIndex < count) {
+            if (terrainIndex >= target || ahead == 0 || System.nanoTime() >= deadline) return;
+            int cx = terrainIndex / DEPTH;
+            int cz = terrainIndex % DEPTH - HALF_Z;
+            var chunk = level.getChunkSource().getChunkNow(start + cx, cz);
+            if (chunk == null) {
+                request(level, start + cx, cz);
+                return;
+            }
+            terrain.buildChunk(level, chunk, segment, cx, cz, profile);
+            terrainIndex++;
+            builtChunks++;
             ahead--;
-            if (System.nanoTime() >= deadline) return;
         }
-        if (!ready(start, width)) return;
-        if (masks == null) {
-            masks = buildings.placeSegmentBuildings(level, field, segment, start, profile);
-            if (System.nanoTime() >= deadline) return;
+
+        // Trees and foundations can cross chunks. Never synchronously load a missing neighbor.
+        if (System.nanoTime() >= deadline) return;
+        int vegetationLength = segment == ScenerySegmentKind.TUNNEL_BODY ? 0 : segment.lengthBlocks();
+        if (batch == null || !batch.sites.isEmpty() || vegetation < vegetationLength) {
+            for (int i = 0; i < count; i++) {
+                if (!ready(start + i / DEPTH, i % DEPTH - HALF_Z)) return;
+            }
         }
-        while (vegetation < segment.lengthBlocks()) {
-            int end = Math.min(segment.lengthBlocks(), vegetation + 40);
-            terrain.populateVegetationSlice(level, segment, start, profile, masks, vegetation, end);
+        if (batch == null) batch = buildings.planBuildings(level, field, segment, start, profile);
+        while (!batch.sites.isEmpty()) {
+            if (System.nanoTime() >= deadline) return;
+            batch.sites.removeFirst().run();
+            if (boarding) return;
+        }
+        int vegetationBudget = boarding ? 4 : Integer.MAX_VALUE;
+        while (vegetation < vegetationLength) {
+            if (vegetationBudget-- <= 0 || System.nanoTime() >= deadline) return;
+            int end = Math.min(vegetationLength, vegetation + (boarding ? 5 : 40));
+            terrain.populateVegetationSlice(level, segment, start, profile, batch.masks, vegetation, end);
             vegetation = end;
-            if (System.nanoTime() >= deadline) return;
         }
-        while (lighting < width) {
-            SceneryWorldService.primeHeightmapsAndLighting(level, start + lighting, 1);
+        var lightEngine = level.getChunkSource().getLightEngine();
+        int end = boarding ? Math.min(count, lighting + DEPTH) : count;
+        while (lighting < end && System.nanoTime() < deadline) {
+            int x = start + lighting / DEPTH, z = lighting % DEPTH - HALF_Z;
+            var chunk = level.getChunkSource().getChunkNow(x, z);
+            if (chunk == null) {
+                request(level, x, z);
+                break;
+            }
+            SceneryWorldService.primeChunk(lightEngine, chunk);
             lighting++;
-            if (System.nanoTime() >= deadline && lighting < width) return;
         }
-        // Streaming sees the completed prefix only after all neighboring trees and light data are ready.
+        lightEngine.tryScheduleUpdate();
+        if (lighting < count) return;
+        // Only publish a complete prefix, after all neighboring trees and lighting requests.
         completed++;
-        column = vegetation = lighting = 0;
+        terrainIndex = vegetation = lighting = 0;
         profile = null;
-        masks = null;
+        batch = null;
     }
 }

@@ -128,6 +128,7 @@ public final class GameFunctions {
         game.setGameMode(ModGameModes.BAIYU);
         game.setMapEffect(effect == ModMapEffects.HARPY_EXPRESS_LOBBY ? ModMapEffects.HARPY_EXPRESS_NIGHT : effect);
         level.getData(ModAttachments.GAME_TIME).setResetTime(ticks);
+        beginBoarding(level);
         return true;
     }
 
@@ -135,14 +136,15 @@ public final class GameFunctions {
         return startBaiyu(level, mapEffect, timeTicks, null, false, 0);
     }
 
-    /** Called by TrainService once the modular train assembly and scenery chunks are ready. */
-    public static void beginBoarding(ServerLevel level) {
+    /** Open exactly once, after reserving the train but before the first assembly tick. */
+    private static void beginBoarding(ServerLevel level) {
         GameState game = level.getData(ModAttachments.GAME_STATE);
         List<ServerPlayer> ready = getReadyPlayerList(level);
         game.setFade(0);
         game.boarding().begin(ready);
         game.setGameStatus(GameState.GameStatus.STARTING);
         ready.forEach(game.boarding()::open);
+        AppleTrainMod.LOGGER.info("[AppleTrain] Luggage sent to {} players, preparing train during selection", ready.size());
     }
 
     private static void notifyNotReady(ServerLevel level, GameMode mode) {
@@ -178,6 +180,7 @@ public final class GameFunctions {
         if (gameState.getGameStatus() != GameState.GameStatus.STARTING) {
             return;
         }
+        if (TrainService.get(serverLevel).preparingGame()) return;
         TrainRun run = TrainService.active(serverLevel);
         if (run == null) {
             cancelStart(serverLevel, gameState);

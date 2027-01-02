@@ -59,6 +59,8 @@ public class GameState implements INBTSerializable<CompoundTag> {
     private GameStatus gameStatus = GameStatus.INACTIVE;
     private int fade = 0;
     private final Boarding boarding = new Boarding();
+    private static final int MAX_DEPARTURE_WAIT = 60 * 20;
+    private int departureWait;
 
     public Boarding boarding() {
         return boarding;
@@ -101,6 +103,7 @@ public class GameState implements INBTSerializable<CompoundTag> {
     }
 
     public void setGameStatus(GameStatus gameStatus) {
+        if (this.gameStatus != gameStatus) departureWait = 0;
         if (this.gameStatus == GameStatus.STARTING && gameStatus == GameStatus.INACTIVE) {
             boarding.clear();
         }
@@ -261,6 +264,20 @@ public class GameState implements INBTSerializable<CompoundTag> {
         }
 
         if (this.gameStatus == GameStatus.STARTING && boarding.ticks() > 0) {
+            // Hold the closed suitcase, never the interactive window or a black screen.
+            // Only a server sync may release the final tick, including on a slow client.
+            if (boarding.ticks() == 1) {
+                if (!(level instanceof ServerLevel server)) return;
+                if (TrainService.get(server).preparingGame()) {
+                    if (++departureWait >= MAX_DEPARTURE_WAIT) {
+                        TrainService.get(server).cancelGame(server, "列车准备超时，已取消发车");
+                    }
+                    return;
+                }
+                boarding.tick();
+                sync();
+                return;
+            }
             boarding.tick();
             if (this.level instanceof ServerLevel server && boarding.ticks() % 20 == 0) {
                 boarding.invite(GameFunctions.getReadyPlayerList(server));

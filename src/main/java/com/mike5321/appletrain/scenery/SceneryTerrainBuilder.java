@@ -100,24 +100,20 @@ public final class SceneryTerrainBuilder {
         int clampedEnd = Math.min(totalChunksX, relChunkXEndExclusive);
         if (clampedStart >= clampedEnd) return;
 
-        int minChunkZ = -ScenerySegmentKind.HALF_CHUNKS_Z;
-        int maxChunkZ = ScenerySegmentKind.HALF_CHUNKS_Z;
-        int widthX = totalChunksX * 16;
-        int widthZ = ScenerySegmentKind.TOTAL_CHUNKS_Z * 16;
-        int minBlockZ = minChunkZ * 16;
-
-        Registry<Biome> biomeRegistry = sceneryLevel.registryAccess().registryOrThrow(Registries.BIOME);
-        ThreadedLevelLightEngine lightEngine = sceneryLevel.getChunkSource().getLightEngine();
-
         for (int cx = clampedStart; cx < clampedEnd; cx++) {
-            int worldChunkX = regionStartChunkX + cx;
-            for (int cz = minChunkZ; cz <= maxChunkZ; cz++) {
-                LevelChunk chunk = sceneryLevel.getChunk(worldChunkX, cz);
-                resetChunkInstant(sceneryLevel, chunk, biomeRegistry, lightEngine);
-                populateChunkTerrain(chunk, segment, cx, cz, widthX, widthZ, minBlockZ, profile);
-                chunk.setUnsaved(true);
+            for (int cz = -ScenerySegmentKind.HALF_CHUNKS_Z; cz <= ScenerySegmentKind.HALF_CHUNKS_Z; cz++) {
+                buildChunk(sceneryLevel, sceneryLevel.getChunk(regionStartChunkX + cx, cz), segment, cx, cz, profile);
             }
         }
+    }
+
+    void buildChunk(ServerLevel level, LevelChunk chunk, ScenerySegmentKind segment, int cx, int cz,
+                    RailwayProfile profile) {
+        resetChunkInstant(level, chunk, level.registryAccess().registryOrThrow(Registries.BIOME),
+                level.getChunkSource().getLightEngine());
+        populateChunkTerrain(chunk, segment, cx, cz, segment.totalGeneratedChunksX() * 16,
+                ScenerySegmentKind.TOTAL_CHUNKS_Z * 16, -ScenerySegmentKind.HALF_CHUNKS_Z * 16, profile);
+        chunk.setUnsaved(true);
     }
 
     /** Full single-call segment terrain builder (used by synchronous immediate generation & GameTests). */
@@ -1640,6 +1636,9 @@ public final class SceneryTerrainBuilder {
         int maxZ = (ScenerySegmentKind.HALF_CHUNKS_Z + 1) * 16 - 1;
         if (worldZ < minZ || worldZ > maxZ) return;
         LevelChunk chunk = level.getChunk(worldX >> 4, worldZ >> 4);
+        // A later boulder or haystack must not cut through a previously connected canopy.
+        BlockState existing = chunk.getBlockState(new BlockPos(worldX, worldY, worldZ));
+        if (existing.is(BlockTags.LOGS) || existing.is(BlockTags.LEAVES)) return;
         setFast(chunk, worldX & 15, worldY, worldZ & 15, state);
     }
 

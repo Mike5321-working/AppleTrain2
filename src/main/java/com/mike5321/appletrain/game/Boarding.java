@@ -121,6 +121,10 @@ public final class Boarding {
         }
     }
 
+    public boolean invited(UUID player) {
+        return session != null && bags.containsKey(player);
+    }
+
     public boolean choose(UUID player, UUID attempt, int mask) {
         return selecting() && attempt.equals(session) && Luggage.valid(mask) && bags.replace(player, mask) != null;
     }

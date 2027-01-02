@@ -1,6 +1,7 @@
 package com.mike5321.appletrain.scenery;
 
 import com.mike5321.appletrain.AppleTrainMod;
+import com.mike5321.appletrain.game.Boarding;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -17,6 +18,36 @@ import java.util.List;
 @PrefixGameTestTemplate(false)
 public final class SceneryRestoreGameTests {
     private SceneryRestoreGameTests() {}
+
+    @GameTest(template = "empty", batch = "boarding_scenery", timeoutTicks = 20000)
+    public static void pacedSceneryPreservesEverySegment(GameTestHelper helper) {
+        var env = new TrainEnvelope(new BlockPos(0, 100, 64), 99, 64, 28, -2, 2, 7, true, 8, -4, 12, 10);
+        var order = SceneryWorldService.GENERATION_ORDER;
+        var job = new SceneryGeneration(helper.getLevel(), 1024, order,
+                new SeamlessTerrainField(-2653536396972296159L, env));
+        int total = order.stream().mapToInt(ScenerySegmentKind::totalGeneratedChunksX).sum()
+                * ScenerySegmentKind.TOTAL_CHUNKS_Z;
+        class Progress {
+            int ticks, maxBatch, earlyChunks;
+            long slowest;
+        }
+        var progress = new Progress();
+        helper.startSequence().thenWaitUntil(() -> {
+            int before = job.builtChunks();
+            long start = System.nanoTime();
+            job.step(Math.max(1, Boarding.DURATION - progress.ticks++));
+            progress.slowest = Math.max(progress.slowest, System.nanoTime() - start);
+            progress.maxBatch = Math.max(progress.maxBatch, job.builtChunks() - before);
+            if (progress.ticks <= Boarding.SELECTION / 3) progress.earlyChunks = job.builtChunks();
+            helper.assertTrue(job.completed() == order.size(), "Waiting for full scenery");
+        }).thenExecute(() -> {
+            helper.assertTrue(progress.maxBatch <= 4, "Unbounded terrain catch-up");
+            helper.assertTrue(progress.earlyChunks <= total / 2, "Front-loaded terrain generation");
+            helper.assertTrue(job.builtChunks() == total, "Paced generation skipped chunks");
+            AppleTrainMod.LOGGER.info("[Scenery] Boarding test generated {} chunks in {} ticks, peak {} chunks, maxStepMs={}",
+                    total, progress.ticks, progress.maxBatch, progress.slowest / 1_000_000);
+        }).thenSucceed();
+    }
 
     @GameTest(template = "empty", batch = "scenery_cold_load", timeoutTicks = 20000)
     public static void coldSceneryLoadsWithoutBlockingOrSkipping(GameTestHelper helper) {

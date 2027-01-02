@@ -65,6 +65,7 @@
   "boarding.close": "Latch suitcase",
   "boarding.reopen": "Reopen suitcase",
   "boarding.wait": "Packed and ready",
+  "boarding.preparing": "Bags packed, preparing the train",
   "boarding.register": "Passenger register",
   "boarding.won": "Victory   ·   The train has arrived.",
   "boarding.lost": "Defeat   ·   The train went on.",

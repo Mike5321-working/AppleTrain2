@@ -40,9 +40,12 @@ public final class StateSyncManager {
         var game = viewer.serverLevel().getData(ModAttachments.GAME_STATE);
         CompoundTag tag = game.writeSyncTag(viewer);
         TrainRun run = TrainService.active(viewer.serverLevel());
-        if (run != null && run.game() != null && !run.participant(viewer.getUUID())) {
+        boolean starting = game.getGameStatus() == GameState.GameStatus.STARTING;
+        boolean outsideTrain = run != null && run.game() != null && !run.participant(viewer.getUUID());
+        if ((starting && run == null) || outsideTrain) {
             var map = viewer.serverLevel().getData(ModAttachments.MAP_VARIABLES);
-            boolean boarding = game.getGameStatus() == GameState.GameStatus.STARTING && map.getReadyArea().contains(viewer.position());
+            boolean boarding = starting && game.boarding().invited(viewer.getUUID())
+                    && map.getReadyArea().contains(viewer.position());
             if (!boarding) {
                 // Do not fade the screen, mute audio or switch hotbar slots for an unrelated player.
                 tag.putString("GameStatus", GameState.GameStatus.INACTIVE.name());

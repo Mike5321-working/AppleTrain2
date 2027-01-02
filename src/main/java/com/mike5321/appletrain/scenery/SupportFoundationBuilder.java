@@ -53,6 +53,13 @@ public final class SupportFoundationBuilder {
             Rotation rotation,
             RandomSource random
     ) {
+        var foundation = buildFoundation(level, blueprint, minWorldX, floorWorldY, minWorldZ, rotation);
+        placeTemplate(level, blueprint, minWorldX, floorWorldY, minWorldZ, rotation, random);
+        return foundation;
+    }
+
+    static BuiltFoundation buildFoundation(ServerLevel level, StructureSupportAnalyzer.BuildingBlueprint blueprint,
+                                           int minWorldX, int floorWorldY, int minWorldZ, Rotation rotation) {
         Vec3i rSize = blueprint.rotatedSize(rotation);
         int rxLen = rSize.getX();
         int ryLen = rSize.getY();
@@ -261,14 +268,6 @@ public final class SupportFoundationBuilder {
             }
         }
 
-        // 5. Place the rotated .nbt StructureTemplate cleanly onto floorWorldY!
-        BlockPos templateOrigin = getTemplatePlacementOrigin(minWorldX, floorWorldY - blueprint.baseLayerY(), minWorldZ, blueprint.size(), rotation);
-        StructurePlaceSettings settings = new StructurePlaceSettings()
-                .setRotation(rotation)
-                .setMirror(Mirror.NONE)
-                .setIgnoreEntities(false);
-        blueprint.template().placeInWorld(level, templateOrigin, templateOrigin, settings, random, FLAGS);
-
         return new BuiltFoundation(
                 new BlockPos(minWorldX, floorWorldY, minWorldZ),
                 rSize,
@@ -277,6 +276,17 @@ public final class SupportFoundationBuilder {
                 maxDrop,
                 foundationBlocks
         );
+    }
+
+    static void placeTemplate(ServerLevel level, StructureSupportAnalyzer.BuildingBlueprint blueprint,
+                              int minWorldX, int floorWorldY, int minWorldZ, Rotation rotation, RandomSource random) {
+        BlockPos origin = getTemplatePlacementOrigin(minWorldX, floorWorldY - blueprint.baseLayerY(), minWorldZ,
+                blueprint.size(), rotation);
+        StructurePlaceSettings settings = new StructurePlaceSettings()
+                .setRotation(rotation)
+                .setMirror(Mirror.NONE)
+                .setIgnoreEntities(false);
+        blueprint.template().placeInWorld(level, origin, origin, settings, random, FLAGS);
     }
 
     /**

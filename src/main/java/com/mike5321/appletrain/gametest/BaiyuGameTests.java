@@ -1032,8 +1032,8 @@ public final class BaiyuGameTests {
             var source = solo.createCommandSourceStack();
             helper.assertTrue(dispatcher.execute("appletrain:start test", source) == 1,
                     "/appletrain:start test must accept 1 ready player");
-            fixture.waitStarting();
-            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.STARTING, "Solo test enters STARTING");
+            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.STARTING && TrainService.active(level) == null
+                    && TrainService.get(level).preparingGame(), "Packing must precede train assembly");
             helper.assertTrue(game.boarding().ticks() == com.mike5321.appletrain.game.Boarding.DURATION,
                     "Solo practice opens luggage selection");
             var openLuggage = clients.getFirst().drainPayloads().stream()
@@ -1046,6 +1046,14 @@ public final class BaiyuGameTests {
                     | com.mike5321.appletrain.game.Luggage.MEDKIT.bit();
             helper.assertTrue(game.boarding().choose(solo.getUUID(), openLuggage.session(), chosenMask),
                     "Solo practice accepts luggage selection");
+            int remaining = game.boarding().ticks();
+            GameFunctions.initializeGame(level);
+            helper.assertTrue(game.getGameStatus() == GameState.GameStatus.STARTING && !game.isRunning(),
+                    "Early initialize must not cancel or start an unassembled train");
+            fixture.waitStarting();
+            helper.assertTrue(game.boarding().ticks() == remaining && clients.getFirst().drainPayloads().stream()
+                            .noneMatch(com.mike5321.appletrain.network.LuggagePayload.class::isInstance),
+                    "Readiness must not reset the clock or reopen the suitcase");
             GameFunctions.initializeGame(level);
             helper.assertTrue(game.getGameStatus() == GameState.GameStatus.ACTIVE, "Solo test enters ACTIVE");
             helper.assertTrue(com.mike5321.appletrain.game.PassengerInventory.active(solo),

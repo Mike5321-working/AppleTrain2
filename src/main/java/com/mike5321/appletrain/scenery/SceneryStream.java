@@ -7,7 +7,9 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
 
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
+import org.jetbrains.annotations.Nullable;
 
 /** A viewer's fixed anchor and sent prefix of the session's shared, immutable slot order. */
 final class SceneryStream {
@@ -28,7 +30,19 @@ final class SceneryStream {
 
     void send(ServerLevel scenery, long generation, int ready, int budget,
               Consumer<SceneryNetwork.ChunkPayload> receiver) {
+        send(scenery, generation, ready, budget, null, receiver);
+    }
+
+    void send(ServerLevel scenery, long generation, int ready, int budget,
+              @Nullable Map<Integer, SceneryNetwork.ChunkPayload> shared,
+              Consumer<SceneryNetwork.ChunkPayload> receiver) {
         while (cursor < ready && budget-- > 0) {
+            var cached = shared == null ? null : shared.get(cursor);
+            if (cached != null) {
+                receiver.accept(cached);
+                cursor++;
+                continue;
+            }
             Slot slot = slots.get(cursor);
             ChunkPos pos = slot.at(anchor);
             LevelChunk chunk = scenery.getChunkSource().getChunkNow(slot.sourceX, slot.sourceZ);
@@ -41,7 +55,9 @@ final class SceneryStream {
                 }
                 break;
             }
-            receiver.accept(SceneryNetwork.ChunkPayload.fromSceneryChunk(generation, pos.x, pos.z, chunk));
+            var payload = SceneryNetwork.ChunkPayload.fromSceneryChunk(generation, pos.x, pos.z, chunk);
+            if (shared != null) shared.put(cursor, payload);
+            receiver.accept(payload);
             cursor++;
         }
     }

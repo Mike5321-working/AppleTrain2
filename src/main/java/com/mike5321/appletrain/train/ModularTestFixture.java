@@ -161,13 +161,16 @@ public final class ModularTestFixture implements AutoCloseable {
     public BlockPos interiorPos() { return assembledBox.world(new BlockPos(5, 3, 4)); }
     public TrainData data() { return data; }
 
-    /** Advances modular assembly & scenery generation synchronously until STARTING is reached. */
+    /** Callers skip the selection clock, but must still wait for the physical train. */
     public void waitStarting() {
+        if (level.getData(ModAttachments.GAME_STATE).getGameStatus() != GameState.GameStatus.STARTING) {
+            throw new AssertionError("Luggage should open before the first train tick");
+        }
         for (int i = 0; i < 64; i++) {
-            if (level.getData(ModAttachments.GAME_STATE).getGameStatus() == GameState.GameStatus.STARTING) return;
+            if (data.active != null && data.active.phase() == Journey.Phase.READY) return;
             TrainService.tick(level);
         }
-        throw new AssertionError("Modular train did not reach STARTING state");
+        throw new AssertionError("Modular train did not reach READY state");
     }
 
     /** Advances modular recycling synchronously until the track is idle again. */

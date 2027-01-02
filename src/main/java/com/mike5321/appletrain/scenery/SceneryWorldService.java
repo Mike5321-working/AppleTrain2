@@ -3,6 +3,7 @@ package com.mike5321.appletrain.scenery;
 import com.mike5321.appletrain.AppleTrainMod;
 import com.mike5321.appletrain.config.ServerConfig;
 import com.mike5321.appletrain.state.ModAttachments;
+import com.mike5321.appletrain.train.Journey;
 import com.mike5321.appletrain.train.TrainData;
 import com.mike5321.appletrain.train.TrainPlan;
 import com.mike5321.appletrain.train.TrainRun;
@@ -140,7 +141,8 @@ public final class SceneryWorldService {
                 ^ run.view(railwayLevel).run().getLeastSignificantBits();
         long resolvedSeed = ServerConfig.resolveScenerySeed(preferredRawSeed != 0L ? preferredRawSeed : fallbackSeed);
         float tunnelProb = ServerConfig.getSceneryTunnelProbability();
-        startSession(railwayLevel, resolvedSeed, tunnelProb, envelope, false, 0, false);
+        boolean startingGame = run.mode() == Journey.Mode.GAME && run.phase() == Journey.Phase.PREPARING;
+        startSession(railwayLevel, resolvedSeed, tunnelProb, envelope, false, 0, startingGame);
     }
 
     /** Recovery overload when reconstructing a scenery session after a server reload. */
@@ -169,7 +171,7 @@ public final class SceneryWorldService {
     public static boolean tickGeneration(ServerLevel railwayLevel) {
         LevelSession session = SESSIONS.get(railwayLevel.dimension());
         if (session == null) return true;
-        session.stepGeneration(railwayLevel.getServer());
+        session.stepGeneration(railwayLevel);
         return session.isComplete();
     }
 
@@ -340,28 +342,32 @@ public final class SceneryWorldService {
 
     static void primeHeightmapsAndLighting(ServerLevel scenery, int startChunkX, int countChunksX) {
         ThreadedLevelLightEngine lightEngine = scenery.getChunkSource().getLightEngine();
+        for (int dx = 0; dx < countChunksX; dx++) {
+            int cx = startChunkX + dx;
+            for (int cz = -ScenerySegmentKind.HALF_CHUNKS_Z; cz <= ScenerySegmentKind.HALF_CHUNKS_Z; cz++) {
+                LevelChunk chunk = scenery.getChunk(cx, cz);
+                primeChunk(lightEngine, chunk);
+            }
+        }
+        lightEngine.tryScheduleUpdate();
+    }
+
+    static void primeChunk(ThreadedLevelLightEngine lightEngine, LevelChunk chunk) {
         var heightmapTypes = EnumSet.of(
                 Heightmap.Types.MOTION_BLOCKING,
                 Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
                 Heightmap.Types.OCEAN_FLOOR,
                 Heightmap.Types.WORLD_SURFACE
         );
-        for (int dx = 0; dx < countChunksX; dx++) {
-            int cx = startChunkX + dx;
-            for (int cz = -ScenerySegmentKind.HALF_CHUNKS_Z; cz <= ScenerySegmentKind.HALF_CHUNKS_Z; cz++) {
-                LevelChunk chunk = scenery.getChunk(cx, cz);
-                Heightmap.primeHeightmaps(chunk, heightmapTypes);
-                ChunkPos pos = chunk.getPos();
-                LevelChunkSection[] sections = chunk.getSections();
-                for (int i = 0; i < sections.length; i++) {
-                    int secY = chunk.getSectionYFromSectionIndex(i);
-                    lightEngine.updateSectionStatus(SectionPos.of(pos, secY), sections[i].hasOnlyAir());
-                }
-                lightEngine.setLightEnabled(pos, true);
-                lightEngine.propagateLightSources(pos);
-            }
+        Heightmap.primeHeightmaps(chunk, heightmapTypes);
+        ChunkPos pos = chunk.getPos();
+        LevelChunkSection[] sections = chunk.getSections();
+        for (int i = 0; i < sections.length; i++) {
+            int secY = chunk.getSectionYFromSectionIndex(i);
+            lightEngine.updateSectionStatus(SectionPos.of(pos, secY), sections[i].hasOnlyAir());
         }
-        lightEngine.tryScheduleUpdate();
+        lightEngine.setLightEnabled(pos, true);
+        lightEngine.propagateLightSources(pos);
     }
 
     private static void onLevelTick(LevelTickEvent.Post event) {
@@ -371,7 +377,8 @@ public final class SceneryWorldService {
         LevelSession session = SESSIONS.get(level.dimension());
         if (session == null) {
             TrainRun activeRun = TrainService.active(level);
-            if (activeRun != null) {
+            if (activeRun != null && activeRun.phase() != Journey.Phase.RECYCLING
+                    && activeRun.phase() != Journey.Phase.RECOVERY) {
                 beginForModularRun(level, activeRun);
                 session = SESSIONS.get(level.dimension());
             }
@@ -388,7 +395,8 @@ public final class SceneryWorldService {
             }
         }
 
-        session.stepGeneration(level.getServer());
+        // During assembly TrainService owns generation, including rollback on failure.
+        if (!TrainService.get(level).preparingGame()) session.stepGeneration(level);
         session.streamToPlayers(level);
     }
 
@@ -656,12 +664,12 @@ public final class SceneryWorldService {
             return ox == anchorChunkX && oz == anchorChunkZ;
         }
 
-        void stepGeneration(MinecraftServer server) {
+        void stepGeneration(ServerLevel railwayLevel) {
             if (isComplete()) {
                 return;
             }
             // Guard against double-stepping in the same server tick (e.g. TrainService.update + onLevelTick)
-            long serverTick = server.getTickCount();
+            long serverTick = railwayLevel.getServer().getTickCount();
             if (serverTick == lastSteppedServerTick) {
                 return;
             }
@@ -669,7 +677,8 @@ public final class SceneryWorldService {
 
             if (generation == null) return;
             long start = System.nanoTime();
-            generation.step();
+            int boardingTicks = standalonePreview ? 0 : railwayLevel.getData(ModAttachments.GAME_STATE).boarding().ticks();
+            generation.step(boardingTicks);
             slowestStepNanos = Math.max(slowestStepNanos, System.nanoTime() - start);
             completedSegments = generation.completed();
             if (isComplete()) {
@@ -678,10 +687,11 @@ public final class SceneryWorldService {
                 cachedSceneryField = field;
                 cachedSceneryComplete = true;
                 AppleTrainMod.LOGGER.info(
-                        "[Scenery] Generated A-B-C-D (seed={}, layout={}, tunnelProb={}, train={}x{}, railY={}, buildings={}, elapsedMs={}, maxStepMs={})",
+                        "[Scenery] Generated A-B-C-D (seed={}, layout={}, tunnelProb={}, train={}x{}, railY={}, buildings={}, elapsedMs={}, maxStepMs={}, boardingTicksLeft={})",
                         seed, field != null ? field.describeLayout() : "unknown", tunnelProbability,
                         envelope.trainWidth(), envelope.trainHeight(), envelope.railY(),
-                        generation.buildingCount(), (System.nanoTime() - startedNanos) / 1_000_000, slowestStepNanos / 1_000_000
+                        generation.buildingCount(), (System.nanoTime() - startedNanos) / 1_000_000, slowestStepNanos / 1_000_000,
+                        boardingTicks
                 );
                 generation = null;
             }
@@ -692,6 +702,12 @@ public final class SceneryWorldService {
             if (scenery == null) return;
 
             int readySlots = countReadySlots();
+            // Match viewers share an anchor. Encode each slot once per tick for the whole lobby.
+            boolean packing = !standalonePreview && railwayLevel.getData(ModAttachments.GAME_STATE).boarding().ticks() > 0;
+            int budget = packing ? Math.clamp(120 / Math.max(1, railwayLevel.players().size()), 1, 4)
+                    : CHUNKS_PER_TICK_PER_PLAYER;
+            Map<Integer, SceneryNetwork.ChunkPayload> shared = packing && railwayLevel.players().size() > 1
+                    ? new HashMap<>() : null;
             for (ServerPlayer player : railwayLevel.players()) {
                 boolean nearCorridor = Math.abs(player.getX() - (envelope.origin().getX() + envelope.trainLength() * 0.5)) <= 220.0
                         && Math.abs(player.getZ() - envelope.centerZ()) <= 180.0;
@@ -715,7 +731,7 @@ public final class SceneryWorldService {
                             true, generationId, seed, tunnelProbability, stream.anchor.x, stream.anchor.z,
                             envelope, standalonePreview, previewSpeedKmh, startGameTick));
                 }
-                stream.send(scenery, generationId, readySlots, CHUNKS_PER_TICK_PER_PLAYER,
+                stream.send(scenery, generationId, readySlots, budget, shared,
                         payload -> SceneryNetwork.sendToPlayerSafe(player, payload));
             }
             resendEnvelope = false;

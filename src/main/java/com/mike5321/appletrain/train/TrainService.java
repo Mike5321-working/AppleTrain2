@@ -6,7 +6,7 @@ import com.mike5321.appletrain.entity.GrenadeEntity;
 import com.mike5321.appletrain.entity.NoteEntity;
 import com.mike5321.appletrain.entity.PlayerBodyEntity;
 import com.mike5321.appletrain.entity.SeatEntity;
-import com.mike5321.appletrain.game.GameFunctions;
+import com.mike5321.appletrain.scenery.SceneryWorldService;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.world.GameState;
 import net.minecraft.core.BlockPos;
@@ -120,17 +120,20 @@ public final class TrainService {
         assembly = new Assembly(level, workshop.apply(level), data, selectedPlan, mode, seed);
         pending = mode;
         pendingScenerySeed = (mode == Journey.Mode.GAME || seed == 0L)
-                ? com.mike5321.appletrain.scenery.SceneryWorldService.nextRandomSeed(level)
+                ? SceneryWorldService.nextRandomSeed(level)
                 : seed;
         checking = check;
         this.output = output;
-        if (!check) {
-            com.mike5321.appletrain.scenery.SceneryWorldService.beginForModularPlan(level, data, selectedPlan, pendingScenerySeed);
+        // For a match, send luggage before touching scenery and use the actual assembled envelope once.
+        if (!check && mode != Journey.Mode.GAME) {
+            SceneryWorldService.beginForModularPlan(level, data, selectedPlan, pendingScenerySeed);
         }
         output.accept((check ? "检查 " : "准备 ") + plan + "，正在加载区块");
     }
 
     boolean constructing() { return assembly != null; }
+
+    public boolean preparingGame() { return pending == Journey.Mode.GAME && assembly != null; }
 
     ServerLevel source(ServerLevel level) { return workshop.apply(level); }
 
@@ -139,15 +142,15 @@ public final class TrainService {
         idle(level);
         assembly = new Assembly(level, source(level), data, plan, Journey.Mode.PREVIEW, seed, line, picks);
         pending = Journey.Mode.PREVIEW;
-        pendingScenerySeed = com.mike5321.appletrain.scenery.SceneryWorldService.nextRandomSeed(level);
+        pendingScenerySeed = SceneryWorldService.nextRandomSeed(level);
         checking = false;
         this.output = output;
-        com.mike5321.appletrain.scenery.SceneryWorldService.beginForModularPlan(level, data, plan, pendingScenerySeed);
+        SceneryWorldService.beginForModularPlan(level, data, plan, pendingScenerySeed);
         output.accept("正在准备草稿预览 " + plan.name());
     }
 
     public void prepareGame(ServerLevel level) {
-        long seed = com.mike5321.appletrain.scenery.SceneryWorldService.nextRandomSeed(level);
+        long seed = SceneryWorldService.nextRandomSeed(level);
         prepare(level, data.selected, Journey.Mode.GAME, false, seed, message -> {
             AppleTrainMod.LOGGER.info("[AppleTrain] {}", message);
             for (ServerPlayer player : level.players()) {
@@ -184,8 +187,8 @@ public final class TrainService {
             return;
         }
         if (assembly != null) {
-            if (!checking) {
-                com.mike5321.appletrain.scenery.SceneryWorldService.tickGeneration(level);
+            if (!checking && (pending != Journey.Mode.GAME || data.active != null)) {
+                SceneryWorldService.tickGeneration(level);
             }
             if (!assembly.prepare(output)) return;
             if (checking) {
@@ -196,20 +199,17 @@ public final class TrainService {
             if (data.active == null) {
                 data.active = assembly.begin();
                 data.active.vehicle.onChange(data::setDirty);
-                com.mike5321.appletrain.scenery.SceneryWorldService.beginForModularRun(level, data.active, pendingScenerySeed);
+                SceneryWorldService.beginForModularRun(level, data.active, pendingScenerySeed);
                 publish(level);
             }
             data.setDirty();
             if (!assembly.place(data.active)) return;
-            if (!com.mike5321.appletrain.scenery.SceneryWorldService.tickGeneration(level)) return;
+            if (!SceneryWorldService.tickGeneration(level)) return;
             TrainRun run = data.active;
             if (run.mode == Journey.Mode.GAME) TrainGame.checkBoarding(level, run);
             run.journey.ready();
             output.accept("列车就绪 " + run.plan.name() + " · " + run.id + " @" + run.plan.origin().toShortString());
             finishJob();
-            if (run.mode == Journey.Mode.GAME) {
-                GameFunctions.beginBoarding(level);
-            }
             publish(level);
             return;
         }
@@ -256,7 +256,10 @@ public final class TrainService {
         closeInspection();
         stations.close();
         restoring = rollbackDemo;
-        if (game) TrainGame.cancel(level, message);
+        if (game) {
+            SceneryWorldService.stopSession(level);
+            TrainGame.cancel(level, message);
+        }
         TrainRun run = data.active;
         if (run != null) {
             run.problem = message;
@@ -410,10 +413,15 @@ public final class TrainService {
     }
 
     public boolean cancelGame(ServerLevel level) {
+        return cancelGame(level, "已取消发车");
+    }
+
+    public boolean cancelGame(ServerLevel level, String message) {
         if (pending != Journey.Mode.GAME && (data.active == null || data.active.mode != Journey.Mode.GAME)) return false;
         if (assembly != null) finishJob();
         if (data.active != null) retire(level, data.active);
-        TrainGame.cancel(level, "已取消发车");
+        SceneryWorldService.stopSession(level);
+        TrainGame.cancel(level, message);
         return true;
     }
 

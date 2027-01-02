@@ -1,5 +1,6 @@
 package com.mike5321.appletrain.client.screen;
 
+import com.mike5321.appletrain.AppleTrainMod;
 import com.mike5321.appletrain.client.state.ClientStateCache;
 import com.mike5321.appletrain.game.Boarding;
 import com.mike5321.appletrain.game.GameConstants;
@@ -31,6 +32,8 @@ public final class LuggageScreen extends Screen {
     private long lastFrame = opened;
     private long mailStart = -1;
     private long warningUntil;
+    private long waitingSince;
+    private boolean rendered;
     private long impact;
     private float departure;
     private int mask;
@@ -283,7 +286,13 @@ public final class LuggageScreen extends Screen {
         Carriage.lamps(g, lit, intro, now < warningUntil);
         if (lift != null) lift.draw(g);
         else if (data.ending()) renderEnding(g, now, x, y);
-        else if (game.boarding().selecting() && !dragging) {
+        else if (game.boarding().ticks() == 1) {
+            if (waitingSince == 0) waitingSince = now;
+            if (now - waitingSince >= 300) {
+                label(g, Component.translatable("boarding.preparing")
+                        .append(".".repeat(1 + (int) ((now - waitingSince) / 450 % 3))), 474);
+            }
+        } else if (game.boarding().selecting() && !dragging) {
             if (hover != null) label(g, Component.translatable("boarding.cost", hover.stack.getHoverName(), hover.option.cost), 474);
             else if (clasp(x, y)) label(g, Component.translatable(latched ? "boarding.reopen" : "boarding.close"), 474);
             else if (latched) label(g, Component.translatable("boarding.wait"), 474);
@@ -296,6 +305,10 @@ public final class LuggageScreen extends Screen {
                 : lift == null ? 0 : lift.black;
         fade = Math.max(1 - age / 720, fade);
         if (fade > 0) g.fill(0, 0, width, height, 285, (int) (255 * Math.min(1, fade)) << 24);
+        if (!rendered && !data.ending()) {
+            rendered = true;
+            AppleTrainMod.LOGGER.info("[AppleTrain] First luggage render (boardingTicksLeft={})", game.boarding().ticks());
+        }
     }
 
     private static float axle(float t) {

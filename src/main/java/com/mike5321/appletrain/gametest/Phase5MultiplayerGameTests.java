@@ -708,6 +708,80 @@ public final class Phase5MultiplayerGameTests {
         }
     }
 
+    @GameTest(template = "empty", batch = "boarding_overlap")
+    public static void luggageWaitsForTrainAndCancelsWithoutInventoryLoss(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var clients = new ArrayList<TestClient>();
+        var game = level.getData(ModAttachments.GAME_STATE);
+        try (var fixture = new ModularTestFixture(level, helper.absolutePos(new BlockPos(1, 1, 1)))) {
+            var client = connectTestClient(level, "Packing", fixture.readyPos(), GameType.ADVENTURE);
+            clients.add(client);
+            var observer = connectTestClient(level, "Watching", fixture.readyPos(), GameType.SPECTATOR);
+            clients.add(observer);
+            observer.clearOutbound();
+            var player = client.player();
+            player.getInventory().setItem(0, new ItemStack(ModItems.KEY.get()));
+            helper.assertTrue(GameFunctions.startPractice(level, ModMapEffects.HARPY_EXPRESS_DAY, 1200, 0),
+                    "Practice did not start");
+            var initialPackets = client.drainPayloads();
+            helper.assertTrue(observer.drainPayloads().stream().noneMatch(packet -> packet instanceof LuggagePayload
+                            || packet instanceof SyncWorldStatePayload state && state.kind() == WorldStateKind.GAME
+                            && state.data().getString("GameStatus").equals(GameState.GameStatus.STARTING.name())),
+                    "An observer must not enter the opening sequence");
+            helper.assertTrue(initialPackets.stream().anyMatch(packet -> packet instanceof SyncWorldStatePayload state
+                            && state.kind() == WorldStateKind.GAME
+                            && state.data().getString("GameStatus").equals(GameState.GameStatus.STARTING.name())
+                            && state.data().getInt("BoardingTicks") == Boarding.DURATION),
+                    "The client needs the opening clock before assembly");
+            var opening = initialPackets.stream().filter(LuggagePayload.class::isInstance)
+                    .map(LuggagePayload.class::cast).findFirst().orElseThrow();
+            for (int i = 0; i < Boarding.INTRO; i++) game.boarding().tick();
+            helper.assertTrue(game.boarding().choose(player.getUUID(), opening.session(), Luggage.NOTE.bit()),
+                    "Luggage must be editable while the train is pending");
+            while (game.boarding().ticks() > 1) game.boarding().tick();
+            // Advance the game clock without running assembly, emulating slow generation.
+            for (int i = 0; i < 80; i++) game.serverTick();
+            helper.assertTrue(game.boarding().ticks() == 1 && game.getFade() == 0 && !game.isRunning()
+                            && !game.boarding().selecting(), "Hold the closed suitcase before the fade");
+            var passengerId = player.getUUID();
+            level.getServer().getPlayerList().remove(player);
+            client = reconnectTestClient(level, passengerId, "Packing");
+            clients.set(0, client);
+            player = client.player();
+            var restored = client.drainPayloads().stream().filter(LuggagePayload.class::isInstance)
+                    .map(LuggagePayload.class::cast).findFirst().orElseThrow();
+            helper.assertTrue(restored.session().equals(opening.session()) && restored.mask() == Luggage.NOTE.bit(),
+                    "Reopening a pending suitcase lost the bag");
+            GameFunctions.stopGame(level);
+            helper.assertTrue(!TrainService.occupied(level) && game.getGameStatus() == GameState.GameStatus.INACTIVE
+                            && game.boarding().ticks() == 0 && player.getInventory().countItem(ModItems.KEY.get()) == 1
+                            && player.getInventory().countItem(ModItems.NOTE.get()) == 0,
+                    "Cancelling pending generation must leave the inventory intact");
+            helper.assertTrue(GameFunctions.startPractice(level, ModMapEffects.HARPY_EXPRESS_DAY, 1200, 0),
+                    "Cannot start again after cancelling a pending train");
+            game.boarding().syncClock(1);
+            for (int i = 0; i < 60 * 20; i++) game.serverTick();
+            helper.assertTrue(!TrainService.occupied(level) && game.getGameStatus() == GameState.GameStatus.INACTIVE
+                            && game.boarding().ticks() == 0 && player.getInventory().countItem(ModItems.KEY.get()) == 1,
+                    "Stalled scenery must release the lobby and preserve items");
+            helper.assertTrue(GameFunctions.startPractice(level, ModMapEffects.HARPY_EXPRESS_DAY, 1200, 0),
+                    "Cannot start again after a timeout");
+            while (game.boarding().ticks() > 1) game.boarding().tick();
+            game.serverTick();
+            fixture.waitStarting();
+            game.serverTick();
+            game.serverTick();
+            helper.assertTrue(game.boarding().ticks() == 0 && game.getFade() == 1,
+                    "Ready train did not release the held suitcase into the departure fade");
+            GameFunctions.stopGame(level);
+            fixture.waitIdle();
+            helper.succeed();
+        } finally {
+            disconnectTestClients(level, clients);
+            resetWorldState(level);
+        }
+    }
+
     @GameTest(template = "empty", batch = "phase5_boarding")
     public static void fortyPrivateBagsAndRoundResults(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
