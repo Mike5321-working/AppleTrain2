@@ -78,7 +78,10 @@ public final class StoryScreen extends Screen {
         var wallet = card.getCompound("wallet");
         if (wallet.contains("bill")) {
             String status = wallet.getBoolean("received") ? "待签" : wallet.getBoolean("waiting") ? "等待签收" : "待确认";
-            banner(g, y, key + " · " + status + "　" + wallet.getString("party") + "　" + StoryPanel.leftSeconds(wallet.getLong("expires")) + "s",
+            String prefix = wallet.getBoolean("pureGift")
+                    ? "长按 " + ClientStateCache.REVIVE_KEY.getTranslatedKeyMessage().getString() + " / " + key
+                    : key;
+            banner(g, y, prefix + " · " + status + "　" + wallet.getString("party") + "　" + StoryPanel.leftSeconds(wallet.getLong("expires")) + "s",
                     0xFFFFFFFF, 0xFFFFFFFF);
             y += 17;
         }
@@ -96,7 +99,7 @@ public final class StoryScreen extends Screen {
             y += 17;
         }
         String note = StoryPanel.notice(card);
-        if (!note.isEmpty() && !(wallet.contains("bill") && note.startsWith("请按 G"))) {
+        if (!note.isEmpty() && !(wallet.contains("bill") && (note.startsWith("请按 G") || note.contains("待签：对准对方长按")))) {
             banner(g, y, note, 0x99FFFFFF, 0xFFDCDCDC);
         }
     }

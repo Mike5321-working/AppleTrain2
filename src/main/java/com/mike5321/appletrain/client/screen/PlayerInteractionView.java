@@ -13,6 +13,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Mth;
+import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL33C;
@@ -40,20 +41,16 @@ final class PlayerInteractionView {
     private final InteractionMotion motion;
     private final Font font = Minecraft.getInstance().font;
     private float scale, y0, panelX;
+    private int lastListTop = LIST_TOP_COMPACT;
+    private int lastRowStep = ROW_STEP_COMPACT;
+    private int lastScrollOffset;
+    private int lastVisibleCount;
     private GuiGraphics g;
     private long now;
     private int sampler, originalSampler;
 
     PlayerInteractionView(InteractionMotion motion) {
         this.motion = motion;
-    }
-
-    private static int listTop(int count) {
-        return count > 4 ? LIST_TOP_COMPACT : LIST_TOP;
-    }
-
-    private static int rowStep(int count) {
-        return count > 4 ? ROW_STEP_COMPACT : ROW_STEP;
     }
 
     // Vanilla's nearest sampling drops entire strokes of Chinese glyphs at fractional scales.
@@ -74,15 +71,17 @@ final class PlayerInteractionView {
         sampler = 0;
     }
 
-    int hit(double mouseX, double mouseY, int count) {
-        if (scale <= 0 || count <= 0) return -1;
+    int hit(double mouseX, double mouseY, int totalCount) {
+        if (scale <= 0 || totalCount <= 0 || lastVisibleCount <= 0) return -1;
         double localX = mouseX / scale - panelX;
         double localY = (mouseY - y0) / scale;
         if (localX < -10 || localX > PANEL_WIDTH + 10) return -1;
-        double relY = localY - (listTop(count) - 4);
+        double relY = localY - (lastListTop - 4);
         if (relY < 0) return -1;
-        int index = (int) Math.floor(relY / rowStep(count));
-        return index >= 0 && index < count ? index : -1;
+        int visibleIndex = (int) Math.floor(relY / lastRowStep);
+        if (visibleIndex < 0 || visibleIndex >= lastVisibleCount) return -1;
+        int actual = lastScrollOffset + visibleIndex;
+        return actual >= 0 && actual < totalCount ? actual : -1;
     }
 
     boolean inPanel(double mouseX, double mouseY) {
@@ -92,8 +91,9 @@ final class PlayerInteractionView {
         return localX >= -22 && localX <= PANEL_WIDTH + 24 && localY >= 32 && localY <= 346;
     }
 
-    void render(GuiGraphics graphics, long time, boolean fromHold, Component headerTitle, Component targetLine,
-                @Nullable String badge, PlayerInteractionScreen.Action[] actions, @Nullable String[] statusBadges,
+    void render(GuiGraphics graphics, long time, boolean fromHold, boolean subMenu,
+                Component headerTitle, Component targetLine, @Nullable String badge,
+                List<PlayerInteractionScreen.MenuEntry> entries, int scrollOffset, int maxVisible,
                 Component detailHeader, Component controlsHint) {
         g = graphics;
         now = time;
@@ -102,7 +102,7 @@ final class PlayerInteractionView {
         leftBackdrop(fromHold ? Math.max(.45f * motion.fade(now, 240), motion.focus(now)) : motion.focus(now));
         filterText();
         try {
-            panel(fromHold, headerTitle, targetLine, badge, actions, statusBadges, detailHeader, controlsHint);
+            panel(fromHold, subMenu, headerTitle, targetLine, badge, entries, scrollOffset, maxVisible, detailHeader, controlsHint);
             g.flush();
         } finally {
             if (sampler != 0) GL33C.glBindSampler(0, originalSampler);
@@ -110,19 +110,26 @@ final class PlayerInteractionView {
         }
     }
 
-    private void panel(boolean fromHold, Component headerTitle, Component targetLine, @Nullable String badge,
-                       PlayerInteractionScreen.Action[] actions, @Nullable String[] statusBadges,
-                       Component detailHeader, Component controlsHint) {
+    private void panel(boolean fromHold, boolean subMenu, Component headerTitle, Component targetLine,
+                       @Nullable String badge, List<PlayerInteractionScreen.MenuEntry> entries,
+                       int scrollOffset, int maxVisible, Component detailHeader, Component controlsHint) {
         scale = Math.min(g.guiWidth() / 640f, g.guiHeight() / 360f);
         y0 = (g.guiHeight() - scale * 360f) / 2f;
 
         float fade = motion.fade(now, 190);
         float exitShift = -22f * motion.slideOut(now);
-        float headerEnter = fromHold ? 1f : motion.enter(now, 0, 410);
-        float listEnter = motion.enter(now, fromHold ? 0 : 70, 390);
+        float headerEnter = fromHold && !subMenu ? 1f : motion.enter(now, 0, 410);
+        float listEnter = subMenu
+                ? motion.pageEnter(now, 0, 260) * motion.enter(now, 0, 240)
+                : motion.enter(now, fromHold ? 0 : 70, 390) * motion.pageEnter(now, 0, 220);
         float detailEnter = motion.enter(now, fromHold ? 110 : 165, 400);
         float footerEnter = motion.enter(now, fromHold ? 155 : 210, 360);
 
+        boolean compact = subMenu || entries.size() > 4;
+        lastListTop = compact ? LIST_TOP_COMPACT : LIST_TOP;
+        lastRowStep = compact ? ROW_STEP_COMPACT : ROW_STEP;
+        lastScrollOffset = scrollOffset;
+        lastVisibleCount = Math.min(maxVisible, Math.max(0, entries.size() - scrollOffset));
         panelX = LEFT - 28f * (1f - listEnter) + exitShift;
 
         g.pose().pushPose();
@@ -131,17 +138,17 @@ final class PlayerInteractionView {
 
         // Header section
         push(LEFT - 28f * (1f - headerEnter) + exitShift, HEADER_Y, 1);
-        renderHeader(fromHold, headerTitle, targetLine, badge, actions.length, headerEnter * fade);
+        renderHeader(fromHold && !subMenu, headerTitle, targetLine, badge, entries.size(), headerEnter * fade);
         g.pose().popPose();
 
         // Vertical railway action list
-        push(panelX, listTop(actions.length), 1);
-        renderActionList(actions, statusBadges, listEnter * fade);
+        push(panelX, lastListTop, 1);
+        renderActionList(entries, scrollOffset, maxVisible, subMenu, compact, listEnter * fade);
         g.pose().popPose();
 
         // Action detail / feedback section
         push(LEFT - 22f * (1f - detailEnter) + exitShift, DETAIL_Y, 1);
-        renderDetails(actions, detailHeader, detailEnter * fade);
+        renderDetails(entries, detailHeader, detailEnter * fade);
         g.pose().popPose();
 
         // Footer control hint
@@ -159,7 +166,8 @@ final class PlayerInteractionView {
         String heading = headerTitle.getString();
         text(heading, 0, 0, fit(heading, 1.45f, PANEL_WIDTH - 64), a);
         float counterAlpha = fromHold ? motion.enter(now, 20, 260) * a : a;
-        String current = String.format("%02d", motion.selected + 1);
+        int displayIndex = count <= 0 ? 0 : Mth.clamp(motion.selected + 1, 1, count);
+        String current = String.format("%02d", displayIndex);
         String total = String.format("/ %02d", count);
         right(total, PANEL_WIDTH, 4, .94f, .76f * counterAlpha);
         right(current, PANEL_WIDTH - font.width(total) - 3, 0, 1.45f, counterAlpha);
@@ -182,26 +190,46 @@ final class PlayerInteractionView {
         }
     }
 
-    private void renderActionList(PlayerInteractionScreen.Action[] actions, @Nullable String[] statusBadges, float a) {
-        if (a <= .02f || actions.length == 0) return;
-        int step = rowStep(actions.length);
+    private void renderActionList(List<PlayerInteractionScreen.MenuEntry> entries, int scrollOffset, int maxVisible,
+                                  boolean subMenu, boolean compact, float a) {
+        if (a <= .02f || entries.isEmpty()) return;
 
-        // Draw segmented vertical rail between stops, echoing PassengerView's horizontal track segments.
-        for (int i = 0; i < actions.length - 1; i++) {
-            float segEnter = motion.enter(now, 120 + i * 38, 300);
-            int yStart = i * step + 18;
-            int fullLen = Math.max(4, step - 12);
+        int rowStep = compact ? ROW_STEP_COMPACT : ROW_STEP;
+        int visibleCount = Math.min(maxVisible, Math.max(0, entries.size() - scrollOffset));
+        if (visibleCount <= 0) return;
+
+        int markerYOffset = subMenu ? 10 : 12;
+
+        // Subtle rail continuation indicators when the sub-menu scrolls.
+        if (scrollOffset > 0) {
+            text("▲", RAIL_X - 2.5f, -9, .62f, .52f * a);
+        }
+        if (scrollOffset + visibleCount < entries.size()) {
+            text("▼", RAIL_X - 2.5f, (visibleCount - 1) * rowStep + markerYOffset + 10, .62f, .52f * a);
+        }
+
+        // Draw segmented vertical rail between visible stops, echoing PassengerView's track segments.
+        for (int v = 0; v < visibleCount - 1; v++) {
+            float segEnter = subMenu
+                    ? motion.pageEnter(now, 45 + v * 28, 220)
+                    : motion.enter(now, 120 + v * 38, 300);
+            int yStart = v * rowStep + markerYOffset + 6;
+            int fullLen = Math.max(4, rowStep - 12);
             int len = Math.round(fullLen * segEnter);
             line(RAIL_X, yStart, 1, len, .42f * a * segEnter);
         }
 
-        // Draw each action stop.
-        for (int i = 0; i < actions.length; i++) {
-            float rowEnter = motion.enter(now, 90 + i * 38, 330);
+        // Draw each visible stop.
+        for (int v = 0; v < visibleCount; v++) {
+            int i = scrollOffset + v;
+            PlayerInteractionScreen.MenuEntry entry = entries.get(i);
+            float rowEnter = subMenu
+                    ? motion.pageEnter(now, 25 + v * 28, 230)
+                    : motion.enter(now, 90 + v * 38, 330);
             float rowAlpha = a * rowEnter;
             if (rowAlpha <= .02f) continue;
 
-            int nodeY = i * step + 12;
+            int nodeY = v * rowStep + markerYOffset;
             float slide = -18f * (1f - rowEnter);
             float dist = Math.abs(motion.wheelSlot() - i);
             float focus = 1f - smoothRange(dist, 0f, .78f);
@@ -212,63 +240,109 @@ final class PlayerInteractionView {
             if (ringAlpha > .02f) {
                 float ringScale = Mth.lerp(ringAlpha, .68f, 1f);
                 push(RAIL_X, nodeY, ringScale);
-                hollowMarker(0, 0, 3, .72f * rowAlpha * ringAlpha);
+                hollowMarker(0, 0, 3, (entry.accent() ? .96f : .72f) * rowAlpha * ringAlpha);
                 g.pose().popPose();
             }
 
-            String statusBadge = statusBadges != null && i < statusBadges.length ? statusBadges[i] : null;
-            int badgeReserve = 38;
-            if (statusBadge != null && !statusBadge.isBlank()) {
-                float badgeScale = fit(statusBadge, .82f, 64);
-                int badgeW = Math.round(font.width(statusBadge) * badgeScale);
-                int badgeX = PANEL_WIDTH - 22 - badgeW + Math.round(slide * .5f);
-                badgeReserve = 28 + badgeW + 8;
-                int tintColor = (ALERT_RGB & 0xFFFFFF) | (Mth.clamp(Math.round(.95f * rowAlpha * 255f), 0, 255) << 24);
-                g.fill(badgeX - 4, nodeY - 5, badgeX + badgeW + 4, nodeY + 5,
-                        Mth.clamp(Math.round(.48f * rowAlpha * 255f), 0, 255) << 24);
-                g.fill(badgeX - 4, nodeY - 5, badgeX - 3, nodeY + 5, tintColor);
-                push(badgeX, nodeY - 3, badgeScale);
-                g.drawString(font, statusBadge, 0, 0, tintColor, false);
-                g.pose().popPose();
+            float rowBaseX = LABEL_X + slide + 6f * focus;
+            boolean hasIcon = entry.icon() != null && !entry.icon().isEmpty();
+            float textStartX = hasIcon ? rowBaseX + 16f : rowBaseX;
+
+            if (hasIcon) {
+                renderItemIcon(entry.icon(), rowBaseX, nodeY - 6f);
             }
 
-            float labelX = LABEL_X + slide + 6f * focus;
-            String label = actions[i].label().getString();
-            float labelScale = fit(label, 1.10f, Math.max(40, PANEL_WIDTH - LABEL_X - badgeReserve));
-            float labelLight = Mth.lerp(focus, .68f, 1f);
-            text(label, labelX, nodeY - 5, labelScale, labelLight * rowAlpha);
+            int rightX = PANEL_WIDTH + Math.round(slide * .5f);
+            int rightReserve;
+            if (!subMenu) {
+                // Root menu: show optional warm status pill beside stop number (01..05).
+                String statusBadge = entry.tag();
+                rightReserve = 38;
+                if (statusBadge != null && !statusBadge.isBlank()) {
+                    float badgeScale = fit(statusBadge, .82f, 64);
+                    int badgeW = Math.round(font.width(statusBadge) * badgeScale);
+                    int badgeX = PANEL_WIDTH - 22 - badgeW + Math.round(slide * .5f);
+                    rightReserve = 28 + badgeW + 8;
+                    int tintColor = tint(ALERT_RGB, .95f * rowAlpha);
+                    g.fill(badgeX - 4, nodeY - 5, badgeX + badgeW + 4, nodeY + 5,
+                            Mth.clamp(Math.round(.48f * rowAlpha * 255f), 0, 255) << 24);
+                    g.fill(badgeX - 4, nodeY - 5, badgeX - 3, nodeY + 5, tintColor);
+                    coloredText(statusBadge, badgeX, nodeY - 3, badgeScale, tintColor);
+                }
+                String num = String.format("%02d", i + 1);
+                float numLight = Mth.lerp(focus, .42f, .92f);
+                right(num, rightX, nodeY - 4, .84f, numLight * rowAlpha);
+            } else {
+                // Sub-menu: show category/status tag or stop index on right edge.
+                String rightLabel = entry.tag() != null && !entry.tag().isBlank()
+                        ? entry.tag()
+                        : String.format("%02d", i + 1);
+                float rightScale = entry.tag() != null && !entry.tag().isBlank() ? .78f : .84f;
+                int rightWidth = Math.round(font.width(rightLabel) * rightScale);
+                rightReserve = rightWidth + (entry.accent() && entry.tag() != null ? 14 : 10);
+                if (entry.accent() && entry.tag() != null && !entry.tag().isBlank()) {
+                    int tagLeft = rightX - rightWidth - 6;
+                    int tagTop = nodeY - 6;
+                    int tagBottom = nodeY + 5;
+                    g.fill(tagLeft, tagTop, rightX, tagBottom, white(.12f * rowAlpha));
+                    g.fill(tagLeft, tagTop, tagLeft + 1, tagBottom, tint(ALERT_RGB, .95f * rowAlpha));
+                    coloredText(rightLabel, rightX - rightWidth - 2, nodeY - 4, rightScale, tint(ALERT_RGB, .96f * rowAlpha));
+                } else {
+                    float numLight = Mth.lerp(focus, .42f, .92f);
+                    right(rightLabel, rightX, nodeY - 4, rightScale, numLight * rowAlpha);
+                }
+            }
+
+            String label = entry.label().getString();
+            float baseSize = subMenu ? .98f : 1.10f;
+            float labelMaxW = Math.max(40f, PANEL_WIDTH - (textStartX - slide) - rightReserve);
+            float labelScale = fit(label, baseSize, Math.round(labelMaxW));
+            float baseLight = entry.enabled() ? .68f : .46f;
+            float labelLight = Mth.lerp(focus, baseLight, entry.enabled() ? 1f : .74f);
+            int labelY = subMenu ? nodeY - 4 : nodeY - 5;
+            text(label, textStartX, labelY, labelScale, labelLight * rowAlpha);
 
             // Animated hover/selection underline, identical to PassengerView's slot underline.
             int underlineW = Math.round(font.width(label) * labelScale);
             if (highlight > .01f) {
-                line(Math.round(labelX), nodeY + 7, Math.round(underlineW * highlight), 1, .86f * rowAlpha);
+                line(Math.round(textStartX), labelY + (subMenu ? 10 : 12), Math.round(underlineW * highlight), 1,
+                        (entry.enabled() ? .86f : .44f) * rowAlpha);
             }
-
-            // Right-aligned stop number (01..05).
-            String num = String.format("%02d", i + 1);
-            float numLight = Mth.lerp(focus, .42f, .92f);
-            right(num, PANEL_WIDTH + Math.round(slide * .5f), nodeY - 4, .84f, numLight * rowAlpha);
         }
 
         // Rolling spoked train wheel gliding along the vertical rail.
-        float wheelAlpha = a * motion.enter(now, 95, 310);
+        float wheelAlpha = a * (subMenu ? motion.pageEnter(now, 25, 220) : motion.enter(now, 95, 310));
         if (wheelAlpha > .02f) {
-            float wheelY = 12f + motion.wheelSlot() * step;
+            float relSlot = Mth.clamp(motion.wheelSlot() - scrollOffset, 0f, visibleCount - 1f);
+            float wheelY = markerYOffset + relSlot * rowStep;
             push(RAIL_X, wheelY, 1);
             if (!ClientConfig.isScreenShakeDisabled()) {
                 g.pose().mulPose(Axis.ZP.rotationDegrees(motion.wheelAngle()));
             }
-            wheel(0, 0, 6, wheelAlpha);
+            wheel(0, 0, subMenu ? 5 : 6, wheelAlpha);
             g.pose().popPose();
         }
     }
 
-    private void renderDetails(PlayerInteractionScreen.Action[] actions, Component detailHeader, float a) {
-        if (a <= .02f || actions.length == 0) return;
+    private void renderItemIcon(ItemStack stack, float x, float y) {
+        g.flush();
+        if (sampler != 0) GL33C.glBindSampler(0, originalSampler);
+        g.pose().pushPose();
+        g.pose().translate(x, y, 0);
+        g.pose().scale(0.75f, 0.75f, 1f);
+        g.renderItem(stack, 0, 0);
+        g.flush();
+        g.pose().popPose();
+        if (sampler != 0) GL33C.glBindSampler(0, sampler);
+    }
+
+    private void renderDetails(List<PlayerInteractionScreen.MenuEntry> entries, Component detailHeader, float a) {
+        if (a <= .02f || entries.isEmpty()) return;
 
         text(detailHeader.getString(), 0, 0, 1f, .92f * a);
-        PlayerInteractionScreen.Action current = actions[Mth.clamp(motion.selected, 0, actions.length - 1)];
-        right(current.label().getString(), PANEL_WIDTH, 0, .90f, .76f * a);
+        PlayerInteractionScreen.MenuEntry current = entries.get(Mth.clamp(motion.selected, 0, entries.size() - 1));
+        String detailTag = current.detailTag().getString();
+        right(detailTag, PANEL_WIDTH, 0, fit(detailTag, .90f, 120), .76f * a);
         int dividerWidth = Math.round(PANEL_WIDTH * motion.enter(now, 200, 360));
         line(0, 14, dividerWidth, 1, .44f * a);
 
@@ -276,30 +350,31 @@ final class PlayerInteractionView {
             float in = motion.incoming(now);
             float pulse = motion.feedbackPulse(now);
             float contentAlpha = a * in;
-            push(0, 22 + 4f * (1f - in), 1);
+            push(0, 21 + 4f * (1f - in), 1);
             List<FormattedCharSequence> rows = wrap(motion.feedback.getString(), PANEL_WIDTH - 10);
-            int barHeight = Math.max(10, Math.min(rows.size(), 3) * 11 - 2);
+            int maxRows = Math.min(rows.size(), 4);
+            int barHeight = Math.max(10, maxRows * 10 - 1);
             line(0, 0, 2, barHeight, Mth.clamp(.76f + .24f * pulse, 0f, 1f) * contentAlpha);
             int y = 0;
-            for (int i = 0; i < Math.min(rows.size(), 3); i++) {
+            for (int i = 0; i < maxRows; i++) {
                 if (contentAlpha > .03f) {
                     g.drawString(font, rows.get(i), 8, y, white(.96f * contentAlpha), false);
                 }
-                y += 11;
+                y += 10;
             }
             g.pose().popPose();
             return;
         }
 
         float out = motion.outgoing(now);
-        if (motion.previous >= 0 && motion.previous < actions.length && out > .02f) {
-            push(0, 22 - 3f * (1f - out), 1);
-            renderDescription(actions[motion.previous].description(), a * out);
+        if (motion.previous >= 0 && motion.previous < entries.size() && out > .02f) {
+            push(0, 21 - 3f * (1f - out), 1);
+            renderDescription(entries.get(motion.previous).description(), a * out);
             g.pose().popPose();
         }
         float in = motion.incoming(now);
         if (in > .02f) {
-            push(0, 22 + 4f * (1f - in), 1);
+            push(0, 21 + 4f * (1f - in), 1);
             renderDescription(current.description(), a * in);
             g.pose().popPose();
         }
@@ -308,10 +383,12 @@ final class PlayerInteractionView {
     private void renderDescription(Component description, float a) {
         if (a <= .03f) return;
         int y = 0;
+        int shown = 0;
         for (FormattedCharSequence row : wrap(description.getString(), PANEL_WIDTH)) {
-            if (y > 36) return;
+            if (shown >= 4) return;
             g.drawString(font, row, 0, y, white(.86f * a), false);
-            y += 11;
+            y += 10;
+            shown++;
         }
     }
 
@@ -468,6 +545,10 @@ final class PlayerInteractionView {
         return 0xFFFFFF | (Mth.clamp(Math.round(a * 255f), 0, 255) << 24);
     }
 
+    private static int tint(int rgb, float a) {
+        return (rgb & 0xFFFFFF) | (Mth.clamp(Math.round(a * 255f), 0, 255) << 24);
+    }
+
     private void text(String s, float x, int y, float size, float a) {
         if (a < .02f) return;
         push(x, y, size);
@@ -476,6 +557,13 @@ final class PlayerInteractionView {
         } else {
             g.drawString(font, s, 0, 0, white(a), false);
         }
+        g.pose().popPose();
+    }
+
+    private void coloredText(String s, float x, int y, float size, int color) {
+        if ((color >>> 24) < 5) return;
+        push(x, y, size);
+        g.drawString(font, s, 0, 0, color, false);
         g.pose().popPose();
     }
 

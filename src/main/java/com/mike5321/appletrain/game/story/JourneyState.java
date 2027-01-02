@@ -275,6 +275,9 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         for (var seat : seats.entrySet()) if (seat.getValue().card.id() == id) return seat.getKey();
         return null;
     }
+    public static int pureGiftRuleCount() {
+        return JourneyLedger.pureGiftRuleCount();
+    }
     private Entry contact(Entry self) {
         Entry other = find(self.card.friend());
         if (other != null) return other;
@@ -492,6 +495,7 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
             wallet.remove("other");
             var scene = tag.getCompound("case");
             var trades = new ListTag();
+            var storyGifts = new ListTag();
             int coins = ledger.coins(c.id());
             for (int i=0;i<scene.getInt("count");i++) {
                 String cmd = scene.getString("cmd"+i);
@@ -530,10 +534,28 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
                             entry.putBoolean("offline", offline.containsKey(r.peer()));
                             trades.add(entry);
                         }
+                    } else if (!concluded && r.pureGift() && r.actor() == c.id()) {
+                        UUID peerUuid = uuidOf(r.peer());
+                        if (peerUuid != null) {
+                            var item = ledger.good(r.origin());
+                            var gift = new CompoundTag();
+                            gift.putString("cmd", cmd);
+                            gift.putString("peerUuid", peerUuid.toString());
+                            gift.putString("title", r.title());
+                            gift.putString("label", rawLabel);
+                            gift.putString("itemName", item.name());
+                            gift.putInt("itemModel", item.model());
+                            gift.putInt("count", Math.abs(r.items()));
+                            gift.putBoolean("outgoing", r.items() > 0);
+                            gift.putString("kind", r.giftKind());
+                            gift.putBoolean("offline", offline.containsKey(r.peer()));
+                            storyGifts.add(gift);
+                        }
                     }
                 }
             }
             if (!trades.isEmpty()) wallet.put("trades", trades);
+            if (!storyGifts.isEmpty()) tag.put("storyGifts", storyGifts);
             if (!concluded && hasTask(e) && slot(e).task instanceof ScriptedCase script) {
                 var locked = new ListTag();
                 for (var lt : script.lockedP2pTrades(c.id())) {
@@ -987,6 +1009,9 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
         } else if (bill.rule.isP2pTrade()) {
             actorNotice = "已向 " + peerLabel + " 发起「" + bill.rule.title() + "」，等待对方长按 F 确认（30 秒内有效）。";
             peerNotice = actorLabel + " 向你发起交易「" + bill.rule.title() + "」，请面对对方长按 F 选择「交易」确认（30 秒内有效）。";
+        } else if (bill.rule.pureGift()) {
+            actorNotice = "已向 " + peerLabel + " 发起交物「" + bill.rule.title() + "」，等待对方长按 F 确认（30 秒内有效）。";
+            peerNotice = actorLabel + " 向你发起交物「" + bill.rule.title() + "」，请面对对方长按 F 选择「赠送」或按 G 签收（30 秒内有效）。";
         } else {
             actorNotice = "已向 " + peerLabel + " 送交「" + bill.rule.title() + "」，等待对方确认。";
             peerNotice = actorLabel + " 送交「" + bill.rule.title() + "」，请按 G 查看钱物页确认。";
@@ -1415,6 +1440,100 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
                 roleLabel(contractorId) + " 放弃了委托「" + c.shortTitle() + "」" + refundText,
                 "已放弃委托「" + c.shortTitle() + "」" + refundText);
         return true;
+    }
+
+    public record GiftOutcome(boolean success, String message) {}
+
+    /**
+     * Initiates and immediately dispatches one of the 36 pure player-to-player story item handoffs
+     * directly from the face-to-face Hold-F interaction menu.
+     */
+    public GiftOutcome initiateStoryGift(ServerPlayer actor, ServerPlayer target, String actionKey) {
+        if (ledger == null || !active(actor) || !active(target)) {
+            return new GiftOutcome(false, "当前对局无法办理剧情交物。");
+        }
+        if (GameFunctions.isPlayerDowned(actor) || GameFunctions.isPlayerDowned(target) || !nearby(actor, target)) {
+            return new GiftOutcome(false, "请双方在五格内、视线无遮挡时面对面办理。");
+        }
+        Entry actorEntry = seats.get(actor.getUUID());
+        Entry targetEntry = seats.get(target.getUUID());
+        int actorId = actorEntry.card.id();
+        int targetId = targetEntry.card.id();
+        var slot = slot(actorEntry);
+        if (slot == null || !slot.task.prompt(actorId, slot.lateClose).allows(actionKey)) {
+            return new GiftOutcome(false, "该剧情交物当前不可用，请核对行动进度。");
+        }
+        var rule = JourneyLedger.rule(actionKey);
+        if (rule == null || !rule.pureGift() || rule.actor() != actorId || rule.peer() != targetId) {
+            return new GiftOutcome(false, "该交物对象或规则不匹配。");
+        }
+        if (offline.containsKey(targetId)) {
+            return new GiftOutcome(false, "对方暂时离线，交物尚未发起。");
+        }
+        if (ledger.bill(actorId) != null) {
+            return new GiftOutcome(false, "请先处理你当前的待签请求。");
+        }
+        if (ledger.bill(targetId) != null) {
+            return new GiftOutcome(false, "对方还有待签请求未处理，请稍候。");
+        }
+        String propError = ledger.checkProp(actor, actorId);
+        if (!propError.isEmpty()) {
+            refuse(actor, propError);
+            return new GiftOutcome(false, propError);
+        }
+        var bill = new JourneyLedger.Bill(rule, actionKey, actor.level().getGameTime());
+        String error = ledger.validate(bill, actor, target);
+        if (!error.isEmpty()) {
+            refuse(actor, error);
+            return new GiftOutcome(false, error);
+        }
+        ledger.preview(bill);
+        ledger.send(bill);
+        notifyBill(actor.serverLevel(), bill, "「" + rule.title() + "」待签：对准对方长按 [F] 赠送或按 [G] 签收。");
+        return new GiftOutcome(true, "已发起「" + rule.title() + "」，等候对方签收。");
+    }
+
+    /**
+     * Confirms or cancels a pure player-to-player story gift bill face-to-face from the Hold-F menu.
+     */
+    public GiftOutcome respondStoryGift(ServerPlayer player, ServerPlayer target, String token, boolean accept) {
+        if (ledger == null || !active(player)) {
+            return new GiftOutcome(false, "当前对局无法办理剧情交物。");
+        }
+        int id = card(player.getUUID()).id();
+        var bill = ledger.bill(id);
+        if (bill == null || !bill.id.toString().equals(token) || !bill.rule.pureGift()) {
+            return new GiftOutcome(false, "交物请求已失效或已处理。");
+        }
+        int expectedOther = bill.rule.actor() == id ? bill.rule.peer() : bill.rule.actor();
+        Card targetCard = card(target.getUUID());
+        if (targetCard == null || targetCard.id() != expectedOther) {
+            return new GiftOutcome(false, "请对准本次交物的对应乘客操作。");
+        }
+        String title = bill.rule.title();
+        boolean wasSender = bill.rule.actor() == id;
+        boolean wasPreview = !bill.sent;
+        if (!accept) {
+            boolean ok = trade(player, token, false);
+            return ok
+                    ? new GiftOutcome(true, wasSender ? "已撤回「" + title + "」。" : "已婉拒「" + title + "」。")
+                    : new GiftOutcome(false, "交物请求已失效。");
+        }
+        if (GameFunctions.isPlayerDowned(player) || GameFunctions.isPlayerDowned(target)) {
+            return new GiftOutcome(false, "倒地状态下无法办理交物。");
+        }
+        boolean ok = trade(player, token, true);
+        if (!ok) {
+            String reason = ledger.warning(id);
+            return new GiftOutcome(false, reason.isEmpty() ? "交物未能完成，请检查距离与快捷栏空位。" : reason);
+        }
+        if (!wasPreview) {
+            player.serverLevel().playSound(null, player.getX(), player.getEyeY(), player.getZ(),
+                    net.minecraft.sounds.SoundEvents.ITEM_PICKUP, net.minecraft.sounds.SoundSource.PLAYERS, 0.55f, 1.15f);
+            target.serverLevel().playSound(null, target.getX(), target.getEyeY(), target.getZ(),
+                    net.minecraft.sounds.SoundEvents.ITEM_PICKUP, net.minecraft.sounds.SoundSource.PLAYERS, 0.55f, 1.15f);
+        }
+        return new GiftOutcome(true, wasPreview ? "已送交「" + title + "」，等候对方签收。" : "已办妥「" + title + "」。");
     }
 
     private boolean needsWitness(Entry e) {

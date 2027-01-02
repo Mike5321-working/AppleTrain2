@@ -8,6 +8,7 @@ import org.jetbrains.annotations.Nullable;
 final class InteractionMotion {
     private final long opened;
     private long closing = -1;
+    private long pageAt;
     private long changeAt;
     private long feedbackAt = -1;
     private long lastFrame = -1;
@@ -19,6 +20,7 @@ final class InteractionMotion {
 
     InteractionMotion(long now, int initialSelection) {
         this.opened = now;
+        this.pageAt = now;
         this.selected = initialSelection;
         this.changeAt = now;
         this.wheel.snap(initialSelection);
@@ -64,6 +66,10 @@ final class InteractionMotion {
         return glide(((closing() ? closing : now) - opened - delay) / (float) duration);
     }
 
+    float pageEnter(long now, int delay, int duration) {
+        return glide(((closing() ? closing : now) - pageAt - delay) / (float) duration);
+    }
+
     float fade(long now, int duration) {
         return closing() ? 1 - smooth((now - closing) / (float) duration) : 1;
     }
@@ -74,6 +80,41 @@ final class InteractionMotion {
 
     float slideOut(long now) {
         return closing() ? smooth((now - closing) / 240f) : 0;
+    }
+
+    void switchPage(long now, int initialSelection) {
+        if (closing()) {
+            return;
+        }
+        pageAt = now;
+        previous = -1;
+        selected = Math.max(0, initialSelection);
+        changeAt = now;
+        feedback = null;
+        feedbackAt = -1;
+        wheel.snap(selected);
+    }
+
+    void clampSelection(int count) {
+        if (count <= 0) {
+            selected = 0;
+            previous = -1;
+            wheel.snap(0);
+            return;
+        }
+        if (selected >= count) {
+            selected = count - 1;
+            wheel.snap(selected);
+        }
+        if (previous >= count) {
+            previous = -1;
+        }
+    }
+
+    void snapSelection(int index) {
+        selected = Math.max(0, index);
+        previous = -1;
+        wheel.snap(selected);
     }
 
     void select(long now, int index) {
@@ -95,6 +136,11 @@ final class InteractionMotion {
         feedbackAt = now;
     }
 
+    void clearFeedback() {
+        feedback = null;
+        feedbackAt = -1;
+    }
+
     void advanceWheel(long now, boolean animate) {
         double seconds = lastFrame < 0 ? 0 : Math.clamp(now - lastFrame, 0, 150) / 1000.0;
         lastFrame = now;
@@ -113,7 +159,7 @@ final class InteractionMotion {
         if (feedback != null && feedbackAt >= 0) {
             return glide((now - feedbackAt) / 200f);
         }
-        return previous < 0 ? 1 : glide((now - changeAt - 50) / 180f);
+        return previous < 0 ? pageEnter(now, 0, 220) : glide((now - changeAt - 50) / 180f);
     }
 
     float outgoing(long now) {

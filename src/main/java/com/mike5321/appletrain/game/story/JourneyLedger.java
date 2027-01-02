@@ -28,6 +28,17 @@ final class JourneyLedger {
         int otherCost() { return share - cash; }
         int origin() { return items > 0 ? actor : peer; }
         boolean isP2pTrade() { return peer != 0 && (cash != 0 || fee != 0 || share != 0); }
+        boolean pureGift() { return peer != 0 && items != 0 && cash == 0 && fee == 0 && share == 0; }
+        String giftKind() {
+            if (items < 0) {
+                if (title.contains("借")) return "borrow";
+                if (title.contains("退回") || title.contains("接回") || title.contains("归还")) return "return";
+                return "receive";
+            }
+            if (title.contains("归还") || title.contains("退回")) return "return";
+            if (title.contains("赠") || title.contains("颁")) return "give";
+            return "deliver";
+        }
     }
     private record Catalog(Map<String,Good> goods, Map<String,Rule> rules) {}
     private static final Catalog CATALOG = read();
@@ -65,9 +76,12 @@ final class JourneyLedger {
     private UUID trip = UUID.randomUUID();
 
     JourneyLedger(StoryBook.Chapter chapter) { this.chapter = chapter; }
-    private Good good(int id) { return CATALOG.goods.get(number(chapter,id)); }
+    Good good(int id) { return CATALOG.goods.get(number(chapter,id)); }
     private String job(int id) { return chapter.card(id).job(); }
     static Rule rule(String key) { return CATALOG.rules.get(key); }
+    static int pureGiftRuleCount() {
+        return (int) CATALOG.rules.values().stream().filter(Rule::pureGift).count();
+    }
     private static final class Account {
         int coins = 12;
         int generation;
@@ -157,6 +171,10 @@ final class JourneyLedger {
         var a=accounts.get(id);
         a.warning=message;
         a.warnUntil=now+120;
+    }
+    String warning(int id) {
+        var a=accounts.get(id);
+        return a==null ? "" : a.warning;
     }
     void dismiss(int id) { accounts.get(id).warning=""; }
     boolean opened(int id) { return accounts.get(id).opened; }
@@ -374,6 +392,17 @@ final class JourneyLedger {
             t.putBoolean("waiting",actor && b.sent);
             t.putString("confirm", !actor ? "确认收付" : b.sent ? "等候对方确认" : r.peer==0 ? "确认办理" : "送交对方确认");
             t.putLong("expires",b.expires);
+            t.putBoolean("pureGift", r.pureGift());
+            t.putString("billTitle", r.title());
+            t.putString("giftKind", r.giftKind());
+            if (r.items() != 0) {
+                Good g = good(r.origin());
+                int delta = actor ? r.items() : -r.items();
+                t.putString("itemName", g.name());
+                t.putInt("itemModel", g.model());
+                t.putInt("itemOut", Math.max(0, delta));
+                t.putInt("itemIn", Math.max(0, -delta));
+            }
         }
         return t;
     }

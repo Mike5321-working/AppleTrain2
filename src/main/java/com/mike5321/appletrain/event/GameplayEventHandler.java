@@ -219,6 +219,7 @@ public final class GameplayEventHandler {
             task.cancel();
         }
         BED_POISON_TASKS.clear();
+        com.mike5321.appletrain.game.gift.PlayerGiftService.clearAll();
     }
 
     /**

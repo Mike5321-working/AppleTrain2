@@ -59,6 +59,10 @@ public final class ClientNetworkHooks {
         handler.onShoveEvent(payload);
     }
 
+    public static void onGiftSync(@NotNull GiftSyncS2CPayload payload) {
+        handler.onGiftSync(payload);
+    }
+
     public interface Handler {
         default void onHostReport(CompoundTag data) {}
         Handler NO_OP = new Handler() {};
@@ -87,6 +91,9 @@ public final class ClientNetworkHooks {
         }
 
         default void onShoveEvent(@NotNull ShoveEventS2CPayload payload) {
+        }
+
+        default void onGiftSync(@NotNull GiftSyncS2CPayload payload) {
         }
     }
 }

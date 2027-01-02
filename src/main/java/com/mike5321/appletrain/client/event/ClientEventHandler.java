@@ -194,6 +194,7 @@ public final class ClientEventHandler {
             return;
         }
         PlayerInteractionInput.renderHoldPreview(guiGraphics, deltaTracker);
+        com.mike5321.appletrain.client.gift.ClientGiftState.renderHud(guiGraphics);
         TrainState trainState = ClientStateCache.getTrainState();
         LocalPlayer player = client.player;
         if (trainState == null || !trainState.hasHud() || player == null) {

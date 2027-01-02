@@ -860,7 +860,7 @@ public final class StoryPanel {
         return Math.max(0, (p.level().getData(ModAttachments.GAME_TIME).getTime() - ClientStateCache.story.getInt("close") + 19) / 20);
     }
 
-    static ListTag invitations(CompoundTag card) {
+    public static ListTag invitations(CompoundTag card) {
         return card.getList("invites", Tag.TAG_COMPOUND);
     }
 
@@ -870,16 +870,16 @@ public final class StoryPanel {
         return count;
     }
 
-    static long leftSeconds(long expiry) {
+    public static long leftSeconds(long expiry) {
         var level = Minecraft.getInstance().level;
         return level == null ? 0 : Math.max(0, (expiry - level.getGameTime() + 19) / 20);
     }
 
-    static String notice(CompoundTag card) {
+    public static String notice(CompoundTag card) {
         return leftSeconds(card.getLong("noticeUntil")) > 0 ? card.getString("notice") : "";
     }
 
-    static String guidance(CompoundTag guide) {
+    public static String guidance(CompoundTag guide) {
         var player = Minecraft.getInstance().player;
         if (player == null || guide.isEmpty()) return "";
         long time = leftSeconds(guide.getLong("expires"));

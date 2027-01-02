@@ -110,6 +110,7 @@ public final class StateEventHandler {
             if (!serverLevel.tickRateManager().runsNormally()) return;
             serverLevel.getData(ModAttachments.TELEPHONES).tick();
             serverLevel.getData(ModAttachments.TRUNKS).tick();
+            com.mike5321.appletrain.game.gift.PlayerGiftService.tick(serverLevel);
             boolean sampleHeat = serverLevel.getGameTime() % ColdExposure.SAMPLE_TICKS == 0;
             if (sampleHeat) ColdSystem.previewEditors(serverLevel);
             if (Workshop.is(serverLevel)) return;
@@ -204,6 +205,7 @@ public final class StateEventHandler {
 
     private static void syncJoiningPlayer(ServerPlayer player) {
         StateSyncManager.syncAllToPlayerOnJoin(player);
+        com.mike5321.appletrain.game.gift.PlayerGiftService.syncPlayer(player, "");
         // Before modular dispatch, returning passengers are not yet train participants.
         ServerLevel level = player.serverLevel();
         GameState game = level.getData(ModAttachments.GAME_STATE);
@@ -218,6 +220,7 @@ public final class StateEventHandler {
             if (serverPlayer.serverLevel().getData(ModAttachments.GAME_STATE).getGameMode() == ModGameModes.BAIYU) {
                 serverPlayer.serverLevel().getData(ModAttachments.JOURNEY).leave(serverPlayer);
             }
+            com.mike5321.appletrain.game.gift.PlayerGiftService.onPlayerLeave(serverPlayer);
             serverPlayer.serverLevel().getData(ModAttachments.TELEPHONES).leave(serverPlayer);
             serverPlayer.serverLevel().getData(ModAttachments.TRUNKS).leave(serverPlayer);
             serverPlayer.getData(ModAttachments.PLAYER_DOWNED).releaseAllInteractions();
@@ -231,11 +234,13 @@ public final class StateEventHandler {
             if (previous != null) {
                 previous.getData(ModAttachments.TELEPHONES).leave(serverPlayer);
                 previous.getData(ModAttachments.TRUNKS).leave(serverPlayer);
+                com.mike5321.appletrain.game.gift.PlayerGiftService.onPlayerLeave(previous, serverPlayer.getUUID());
             }
             Workshop.enforce(serverPlayer);
             TrainService.join(serverPlayer);
             StateSyncManager.syncAllWorldStatesToPlayer(serverPlayer);
             StateSyncManager.syncAllSelfStates(serverPlayer);
+            com.mike5321.appletrain.game.gift.PlayerGiftService.syncPlayer(serverPlayer, "");
             for (ServerPlayer other : serverPlayer.serverLevel().players()) {
                 if (other != serverPlayer) {
                     StateSyncManager.syncPublicPlayerStatesToViewer(other, serverPlayer);

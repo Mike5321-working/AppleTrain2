@@ -121,6 +121,7 @@ public final class ClientStateCache {
 
     public static void clear() {
         story = new CompoundTag();
+        com.mike5321.appletrain.client.gift.ClientGiftState.clear();
         TrunkScreen.clear();
         pendingLuggage = null;
         pendingLuggageTicks = 0;
@@ -441,6 +442,11 @@ public final class ClientStateCache {
         @Override
         public void onShoveEvent(@NotNull com.mike5321.appletrain.network.ShoveEventS2CPayload payload) {
             com.mike5321.appletrain.client.shove.ShoveClientController.onShoveEvent(payload);
+        }
+
+        @Override
+        public void onGiftSync(@NotNull com.mike5321.appletrain.network.GiftSyncS2CPayload payload) {
+            com.mike5321.appletrain.client.gift.ClientGiftState.onSync(payload);
         }
     }
 
