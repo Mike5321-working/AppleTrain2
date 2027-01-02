@@ -112,6 +112,7 @@ public final class StoryPanel {
     private Font font;
     private Runnable rebuildCallback = () -> {};
     private Runnable closeCallback = () -> {};
+    private @Nullable Runnable openWalletCallback;
 
     private int tab, left, top, span, bottom, historyOffset, receiptOffset;
     private CompoundTag data = new CompoundTag();
@@ -132,12 +133,21 @@ public final class StoryPanel {
         selectDefaultTab(true, purse);
     }
 
+    public void setOpenWalletCallback(@Nullable Runnable openWalletCallback) {
+        this.openWalletCallback = openWalletCallback;
+    }
+
+    public void selectActionTab() {
+        tab = ClientStateCache.story.contains("case") ? 3 : 0;
+    }
+
     public void selectDefaultTab(boolean fromItem, boolean purse) {
         CompoundTag card = ClientStateCache.story;
+        boolean separateWallet = openWalletCallback != null;
         if (fromItem) {
-            tab = purse || card.getCompound("wallet").contains("bill") ? 5 : 3;
+            tab = !separateWallet && (purse || card.getCompound("wallet").contains("bill")) ? 5 : 3;
         } else {
-            tab = card.getCompound("wallet").contains("bill") ? 5
+            tab = !separateWallet && card.getCompound("wallet").contains("bill") ? 5
                     : received(card) > 0 ? 7
                     : card.contains("question") ? 2 : 0;
         }
@@ -172,14 +182,17 @@ public final class StoryPanel {
         boolean personal = data.contains("case");
         boolean rehearsal = data.getBoolean("rehearsal");
         boolean scripted = data.getCompound("case").contains("history");
+        boolean separateWallet = embedded && openWalletCallback != null;
         String actionTab = scripted ? "职业行动" : "寻亲行动";
         int[] pages = scripted ? (rehearsal ? new int[]{0, 3, 4, 2} : new int[]{0, 3, 4, 1, 2})
                 : rehearsal ? new int[]{0, 3, 2} : personal ? new int[]{0, 3, 1, 2} : new int[]{0, 1, 2};
         if ((tab == 3 && !personal) || (tab == 1 && rehearsal) || (tab == 4 && !scripted)) tab = 0;
-        if (data.contains("wallet")) {
+        if (data.contains("wallet") && !separateWallet) {
             pages = Arrays.copyOf(pages, pages.length + 1);
             pages[pages.length - 1] = 5;
-        } else if (tab == 5) tab = 0;
+        } else if (tab == 5) {
+            tab = personal ? 3 : 0;
+        }
         if (data.contains("directory")) {
             pages = Arrays.copyOf(pages, pages.length + 2);
             pages[pages.length - 2] = 6;
@@ -307,8 +320,14 @@ public final class StoryPanel {
             boolean hadBill = data.getCompound("wallet").contains("bill");
             boolean hasBill = incoming.getCompound("wallet").contains("bill");
             if (incoming.getBoolean("finished")) tab = 2;
-            else if (hasBill && !hadBill) tab = 5;
-            else if (tab == 5 && hadBill && !hasBill) {
+            else if (hasBill && !hadBill) {
+                if (embedded && openWalletCallback != null) {
+                    data = incoming;
+                    openWalletCallback.run();
+                    return;
+                }
+                tab = 5;
+            } else if (tab == 5 && hadBill && !hasBill) {
                 tab = data.getCompound("wallet").getBoolean("gift") ? 5 : 3;
                 receiptOffset = 0;
             } else if ((tab < 3 || tab == 4) && incoming.contains("question") && !data.contains("question")) {
@@ -602,6 +621,10 @@ public final class StoryPanel {
     }
 
     private void openPage(int index) {
+        if (index == 5 && embedded && openWalletCallback != null) {
+            openWalletCallback.run();
+            return;
+        }
         tab = index;
         rebuildCallback.run();
     }
@@ -760,10 +783,14 @@ public final class StoryPanel {
             y = accentedLine(g, y, "交易 · " + bill.getString("party") + "　剩余 " + leftSeconds(bill.getLong("expires")) + " 秒",
                     white(renderAlpha), true);
             y = line(g, y, bill.getString("summary"), white(.88f * renderAlpha));
-            y = line(g, y, "请在「待签」核对并处理这笔交易。", white(.76f * renderAlpha));
+            y = line(g, y, embedded && openWalletCallback != null
+                    ? "请在「03 金币钱物」核对并处理这笔交易。"
+                    : "请在「待签」核对并处理这笔交易。", white(.76f * renderAlpha));
         } else if (guide.isEmpty()) {
             y = accentedLine(g, y, "当前没有待回应的邀请", white(renderAlpha), true);
-            y = line(g, y, "约见和见证在这里回应。交易请在「待签」核对钱物。", white(.74f * renderAlpha));
+            y = line(g, y, embedded && openWalletCallback != null
+                    ? "约见和见证在这里回应。交易请在「03 金币钱物」核对。"
+                    : "约见和见证在这里回应。交易请在「待签」核对钱物。", white(.74f * renderAlpha));
         }
         if (!guide.isEmpty()) {
             y = optionalLine(g, y, "寻人中　" + guide, white(renderAlpha));
@@ -775,6 +802,12 @@ public final class StoryPanel {
     public static String alertSummary(@Nullable CompoundTag card) {
         if (card == null || card.isEmpty() || card.getBoolean("finished")) return "";
         if (card.getCompound("wallet").contains("bill")) return "待签";
+        return storyAlertSummary(card);
+    }
+
+    /** Alert badge for page 02 (character card), excluding bill alerts owned by page 03 (wallet). */
+    public static String storyAlertSummary(@Nullable CompoundTag card) {
+        if (card == null || card.isEmpty() || card.getBoolean("finished")) return "";
         int incoming = received(card);
         if (incoming > 0) return "待回应 " + incoming;
         if (card.contains("question")) return "表决中";

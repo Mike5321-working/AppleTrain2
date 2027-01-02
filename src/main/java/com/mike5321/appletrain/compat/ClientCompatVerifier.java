@@ -206,7 +206,7 @@ public final class ClientCompatVerifier {
             storyButton(screen,"提醒1").onPress();
             storyButton(screen,"确认见证");
             storyButton(screen,"婉拒");
-            // Verify embedded backpack character-card layout fits cleanly below top nav at multiple GUI sizes.
+            // Verify embedded backpack character-card and 03 wallet layouts fit cleanly below top nav at multiple GUI sizes.
             var client=Minecraft.getInstance();
             for (int[] size : new int[][]{{320, 240}, {427, 240}, {640, 360}, {960, 540}}) {
                 int[] b = com.mike5321.appletrain.client.screen.PassengerScreen.storyBounds(size[0], size[1]);
@@ -215,6 +215,7 @@ public final class ClientCompatVerifier {
                 }
                 var widgets = new java.util.ArrayList<net.minecraft.client.gui.components.AbstractWidget>();
                 var panel = new com.mike5321.appletrain.client.gui.StoryPanel();
+                panel.setOpenWalletCallback(() -> {});
                 panel.init(client, client.font, b[0], b[1], b[2], b[3], widgets::add, () -> {}, () -> {}, true);
                 if (widgets.isEmpty()) throw new AssertionError("Embedded story panel produced no widgets");
                 for (var widget : widgets) {
@@ -224,6 +225,30 @@ public final class ClientCompatVerifier {
                         throw new AssertionError("Embedded story widget out of bounds at " + size[0] + "x" + size[1]);
                     }
                 }
+                var walletWidgets = new java.util.ArrayList<net.minecraft.client.gui.components.AbstractWidget>();
+                var walletPanel = new com.mike5321.appletrain.client.gui.WalletPanel();
+                walletPanel.init(client, client.font, b[0], b[1], b[2], b[3], walletWidgets::add, () -> {});
+                if (walletWidgets.isEmpty()) throw new AssertionError("Embedded wallet panel produced no widgets");
+                for (var widget : walletWidgets) {
+                    if (widget.getX() < b[0] || widget.getY() < b[1]
+                            || widget.getX() + widget.getWidth() > b[0] + b[2]
+                            || widget.getY() + widget.getHeight() > b[3]) {
+                        throw new AssertionError("Embedded wallet widget out of bounds at " + size[0] + "x" + size[1]);
+                    }
+                }
+            }
+            var billCard = card.copy();
+            billCard.getCompound("wallet").putString("bill", "verify-bill");
+            billCard.getCompound("wallet").putString("confirm", "确认收付");
+            billCard.getCompound("wallet").putInt("after", 8);
+            ClientStateCache.story = billCard;
+            int[] billBounds = com.mike5321.appletrain.client.screen.PassengerScreen.storyBounds(640, 360);
+            var billWidgets = new java.util.ArrayList<net.minecraft.client.gui.components.AbstractWidget>();
+            new com.mike5321.appletrain.client.gui.WalletPanel().init(client, client.font,
+                    billBounds[0], billBounds[1], billBounds[2], billBounds[3], billWidgets::add, () -> {});
+            if (billWidgets.size() != 2) throw new AssertionError("Expected confirm and cancel buttons on wallet bill view");
+            if (!"待签".equals(com.mike5321.appletrain.client.gui.WalletPanel.navBadge(billCard))) {
+                throw new AssertionError("Expected pending bill nav badge on page 03");
             }
             var missing=client.getModelManager().getMissingModel();
             for (int model=0;model<=55;model++) {
@@ -232,7 +257,7 @@ public final class ClientCompatVerifier {
                 var baked=client.getItemRenderer().getModel(stack,null,null,0);
                 if (baked==missing || baked.isCustomRenderer()) throw new AssertionError("Invalid cargo model "+model);
             }
-            AppleTrainMod.LOGGER.info("[CompatVerify] Story controls passed (journey, rehearsal, occupation actions, history, polls, wallet, trade, contacts, invitations, embedded backpack panel)");
+            AppleTrainMod.LOGGER.info("[CompatVerify] Story controls passed (journey, rehearsal, occupation actions, history, polls, wallet, trade, contacts, invitations, embedded backpack & 03 wallet panels)");
         } finally {
             ClientStateCache.story = previous;
         }

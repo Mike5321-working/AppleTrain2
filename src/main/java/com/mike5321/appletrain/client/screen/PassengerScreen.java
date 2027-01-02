@@ -1,6 +1,7 @@
 package com.mike5321.appletrain.client.screen;
 
 import com.mike5321.appletrain.client.gui.StoryPanel;
+import com.mike5321.appletrain.client.gui.WalletPanel;
 import com.mike5321.appletrain.client.state.ClientStateCache;
 import com.mike5321.appletrain.game.PassengerInventory;
 import com.mike5321.appletrain.state.ModAttachments;
@@ -20,19 +21,25 @@ import org.lwjgl.glfw.GLFW;
 
 /**
  * Vanilla inventory key and menu with integrated top-level switching between
- * luggage ({@link #PAGE_LUGGAGE}) and the Baiyu character card ({@link #PAGE_STORY}).
+ * luggage ({@link #PAGE_LUGGAGE}), the Baiyu character card ({@link #PAGE_STORY}),
+ * and the coin &amp; ledger page ({@link #PAGE_WALLET}).
  * Dragging commits a single server-validated swap on release.
  */
 public final class PassengerScreen extends Screen implements MenuAccess<InventoryMenu> {
     public static final int PAGE_LUGGAGE = 0;
     public static final int PAGE_STORY = 1;
+    public static final int PAGE_WALLET = 2;
+    private static final int PAGE_COUNT = 3;
 
     private final LocalPlayer player;
     private final BagMotion motion = new BagMotion(Util.getMillis());
     private final PassengerView view = new PassengerView(motion);
     private final StoryPanel storyPanel;
+    private final WalletPanel walletPanel = new WalletPanel();
     private int page;
     private boolean storyInitialized;
+    private boolean trackedHasBill;
+    private boolean trackedBillGift;
     private int pressed = -1;
     private ItemStack source = ItemStack.EMPTY;
     private double startX, startY;
@@ -42,12 +49,27 @@ public final class PassengerScreen extends Screen implements MenuAccess<Inventor
         this(player, PAGE_LUGGAGE, new StoryPanel(), false);
     }
 
+    public static PassengerScreen openWallet(LocalPlayer player) {
+        return new PassengerScreen(player, PAGE_WALLET, new StoryPanel(), false);
+    }
+
     public static PassengerScreen openStory(LocalPlayer player) {
+        if (hasActiveBill()) {
+            return openWallet(player);
+        }
         return new PassengerScreen(player, PAGE_STORY, new StoryPanel(), true);
     }
 
     public static PassengerScreen openStory(LocalPlayer player, boolean purse) {
-        return new PassengerScreen(player, PAGE_STORY, new StoryPanel(purse), true);
+        if (purse || hasActiveBill()) {
+            return openWallet(player);
+        }
+        return new PassengerScreen(player, PAGE_STORY, new StoryPanel(false), true);
+    }
+
+    private static boolean hasActiveBill() {
+        var card = ClientStateCache.story;
+        return card != null && !card.getBoolean("finished") && card.getCompound("wallet").contains("bill");
     }
 
     private PassengerScreen(LocalPlayer player, int initialPage, StoryPanel storyPanel, boolean storyInitialized) {
@@ -55,7 +77,11 @@ public final class PassengerScreen extends Screen implements MenuAccess<Inventor
         this.player = player;
         this.page = initialPage;
         this.storyPanel = storyPanel;
+        this.storyPanel.setOpenWalletCallback(() -> switchPage(PAGE_WALLET));
         this.storyInitialized = storyInitialized;
+        var wallet = ClientStateCache.story.getCompound("wallet");
+        this.trackedHasBill = wallet.contains("bill");
+        this.trackedBillGift = wallet.getBoolean("gift");
         if (initialPage != PAGE_LUGGAGE) {
             motion.switchPage(Util.getMillis(), initialPage);
         }
@@ -97,10 +123,15 @@ public final class PassengerScreen extends Screen implements MenuAccess<Inventor
     @Override
     protected void init() {
         storyPanel.clearWidgetsState();
+        walletPanel.clearWidgetsState();
         if (page == PAGE_STORY) {
             int[] bounds = PassengerView.storyBounds(width, height);
             storyPanel.init(minecraft, font, bounds[0], bounds[1], bounds[2], bounds[3],
                     this::addRenderableWidget, this::rebuildWidgets, this::onClose, true);
+        } else if (page == PAGE_WALLET) {
+            int[] bounds = PassengerView.storyBounds(width, height);
+            walletPanel.init(minecraft, font, bounds[0], bounds[1], bounds[2], bounds[3],
+                    this::addRenderableWidget, this::rebuildWidgets);
         }
     }
 
@@ -128,9 +159,28 @@ public final class PassengerScreen extends Screen implements MenuAccess<Inventor
             player.closeContainer();
             return;
         }
-        if (page == PAGE_STORY && !motion.closing()) {
+        if (motion.closing()) return;
+
+        var card = ClientStateCache.story;
+        var wallet = card.getCompound("wallet");
+        boolean hasBill = wallet.contains("bill");
+        boolean billGift = wallet.getBoolean("gift");
+
+        if (page == PAGE_STORY) {
             storyPanel.tick(null);
+        } else if (page == PAGE_WALLET) {
+            if (trackedHasBill && !hasBill && !trackedBillGift && !card.getBoolean("finished") && card.contains("case")) {
+                storyPanel.selectActionTab();
+                storyInitialized = true;
+                trackedHasBill = false;
+                trackedBillGift = false;
+                switchPage(PAGE_STORY);
+                return;
+            }
+            walletPanel.tick();
         }
+        trackedHasBill = hasBill;
+        trackedBillGift = billGift;
     }
 
     @Override public void removed() { view.release(); }
@@ -154,9 +204,13 @@ public final class PassengerScreen extends Screen implements MenuAccess<Inventor
         if (page == PAGE_LUGGAGE) {
             if (dragging && !motion.closing()) g.renderItem(source, mouseX - 8, mouseY - 8);
         } else {
-            float storyAlpha = motion.enter(now, 40, 320) * motion.pageEnter(now) * motion.fade(now, 180);
-            storyPanel.render(g, storyAlpha);
-            if (storyAlpha > .05f) {
+            float panelAlpha = motion.enter(now, 40, 320) * motion.pageEnter(now) * motion.fade(now, 180);
+            if (page == PAGE_STORY) {
+                storyPanel.render(g, panelAlpha);
+            } else {
+                walletPanel.render(g, panelAlpha);
+            }
+            if (panelAlpha > .05f) {
                 for (var widget : renderables) {
                     widget.render(g, mouseX, mouseY, partialTick);
                 }
@@ -186,11 +240,11 @@ public final class PassengerScreen extends Screen implements MenuAccess<Inventor
         }
         if (minecraft.options.keyInventory.matchesMouse(button)) { onClose(); return true; }
         if (ClientStateCache.STORY_KEY.matchesMouse(button)) {
-            if (page == PAGE_LUGGAGE) switchPage(PAGE_STORY);
+            if (page == PAGE_LUGGAGE) switchPage(hasActiveBill() ? PAGE_WALLET : PAGE_STORY);
             else onClose();
             return true;
         }
-        if (page == PAGE_STORY) {
+        if (page != PAGE_LUGGAGE) {
             return super.mouseClicked(x, y, button);
         }
         int slot = view.hit(x, y);
@@ -209,14 +263,14 @@ public final class PassengerScreen extends Screen implements MenuAccess<Inventor
     }
 
     @Override public boolean mouseDragged(double x, double y, int button, double dx, double dy) {
-        if (page == PAGE_STORY) return super.mouseDragged(x, y, button, dx, dy);
+        if (page != PAGE_LUGGAGE) return super.mouseDragged(x, y, button, dx, dy);
         if (button != 0 || pressed < 0) return false;
         if (!source.isEmpty() && Math.hypot(x - startX, y - startY) > 2) dragging = true;
         return true;
     }
 
     @Override public boolean mouseReleased(double x, double y, int button) {
-        if (page == PAGE_STORY) return super.mouseReleased(x, y, button);
+        if (page != PAGE_LUGGAGE) return super.mouseReleased(x, y, button);
         if (button != 0 || pressed < 0 || motion.closing()) return false;
         int target = view.hit(x, y);
         if (target >= 0 && ItemStack.matches(source, player.getInventory().getItem(pressed))) {
@@ -235,17 +289,22 @@ public final class PassengerScreen extends Screen implements MenuAccess<Inventor
 
     @Override public boolean keyPressed(int key, int scan, int mods) {
         if (motion.closing()) return true;
-        if (page == PAGE_STORY && storyPanel.isTyping() && key != GLFW.GLFW_KEY_ESCAPE) {
+        boolean typing = (page == PAGE_STORY && storyPanel.isTyping())
+                || (page == PAGE_WALLET && walletPanel.isTyping());
+        if (typing && key != GLFW.GLFW_KEY_ESCAPE) {
+            if (page == PAGE_WALLET && (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER)) {
+                if (walletPanel.submitCustomTransfer()) return true;
+            }
             return super.keyPressed(key, scan, mods);
         }
         if (minecraft.options.keyInventory.matches(key, scan)) { onClose(); return true; }
         if (ClientStateCache.STORY_KEY.matches(key, scan)) {
-            if (page == PAGE_LUGGAGE) switchPage(PAGE_STORY);
+            if (page == PAGE_LUGGAGE) switchPage(hasActiveBill() ? PAGE_WALLET : PAGE_STORY);
             else onClose();
             return true;
         }
         if (key == GLFW.GLFW_KEY_TAB) {
-            switchPage(page == PAGE_LUGGAGE ? PAGE_STORY : PAGE_LUGGAGE);
+            switchPage((page + (hasShiftDown() ? PAGE_COUNT - 1 : 1)) % PAGE_COUNT);
             return true;
         }
         if (page == PAGE_LUGGAGE) {

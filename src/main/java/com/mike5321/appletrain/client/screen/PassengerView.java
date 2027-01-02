@@ -2,6 +2,7 @@ package com.mike5321.appletrain.client.screen;
 
 import com.mike5321.appletrain.AppleTrainMod;
 import com.mike5321.appletrain.client.gui.StoryPanel;
+import com.mike5321.appletrain.client.gui.WalletPanel;
 import com.mike5321.appletrain.client.state.ClientStateCache;
 import com.mike5321.appletrain.game.Boarding;
 import com.mike5321.appletrain.game.Luggage;
@@ -38,7 +39,7 @@ final class PassengerView {
     private final BagMotion motion;
     private final Font font = Minecraft.getInstance().font;
     private float scale, x0, y0, bagX;
-    private float tab0X, tab0W, tab1X, tab1W;
+    private float tab0X, tab0W, tab1X, tab1W, tab2X, tab2W;
     private GuiGraphics g;
     private long now;
     private int sampler, originalSampler;
@@ -87,6 +88,7 @@ final class PassengerView {
         if (localY < NAV_TOP - 4 || localY > NAV_TOP + NAV_RAIL_OFFSET + 4) return -1;
         if (localX >= tab0X - 4 && localX <= tab0X + tab0W + 4) return PassengerScreen.PAGE_LUGGAGE;
         if (localX >= tab1X - 4 && localX <= tab1X + tab1W + 4) return PassengerScreen.PAGE_STORY;
+        if (localX >= tab2X - 4 && localX <= tab2X + tab2W + 4) return PassengerScreen.PAGE_WALLET;
         return -1;
     }
 
@@ -168,38 +170,49 @@ final class PassengerView {
         if (a <= .02f) return;
         String label0 = "随身行李";
         String label1 = "白榆人物卡";
-        String alert = StoryPanel.alertSummary(ClientStateCache.story);
+        String label2 = "金币钱物";
+        String storyAlert = StoryPanel.storyAlertSummary(ClientStateCache.story);
+        String walletBadge = WalletPanel.navBadge(ClientStateCache.story);
+        boolean walletUrgent = WalletPanel.navUrgent(ClientStateCache.story);
         float numScale = .82f;
         float titleScale = 1.18f;
         float badgeScale = .82f;
+        float tabGap = 20f;
 
         tab0X = 0;
         float numW = font.width("01") * numScale + 5;
         tab0W = numW + font.width(label0) * titleScale + 8;
 
-        tab1X = tab0W + 24;
+        tab1X = tab0W + tabGap;
         float label1W = font.width(label1) * titleScale;
-        float alertW = alert.isEmpty() ? 0 : 10 + font.width(alert) * badgeScale;
-        tab1W = numW + label1W + alertW + 8;
+        float alert1W = storyAlert.isEmpty() ? 0 : 12 + font.width(storyAlert) * badgeScale;
+        tab1W = numW + label1W + alert1W + 8;
+
+        tab2X = tab1X + tab1W + tabGap;
+        float label2W = font.width(label2) * titleScale;
+        float badge2W = walletBadge.isEmpty() ? 0 : (walletUrgent ? 12 : 8) + font.width(walletBadge) * badgeScale;
+        tab2W = numW + label2W + badge2W + 8;
 
         int hovered = hitNav(mx, my);
         int railW = Math.round(NAV_WIDTH * motion.enter(now, 40, 400));
         line(0, NAV_RAIL_OFFSET, railW, 1, .28f * a);
 
-        drawNavTab(tab0X, tab0W, "01", label0, "", page == PassengerScreen.PAGE_LUGGAGE,
+        drawNavTab(tab0X, tab0W, "01", label0, "", false, page == PassengerScreen.PAGE_LUGGAGE,
                 hovered == PassengerScreen.PAGE_LUGGAGE, a);
-        drawNavTab(tab1X, tab1W, "02", label1, alert, page == PassengerScreen.PAGE_STORY,
+        drawNavTab(tab1X, tab1W, "02", label1, storyAlert, !storyAlert.isEmpty(), page == PassengerScreen.PAGE_STORY,
                 hovered == PassengerScreen.PAGE_STORY, a);
+        drawNavTab(tab2X, tab2W, "03", label2, walletBadge, walletUrgent, page == PassengerScreen.PAGE_WALLET,
+                hovered == PassengerScreen.PAGE_WALLET, a);
 
         String storyKey = ClientStateCache.STORY_KEY.getTranslatedKeyMessage().getString().toUpperCase(Locale.ROOT);
         String invKey = Minecraft.getInstance().options.keyInventory.getTranslatedKeyMessage().getString().toUpperCase(Locale.ROOT);
         String hint = page == PassengerScreen.PAGE_LUGGAGE
-                ? "Tab / " + storyKey + " 人物卡  ·  " + invKey + " 关闭"
-                : "Tab 行李  ·  " + invKey + " / " + storyKey + " 关闭";
-        right(hint, NAV_WIDTH, 11, fit(hint, .82f, Math.max(80, Math.round(NAV_WIDTH - tab1X - tab1W - 14))), .52f * a);
+                ? "Tab 切页  ·  " + storyKey + " 人物卡  ·  " + invKey + " 关闭"
+                : "Tab 切页  ·  " + invKey + " / " + storyKey + " 关闭";
+        right(hint, NAV_WIDTH, 11, fit(hint, .82f, Math.max(70, Math.round(NAV_WIDTH - tab2X - tab2W - 14))), .52f * a);
     }
 
-    private void drawNavTab(float x, float w, String num, String label, String alert,
+    private void drawNavTab(float x, float w, String num, String label, String badge, boolean urgentBadge,
                             boolean active, boolean hovered, float a) {
         float numLight = active ? .88f : hovered ? .70f : .44f;
         float textLight = active ? 1f : hovered ? .90f : .58f;
@@ -213,10 +226,14 @@ final class PassengerView {
         }
         g.pose().popPose();
 
-        if (!alert.isEmpty()) {
-            float badgeX = labelX + font.width(label) * 1.18f + 7;
-            line(Math.round(badgeX), 13, 3, 3, a);
-            text(alert, badgeX + 6, 11, .82f, .92f * a);
+        if (!badge.isEmpty()) {
+            float badgeX = labelX + font.width(label) * 1.18f + 6;
+            if (urgentBadge) {
+                line(Math.round(badgeX), 13, 3, 3, a);
+                text(badge, badgeX + 6, 11, .82f, .96f * a);
+            } else {
+                text(badge, badgeX + 2, 11, .82f, (active ? .82f : .62f) * a);
+            }
         }
 
         if (active) {

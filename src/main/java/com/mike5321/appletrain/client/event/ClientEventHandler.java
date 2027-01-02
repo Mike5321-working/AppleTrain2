@@ -308,7 +308,7 @@ public final class ClientEventHandler {
                 GameState game = ClientStateCache.getGameState();
                 if (game == null || game.getFade() <= 0) {
                     minecraft.setScreen(PassengerInventory.active(minecraft.player)
-                            ? PassengerScreen.openStory(minecraft.player, purse)
+                            ? (purse ? PassengerScreen.openWallet(minecraft.player) : PassengerScreen.openStory(minecraft.player, false))
                             : new StoryScreen(purse));
                 }
                 minecraft.options.keyUse.setDown(false);
