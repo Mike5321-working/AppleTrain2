@@ -5,6 +5,9 @@ import com.mike5321.appletrain.state.player.PlayerDownedState;
 import com.mike5321.appletrain.state.player.PlayerDownedState.FallStyle;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3f;
 
@@ -18,10 +21,10 @@ import org.joml.Vector3f;
  * - Limp dead corpse relaxation (PlayerBodyEntity)
  */
 public final class DownedPoseMath {
-    public static final float FALL_DURATION_SEC = 0.92f;
-    public static final float FLOOR_EYE_Y = 0.24f;
-    public static final float FINAL_ROLL_DEG = 14.0f;
-    public static final float FINAL_PITCH_DEG = 6.0f;
+    public static final float FALL_DURATION_SEC = 1.04f;
+    public static final float FLOOR_EYE_Y = 0.20f;
+    public static final float FINAL_ROLL_DEG = 22.0f;
+    public static final float FINAL_PITCH_DEG = 8.0f;
     public static final float PRONE_CENTER_SHIFT = 0.62f;
 
     // Vanilla scaled player proportions (PlayerRenderer scale = 0.9375, 1 model px = 0.9375 / 16 blocks)
@@ -131,6 +134,29 @@ public final class DownedPoseMath {
     }
 
     /**
+     * Accelerating free-fall curve (peak velocity right at impact e1 instead of braking mid-air).
+     */
+    public static float easeInGravity(float e0, float e1, float x, float power) {
+        if (Math.abs(e1 - e0) < 1e-5f) {
+            return x >= e1 ? 1f : 0f;
+        }
+        float t = Mth.clamp((x - e0) / (e1 - e0), 0f, 1f);
+        return (float) Math.pow(t, power);
+    }
+
+    /**
+     * Single heavily-damped dead-weight rebound impulse triggered immediately upon hitting the floor at {@code uImpact}.
+     */
+    public static float dampedImpactBounce(float uImpact, float duration, float u) {
+        if (u <= uImpact || u >= uImpact + duration || duration <= 1e-5f) {
+            return 0f;
+        }
+        float p = (u - uImpact) / duration;
+        float decay = 1.0f - p;
+        return Mth.sin(p * Mth.PI) * decay * decay;
+    }
+
+    /**
      * Evaluates multi-stage vanilla 6-part keyframes for a downed or rising victim player.
      */
     public static BodyPose computeVictimBodyPose(Player player, PlayerDownedState downed, float partialTick) {
@@ -143,13 +169,13 @@ public final class DownedPoseMath {
             float u = Mth.clamp(tSec / FALL_DURATION_SEC, 0f, 1f);
             float td = Math.max(0f, tSec - FALL_DURATION_SEC);
 
-            float breath = (u >= 0.85f) ? Mth.sin(td * 1.85f) * smoothstep(0.85f, 1.0f, u) : 0f;
-            float gasp = (u >= 0.90f) ? downed.clientGaspBoost : 0f;
+            float breath = (u >= 0.82f) ? Mth.sin(td * 1.85f) * smoothstep(0.82f, 1.0f, u) : 0f;
+            float gasp = (u >= 0.86f) ? downed.clientGaspBoost : 0f;
             float agonyPulse = (u >= 1.0f) ? (float) Math.pow(Math.max(0f, Mth.sin(td * 0.75f + 0.8f)), 4) : 0f;
 
-            float crawlWeight = downed.getClientCrawlWeight(partialTick) * smoothstep(0.90f, 1.0f, u);
+            float crawlWeight = downed.getClientCrawlWeight(partialTick) * smoothstep(0.76f, 0.96f, u);
             float crawlPhase = downed.getClientCrawlPhase(partialTick);
-            float treatWeight = downed.getClientRescueTreatWeight(partialTick) * smoothstep(0.85f, 1.0f, u);
+            float treatWeight = downed.getClientRescueTreatWeight(partialTick) * smoothstep(0.78f, 0.96f, u);
             float rescuePct = downed.isBeingRescued() ? downed.getRescueProgress(partialTick) : 0f;
             float claspWeight = downed.isBeingRescued() ? smoothstep(0.76f, 0.96f, rescuePct) * treatWeight : 0f;
 
@@ -166,10 +192,10 @@ public final class DownedPoseMath {
             int dropTicks = downed.getDragDropPoseTicks();
             if (!downed.isBeingDragged() && dropTicks > 0) {
                 float dr = Mth.clamp(1.0f - (dropTicks - partialTick) / 12.0f, 0f, 1f);
-                dropBounce = Mth.sin(Mth.clamp((dr - 0.50f) / 0.50f, 0f, 1f) * Mth.PI) * (1f - dr) * 0.055f;
+                dropBounce = Mth.sin(Mth.clamp((dr - 0.45f) / 0.55f, 0f, 1f) * Mth.PI) * (1f - dr) * 0.048f;
             }
 
-            // 1. Evaluate base FallStyle multi-stage collapse & agony idle
+            // 1. Evaluate base FallStyle multi-stage gravity collapse, floor slam & grounded agony idle
             MutablePose mp = new MutablePose();
             switch (style) {
                 case WALL_SLUMP -> evalWallSlump(mp, u, td, side, downed.getWallBackDist(), breath, gasp, agonyPulse);
@@ -177,7 +203,7 @@ public final class DownedPoseMath {
                 case POISON_CLUTCH -> evalPoisonClutch(mp, u, td, side, breath, gasp, agonyPulse);
                 case BACK_SLUMP -> evalBackSlump(mp, u, td, side, breath, gasp, agonyPulse);
             }
-            mp.pelvisY += dropBounce * 0.55f;
+            mp.floorBounceY += dropBounce;
 
             // 2. Blend into active hand-over-hand pulse crawling when moving
             if (crawlWeight > 0.005f) {
@@ -191,11 +217,21 @@ public final class DownedPoseMath {
             }
 
             // 4. Blend into supine collar / ankle-hoist drag posture
-            if (dragLift > 0.005f && u >= 0.85f) {
+            if (dragLift > 0.005f && u >= 0.78f) {
                 blendSupineDragPose(mp, collar, dragLift, dragCycles, dragHeave, speedFactor, downed.isBeingDragged());
             }
 
-            float rootY = solveGroundedRootY(mp.pelvisY, mp.torsoPitchRad, mp.spineRollDeg);
+            // 5. Exact 3D hull wall-contact & anti-clipping solver (keeps head, hat & shoulders 100% outside walls!)
+            solveWallClearanceBackShift(mp, player, partialTick, style, fallYaw, downed.getWallBackDist(), u, crawlWeight, dragLift);
+
+            float impactU = switch (style) {
+                case BACK_SLUMP -> 0.55f;
+                case KNEE_COLLAPSE_SIDE -> 0.56f;
+                case WALL_SLUMP -> 0.58f;
+                case POISON_CLUTCH -> 0.60f;
+            };
+            float groundLock = smoothstep(impactU - 0.04f, impactU + 0.06f, u);
+            float rootY = solveGroundedHullRootY(mp, groundLock);
             return mp.toBodyPose(style, side, fallYaw, u, breath, gasp,
                     crawlWeight, crawlPhase, treatWeight, claspWeight, dragHeave, dragLift, rootY);
         }
@@ -229,270 +265,351 @@ public final class DownedPoseMath {
         }
 
         // Lifeless relaxation: clutching hands slide slack off chest onto carpet; head drops heavy & still
-        float limp = smoothstep(0.0f, 1.0f, deathRelax) * smoothstep(0.65f, 1.0f, u);
+        float limp = smoothstep(0.0f, 1.0f, deathRelax) * smoothstep(0.60f, 1.0f, u);
         if (limp > 0.001f) {
             if (style == FallStyle.WALL_SLUMP) {
-                mp.torsoPitchRad = Mth.lerp(limp, mp.torsoPitchRad, -0.44f);
-                mp.torsoRollDeg = Mth.lerp(limp, mp.torsoRollDeg, side * 19.0f);
-                mp.headXRot = Mth.lerp(limp, mp.headXRot, 0.72f);
-                mp.headYRot = Mth.lerp(limp, mp.headYRot, side * 0.35f);
+                mp.torsoPitchRad = Mth.lerp(limp, mp.torsoPitchRad, -0.86f);
+                mp.torsoRollDeg = Mth.lerp(limp, mp.torsoRollDeg, side * 32.0f);
+                mp.spineRollDeg = Mth.lerp(limp, mp.spineRollDeg, -side * 18.0f);
+                mp.headXRot = Mth.lerp(limp, mp.headXRot, 0.74f);
+                mp.headYRot = Mth.lerp(limp, mp.headYRot, side * 0.36f);
                 mp.headZRot = Mth.lerp(limp, mp.headZRot, side * 0.32f);
-                mp.rightArmXRot = Mth.lerp(limp, mp.rightArmXRot, 0.14f);
-                mp.rightArmYRot = Mth.lerp(limp, mp.rightArmYRot, 0.12f);
-                mp.rightArmZRot = Mth.lerp(limp, mp.rightArmZRot, 0.34f);
-                mp.leftArmXRot = Mth.lerp(limp, mp.leftArmXRot, 0.18f);
-                mp.leftArmZRot = Mth.lerp(limp, mp.leftArmZRot, -0.36f);
+                mp.rightArmXRot = Mth.lerp(limp, mp.rightArmXRot, 0.10f);
+                mp.rightArmYRot = Mth.lerp(limp, mp.rightArmYRot, 0.10f);
+                mp.rightArmZRot = Mth.lerp(limp, mp.rightArmZRot, 0.42f);
+                mp.leftArmXRot = Mth.lerp(limp, mp.leftArmXRot, 0.12f);
+                mp.leftArmZRot = Mth.lerp(limp, mp.leftArmZRot, -0.44f);
                 mp.rightLegOffY = Mth.lerp(limp, mp.rightLegOffY, 0f);
                 mp.rightLegOffZ = Mth.lerp(limp, mp.rightLegOffZ, 0f);
-                mp.rightLegXRot = Mth.lerp(limp, mp.rightLegXRot, -1.48f - mp.torsoPitchRad);
+                mp.rightLegXRot = Mth.lerp(limp, mp.rightLegXRot, -1.52f - mp.torsoPitchRad);
             } else if (style == FallStyle.BACK_SLUMP) {
                 // Fully flat supine dead sprawl (arms open outward on floor, head rolled limp to one side)
-                mp.torsoPitchRad = Mth.lerp(limp, mp.torsoPitchRad, -1.48f);
-                mp.spineRollDeg = Mth.lerp(limp, mp.spineRollDeg, side * 8.0f);
-                mp.pelvisY = Mth.lerp(limp, mp.pelvisY, 0.125f);
-                mp.headXRot = Mth.lerp(limp, mp.headXRot, -0.10f);
+                mp.torsoPitchRad = Mth.lerp(limp, mp.torsoPitchRad, -1.53f);
+                mp.spineRollDeg = Mth.lerp(limp, mp.spineRollDeg, -side * 7.0f);
+                mp.pelvisY = Mth.lerp(limp, mp.pelvisY, 0.12f);
+                mp.headXRot = Mth.lerp(limp, mp.headXRot, 0.08f);
                 mp.headYRot = Mth.lerp(limp, mp.headYRot, side * 0.68f);
                 mp.headZRot = Mth.lerp(limp, mp.headZRot, side * 0.22f);
-                mp.rightArmXRot = Mth.lerp(limp, mp.rightArmXRot, 0.18f);
+                mp.rightArmXRot = Mth.lerp(limp, mp.rightArmXRot, 0.06f);
                 mp.rightArmYRot = Mth.lerp(limp, mp.rightArmYRot, 0.0f);
-                mp.rightArmZRot = Mth.lerp(limp, mp.rightArmZRot, 0.85f);
-                mp.leftArmXRot = Mth.lerp(limp, mp.leftArmXRot, 0.12f);
+                mp.rightArmZRot = Mth.lerp(limp, mp.rightArmZRot, 0.82f);
+                mp.leftArmXRot = Mth.lerp(limp, mp.leftArmXRot, 0.05f);
                 mp.leftArmYRot = Mth.lerp(limp, mp.leftArmYRot, 0.0f);
-                mp.leftArmZRot = Mth.lerp(limp, mp.leftArmZRot, -0.72f);
+                mp.leftArmZRot = Mth.lerp(limp, mp.leftArmZRot, -0.74f);
                 mp.rightLegOffY = Mth.lerp(limp, mp.rightLegOffY, 0f);
                 mp.rightLegOffZ = Mth.lerp(limp, mp.rightLegOffZ, 0f);
-                mp.rightLegXRot = Mth.lerp(limp, mp.rightLegXRot, -1.50f - mp.torsoPitchRad);
-                mp.leftLegXRot = Mth.lerp(limp, mp.leftLegXRot, -1.50f - mp.torsoPitchRad);
+                mp.rightLegXRot = Mth.lerp(limp, mp.rightLegXRot, -1.53f - mp.torsoPitchRad);
+                mp.leftLegXRot = Mth.lerp(limp, mp.leftLegXRot, -1.53f - mp.torsoPitchRad);
             } else {
-                // KNEE_COLLAPSE_SIDE / POISON_CLUTCH -> slack face-sideways slump, arms limp on floor
-                mp.torsoPitchRad = Mth.lerp(limp, mp.torsoPitchRad, 1.46f);
-                mp.spineRollDeg = Mth.lerp(limp, mp.spineRollDeg, side * 34.0f);
-                mp.pelvisY = Mth.lerp(limp, mp.pelvisY, 0.13f);
-                mp.headXRot = Mth.lerp(limp, mp.headXRot, 0.18f);
-                mp.headYRot = Mth.lerp(limp, mp.headYRot, side * 0.62f);
-                mp.headZRot = Mth.lerp(limp, mp.headZRot, side * 0.25f);
-                mp.rightArmXRot = Mth.lerp(limp, mp.rightArmXRot, -0.55f);
+                // KNEE_COLLAPSE_SIDE / POISON_CLUTCH -> slack three-quarter prone sprawl flat on floor
+                mp.torsoPitchRad = Mth.lerp(limp, mp.torsoPitchRad, 1.545f);
+                mp.spineRollDeg = Mth.lerp(limp, mp.spineRollDeg, side * 42.0f);
+                mp.pelvisY = Mth.lerp(limp, mp.pelvisY, 0.125f);
+                mp.headXRot = Mth.lerp(limp, mp.headXRot, 0.12f);
+                mp.headYRot = Mth.lerp(limp, mp.headYRot, -side * 0.58f);
+                mp.headZRot = Mth.lerp(limp, mp.headZRot, side * 0.18f);
+                mp.rightArmXRot = Mth.lerp(limp, mp.rightArmXRot, side > 0 ? -0.36f : -2.48f);
                 mp.rightArmYRot = Mth.lerp(limp, mp.rightArmYRot, 0.0f);
-                mp.rightArmZRot = Mth.lerp(limp, mp.rightArmZRot, 0.48f);
-                mp.leftArmXRot = Mth.lerp(limp, mp.leftArmXRot, -1.95f);
+                mp.rightArmZRot = Mth.lerp(limp, mp.rightArmZRot, 0.36f);
+                mp.leftArmXRot = Mth.lerp(limp, mp.leftArmXRot, side > 0 ? -2.48f : -0.36f);
                 mp.leftArmYRot = Mth.lerp(limp, mp.leftArmYRot, 0.0f);
-                mp.leftArmZRot = Mth.lerp(limp, mp.leftArmZRot, -0.52f);
+                mp.leftArmZRot = Mth.lerp(limp, mp.leftArmZRot, -0.36f);
+                mp.leftLegOffY = Mth.lerp(limp, mp.leftLegOffY, 0f);
+                mp.leftLegOffZ = Mth.lerp(limp, mp.leftLegOffZ, 0f);
                 mp.rightLegOffY = Mth.lerp(limp, mp.rightLegOffY, 0f);
                 mp.rightLegOffZ = Mth.lerp(limp, mp.rightLegOffZ, 0f);
+                mp.leftLegXRot = Mth.lerp(limp, mp.leftLegXRot, -0.06f);
+                mp.rightLegXRot = Mth.lerp(limp, mp.rightLegXRot, -0.14f);
             }
         }
 
-        float rootY = solveGroundedRootY(mp.pelvisY, mp.torsoPitchRad, mp.spineRollDeg);
+        if (style == FallStyle.WALL_SLUMP) {
+            solveWallClearanceBackShift(mp, null, 0f, style, fallYaw, wallBackDist, u, 0f, 0f);
+        }
+
+        float impactU = switch (style) {
+            case BACK_SLUMP -> 0.55f;
+            case KNEE_COLLAPSE_SIDE -> 0.56f;
+            case WALL_SLUMP -> 0.58f;
+            case POISON_CLUTCH -> 0.60f;
+        };
+        float groundLock = smoothstep(impactU - 0.04f, impactU + 0.06f, u);
+        float rootY = solveGroundedHullRootY(mp, groundLock);
         return mp.toBodyPose(style, side, fallYaw, u, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, rootY);
     }
 
     // =========================================================================
-    // 1. FOUR BIOMECHANICAL FALL & AGONY KEYFRAME EVALUATORS
+    // 1. FOUR GRAVITY-GROUNDED BIOMECHANICAL FALL & AGONY KEYFRAME EVALUATORS
     // =========================================================================
 
     /**
      * Style 0 — BACK_SLUMP (Front hit / gunshot / blast):
-     * Beat 1 (0..0.24): Chest impact snap backward + right hand clutches wound
-     * Beat 2 (0.24..0.78): Knees give out, hips drop onto carpet, leans back onto left forearm
-     * Beat 3 (0.78..1.00): Settles semi-supine (-64 deg), right arm clutching chest, right leg drawn up
+     * Beat 1 (0.00..0.17): Chest impact snap backward, knees unlock, free arm flings wide to catch balance
+     * Beat 2 (0.14..0.55): Gravity-accelerated hip drop (u=0.45) whipping upper back flat onto floor (u=0.55, -87 deg!)
+     * Beat 3 (0.55..0.82): Heavy back-slam rebound + delayed head whip, free-arm carpet slap & boot heel-slap
+     * Beat 4 (0.82..1.00): Genuinely flat supine on floor, back/shoulders/head/heels grounded, clutching wound
      */
     private static void evalBackSlump(
             MutablePose mp, float u, float td, int side, float breath, float gasp, float agony) {
-        float wHit = smoothstep(0.0f, 0.24f, u);
-        float wDrop = (float) Math.pow(smoothstep(0.18f, 0.80f, u), 1.38);
-        float wSettle = smoothstep(0.76f, 1.0f, u);
-        float impactBounce = (u > 0.76f && u < 0.98f)
-                ? Mth.sin(((u - 0.76f) / 0.22f) * Mth.PI) * (1f - (u - 0.76f) / 0.22f) * 0.055f : 0f;
+        float wHit = smoothstep(0.0f, 0.17f, u);
+        float wHipDrop = easeInGravity(0.14f, 0.46f, u, 2.10f);
+        float wBackSlam = easeInGravity(0.17f, 0.55f, u, 2.25f);
+        float wSettle = smoothstep(0.72f, 1.0f, u);
 
-        mp.pelvisY = Mth.lerp(wDrop, Mth.lerp(wHit, LEG_L, 0.58f), 0.145f) + impactBounce + breath * 0.008f;
-        mp.torsoPitchRad = Mth.lerp(wDrop, Mth.lerp(wHit, 0.0f, -0.34f), -1.12f)
-                + impactBounce * 0.9f + breath * 0.028f + gasp * 0.09f;
-        mp.torsoYawDeg = side * (Mth.sin(wHit * Mth.PI) * 9.0f + wDrop * 5.5f);
-        mp.torsoRollDeg = side * Mth.lerp(wDrop, 3.0f * wHit, 7.5f);
-        mp.spineRollDeg = -18.0f * wDrop; // Leans slightly onto bracing left arm
-        mp.rootBackShift = Mth.lerp(wDrop, 0.08f * wHit, -0.34f);
-        mp.lateralX = side * 0.04f * wDrop;
+        float backBounce = dampedImpactBounce(0.55f, 0.22f, u);
+        float armBounce = dampedImpactBounce(0.68f, 0.16f, u);
+        float legBounce = dampedImpactBounce(0.67f, 0.17f, u);
 
-        // Head: snaps back on gunshot, then tilts forward looking down chest toward corridor
-        float snapBack = -Mth.sin(Mth.clamp(u / 0.24f, 0f, 1f) * Mth.PI) * 0.34f;
-        mp.headXRot = snapBack + Mth.lerp(wDrop, 0.05f, 0.62f) - gasp * 0.18f + breath * 0.035f;
-        mp.headYRot = Mth.sin(td * 0.55f) * 0.08f * wSettle - 0.10f * wDrop;
-        mp.headZRot = 0.14f * wSettle;
+        mp.floorBounceY = backBounce * 0.038f;
+        mp.pelvisY = Mth.lerp(wHipDrop, Mth.lerp(wHit, LEG_L, 0.57f), 0.125f) + breath * 0.006f;
 
-        // Right arm: clutches bleeding chest/ribs tightly, trembling with gasps & agony
+        // True flat supine torso (-1.52 rad = -87.1 deg) so shoulders & upper back actually slam and lie on the floor!
+        mp.torsoPitchRad = Mth.lerp(wBackSlam, Mth.lerp(wHit, 0.0f, -0.32f), -1.52f)
+                + backBounce * 0.11f + breath * 0.022f + gasp * 0.08f;
+        mp.torsoYawDeg = side * (Mth.sin(wHit * Mth.PI) * 10.0f + wBackSlam * 6.5f);
+        mp.torsoRollDeg = side * Mth.lerp(wBackSlam, 3.5f * wHit, 4.5f);
+        mp.spineRollDeg = -side * (11.0f * wBackSlam + backBounce * 6.5f);
+        mp.rootBackShift = Mth.lerp(wBackSlam, 0.09f * wHit, -0.44f);
+        mp.lateralX = side * 0.05f * wBackSlam;
+
+        // Head: snaps back on shot -> tucks chin instinctively mid-fall -> whips back on floor slam -> rolls heavy to side
+        float shotSnap = -Mth.sin(Mth.clamp(u / 0.18f, 0f, 1f) * Mth.PI) * 0.40f;
+        float midTuck = smoothstep(0.16f, 0.50f, u) * (1.0f - smoothstep(0.53f, 0.66f, u)) * 0.30f;
+        float floorHeadWhip = -dampedImpactBounce(0.54f, 0.18f, u) * 0.22f;
+        mp.headXRot = shotSnap + midTuck + floorHeadWhip + Mth.lerp(wBackSlam, 0.04f, 0.26f) - gasp * 0.14f + breath * 0.03f;
+        mp.headYRot = side * (0.38f * smoothstep(0.58f, 0.94f, u)) + Mth.sin(td * 0.55f) * 0.08f * wSettle;
+        mp.headZRot = side * 0.15f * smoothstep(0.58f, 0.94f, u);
+
+        // Right arm: snaps to clutch bleeding chest/ribs tightly, jolting slightly on back impact
         float clutchTight = wHit * (1.0f + agony * 0.08f + gasp * 0.12f);
-        mp.rightArmXRot = Mth.lerp(wHit, 0.0f, -0.94f) - agony * 0.08f;
-        mp.rightArmYRot = Mth.lerp(wHit, 0.0f, -0.66f);
-        mp.rightArmZRot = Mth.lerp(wHit, 0.0f, -0.18f) * clutchTight;
+        mp.rightArmXRot = Mth.lerp(wHit, 0.0f, -0.92f) - backBounce * 0.14f - agony * 0.08f;
+        mp.rightArmYRot = Mth.lerp(wHit, 0.0f, -0.64f);
+        mp.rightArmZRot = Mth.lerp(wHit, 0.0f, -0.16f) * clutchTight;
 
-        // Left arm: reaches back to catch fall -> props body up behind/beside left hip on carpet
-        mp.leftArmXRot = Mth.lerp(wDrop, -0.35f * wHit, 0.74f);
-        mp.leftArmYRot = Mth.lerp(wDrop, 0.15f * wHit, 0.24f);
-        mp.leftArmZRot = Mth.lerp(wDrop, -0.52f * wHit, -0.38f);
+        // Left arm: flings wide/upward trying to catch balance, then whips down and slaps flat onto carpet beside body!
+        float wArmSlap = easeInGravity(0.48f, 0.68f, u, 2.10f);
+        mp.leftArmXRot = Mth.lerp(wArmSlap, -0.62f * wHit, 0.05f) - armBounce * 0.16f;
+        mp.leftArmYRot = Mth.lerp(wArmSlap, 0.20f * wHit, 0.10f);
+        mp.leftArmZRot = Mth.lerp(wArmSlap, -0.92f * wHit, -0.68f) - armBounce * 0.12f;
 
-        // Legs: left leg stretched out on carpet; right leg drawn up at hip in wounded asymmetry
-        float flatWorldPitch = -1.48f;
-        float baseLegX = Mth.lerp(wDrop, 0.16f * wHit, flatWorldPitch - mp.torsoPitchRad);
+        // Legs: kick upward briefly as hips drop & hit at u=0.45, then whip down and slap flat onto carpet at u=0.67!
+        float hipKick = (u > 0.24f && u < 0.66f)
+                ? Mth.sin(((u - 0.24f) / 0.42f) * Mth.PI) * -0.44f : 0f;
+        float wLegSlap = easeInGravity(0.46f, 0.67f, u, 2.15f);
+        float flatWorldPitch = -1.52f;
+        float flushLegX = flatWorldPitch - mp.torsoPitchRad;
+        float baseLegX = Mth.lerp(wLegSlap, 0.18f * wHit + hipKick, flushLegX) - legBounce * 0.15f;
+
         mp.leftLegXRot = baseLegX;
-        mp.leftLegYRot = -0.14f * wDrop;
-        mp.leftLegZRot = -0.12f * wDrop;
+        mp.leftLegYRot = -0.16f * wLegSlap;
+        mp.leftLegZRot = -0.18f * wLegSlap;
 
-        mp.rightLegXRot = baseLegX - 0.22f * wDrop + agony * 0.05f;
-        mp.rightLegYRot = 0.20f * wDrop;
-        mp.rightLegZRot = 0.16f * wDrop;
-        mp.rightLegOffY = -1.9f * wDrop;
-        mp.rightLegOffZ = -2.6f * wDrop;
+        // Right leg splays outward & slightly bent onto the carpet (knee rolled outward so it rests low, never stiff)
+        mp.rightLegXRot = baseLegX - 0.18f * wLegSlap + agony * 0.05f;
+        mp.rightLegYRot = 0.34f * wLegSlap;
+        mp.rightLegZRot = 0.24f * wLegSlap;
+        mp.rightLegOffY = -0.85f * wLegSlap;
+        mp.rightLegOffZ = -1.35f * wLegSlap;
     }
 
     /**
-     * Style 2 — WALL_SLUMP (Near train corridor wall / compartment bulkhead):
-     * Beat 1 (0..0.26): Back slams into wooden train wall
-     * Beat 2 (0.26..0.82): Slides down wall with friction into a low seated slump (-33 deg)
-     * Beat 3 (0.82..1.00): Chin droops heavy, right hand clutches abdomen, legs sprawled into corridor
+     * Style 2 — WALL_SLUMP (Direct rear-wall impact):
+     * Beat 1 (0.00..0.20): Upper back slams into wooden bulkhead, head whips forward
+     * Beat 2 (0.16..0.58): Legs give out completely; accelerating slide down wall into hard hip floor-impact
+     * Beat 3 (0.46..0.92): Slumps heavily sideways against wall (-45 deg pitch + 26 deg roll, chin drooped to chest)
      */
     private static void evalWallSlump(
             MutablePose mp, float u, float td, int side, float wallDist, float breath, float gasp, float agony) {
-        float wSlam = smoothstep(0.0f, 0.26f, u);
-        float wSlide = smootherstep(0.22f, 0.84f, u);
-        float wRest = smoothstep(0.80f, 1.0f, u);
+        float wSlam = smoothstep(0.0f, 0.20f, u);
+        float wSlide = easeInGravity(0.16f, 0.58f, u, 1.90f);
+        float wSideCollapse = smoothstep(0.46f, 0.92f, u);
+        float hipBounce = dampedImpactBounce(0.58f, 0.20f, u);
 
-        mp.pelvisY = Mth.lerp(wSlide, Mth.lerp(wSlam, LEG_L, 0.64f), 0.155f) + breath * 0.007f;
-        mp.torsoPitchRad = Mth.lerp(wSlide, Mth.lerp(wSlam, 0.0f, -0.22f), -0.56f)
-                + breath * 0.025f + gasp * 0.08f;
-        mp.torsoYawDeg = side * 6.0f * wSlide;
-        mp.torsoRollDeg = side * 8.5f * wSlide;
-        mp.spineRollDeg = side * -8.0f * wSlide;
+        mp.floorBounceY = hipBounce * 0.032f;
+        mp.pelvisY = Mth.lerp(wSlide, Mth.lerp(wSlam, LEG_L, 0.62f), 0.125f) + breath * 0.006f;
+        mp.torsoPitchRad = Mth.lerp(wSideCollapse, Mth.lerp(wSlide, Mth.lerp(wSlam, 0.0f, -0.22f), -0.68f), -0.78f)
+                + hipBounce * 0.07f + breath * 0.020f + gasp * 0.07f;
+        mp.torsoYawDeg = side * (4.0f * wSlide + 6.0f * wSideCollapse);
+        mp.torsoRollDeg = side * (6.0f * wSlide + 20.0f * wSideCollapse);
+        mp.spineRollDeg = -side * (5.0f * wSlide + 10.0f * wSideCollapse);
 
-        // Place upper back & head flush against the detected wall face while hips & boots slide out into the corridor!
-        float backReach = 1.52f * Mth.sin(Math.abs(mp.torsoPitchRad)) + 0.18f;
-        float flushShift = Mth.clamp(wallDist - backReach, -0.82f, 0.15f);
-        mp.rootBackShift = Mth.lerp(wSlide, Mth.lerp(wSlam, 0.0f, Mth.clamp(wallDist - 0.52f, -0.35f, 0.15f)), flushShift);
-        mp.lateralX = side * 0.03f * wSlide;
+        // Exact back-shift is locked to the 3D wall hull solver in solveWallClearanceBackShift!
+        mp.rootBackShift = 0.0f;
+        mp.lateralX = side * (0.03f * wSlide + 0.09f * wSideCollapse);
 
-        // Head: jolts forward on wall impact, then hangs heavy looking out across floor
-        float wallJolt = Mth.sin(Mth.clamp(u / 0.26f, 0f, 1f) * Mth.PI) * 0.28f;
-        mp.headXRot = wallJolt + Mth.lerp(wSlide, 0.08f, 0.44f) - gasp * 0.16f + breath * 0.03f;
-        mp.headYRot = side * 0.14f * wRest + Mth.sin(td * 0.5f) * 0.06f * wRest;
-        mp.headZRot = side * 0.16f * wRest;
+        float wallJolt = Mth.sin(Mth.clamp(u / 0.20f, 0f, 1f) * Mth.PI) * 0.34f;
+        mp.headXRot = wallJolt + Mth.lerp(wSlide, 0.10f, 0.62f) - gasp * 0.14f + breath * 0.03f;
+        mp.headYRot = side * 0.22f * wSideCollapse + Mth.sin(td * 0.5f) * 0.06f * wSideCollapse;
+        mp.headZRot = side * 0.26f * wSideCollapse;
 
-        // Right arm: clutches stomach/ribs wound
         mp.rightArmXRot = Mth.lerp(wSlam, 0.0f, -0.88f) - agony * 0.07f;
-        mp.rightArmYRot = Mth.lerp(wSlam, 0.0f, -0.64f);
+        mp.rightArmYRot = Mth.lerp(wSlam, 0.0f, -0.62f);
         mp.rightArmZRot = Mth.lerp(wSlam, 0.0f, -0.16f);
 
-        // Left arm: slides down wall -> rests weakly on floor beside hip
-        mp.leftArmXRot = Mth.lerp(wSlide, -0.45f * wSlam, -0.16f);
+        mp.leftArmXRot = Mth.lerp(wSlide, -0.42f * wSlam, 0.06f);
         mp.leftArmYRot = 0.12f * wSlide;
-        mp.leftArmZRot = Mth.lerp(wSlide, -0.35f * wSlam, -0.32f);
+        mp.leftArmZRot = Mth.lerp(wSlide, -0.36f * wSlam, -0.50f);
 
-        // Seated corridor legs: stretched out along floor with one knee slightly drawn up
-        float seatedFlatLeg = -1.46f - mp.torsoPitchRad;
-        mp.leftLegXRot = Mth.lerp(wSlide, 0.10f * wSlam, seatedFlatLeg);
-        mp.leftLegYRot = -0.18f * wSlide;
-        mp.leftLegZRot = -0.10f * wSlide;
+        float seatedFlatLeg = -1.50f - mp.torsoPitchRad;
+        mp.leftLegXRot = Mth.lerp(wSlide, 0.10f * wSlam, seatedFlatLeg) - hipBounce * 0.10f;
+        mp.leftLegYRot = -0.20f * wSlide;
+        mp.leftLegZRot = -0.14f * wSlide;
 
-        mp.rightLegXRot = Mth.lerp(wSlide, -0.12f * wSlam, seatedFlatLeg - 0.18f);
-        mp.rightLegYRot = 0.22f * wSlide;
-        mp.rightLegZRot = 0.14f * wSlide;
-        mp.rightLegOffY = -1.6f * wSlide;
-        mp.rightLegOffZ = -2.2f * wSlide;
+        mp.rightLegXRot = Mth.lerp(wSlide, -0.10f * wSlam, seatedFlatLeg - 0.16f) - hipBounce * 0.10f;
+        mp.rightLegYRot = 0.28f * wSlide;
+        mp.rightLegZRot = 0.18f * wSlide;
+        mp.rightLegOffY = -1.0f * wSlide;
+        mp.rightLegOffZ = -1.5f * wSlide;
     }
 
     /**
-     * Style 1 — KNEE_COLLAPSE_SIDE (Backstab / rear blow / lateral bat hit):
-     * Beat 1 (0..0.34): Knees buckle first! Pelvis drops to 0.34m while torso hunches clutching gut
-     * Beat 2 (0.34..0.52): Brief weight-hang on knees as body tips sideways
-     * Beat 3 (0.52..1.00): Side-shoulder impact -> protective lateral agony curl (64 deg spine roll!)
+     * Style 1 — KNEE_COLLAPSE_SIDE (Backstab / rear blow / lateral bat / hypothermia):
+     * Unified ankle-pivoted whole-body forward-lateral topple (legs, hips, and torso fall forward TOGETHER!):
+     * Beat 1 (0.00..0.16): Rear blow jolts upper body slightly forward (+10 deg) with reflexive brace reach
+     * Beat 2 (0.08..0.56): Continuous gravity-accelerated whole-body topple over planted feet (+88 deg pitch, 74 deg spine roll!)
+     * Beat 3 (0.56..0.88): Chest, shoulder, hip & legs slam carpet TOGETHER; damped bounce + wounded top-leg curl on floor
      */
     private static void evalKneeCollapseSide(
             MutablePose mp, float u, float td, int side, float breath, float gasp, float agony) {
-        float wKnees = smoothstep(0.0f, 0.36f, u);
-        float wTip = smoothstep(0.32f, 0.58f, u);
-        float wSideSlam = (float) Math.pow(smoothstep(0.46f, 0.96f, u), 1.25);
-        float shoulderBounce = (u > 0.80f && u < 0.99f)
-                ? Mth.sin(((u - 0.80f) / 0.19f) * Mth.PI) * (1f - (u - 0.80f) / 0.19f) * 0.045f : 0f;
+        float wHit = smoothstep(0.0f, 0.16f, u);
+        float wTopple = easeInGravity(0.08f, 0.56f, u, 2.15f);
+        float wCurl = smoothstep(0.54f, 0.84f, u);
+        float sideBounce = dampedImpactBounce(0.56f, 0.22f, u);
+        float armBounce = dampedImpactBounce(0.59f, 0.16f, u);
+        float legBounce = dampedImpactBounce(0.61f, 0.17f, u);
 
-        // Two-beat vertical drop: standing (0.703) -> kneeling pause (0.35) -> side hip on carpet (0.165)
-        float kneelY = Mth.lerp(wKnees, LEG_L, 0.35f);
-        mp.pelvisY = Mth.lerp(wSideSlam, kneelY, 0.165f) + shoulderBounce + breath * 0.008f;
+        // Monotonic gravity-accelerated forward pitch: 0 -> 88.0 deg (1.535 rad) at u=0.56
+        float basePitch = 0.18f * wHit * (1.0f - wTopple) + 1.535f * wTopple;
 
-        // Torso hunches forward onto knees (0.52 rad), then pitches down onto side (1.30 rad)
-        mp.torsoPitchRad = Mth.lerp(wSideSlam, Mth.lerp(wKnees, 0.04f, 0.52f), 1.30f)
-                - shoulderBounce * 0.7f - breath * 0.024f - gasp * 0.10f;
-        mp.torsoYawDeg = side * (Mth.lerp(wTip, 0f, 12.0f) - 4.0f * wSideSlam);
-        mp.torsoRollDeg = side * Mth.lerp(wSideSlam, 6.0f * wTip, 10.0f);
-        // True log-roll around spine so player lies on their side (64 deg), NOT face-down plank!
-        mp.spineRollDeg = side * Mth.lerp(wSideSlam, 16.0f * wTip, 64.0f);
-        mp.rootBackShift = Mth.lerp(wSideSlam, 0.10f * wKnees, 0.54f);
-        mp.lateralX = side * (0.04f * wTip + 0.08f * wSideSlam);
+        // Pelvis follows natural rigid-leg arc LEG_L * cos(pitch) so feet pivot on floor and hips NEVER hit ahead of torso!
+        float arcPelvisY = Math.max(0.13f, LEG_L * Mth.cos(basePitch));
+        mp.floorBounceY = sideBounce * 0.036f;
+        mp.pelvisY = Mth.lerp(smoothstep(0.48f, 0.58f, u), arcPelvisY, 0.13f) + breath * 0.006f;
 
-        // Head: pitches down in pain on knee-buckle, then turns cheek-up off carpet
-        mp.headXRot = Mth.lerp(wSideSlam, 0.36f * wKnees, 0.22f) - gasp * 0.15f;
-        mp.headYRot = -side * Mth.lerp(wSideSlam, 0.12f * wTip, 0.36f) + Mth.sin(td * 0.6f) * 0.05f * wSideSlam;
-        mp.headZRot = -side * 0.16f * wSideSlam;
+        mp.torsoPitchRad = basePitch - sideBounce * 0.09f - breath * 0.020f - gasp * 0.08f;
+        mp.torsoYawDeg = side * (Mth.sin(wHit * Mth.PI * 0.5f) * 10.0f * (1.0f - 0.55f * wTopple));
+        mp.torsoRollDeg = side * Mth.lerp(wTopple, 4.5f * wHit, 3.5f);
+        // True horizontal side-lying roll around spine (74 deg) + impact roll overshoot when chest/shoulder hits floor!
+        mp.spineRollDeg = side * (Mth.lerp(wTopple, 14.0f * wHit, 74.0f) + sideBounce * 8.5f);
+        mp.rootBackShift = 0.48f * Mth.sin(Mth.clamp(basePitch, 0f, Mth.HALF_PI));
+        mp.lateralX = side * (0.03f * wHit + 0.10f * wTopple);
 
-        // Protective curled arms (zero Superman overhead stretch!):
-        // Right arm wraps tightly across chest/gut wound
-        mp.rightArmXRot = Mth.lerp(wKnees, 0.0f, -1.04f) - agony * 0.08f;
-        mp.rightArmYRot = Mth.lerp(wKnees, 0.0f, -0.56f);
-        mp.rightArmZRot = -0.14f * wKnees;
+        // Head: jolts forward on blow, falls with torso, whips cheek-down onto carpet at u=0.57
+        float headWhip = dampedImpactBounce(0.57f, 0.16f, u) * 0.18f;
+        mp.headXRot = Mth.lerp(wTopple, 0.28f * wHit, 0.16f) - gasp * 0.12f;
+        mp.headYRot = -side * Mth.lerp(wTopple, 0.08f * wHit, 0.28f) + Mth.sin(td * 0.6f) * 0.05f * wTopple;
+        mp.headZRot = side * (0.14f * wTopple - headWhip);
 
-        // Left arm braces carpet in front of chest/face
-        mp.leftArmXRot = Mth.lerp(wSideSlam, -0.65f * wKnees, -1.46f) + breath * 0.03f;
-        mp.leftArmYRot = Mth.lerp(wSideSlam, 0.10f, 0.34f);
-        mp.leftArmZRot = Mth.lerp(wSideSlam, -0.28f * wKnees, -0.22f);
+        // Side-symmetric grounded arms: reach instinctively mid-fall, then tuck/slap onto carpet upon chest/shoulder impact
+        float wArmSlap = easeInGravity(0.28f, 0.59f, u, 2.05f);
+        if (side >= 0) {
+            mp.rightArmXRot = Mth.lerp(wTopple, -0.86f * wHit, -0.78f) - agony * 0.06f;
+            mp.rightArmYRot = Mth.lerp(wTopple, -0.44f * wHit, -0.52f);
+            mp.rightArmZRot = -0.18f * wHit;
 
-        // Legs: fold back during knee-drop, then curl asymmetrically on side
-        float kneeFold = Mth.sin(wKnees * Mth.PI * 0.85f) * (1.0f - wSideSlam) * 0.72f;
-        mp.leftLegXRot = kneeFold - 0.18f * wSideSlam;
-        mp.leftLegYRot = -0.08f * wSideSlam;
-        mp.leftLegZRot = -0.12f * wSideSlam;
+            mp.leftArmXRot = Mth.lerp(wArmSlap, -0.94f * wHit, -0.84f) + armBounce * 0.16f + breath * 0.025f;
+            mp.leftArmYRot = Mth.lerp(wArmSlap, 0.12f * wHit, 0.48f);
+            mp.leftArmZRot = Mth.lerp(wArmSlap, -0.34f * wHit, 0.28f);
+        } else {
+            mp.leftArmXRot = Mth.lerp(wTopple, -0.86f * wHit, -0.78f) - agony * 0.06f;
+            mp.leftArmYRot = Mth.lerp(wTopple, 0.44f * wHit, 0.52f);
+            mp.leftArmZRot = 0.18f * wHit;
 
-        mp.rightLegXRot = kneeFold - 0.42f * wSideSlam + agony * 0.06f;
-        mp.rightLegYRot = 0.14f * wSideSlam;
-        mp.rightLegZRot = 0.12f * wSideSlam;
-        mp.rightLegOffY = -1.6f * wSideSlam;
-        mp.rightLegOffZ = -2.8f * wSideSlam;
+            mp.rightArmXRot = Mth.lerp(wArmSlap, -0.94f * wHit, -0.84f) + armBounce * 0.16f - agony * 0.06f;
+            mp.rightArmYRot = Mth.lerp(wArmSlap, -0.12f * wHit, -0.48f);
+            mp.rightArmZRot = Mth.lerp(wArmSlap, 0.34f * wHit, -0.28f);
+        }
+
+        // Legs stay inline with falling torso (zero backward knee-fold onto floor first!), curling only once ON the ground!
+        if (side >= 0) {
+            mp.rightLegXRot = Mth.lerp(wTopple, 0.05f * wHit, -0.16f) + legBounce * 0.12f;
+            mp.rightLegYRot = 0.08f * wCurl;
+            mp.rightLegZRot = 0.08f * wCurl;
+
+            mp.leftLegXRot = Mth.lerp(wCurl, -0.10f * wHit, -0.48f) + legBounce * 0.16f + agony * 0.06f;
+            mp.leftLegYRot = -0.12f * wCurl;
+            mp.leftLegZRot = 0.10f * wCurl;
+            mp.leftLegOffY = -1.2f * wCurl;
+            mp.leftLegOffZ = -2.1f * wCurl;
+        } else {
+            mp.leftLegXRot = Mth.lerp(wTopple, 0.05f * wHit, -0.16f) + legBounce * 0.12f;
+            mp.leftLegYRot = -0.08f * wCurl;
+            mp.leftLegZRot = -0.08f * wCurl;
+
+            mp.rightLegXRot = Mth.lerp(wCurl, -0.10f * wHit, -0.48f) + legBounce * 0.16f + agony * 0.06f;
+            mp.rightLegYRot = 0.12f * wCurl;
+            mp.rightLegZRot = -0.10f * wCurl;
+            mp.rightLegOffY = -1.2f * wCurl;
+            mp.rightLegOffZ = -2.1f * wCurl;
+        }
     }
 
     /**
      * Style 3 — POISON_CLUTCH (Poisoned cocktail / bed scorpion):
-     * Beat 1 (0..0.44): Double-handed throat clutch + violent retching convulsion on knees
-     * Beat 2 (0.44..1.00): Collapses sideways clutching collar, deep ragged gasps
+     * Beat 1 (0.00..0.22): Standing double-handed throat clutch + retching shudder (feet planted, hips upright!)
+     * Beat 2 (0.20..0.60): Muscle failure — unified whole-body gravity topple flat onto carpet (+88.5 deg!)
+     * Beat 3 (0.60..0.90): Heavy chest/shoulder/hip slam + topside arm sprawling forward flat along floor
      */
     private static void evalPoisonClutch(
             MutablePose mp, float u, float td, int side, float breath, float gasp, float agony) {
-        float wChoke = smoothstep(0.0f, 0.38f, u);
-        float wConvulse = (u < 0.56f) ? Mth.sin(u * 34.0f) * wChoke * (1.0f - smoothstep(0.38f, 0.56f, u)) : 0f;
-        float wFall = (float) Math.pow(smoothstep(0.42f, 0.98f, u), 1.3);
+        float wChoke = smoothstep(0.0f, 0.22f, u);
+        float wFall = easeInGravity(0.20f, 0.60f, u, 2.20f);
+        float wCurl = smoothstep(0.58f, 0.86f, u);
+        float wConvulse = (u < 0.48f) ? Mth.sin(u * 36.0f) * wChoke * (1.0f - smoothstep(0.28f, 0.48f, u)) : 0f;
+        float slamBounce = dampedImpactBounce(0.60f, 0.22f, u);
+        float legBounce = dampedImpactBounce(0.65f, 0.17f, u);
 
-        mp.pelvisY = Mth.lerp(wFall, Mth.lerp(wChoke, LEG_L, 0.40f), 0.165f) + breath * 0.010f;
-        mp.torsoPitchRad = Mth.lerp(wFall, 0.64f * wChoke + wConvulse * 0.09f, 1.28f)
-                - breath * 0.032f - gasp * 0.12f;
-        mp.torsoYawDeg = side * (wConvulse * 8.0f + 8.0f * wFall);
-        mp.torsoRollDeg = side * 9.0f * wFall;
-        mp.spineRollDeg = side * Mth.lerp(wFall, 6.0f * wChoke, 58.0f);
-        mp.rootBackShift = Mth.lerp(wFall, 0.08f * wChoke, 0.52f);
-        mp.lateralX = side * 0.07f * wFall;
+        float chokeHunch = 0.26f * wChoke + wConvulse * 0.07f;
+        float basePitch = chokeHunch * (1.0f - wFall) + 1.545f * wFall;
 
-        mp.headXRot = Mth.lerp(wFall, 0.48f * wChoke + wConvulse * 0.14f, 0.26f) - gasp * 0.18f;
-        mp.headYRot = -side * 0.30f * wFall + wConvulse * 0.12f;
-        mp.headZRot = -side * 0.14f * wFall;
+        // Pelvis tracks natural ankle-pivoted topple arc so hips & legs crash onto carpet TOGETHER with torso at u=0.60!
+        float arcPelvisY = Math.max(0.12f, LEG_L * Mth.cos(basePitch));
+        mp.floorBounceY = slamBounce * 0.036f;
+        mp.pelvisY = Mth.lerp(smoothstep(0.52f, 0.62f, u), arcPelvisY, 0.12f) + breath * 0.008f;
 
-        // Both hands clutch throat during choke, right hand stays at throat while left braces carpet
-        mp.rightArmXRot = Mth.lerp(wFall, -1.74f * wChoke, -1.46f) + wConvulse * 0.10f;
-        mp.rightArmYRot = Mth.lerp(wFall, -0.46f * wChoke, -0.42f);
-        mp.rightArmZRot = -0.12f * wChoke;
+        mp.torsoPitchRad = basePitch - slamBounce * 0.09f - breath * 0.026f - gasp * 0.10f;
+        mp.torsoYawDeg = side * (wConvulse * 8.5f + 7.5f * wFall);
+        mp.torsoRollDeg = side * 3.0f * wFall;
+        mp.spineRollDeg = side * (Mth.lerp(wFall, 6.0f * wChoke, 66.0f) + slamBounce * 7.5f);
+        mp.rootBackShift = 0.48f * Mth.sin(Mth.clamp(basePitch, 0f, Mth.HALF_PI));
+        mp.lateralX = side * 0.08f * wFall;
 
-        mp.leftArmXRot = Mth.lerp(wFall, -1.70f * wChoke, -1.32f);
-        mp.leftArmYRot = Mth.lerp(wFall, 0.46f * wChoke, 0.28f);
-        mp.leftArmZRot = Mth.lerp(wFall, 0.12f * wChoke, -0.24f);
+        mp.headXRot = Mth.lerp(wFall, 0.42f * wChoke + wConvulse * 0.14f, 0.14f) - gasp * 0.15f;
+        mp.headYRot = -side * 0.36f * wFall + wConvulse * 0.12f;
+        mp.headZRot = side * 0.12f * wFall;
 
-        float kneeBend = (1.0f - wFall) * wChoke * 0.65f;
-        mp.leftLegXRot = kneeBend - 0.16f * wFall;
-        mp.rightLegXRot = kneeBend - 0.38f * wFall;
-        mp.rightLegOffY = -1.5f * wFall;
-        mp.rightLegOffZ = -2.5f * wFall;
+        // Both hands clutch throat while standing; on floor crash underside hand tucks flush by collar, topside arm sprawls flat forward (-2.48 rad!)
+        if (side >= 0) {
+            mp.rightArmXRot = Mth.lerp(wFall, -1.48f * wChoke, -0.42f) + wConvulse * 0.10f;
+            mp.rightArmYRot = Mth.lerp(wFall, -0.52f * wChoke, -0.34f);
+            mp.rightArmZRot = Mth.lerp(wFall, -0.18f * wChoke, -0.12f);
+
+            mp.leftArmXRot = Mth.lerp(wFall, -1.46f * wChoke, -2.48f) + slamBounce * 0.14f;
+            mp.leftArmYRot = Mth.lerp(wFall, 0.52f * wChoke, 0.18f);
+            mp.leftArmZRot = Mth.lerp(wFall, 0.12f * wChoke, -0.30f);
+        } else {
+            mp.leftArmXRot = Mth.lerp(wFall, -1.46f * wChoke, -0.42f) + wConvulse * 0.10f;
+            mp.leftArmYRot = Mth.lerp(wFall, 0.52f * wChoke, 0.34f);
+            mp.leftArmZRot = Mth.lerp(wFall, 0.18f * wChoke, 0.12f);
+
+            mp.rightArmXRot = Mth.lerp(wFall, -1.48f * wChoke, -2.48f) + slamBounce * 0.14f;
+            mp.rightArmYRot = Mth.lerp(wFall, -0.52f * wChoke, -0.18f);
+            mp.rightArmZRot = Mth.lerp(wFall, -0.12f * wChoke, 0.30f);
+        }
+
+        // Keep legs upright under standing choke (-0.16 offsets waist hunch) and inline through the fall; curl top leg once on floor!
+        float standComp = -0.16f * wChoke * (1.0f - wFall);
+        if (side >= 0) {
+            mp.rightLegXRot = standComp - 0.14f * wFall + legBounce * 0.12f;
+            mp.leftLegXRot = Mth.lerp(wCurl, standComp * 0.6f - 0.10f * wFall, -0.40f) + legBounce * 0.14f;
+            mp.leftLegOffY = -1.1f * wCurl;
+            mp.leftLegOffZ = -1.9f * wCurl;
+        } else {
+            mp.leftLegXRot = standComp - 0.14f * wFall + legBounce * 0.12f;
+            mp.rightLegXRot = Mth.lerp(wCurl, standComp * 0.6f - 0.10f * wFall, -0.40f) + legBounce * 0.14f;
+            mp.rightLegOffY = -1.1f * wCurl;
+            mp.rightLegOffZ = -1.9f * wCurl;
+        }
     }
 
     // =========================================================================
@@ -505,33 +622,33 @@ public final class DownedPoseMath {
         float haulSurge = Math.abs(sL);
 
         if (style.isReclined()) {
-            // Desperate wounded semi-supine elbow/heel scoot! (Zero 180-deg flip!)
-            mp.pelvisY = Mth.lerp(w, mp.pelvisY, 0.155f + haulSurge * 0.028f);
-            mp.torsoPitchRad = Mth.lerp(w, mp.torsoPitchRad, -0.96f + haulSurge * 0.08f);
-            mp.spineRollDeg = Mth.lerp(w, mp.spineRollDeg, -14.0f + sL * 9.0f);
-            mp.headXRot = Mth.lerp(w, mp.headXRot, 0.52f - haulSurge * 0.08f);
+            // Desperate wounded low-supine elbow/heel scoot along floor (zero 180-deg flip!)
+            mp.pelvisY = Mth.lerp(w, mp.pelvisY, 0.135f + haulSurge * 0.024f);
+            mp.torsoPitchRad = Mth.lerp(w, mp.torsoPitchRad, -1.22f + haulSurge * 0.08f);
+            mp.spineRollDeg = Mth.lerp(w, mp.spineRollDeg, -12.0f + sL * 9.0f);
+            mp.headXRot = Mth.lerp(w, mp.headXRot, 0.46f - haulSurge * 0.08f);
 
-            // Left arm plants behind & pushes/pulls along floor; right arm guards chest/pushes hip
-            mp.leftArmXRot = Mth.lerp(w, mp.leftArmXRot, 0.65f + sL * 0.42f);
-            mp.leftArmZRot = Mth.lerp(w, mp.leftArmZRot, -0.40f);
+            // Left arm plants beside hip & pushes/pulls along floor; right arm guards chest/pushes hip
+            mp.leftArmXRot = Mth.lerp(w, mp.leftArmXRot, 0.32f + sL * 0.36f);
+            mp.leftArmZRot = Mth.lerp(w, mp.leftArmZRot, -0.48f);
             mp.rightArmXRot = Mth.lerp(w, mp.rightArmXRot, -0.78f - cL * 0.22f);
             mp.rightArmYRot = Mth.lerp(w, mp.rightArmYRot, -0.52f);
 
             // Alternating heel dig & push
-            float baseLeg = -1.46f - mp.torsoPitchRad;
+            float baseLeg = -1.50f - mp.torsoPitchRad;
             mp.leftLegXRot = Mth.lerp(w, mp.leftLegXRot, baseLeg - Math.max(0f, sL) * 0.28f);
             mp.leftLegOffZ = Mth.lerp(w, mp.leftLegOffZ, -Math.max(0f, sL) * 2.4f);
             mp.rightLegXRot = Mth.lerp(w, mp.rightLegXRot, baseLeg - Math.max(0f, -sL) * 0.28f);
             mp.rightLegOffZ = Mth.lerp(w, mp.rightLegOffZ, -Math.max(0f, -sL) * 2.4f);
         } else {
-            // Forward hand-over-hand elbow haul! Rolls down from side-curl onto forearms
-            mp.pelvisY = Mth.lerp(w, mp.pelvisY, 0.165f + haulSurge * 0.025f);
-            mp.torsoPitchRad = Mth.lerp(w, mp.torsoPitchRad, 1.36f - haulSurge * 0.07f);
+            // Forward hand-over-hand low belly/forearm crawl flush on the carpet!
+            mp.pelvisY = Mth.lerp(w, mp.pelvisY, 0.135f + haulSurge * 0.022f);
+            mp.torsoPitchRad = Mth.lerp(w, mp.torsoPitchRad, 1.48f - haulSurge * 0.06f);
             mp.spineRollDeg = Mth.lerp(w, mp.spineRollDeg, sL * 14.0f);
             mp.torsoRollDeg = Mth.lerp(w, mp.torsoRollDeg, sL * 5.0f);
             mp.rootBackShift = Mth.lerp(w, mp.rootBackShift, 0.58f);
 
-            mp.headXRot = Mth.lerp(w, mp.headXRot, -0.22f + haulSurge * 0.08f);
+            mp.headXRot = Mth.lerp(w, mp.headXRot, -0.28f + haulSurge * 0.08f);
             mp.headYRot = Mth.lerp(w, mp.headYRot, sL * 0.14f);
             mp.headZRot = Mth.lerp(w, mp.headZRot, 0f);
 
@@ -545,16 +662,16 @@ public final class DownedPoseMath {
             mp.rightArmZRot = Mth.lerp(w, mp.rightArmZRot, 0.26f);
 
             // Alternating knee drive along floor
-            mp.leftLegXRot = Mth.lerp(w, mp.leftLegXRot, -0.12f - Math.max(0f, -sL) * 0.26f);
+            mp.leftLegXRot = Mth.lerp(w, mp.leftLegXRot, -0.10f - Math.max(0f, -sL) * 0.26f);
             mp.leftLegOffZ = Mth.lerp(w, mp.leftLegOffZ, -Math.max(0f, -sL) * 2.6f);
-            mp.rightLegXRot = Mth.lerp(w, mp.rightLegXRot, -0.12f - Math.max(0f, sL) * 0.26f);
+            mp.rightLegXRot = Mth.lerp(w, mp.rightLegXRot, -0.10f - Math.max(0f, sL) * 0.26f);
             mp.rightLegOffZ = Mth.lerp(w, mp.rightLegOffZ, -Math.max(0f, sL) * 2.6f);
         }
     }
 
     /**
      * Victim interactive response during rescue:
-     * - Rolls chest open upward so teammate treats chest/ribs rather than backpack/spine
+     * - Rolls chest open upward on the floor so teammate treats chest/ribs rather than backpack/spine
      * - Subtle pain/compression flinch synced with treatment beats
      * - Right arm lifts up at p > 0.76 to clasp rescuer's forearm before pull-up!
      */
@@ -574,25 +691,26 @@ public final class DownedPoseMath {
         }
 
         if (style.isReclined()) {
-            float targetPitch = (style == FallStyle.WALL_SLUMP) ? -0.64f : -1.26f;
+            float targetPitch = (style == FallStyle.WALL_SLUMP) ? -0.84f : -1.48f;
             mp.torsoPitchRad = Mth.lerp(treatW, mp.torsoPitchRad, targetPitch + flinch * 0.06f);
+            mp.torsoRollDeg = Mth.lerp(treatW, mp.torsoRollDeg, 0.0f);
             mp.spineRollDeg = Mth.lerp(treatW, mp.spineRollDeg, 0.0f);
-            mp.pelvisY = Mth.lerp(treatW, mp.pelvisY, 0.145f + flinch * 0.014f);
+            mp.pelvisY = Mth.lerp(treatW, mp.pelvisY, 0.125f + flinch * 0.014f);
         } else {
-            // Log-roll smoothly from 64 deg side-curl to 148 deg open-chest supine! (Zero head/foot flip!)
-            mp.torsoPitchRad = Mth.lerp(treatW, mp.torsoPitchRad, 1.38f - flinch * 0.05f);
-            mp.spineRollDeg = Mth.lerp(treatW, mp.spineRollDeg, side * 148.0f);
-            mp.pelvisY = Mth.lerp(treatW, mp.pelvisY, 0.155f + flinch * 0.014f);
+            // Log-roll smoothly from 74 deg side-lying to 152 deg open-chest supine on the floor!
+            mp.torsoPitchRad = Mth.lerp(treatW, mp.torsoPitchRad, 1.50f - flinch * 0.05f);
+            mp.spineRollDeg = Mth.lerp(treatW, mp.spineRollDeg, side * 152.0f);
+            mp.pelvisY = Mth.lerp(treatW, mp.pelvisY, 0.135f + flinch * 0.014f);
         }
 
         // Turn head toward kneeling teammate
         float lookRad = Mth.clamp(rescueYawOffDeg * Mth.DEG_TO_RAD * 0.65f, -0.85f, 0.85f);
         mp.headYRot = Mth.lerp(treatW, mp.headYRot, lookRad);
-        mp.headXRot = Mth.lerp(treatW, mp.headXRot, (style.isReclined() ? 0.36f : -0.24f) - flinch * 0.12f);
+        mp.headXRot = Mth.lerp(treatW, mp.headXRot, (style.isReclined() ? 0.28f : -0.20f) - flinch * 0.12f);
 
         // Open clutching arm slightly so rescuer has clear access to chest, then reach up to clasp wrist!
-        float openArmX = style.isReclined() ? -0.52f : 0.42f;
-        float claspArmX = style.isReclined() ? -1.28f : 1.18f;
+        float openArmX = style.isReclined() ? -0.36f : 0.36f;
+        float claspArmX = style.isReclined() ? -1.36f : 1.24f;
         mp.rightArmXRot = Mth.lerp(claspW, Mth.lerp(treatW, mp.rightArmXRot, openArmX), claspArmX);
         mp.rightArmYRot = Mth.lerp(claspW, Mth.lerp(treatW, mp.rightArmYRot, -0.28f), -0.14f);
         mp.rightArmZRot = Mth.lerp(treatW, mp.rightArmZRot, 0.22f * (1.0f - claspW));
@@ -619,35 +737,35 @@ public final class DownedPoseMath {
             // Collar / under-arm drag: shoulders lifted off floor, heels scraping forward
             float targetPitch = -0.98f + heave * 0.04f;
             mp.torsoPitchRad = Mth.lerp(dragLift, mp.torsoPitchRad, targetPitch);
-            mp.pelvisY = Mth.lerp(dragLift, mp.pelvisY, 0.17f + heave * 0.018f);
+            mp.pelvisY = Mth.lerp(dragLift, mp.pelvisY, 0.16f + heave * 0.018f);
             mp.headXRot = Mth.lerp(dragLift, mp.headXRot, 0.34f);
             mp.headYRot = Mth.lerp(dragLift, mp.headYRot, sway * 2.5f);
 
             // Arms dangle down heavily toward carpet beside ribs
-            mp.leftArmXRot = Mth.lerp(dragLift, mp.leftArmXRot, 0.62f);
-            mp.rightArmXRot = Mth.lerp(dragLift, mp.rightArmXRot, 0.58f);
+            mp.leftArmXRot = Mth.lerp(dragLift, mp.leftArmXRot, 0.54f);
+            mp.rightArmXRot = Mth.lerp(dragLift, mp.rightArmXRot, 0.52f);
             mp.leftArmYRot = Mth.lerp(dragLift, mp.leftArmYRot, 0.08f);
             mp.rightArmYRot = Mth.lerp(dragLift, mp.rightArmYRot, -0.08f);
             mp.leftArmZRot = Mth.lerp(dragLift, mp.leftArmZRot, -0.24f);
             mp.rightArmZRot = Mth.lerp(dragLift, mp.rightArmZRot, 0.24f);
 
-            float keepBootsFlat = -1.48f - mp.torsoPitchRad;
+            float keepBootsFlat = -1.50f - mp.torsoPitchRad;
             mp.leftLegXRot = Mth.lerp(dragLift, mp.leftLegXRot, keepBootsFlat);
             mp.rightLegXRot = Mth.lerp(dragLift, mp.rightLegXRot, keepBootsFlat);
             mp.leftLegZRot = Mth.lerp(dragLift, mp.leftLegZRot, -0.10f);
             mp.rightLegZRot = Mth.lerp(dragLift, mp.rightLegZRot, 0.10f);
         } else {
             // Ankle drag: back slides on carpet while boots hoist up to ~0.46m into dragger's hands!
-            float targetPitch = -1.45f;
+            float targetPitch = -1.48f;
             mp.torsoPitchRad = Mth.lerp(dragLift, mp.torsoPitchRad, targetPitch);
-            mp.pelvisY = Mth.lerp(dragLift, mp.pelvisY, 0.23f + heave * 0.022f);
-            mp.headXRot = Mth.lerp(dragLift, mp.headXRot, 0.48f);
+            mp.pelvisY = Mth.lerp(dragLift, mp.pelvisY, 0.22f + heave * 0.022f);
+            mp.headXRot = Mth.lerp(dragLift, mp.headXRot, 0.42f);
 
             // Right arm clutches chest, left arm trails on carpet
             mp.rightArmXRot = Mth.lerp(dragLift, mp.rightArmXRot, -0.86f);
             mp.rightArmYRot = Mth.lerp(dragLift, mp.rightArmYRot, -0.58f);
-            mp.leftArmXRot = Mth.lerp(dragLift, mp.leftArmXRot, 0.25f);
-            mp.leftArmZRot = Mth.lerp(dragLift, mp.leftArmZRot, -0.42f);
+            mp.leftArmXRot = Mth.lerp(dragLift, mp.leftArmXRot, 0.14f);
+            mp.leftArmZRot = Mth.lerp(dragLift, mp.leftArmZRot, -0.48f);
 
             // Lift ankles upward (+forward & +up): world leg angle = -1.92 rad (35 deg above horizontal!)
             float hoistedWorldLeg = -1.92f - heave * 0.07f;
@@ -661,7 +779,7 @@ public final class DownedPoseMath {
 
     /**
      * 4-Beat Biomechanical Pull-Up Stand-Up (RISING, 1.35s = 27 ticks):
-     * Beat 1 (0.00..0.30): Left hand plants behind hip pushing torso up to seated; right arm clasps rescuer!
+     * Beat 1 (0.00..0.30): Left hand plants behind hip pushing torso up from flat supine to seated; right arm clasps rescuer!
      * Beat 2 (0.30..0.64): Tucks into a one-knee lunge (front knee raised, rear leg folded) as rescuer heaves!
      * Beat 3 (0.64..0.88): Drives off front leg to standing with forward momentum stumble; hands unclasp
      * Beat 4 (0.88..1.00): Settles into WEAK rib-guard stance with zero snap
@@ -674,20 +792,20 @@ public final class DownedPoseMath {
         float wStand = smootherstep(0.56f, 0.96f, sp);
         float claspW = 1.0f - smoothstep(0.60f, 0.78f, sp);
 
-        // Pelvis height: floor (0.15) -> seated (0.26) -> one-knee lunge (0.50) -> standing (LEG_L = 0.703)
-        float p1 = Mth.lerp(wSit, 0.15f, 0.26f);
+        // Pelvis height: flat floor (0.125) -> seated (0.26) -> one-knee lunge (0.50) -> standing (LEG_L = 0.703)
+        float p1 = Mth.lerp(wSit, 0.125f, 0.26f);
         float p2 = Mth.lerp(wKneel, p1, 0.50f);
         float pelvisY = Mth.lerp(wStand, p2, LEG_L);
 
-        // Torso pitch: reclined (-1.05) -> upright seated (-0.12) -> forward lunge lean (+0.34) -> weak stance (+0.09)
-        float t1 = Mth.lerp(wSit, -1.05f, -0.10f);
+        // Torso pitch: flat supine (-1.46) -> upright seated (-0.10) -> forward lunge lean (+0.34) -> weak stance (+0.09)
+        float t1 = Mth.lerp(wSit, -1.46f, -0.10f);
         float t2 = Mth.lerp(wKneel, t1, 0.34f);
         float torsoPitchRad = Mth.lerp(wStand, t2, 0.09f);
 
         float torsoRollDeg = Mth.sin(sp * Mth.PI) * -5.2f * (1.0f - wStand * 0.8f);
-        float spineRollDeg = Mth.lerp(wSit, -10.0f, 0.0f);
+        float spineRollDeg = Mth.lerp(wSit, -8.0f, 0.0f);
         float torsoYawDeg = Mth.sin(sp * Mth.PI) * 5.0f * (1.0f - wStand);
-        float rootBackShift = Mth.lerp(wStand, Mth.lerp(wKneel, -0.30f, -0.10f), 0.0f);
+        float rootBackShift = Mth.lerp(wStand, Mth.lerp(wKneel, -0.38f, -0.10f), 0.0f);
         float lateralX = Mth.sin(sp * Mth.PI) * 0.035f * (1.0f - wStand);
 
         // Head: looks at rescuer during pull, dips slightly during lunge effort, lifts to weak forward gaze
@@ -696,48 +814,331 @@ public final class DownedPoseMath {
         float headZ = Mth.sin(sp * Mth.PI) * 0.08f * (1.0f - wStand);
 
         // Right arm: reaches forward/up clasping rescuer's forearm (0..70%), then tucks onto wounded ribs!
-        float rArmX = Mth.lerp(1.0f - claspW, -1.24f + wKneel * 0.22f, -0.52f);
+        float rArmX = Mth.lerp(1.0f - claspW, -1.28f + wKneel * 0.24f, -0.52f);
         float rArmY = Mth.lerp(1.0f - claspW, -0.14f, -0.38f);
         float rArmZ = Mth.lerp(1.0f - claspW, 0.05f, -0.08f);
 
-        // Left arm: pushes off floor behind hip -> braces on front thigh during lunge -> relaxes to side
-        float l1 = Mth.lerp(wSit, 0.72f, 0.52f);
+        // Left arm: pushes off floor beside hip -> braces on front thigh during lunge -> relaxes to side
+        float l1 = Mth.lerp(wSit, 0.22f, 0.48f);
         float l2 = Mth.lerp(wKneel, l1, -0.56f);
         float lArmX = Mth.lerp(wStand, l2, 0.04f);
         float lArmY = Mth.lerp(wStand, 0.24f * wKneel, 0.0f);
-        float lArmZ = Mth.lerp(wStand, Mth.lerp(wKneel, -0.36f, -0.10f), -0.05f);
+        float lArmZ = Mth.lerp(wStand, Mth.lerp(wKneel, -0.42f, -0.10f), -0.05f);
 
         // Asymmetric one-knee lunge legs!
         float lungeEnv = wKneel * (1.0f - wStand);
-        float sitLegBase = -1.42f - torsoPitchRad;
-        // Left leg steps forward as raised front lunge knee
+        float sitLegBase = -1.46f - torsoPitchRad;
         float lLegX = Mth.lerp(wStand, Mth.lerp(wKneel, sitLegBase, -0.68f - torsoPitchRad * 0.4f), 0.0f);
         float lLegOffY = -3.8f * lungeEnv;
         float lLegOffZ = -3.4f * lungeEnv;
-        // Right leg tucks backward onto knee during lunge, then steps up under hip
         float rLegX = Mth.lerp(wStand, Mth.lerp(wKneel, sitLegBase - 0.15f, 0.92f - torsoPitchRad * 0.5f), 0.0f);
         float rLegOffY = -1.2f * wSit * (1.0f - wStand);
         float rLegOffZ = 1.8f * lungeEnv;
 
-        float rootY = solveGroundedRootY(pelvisY, torsoPitchRad, spineRollDeg);
-        return new BodyPose(
-                style, side, fallYaw, 1.0f, 0f, 0f, 0f, 0f, 0f, claspW, 0f, 0f,
-                torsoPitchRad, torsoYawDeg, torsoRollDeg, spineRollDeg, rootY, rootBackShift, lateralX,
-                headX, headY, headZ,
-                lArmX, lArmY, lArmZ, rArmX, rArmY, rArmZ,
-                lLegX, -0.06f * (1f - wStand), -0.05f * (1f - wStand), lLegOffY, lLegOffZ,
-                rLegX, 0.06f * (1f - wStand), 0.05f * (1f - wStand), rLegOffY, rLegOffZ
-        );
+        MutablePose mp = new MutablePose();
+        mp.pelvisY = pelvisY;
+        mp.torsoPitchRad = torsoPitchRad;
+        mp.torsoYawDeg = torsoYawDeg;
+        mp.torsoRollDeg = torsoRollDeg;
+        mp.spineRollDeg = spineRollDeg;
+        mp.rootBackShift = rootBackShift;
+        mp.lateralX = lateralX;
+        mp.headXRot = headX;
+        mp.headYRot = headY;
+        mp.headZRot = headZ;
+        mp.leftArmXRot = lArmX;
+        mp.leftArmYRot = lArmY;
+        mp.leftArmZRot = lArmZ;
+        mp.rightArmXRot = rArmX;
+        mp.rightArmYRot = rArmY;
+        mp.rightArmZRot = rArmZ;
+        mp.leftLegXRot = lLegX;
+        mp.leftLegYRot = -0.06f * (1f - wStand);
+        mp.leftLegZRot = -0.05f * (1f - wStand);
+        mp.leftLegOffY = lLegOffY;
+        mp.leftLegOffZ = lLegOffZ;
+        mp.rightLegXRot = rLegX;
+        mp.rightLegYRot = 0.06f * (1f - wStand);
+        mp.rightLegZRot = 0.05f * (1f - wStand);
+        mp.rightLegOffY = rLegOffY;
+        mp.rightLegOffZ = rLegOffZ;
+
+        float rootY = solveGroundedHullRootY(mp, 1.0f - smoothstep(0.15f, 0.55f, sp));
+        return mp.toBodyPose(style, side, fallYaw, 1.0f, 0f, 0f, 0f, 0f, 0f, claspW, 0f, 0f, rootY);
     }
 
     // =========================================================================
-    // 3. EXACT 3D MATRIX COORDINATE & WORLD ANCHOR SOLVER
+    // 3. EXACT 3D MATRIX COORDINATE & MULTI-POINT HULL FLOOR CONTACT SOLVER
     // =========================================================================
 
-    private static float solveGroundedRootY(float desiredPelvisY, float torsoPitchRad, float spineRollDeg) {
-        // Pelvis sits at model (0, 12, 0) -> local (0, LEG_L, 0) before XP(-torsoPitch)
-        float naturalPelvisY = LEG_L * Mth.cos(torsoPitchRad);
-        return Math.max(-0.45f, desiredPelvisY - naturalPelvisY);
+    private static float evalPointYNoRoot(MutablePose mp, float px, float py, float pz) {
+        float x = -px * PX;
+        float y = (24.016f - py) * PX;
+        float z = pz * PX;
+        float sr = mp.spineRollDeg * Mth.DEG_TO_RAD;
+        float cosSr = Mth.cos(sr);
+        float sinSr = Mth.sin(sr);
+        float x1 = x * cosSr + z * sinSr;
+        float z1 = -x * sinSr + z * cosSr;
+        float tr = mp.torsoRollDeg * Mth.DEG_TO_RAD;
+        float y2 = x1 * Mth.sin(tr) + y * Mth.cos(tr);
+        float tp = -mp.torsoPitchRad;
+        return y2 * Mth.cos(tp) - z1 * Mth.sin(tp);
+    }
+
+    private static float evalLimbPointYNoRoot(
+            MutablePose mp, float pivX, float pivY, float pivZ,
+            float xRot, float yRot, float zRot,
+            float lx, float ly, float lz, float padRadius) {
+        float cx = Mth.cos(xRot), sx = Mth.sin(xRot);
+        float y1 = ly * cx - lz * sx;
+        float z1 = ly * sx + lz * cx;
+        float cy = Mth.cos(yRot), sy = Mth.sin(yRot);
+        float x2 = lx * cy + z1 * sy;
+        float z2 = -lx * sy + z1 * cy;
+        float cz = Mth.cos(zRot), sz = Mth.sin(zRot);
+        float x3 = x2 * cz - y1 * sz;
+        float y3 = x2 * sz + y1 * cz;
+        return evalPointYNoRoot(mp, pivX + x3, pivY + y3, pivZ + z2) - padRadius;
+    }
+
+    /**
+     * Computes exact {@code rootY} by sampling the physical 3D hull corners of torso, head, arms, and legs:
+     * 1. Prevents any shoulder, elbow, hand, skull, knee, or boot from ever clipping underground ({@code Y < 0.006m}).
+     * 2. Pulls floating mid-air rest poses flush onto the floor ({@code Y = 0.008m + floorBounceY}) once grounded!
+     */
+    private static float solveGroundedHullRootY(MutablePose mp, float groundLockWeight) {
+        float naturalPelvisY = LEG_L * Mth.cos(mp.torsoPitchRad);
+        float rootY = mp.pelvisY - naturalPelvisY;
+
+        float minNoRoot = Float.POSITIVE_INFINITY;
+        // 1. Torso 8 physical voxel corners (x in [-3.9, 3.9], y in [0.5, 11.8], z in [-1.95, 1.95])
+        float[] tXs = {-3.9f, 3.9f};
+        float[] tYs = {0.5f, 11.8f};
+        float[] tZs = {-1.95f, 1.95f};
+        for (float tx : tXs) {
+            for (float ty : tYs) {
+                for (float tz : tZs) {
+                    minNoRoot = Math.min(minNoRoot, evalPointYNoRoot(mp, tx, ty, tz));
+                }
+            }
+        }
+        // 2. Head physical sphere/box (8x8x8 around (0, -4, 0))
+        minNoRoot = Math.min(minNoRoot, evalLimbPointYNoRoot(
+                mp, 0f, 0f, 0f, mp.headXRot, mp.headYRot, mp.headZRot, 0f, -4.0f, 0f, 3.85f * PX));
+
+        // 3. Left & Right elbows and wrists (4x12x4 arms)
+        float limbPad = 1.85f * PX;
+        minNoRoot = Math.min(minNoRoot, evalLimbPointYNoRoot(
+                mp, 5.0f, 2.0f, 0f, mp.leftArmXRot, mp.leftArmYRot, mp.leftArmZRot, 0f, 4.5f, 0f, limbPad));
+        minNoRoot = Math.min(minNoRoot, evalLimbPointYNoRoot(
+                mp, 5.0f, 2.0f, 0f, mp.leftArmXRot, mp.leftArmYRot, mp.leftArmZRot, 0f, 9.6f, 0f, limbPad));
+        minNoRoot = Math.min(minNoRoot, evalLimbPointYNoRoot(
+                mp, -5.0f, 2.0f, 0f, mp.rightArmXRot, mp.rightArmYRot, mp.rightArmZRot, 0f, 4.5f, 0f, limbPad));
+        minNoRoot = Math.min(minNoRoot, evalLimbPointYNoRoot(
+                mp, -5.0f, 2.0f, 0f, mp.rightArmXRot, mp.rightArmYRot, mp.rightArmZRot, 0f, 9.6f, 0f, limbPad));
+
+        // 4. Left & Right knees and boot soles (10.15 + 1.85 = 12.00 px -> 0.000m when standing upright!)
+        minNoRoot = Math.min(minNoRoot, evalLimbPointYNoRoot(
+                mp, 1.9f, 12.0f + mp.leftLegOffY, mp.leftLegOffZ,
+                mp.leftLegXRot, mp.leftLegYRot, mp.leftLegZRot, 0f, 5.8f, 0f, limbPad));
+        minNoRoot = Math.min(minNoRoot, evalLimbPointYNoRoot(
+                mp, 1.9f, 12.0f + mp.leftLegOffY, mp.leftLegOffZ,
+                mp.leftLegXRot, mp.leftLegYRot, mp.leftLegZRot, 0f, 10.15f, 0f, limbPad));
+        minNoRoot = Math.min(minNoRoot, evalLimbPointYNoRoot(
+                mp, -1.9f, 12.0f + mp.rightLegOffY, mp.rightLegOffZ,
+                mp.rightLegXRot, mp.rightLegYRot, mp.rightLegZRot, 0f, 5.8f, 0f, limbPad));
+        minNoRoot = Math.min(minNoRoot, evalLimbPointYNoRoot(
+                mp, -1.9f, 12.0f + mp.rightLegOffY, mp.rightLegOffZ,
+                mp.rightLegXRot, mp.rightLegYRot, mp.rightLegZRot, 0f, 10.15f, 0f, limbPad));
+
+        float desiredFloorY = 0.006f + mp.floorBounceY;
+        float minWithRoot = minNoRoot + rootY;
+        if (minWithRoot < desiredFloorY) {
+            // Hard floor anti-clipping (plus physical floor-referenced impact bounce!)
+            rootY += (desiredFloorY - minWithRoot);
+        } else if (groundLockWeight > 0.001f && minWithRoot > desiredFloorY + 0.004f) {
+            // Eliminate mid-air floating so downed bodies always rest flush on the carpet
+            rootY -= (minWithRoot - desiredFloorY) * groundLockWeight;
+        }
+        return Mth.clamp(rootY, -0.55f, 0.55f);
+    }
+
+    /**
+     * Evaluates local {@code +Z} (exact distance along backward axis toward rear wall before {@code rootBackShift})
+     * mirroring {@code spineRoll -> torsoRoll -> -torsoPitch -> torsoYaw} 1:1 with {@link #modelPixelToWorld}.
+     */
+    private static float evalPointZNoShift(MutablePose mp, float px, float py, float pz) {
+        float x0 = -px * PX;
+        float y0 = (24.016f - py) * PX;
+        float z0 = pz * PX;
+
+        float sr = mp.spineRollDeg * Mth.DEG_TO_RAD;
+        float cosSr = Mth.cos(sr);
+        float sinSr = Mth.sin(sr);
+        float x1 = x0 * cosSr + z0 * sinSr;
+        float z1 = -x0 * sinSr + z0 * cosSr;
+
+        float tr = mp.torsoRollDeg * Mth.DEG_TO_RAD;
+        float cosTr = Mth.cos(tr);
+        float sinTr = Mth.sin(tr);
+        float x2 = x1 * cosTr - y0 * sinTr;
+        float y2 = x1 * sinTr + y0 * cosTr;
+
+        float tp = -mp.torsoPitchRad;
+        float z3 = y2 * Mth.sin(tp) + z1 * Mth.cos(tp);
+
+        float ty = mp.torsoYawDeg * Mth.DEG_TO_RAD;
+        return -x2 * Mth.sin(ty) + z3 * Mth.cos(ty);
+    }
+
+    private static float evalLimbPointZNoShift(
+            MutablePose mp, float pivX, float pivY, float pivZ,
+            float xRot, float yRot, float zRot,
+            float lx, float ly, float lz) {
+        float cx = Mth.cos(xRot), sx = Mth.sin(xRot);
+        float y1 = ly * cx - lz * sx;
+        float z1 = ly * sx + lz * cx;
+        float cy = Mth.cos(yRot), sy = Mth.sin(yRot);
+        float x2 = lx * cy + z1 * sy;
+        float z2 = -lx * sy + z1 * cy;
+        float cz = Mth.cos(zRot), sz = Mth.sin(zRot);
+        float x3 = x2 * cz - y1 * sz;
+        float y3 = x2 * sz + y1 * cz;
+        return evalPointZNoShift(mp, pivX + x3, pivY + y3, pivZ + z2);
+    }
+
+    /**
+     * Computes exact {@code [minFrontZ, maxBackZ]} bounds across all 8 corners of the head+hat layer,
+     * all 8 corners of the torso+jacket, and all 8 corners of both arms+sleeves.
+     */
+    private static void computeUpperHullZBoundsNoShift(MutablePose mp, float[] outMinMax) {
+        float minZ = Float.POSITIVE_INFINITY;
+        float maxZ = Float.NEGATIVE_INFINITY;
+
+        // 1. All 8 corners of Head + Hat layer (8x8x8 + 0.65px outer margin around pivot (0, 0, 0))
+        float[] hXs = {-4.65f, 4.65f};
+        float[] hYs = {-8.65f, 0.55f};
+        float[] hZs = {-4.65f, 4.65f};
+        for (float hx : hXs) {
+            for (float hy : hYs) {
+                for (float hz : hZs) {
+                    float z = evalLimbPointZNoShift(mp, 0f, 0f, 0f, mp.headXRot, mp.headYRot, mp.headZRot, hx, hy, hz);
+                    if (z < minZ) minZ = z;
+                    if (z > maxZ) maxZ = z;
+                }
+            }
+        }
+
+        // 2. All 8 corners of Torso + Jacket layer
+        float[] tXs = {-4.30f, 4.30f};
+        float[] tYs = {-0.30f, 12.30f};
+        float[] tZs = {-2.40f, 2.40f};
+        for (float tx : tXs) {
+            for (float ty : tYs) {
+                for (float tz : tZs) {
+                    float z = evalPointZNoShift(mp, tx, ty, tz);
+                    if (z < minZ) minZ = z;
+                    if (z > maxZ) maxZ = z;
+                }
+            }
+        }
+
+        // 3. Left & Right Shoulders / Elbows / Wrists
+        float[] aYs = {-2.25f, 10.25f};
+        float[] aZs = {-2.25f, 2.25f};
+        float[] lXs = {-1.25f, 3.25f};
+        float[] rXs = {-3.25f, 1.25f};
+        for (float ay : aYs) {
+            for (float az : aZs) {
+                for (float lx : lXs) {
+                    float zl = evalLimbPointZNoShift(mp, 5.0f, 2.0f, 0f, mp.leftArmXRot, mp.leftArmYRot, mp.leftArmZRot, lx, ay, az);
+                    if (zl < minZ) minZ = zl;
+                    if (zl > maxZ) maxZ = zl;
+                }
+                for (float rx : rXs) {
+                    float zr = evalLimbPointZNoShift(mp, -5.0f, 2.0f, 0f, mp.rightArmXRot, mp.rightArmYRot, mp.rightArmZRot, rx, ay, az);
+                    if (zr < minZ) minZ = zr;
+                    if (zr > maxZ) maxZ = zr;
+                }
+            }
+        }
+
+        outMinMax[0] = minZ;
+        outMinMax[1] = maxZ;
+    }
+
+    private static float probeLiveWallDist(Player player, float partialTick, float fallYawDeg, boolean behind, float maxRange) {
+        if (player == null || player.level() == null) {
+            return Float.POSITIVE_INFINITY;
+        }
+        double ox = Mth.lerp(partialTick, player.xo, player.getX());
+        double oy = Mth.lerp(partialTick, player.yo, player.getY());
+        double oz = Mth.lerp(partialTick, player.zo, player.getZ());
+
+        float yawRad = fallYawDeg * Mth.DEG_TO_RAD;
+        double dirX = behind ? Mth.sin(yawRad) : -Mth.sin(yawRad);
+        double dirZ = behind ? -Mth.cos(yawRad) : Mth.cos(yawRad);
+        double rightX = -Mth.cos(yawRad);
+        double rightZ = -Mth.sin(yawRad);
+
+        double[] heights = {0.32, 0.95};
+        double[] latOffsets = {0.0, -0.24, 0.24};
+        float best = Float.POSITIVE_INFINITY;
+
+        for (double h : heights) {
+            for (double lat : latOffsets) {
+                Vec3 start = new Vec3(ox + rightX * lat, oy + h, oz + rightZ * lat);
+                Vec3 end = new Vec3(start.x + dirX * maxRange, start.y, start.z + dirZ * maxRange);
+                BlockHitResult hit = player.level().clip(
+                        new ClipContext(start, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+                if (hit.getType() == HitResult.Type.BLOCK && hit.getDirection().getAxis().isHorizontal()) {
+                    float along = (float) ((hit.getLocation().x - start.x) * dirX + (hit.getLocation().z - start.z) * dirZ);
+                    if (along > 0.05f && along < best) {
+                        best = along;
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
+    /**
+     * Locks {@code WALL_SLUMP} upper back / occiput flush against the wall surface (zero penetration, zero clamp cutoff!)
+     * and prevents head/shoulder clipping into nearby walls for all downed styles.
+     */
+    private static void solveWallClearanceBackShift(
+            MutablePose mp, Player player, float partialTick,
+            FallStyle style, float fallYawDeg, float recordedWallDist,
+            float u, float crawlWeight, float dragLift) {
+        float[] zBounds = new float[2];
+        computeUpperHullZBoundsNoShift(mp, zBounds);
+        float minFrontZ = zBounds[0];
+        float maxBackZ = zBounds[1];
+
+        if (style == FallStyle.WALL_SLUMP) {
+            float liveRear = probeLiveWallDist(player, partialTick, fallYawDeg, true, 1.35f);
+            float effectiveWallDist = Math.min(Mth.clamp(recordedWallDist, 0.24f, 0.90f), liveRear);
+            float flushShift = (effectiveWallDist - 0.045f) - maxBackZ;
+            float wallLock = smoothstep(0.0f, 0.18f, u) * (1.0f - Mth.clamp(crawlWeight * 1.5f + dragLift * 1.5f, 0f, 1f));
+            mp.rootBackShift = Mth.lerp(wallLock, mp.rootBackShift, flushShift);
+            // Hard wall barrier at every frame u in [0, 1] so head/hat can NEVER sink into the wall!
+            if (maxBackZ + mp.rootBackShift > effectiveWallDist - 0.040f) {
+                mp.rootBackShift = (effectiveWallDist - 0.040f) - maxBackZ;
+            }
+            return;
+        }
+
+        if (player != null && dragLift < 0.5f) {
+            float liveRear = probeLiveWallDist(player, partialTick, fallYawDeg, true, 1.40f);
+            if (liveRear < 1.40f && maxBackZ + mp.rootBackShift > liveRear - 0.045f) {
+                mp.rootBackShift = (liveRear - 0.045f) - maxBackZ;
+            }
+            float liveFront = probeLiveWallDist(player, partialTick, fallYawDeg, false, 1.40f);
+            if (liveFront < 1.40f && minFrontZ + mp.rootBackShift < -(liveFront - 0.045f)) {
+                mp.rootBackShift = -(liveFront - 0.045f) - minFrontZ;
+            }
+        }
     }
 
     /**
@@ -852,6 +1253,7 @@ public final class DownedPoseMath {
 
     private static final class MutablePose {
         float pelvisY = LEG_L;
+        float floorBounceY = 0f;
         float torsoPitchRad = 0f;
         float torsoYawDeg = 0f;
         float torsoRollDeg = 0f;

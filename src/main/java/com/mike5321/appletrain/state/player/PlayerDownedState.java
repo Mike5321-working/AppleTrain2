@@ -648,24 +648,17 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
             }
         }
 
-        // Probe horizontal train walls/bulkheads in knockback direction (and side walls in tight 1-block corridors)
-        FallResolution wallHit = probeHorizontalWall(victim, knockDir, 0.92);
-        if (wallHit == null && !hitFromBehind) {
-            wallHit = probeHorizontalWall(victim, vFwd.scale(-1.0), 0.88);
-        }
-        if (wallHit == null) {
-            // In narrow train corridors, check if forward fall would slam into a wall -> turn & slump against it
-            Vec3 checkDir = hitFromBehind ? vFwd : vRight.scale(side);
-            wallHit = probeHorizontalWall(victim, checkDir, 0.72);
+        // Only use WALL_SLUMP when knocked backward directly into a close wall right behind the victim;
+        // never hijack corridor knockdowns onto side walls so players genuinely collapse onto the floor.
+        FallResolution wallHit = !hitFromBehind ? probeHorizontalWall(victim, knockDir, 0.68) : null;
+        if (wallHit == null && attacker == null) {
+            wallHit = probeHorizontalWall(victim, vFwd.scale(-1.0), 0.62);
         }
         if (wallHit != null && !GameConstants.DeathReasons.POISON.equals(reason)) {
             return new FallResolution(FallStyle.WALL_SLUMP, wallHit.fallYaw(), side, wallHit.wallBackDist());
         }
 
         if (GameConstants.DeathReasons.POISON.equals(reason)) {
-            if (wallHit != null && wallHit.wallBackDist() <= 0.75f) {
-                return new FallResolution(FallStyle.WALL_SLUMP, wallHit.fallYaw(), side, wallHit.wallBackDist());
-            }
             return new FallResolution(FallStyle.POISON_CLUTCH, baseYaw, side, 0.65f);
         }
 
@@ -703,7 +696,10 @@ public class PlayerDownedState implements INBTSerializable<CompoundTag> {
             BlockHitResult hit = victim.level().clip(
                     new ClipContext(start, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, victim));
             if (hit.getType() == HitResult.Type.BLOCK && hit.getDirection().getAxis().isHorizontal()) {
-                double dist = Math.hypot(hit.getLocation().x - start.x, hit.getLocation().z - start.z);
+                int hnx = hit.getDirection().getStepX();
+                int hnz = hit.getDirection().getStepZ();
+                double perpDist = (hit.getLocation().x - start.x) * (-hnx) + (hit.getLocation().z - start.z) * (-hnz);
+                double dist = perpDist > 0.01 ? perpDist : Math.hypot(hit.getLocation().x - start.x, hit.getLocation().z - start.z);
                 if (dist < bestDist) {
                     bestDist = dist;
                     bestHit = hit;

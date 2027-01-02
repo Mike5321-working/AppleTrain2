@@ -58,9 +58,9 @@ public final class DownedOverlayRenderer {
         float timeSec = (player.tickCount + partialTick) / 20.0f;
 
         if (st.isDowned()) {
-            float u = st.getFallProgress(partialTick);
-            float td = Math.max(0f, ((st.getDownedTicks() + partialTick) / 20.0f) - 0.86f);
-            float downedRamp = smoothstep(0.10f, 1.0f, u);
+            float u = Mth.clamp(((st.getDownedTicks() + partialTick) / 20.0f) / DownedPoseMath.FALL_DURATION_SEC, 0f, 1f);
+            float td = Math.max(0f, ((st.getDownedTicks() + partialTick) / 20.0f) - DownedPoseMath.FALL_DURATION_SEC);
+            float downedRamp = smoothstep(0.08f, 0.85f, u);
             float bleedP = st.getBleedProgress();
             float rescuePct = st.isBeingRescued() ? st.getRescueProgress(partialTick) : 0f;
             float relief = smoothstep(0f, 1f, rescuePct);
@@ -73,20 +73,23 @@ public final class DownedOverlayRenderer {
             float bloodEdge = Mth.lerp(relief, (downedRamp * 0.62f + bleedP * 0.55f) * 1.12f, 0.22f);
             float pulseSurge = 0.60f + 0.40f * heartPulse * (0.65f + 0.55f * heartWeight);
 
-            // Impact flash (on initial hit u < 0.20 and floor slam 0.82..1.0)
+            float impactU = (st.getFallStyle() == PlayerDownedState.FallStyle.BACK_SLUMP
+                    || st.getFallStyle() == PlayerDownedState.FallStyle.WALL_SLUMP) ? 0.55f : 0.63f;
+
+            // Impact flash (on initial hit u < 0.18 and heavy floor slam at impactU..impactU+0.20)
             float impactFlash = 0f;
-            if (u < 0.20f) {
-                impactFlash = (float) Math.pow(1.0f - u / 0.20f, 1.6) * 0.82f;
-            } else if (u >= 0.82f && u < 1.0f) {
-                impactFlash = (1.0f - (u - 0.82f) / 0.18f) * 0.30f;
+            if (u < 0.18f) {
+                impactFlash = (float) Math.pow(1.0f - u / 0.18f, 1.6) * 0.82f;
+            } else if (u >= impactU && u < impactU + 0.20f) {
+                impactFlash = (1.0f - (u - impactU) / 0.20f) * 0.38f;
             }
 
-            // Curved eyelid openness (blinks on slam, stays clear for corridor/hand visibility, droops near bleedout)
+            // Curved eyelid openness (winces sharply when hitting the floor, stays clear after settling, droops near bleedout)
             float eyelidOpen = 1.0f;
-            if (u >= 0.80f && u < 1.0f) {
-                float d = (u - 0.80f) / 0.20f;
-                eyelidOpen = 1.0f - Mth.sin(d * Mth.PI) * 0.58f;
-            } else if (u >= 1.0f) {
+            if (u >= impactU - 0.02f && u < impactU + 0.22f) {
+                float d = (u - (impactU - 0.02f)) / 0.24f;
+                eyelidOpen = 1.0f - Mth.sin(d * Mth.PI) * 0.62f;
+            } else if (u >= impactU + 0.22f) {
                 float blinkWave = Math.abs((td % 7.2f) - 3.4f);
                 float blink = blinkWave < 0.36f ? smoothstep(0.36f, 0f, blinkWave) * 0.48f : 0f;
                 float remSec = st.getBleedSecondsRemaining();

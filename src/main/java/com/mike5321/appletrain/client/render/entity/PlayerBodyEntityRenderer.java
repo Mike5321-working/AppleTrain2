@@ -47,11 +47,11 @@ public class PlayerBodyEntityRenderer extends LivingEntityRenderer<PlayerBodyEnt
         int side = entity.getCorpseSide();
         float wallDist = entity.getWallDist();
         float age = entity.tickCount + partialTicks;
-        float u = entity.isAlreadyProne() ? 1.0f : Mth.clamp(age / 18.4f, 0f, 1f);
+        float u = entity.isAlreadyProne() ? 1.0f : Mth.clamp(age / (DownedPoseMath.FALL_DURATION_SEC * 20.0f), 0f, 1f);
         // Smooth final-breath relaxation into slack lifelessness (0.7s from downed death, or latter half of instant fall)
         float relax = entity.isAlreadyProne()
                 ? Mth.clamp(age / 14.0f, 0f, 1f)
-                : Mth.clamp((age - 11.0f) / 14.0f, 0f, 1f);
+                : Mth.clamp((age - 13.0f) / 14.0f, 0f, 1f);
         return DownedPoseMath.computeCorpseBodyPose(style, side, bodyYaw, wallDist, u, relax);
     }
 

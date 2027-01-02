@@ -106,19 +106,22 @@ public abstract class DownedItemInHandMixin {
 
             // Right Arm (camera space):
             // Base idle = clutched tightly across lower chest/ribs, trembling with heartbeat & gasps!
+            float impactU = (style == FallStyle.BACK_SLUMP || style == FallStyle.WALL_SLUMP) ? 0.55f : 0.63f;
+            float slamJolt = DownedPoseMath.dampedImpactBounce(impactU, 0.20f, u);
             float tremorX = Mth.sin(t * 17.0f) * 0.004f * (0.4f + heartPulse);
-            float pulseLift = heartPulse * 0.014f + gasp * 0.032f;
+            float pulseLift = heartPulse * 0.014f + gasp * 0.032f + slamJolt * 0.055f;
             Vector3f shR = new Vector3f(0.40f, -0.34f, -0.04f);
-            Vector3f clutchTipR = new Vector3f(-0.04f + tremorX, -0.25f + pulseLift, -0.50f);
+            Vector3f clutchTipR = new Vector3f(-0.04f + tremorX, -0.25f + pulseLift, -0.50f + slamJolt * 0.04f);
 
-            if (u < 0.75f) {
-                float hitW = 1.0f - DownedPoseMath.smoothstep(0.25f, 0.75f, u);
+            if (u < 0.72f) {
+                float hitW = 1.0f - DownedPoseMath.smoothstep(0.24f, 0.70f, u);
                 if (style == FallStyle.POISON_CLUTCH) {
                     // Snap up toward throat during poison convulsion
-                    Vector3f chokeR = new Vector3f(0.06f, -0.08f + Mth.sin(u * 34f) * 0.025f, -0.44f);
+                    Vector3f chokeR = new Vector3f(0.06f, -0.08f + Mth.sin(u * 36f) * 0.025f, -0.44f);
                     clutchTipR.lerp(chokeR, hitW);
                 } else if (style == FallStyle.KNEE_COLLAPSE_SIDE) {
-                    Vector3f reachR = new Vector3f(0.22f, -0.20f, -0.60f);
+                    // Reach out desperately toward the floor before side-impact!
+                    Vector3f reachR = new Vector3f(0.24f, -0.18f, -0.64f);
                     clutchTipR.lerp(reachR, hitW);
                 }
             }
@@ -146,13 +149,17 @@ public abstract class DownedItemInHandMixin {
             }
 
             // Left Arm (camera space):
-            // Base idle = bracing low on carpet (or clutching throat during initial poison choke)
+            // Reaches out during fall -> slaps & compresses against carpet on floor slam -> braces low on floor!
             Vector3f shL = new Vector3f(-0.40f, -0.34f, -0.04f);
-            Vector3f braceTipL = new Vector3f(-0.26f, -0.38f + gasp * 0.018f, -0.56f);
-            boolean showLeft = (u < 0.85f) || (!style.isReclined() && dragLift < 0.3f) || crawlW > 0.03f || (!collarDrag && dragLift > 0.1f);
-            if (u < 0.75f && style == FallStyle.POISON_CLUTCH) {
-                float hitW = 1.0f - DownedPoseMath.smoothstep(0.25f, 0.75f, u);
-                braceTipL.lerp(new Vector3f(-0.06f, -0.09f - Mth.sin(u * 34f) * 0.025f, -0.44f), hitW);
+            Vector3f braceTipL = new Vector3f(-0.24f, -0.34f + gasp * 0.018f + slamJolt * 0.075f, -0.56f + slamJolt * 0.05f);
+            boolean showLeft = (u < 0.88f) || (!style.isReclined() && dragLift < 0.3f) || crawlW > 0.03f || (!collarDrag && dragLift > 0.1f);
+            if (u < 0.72f) {
+                float hitW = 1.0f - DownedPoseMath.smoothstep(0.28f, 0.70f, u);
+                if (style == FallStyle.POISON_CLUTCH) {
+                    braceTipL.lerp(new Vector3f(-0.06f, -0.09f - Mth.sin(u * 36f) * 0.025f, -0.44f), hitW);
+                } else {
+                    braceTipL.lerp(new Vector3f(-0.28f, -0.19f, -0.64f), hitW);
+                }
             }
 
             // Hand-Over-Hand Pulse Crawling (1P!): alternating reach -> plant on carpet -> forceful backward haul!

@@ -38,6 +38,7 @@ public final class DownedClientController {
         boolean hitPlayed;
         boolean kneePlayed;
         boolean landPlayed;
+        boolean settleSlapPlayed;
         boolean kitPlacePlayed;
         boolean rescueClaspPlayed;
         boolean rescueReliefPlayed;
@@ -308,6 +309,7 @@ public final class DownedClientController {
                     tr.hitPlayed = false;
                     tr.kneePlayed = false;
                     tr.landPlayed = false;
+                    tr.settleSlapPlayed = false;
                     tr.kitPlacePlayed = false;
                     tr.rescueClaspPlayed = false;
                     tr.rescueReliefPlayed = false;
@@ -327,33 +329,42 @@ public final class DownedClientController {
                 if (!tr.hitPlayed && st.getDownedPoseTicks() >= 0) {
                     tr.hitPlayed = true;
                     if (isLocalVictim1P) {
-                        playInternal(mc, ModSounds.DOWNED_TINNITUS_ONSET.get(), 0.24f, 1.0f);
+                        playInternal(mc, ModSounds.DOWNED_TINNITUS_ONSET.get(), 0.26f, 1.0f);
                     }
                 }
 
-                // 2a. First-beat knee drop / wall slam thud at tick 6 for multi-beat styles!
+                // 2a. First-beat rear-wall slam thud at tick 4 (~0.20s) for WALL_SLUMP!
                 FallStyle style = st.getFallStyle();
-                boolean hasEarlyBeat = style == FallStyle.KNEE_COLLAPSE_SIDE
-                        || style == FallStyle.POISON_CLUTCH
-                        || style == FallStyle.WALL_SLUMP;
-                if (hasEarlyBeat && !tr.kneePlayed && st.getDownedPoseTicks() >= 6) {
+                if (style == FallStyle.WALL_SLUMP && !tr.kneePlayed && st.getDownedPoseTicks() >= 4) {
                     tr.kneePlayed = true;
                     if (isLocalVictim1P) {
-                        playInternal(mc, ModSounds.DOWNED_BODY_FALL_1P.get(), 0.52f, 1.18f);
+                        playInternal(mc, ModSounds.DOWNED_BODY_FALL_1P.get(), 0.56f, 1.16f);
                     } else if (target.distanceToSqr(local) <= 24.0 * 24.0) {
-                        playSpatial(level, target.getX(), target.getY() + 0.2, target.getZ(),
-                                ModSounds.DOWNED_BODY_FALL_3P.get(), 0.50f, 1.18f);
+                        playSpatial(level, target.getX(), target.getY() + 0.85, target.getZ(),
+                                ModSounds.DOWNED_BODY_FALL_3P.get(), 0.54f, 1.16f);
                     }
                 }
 
-                // 2b. Final body impact thud at tick 14
-                if (!tr.landPlayed && st.getDownedPoseTicks() >= 14) {
+                // 2b. Heavy main torso/hip floor-slam thud synced to gravity impact (tick 11..12)
+                int slamTick = (style == FallStyle.POISON_CLUTCH || style == FallStyle.WALL_SLUMP) ? 12 : 11;
+                if (!tr.landPlayed && st.getDownedPoseTicks() >= slamTick) {
                     tr.landPlayed = true;
                     if (isLocalVictim1P) {
-                        playInternal(mc, ModSounds.DOWNED_BODY_FALL_1P.get(), 0.92f, 0.96f);
+                        playInternal(mc, ModSounds.DOWNED_BODY_FALL_1P.get(), 1.0f, 0.91f);
                     } else if (target.distanceToSqr(local) <= 28.0 * 28.0) {
-                        playSpatial(level, target.getX(), target.getY() + 0.15, target.getZ(),
-                                ModSounds.DOWNED_BODY_FALL_3P.get(), 0.90f, 0.96f);
+                        playSpatial(level, target.getX(), target.getY() + 0.12, target.getZ(),
+                                ModSounds.DOWNED_BODY_FALL_3P.get(), 0.98f, 0.91f);
+                    }
+                }
+
+                // 2c. Secondary delayed arm/boot cloth slap onto carpet (~0.15s after torso slam)
+                if (!tr.settleSlapPlayed && st.getDownedPoseTicks() >= slamTick + 3) {
+                    tr.settleSlapPlayed = true;
+                    if (isLocalVictim1P) {
+                        playInternal(mc, ModSounds.DOWNED_DRAG_DROP.get(), 0.40f, 0.94f);
+                    } else if (target.distanceToSqr(local) <= 22.0 * 22.0) {
+                        playSpatial(level, target.getX(), target.getY() + 0.08, target.getZ(),
+                                ModSounds.DOWNED_DRAG_DROP.get(), 0.36f, 0.94f);
                     }
                 }
 
@@ -598,27 +609,35 @@ public final class DownedClientController {
             float td = Math.max(0f, ((st.getDownedTicks() + partialTick) / 20.0f) - DownedPoseMath.FALL_DURATION_SEC);
 
             float targetRestRoll = switch (style) {
-                case WALL_SLUMP -> side * 7.5f;
-                case BACK_SLUMP -> -11.5f;
-                case KNEE_COLLAPSE_SIDE -> side * 21.0f;
-                case POISON_CLUTCH -> side * 18.0f;
+                case WALL_SLUMP -> side * 19.5f;
+                case BACK_SLUMP -> -side * 16.5f;
+                case KNEE_COLLAPSE_SIDE -> side * 28.5f;
+                case POISON_CLUTCH -> side * 25.0f;
             };
+            float impactU = switch (style) {
+                case BACK_SLUMP -> 0.55f;
+                case KNEE_COLLAPSE_SIDE -> 0.56f;
+                case WALL_SLUMP -> 0.58f;
+                case POISON_CLUTCH -> 0.60f;
+            };
+            float slamSign = (style == FallStyle.BACK_SLUMP) ? -side : side;
+            float slamWhip = DownedPoseMath.dampedImpactBounce(impactU, 0.22f, u) * slamSign * 8.5f;
 
             float roll;
-            if (u < 0.28f) {
-                roll = Mth.sin((u / 0.28f) * Mth.PI) * side * 6.5f;
+            if (u < 0.22f) {
+                roll = Mth.sin((u / 0.22f) * Mth.PI) * side * 8.0f;
             } else if (u < 1.0f) {
-                float k = smoothstep(0.28f, 0.96f, u);
-                roll = Mth.lerp(k, side * 2.0f, targetRestRoll);
+                float k = DownedPoseMath.easeInGravity(0.22f, impactU, u, 1.95f);
+                roll = Mth.lerp(k, side * 3.0f, targetRestRoll) + slamWhip;
             } else {
-                roll = (targetRestRoll + Mth.sin(td * 0.65f) * 1.1f + side * st.getBleedProgress() * 3.0f)
+                roll = (targetRestRoll + Mth.sin(td * 0.65f) * 1.2f + slamSign * st.getBleedProgress() * 3.5f)
                         * st.getClientRescueRollScale(partialTick);
             }
 
             // Hand-over-hand pulse crawl shoulder roll!
             float crawlW = st.getClientCrawlWeight(partialTick);
             if (crawlW > 0.01f) {
-                float crawlRoll = Mth.sin(st.getClientCrawlPhase(partialTick)) * 6.8f;
+                float crawlRoll = Mth.sin(st.getClientCrawlPhase(partialTick)) * 7.2f;
                 roll = Mth.lerp(crawlW, roll, crawlRoll);
             }
 
@@ -666,18 +685,22 @@ public final class DownedClientController {
 
             if (u < 1.0f) {
                 if (style == FallStyle.BACK_SLUMP || style == FallStyle.WALL_SLUMP) {
-                    // Gunshot / wall hit: snaps upward slightly (-9 deg) on chest hit, then settles down (+9 deg) to see clutching hand & corridor!
-                    float snapUp = -Mth.sin(Mth.clamp(u / 0.26f, 0f, 1f) * Mth.PI) * 9.5f;
-                    float settleDown = smoothstep(0.24f, 0.96f, u) * 9.0f;
-                    return snapUp + settleDown;
+                    // Gunshot / wall hit: snaps upward (-12 deg), whips back on floor back-slam, settles at +8 deg!
+                    float impactU = (style == FallStyle.BACK_SLUMP) ? 0.55f : 0.58f;
+                    float snapUp = -Mth.sin(Mth.clamp(u / 0.20f, 0f, 1f) * Mth.PI) * 12.0f;
+                    float slamBackWhip = -DownedPoseMath.dampedImpactBounce(impactU, 0.20f, u) * 8.5f;
+                    float settleDown = smoothstep(0.22f, 0.90f, u) * 8.0f;
+                    return snapUp + slamBackWhip + settleDown;
                 } else {
-                    // Knee-collapse / Poison: pitches down onto knees (+18 deg), brief pause, settles at +7 deg
-                    float kneeDip = Mth.sin(Mth.clamp(u / 0.45f, 0f, 1f) * Mth.PI) * 16.0f;
-                    return kneeDip + smoothstep(0.40f, 1.0f, u) * 7.0f;
+                    // Forward topple / Poison: pitches smoothly forward with falling body (+15 deg), cheek-slams floor, settles at +7 deg!
+                    float impactU = (style == FallStyle.KNEE_COLLAPSE_SIDE) ? 0.56f : 0.60f;
+                    float toppleDip = Mth.sin(Mth.clamp(u / impactU, 0f, 1f) * Mth.PI) * 15.0f;
+                    float cheekSlam = DownedPoseMath.dampedImpactBounce(impactU, 0.19f, u) * 9.0f;
+                    return toppleDip + cheekSlam + smoothstep(0.30f, 0.90f, u) * 7.0f;
                 }
             }
 
-            float pitch = 8.0f + Mth.sin(td * 1.85f) * 0.9f - st.clientGaspBoost * 3.5f;
+            float pitch = 7.5f + Mth.sin(td * 1.85f) * 0.9f - st.clientGaspBoost * 3.5f;
 
             // Hand-over-hand crawl effort pitch bob
             float crawlW = st.getClientCrawlWeight(partialTick);
@@ -726,9 +749,17 @@ public final class DownedClientController {
     public static float computeFovMultiplier(LocalPlayer player) {
         PlayerDownedState st = player.getData(ModAttachments.PLAYER_DOWNED);
         if (st.isDowned()) {
+            float u = Mth.clamp((st.getDownedTicks() / 20.0f) / DownedPoseMath.FALL_DURATION_SEC, 0f, 1f);
+            float impactU = switch (st.getFallStyle()) {
+                case BACK_SLUMP -> 0.55f;
+                case KNEE_COLLAPSE_SIDE -> 0.56f;
+                case WALL_SLUMP -> 0.58f;
+                case POISON_CLUTCH -> 0.60f;
+            };
+            float slamPunch = DownedPoseMath.dampedImpactBounce(impactU, 0.20f, u) * 0.042f;
             float dragStretch = st.isBeingDragged() ? Mth.clamp(st.clientDragSpeed * 0.026f, 0f, 0.052f) : 0f;
             float crawlPulse = st.clientCrawlWeight * Math.abs(Mth.sin(st.clientCrawlPhase)) * 0.018f;
-            return 1.0f - currentHeartPulse * 0.013f + dragStretch - crawlPulse;
+            return 1.0f - currentHeartPulse * 0.013f - slamPunch + dragStretch - crawlPulse;
         }
         if (st.isActorInDragVisual()) {
             float crouch = st.clientActorDragCrouch;

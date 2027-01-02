@@ -107,8 +107,8 @@ public final class DownedWorldEffects {
             boolean isLocal1P = mc.player != null && player.getUUID().equals(mc.player.getUUID())
                     && mc.options.getCameraType().isFirstPerson();
 
-            // 1. Spawn expanding blood pool beneath landed torso at impact moment (tick 14)
-            if (!state.isHypothermia() && ticks >= 14 && !ACTIVE_POOLS.containsKey(uuid)) {
+            // 1. Spawn expanding blood pool beneath landed torso at floor-slam moment (tick 12)
+            if (!state.isHypothermia() && ticks >= 12 && !ACTIVE_POOLS.containsKey(uuid)) {
                 DownedPoseMath.WorldAnchors anchors = DownedPoseMath.computeVictimAnchors(player, 0.0f);
                 Vec3 torso = anchors.torsoMid();
                 BloodDecal pool = new BloodDecal(torso.x, player.getY(), torso.z,
@@ -118,20 +118,27 @@ public final class DownedWorldEffects {
                 LAST_TRAIL_POS.put(uuid, new Vec3(player.getX(), player.getY(), player.getZ()));
             }
 
-            // 2. Two-beat knee-drop (tick 7) & body-impact (ticks 13..36) carpet dust puffs
-            boolean kneeBeat = (state.getFallStyle() == PlayerDownedState.FallStyle.KNEE_COLLAPSE_SIDE
-                    || state.getFallStyle() == PlayerDownedState.FallStyle.POISON_CLUTCH) && ticks >= 6 && ticks <= 9;
-            if (kneeBeat || (ticks >= 13 && ticks <= 38)) {
-                int count = kneeBeat ? (isLocal1P ? 1 : 3) : ((ticks <= 20) ? (isLocal1P ? 2 : 5) : (isLocal1P ? 0 : 1));
+            // 2. Heavy whole-body floor-slam carpet dust burst under pelvis, torso, and head (ticks 11..30)!
+            boolean slamBeat = ticks >= 11 && ticks <= 30;
+            if (slamBeat) {
+                DownedPoseMath.WorldAnchors dustAnchors = DownedPoseMath.computeVictimAnchors(player, 0.0f);
+                int count = (ticks <= 16) ? (isLocal1P ? 3 : 7) : (isLocal1P ? 0 : 1);
                 for (int i = 0; i < count; i++) {
+                    Vec3 center = player.position();
+                    if (dustAnchors != null) {
+                        center = (i % 3 == 0) ? dustAnchors.pelvis()
+                                : (i % 3 == 1) ? dustAnchors.torsoMid()
+                                : dustAnchors.headCenter();
+                    }
                     double angle = rand.nextDouble() * Mth.TWO_PI;
-                    double rad = 0.22 + rand.nextDouble() * 0.52;
-                    double px = player.getX() + Math.cos(angle) * rad;
-                    double py = player.getY() + 0.06 + rand.nextDouble() * 0.14;
-                    double pz = player.getZ() + Math.sin(angle) * rad;
-                    double vx = Math.cos(angle) * (0.022 + rand.nextDouble() * 0.024);
-                    double vy = 0.014 + rand.nextDouble() * 0.018;
-                    double vz = Math.sin(angle) * (0.022 + rand.nextDouble() * 0.024);
+                    double rad = 0.16 + rand.nextDouble() * 0.46;
+                    double px = center.x + Math.cos(angle) * rad;
+                    double py = player.getY() + 0.04 + rand.nextDouble() * 0.12;
+                    double pz = center.z + Math.sin(angle) * rad;
+                    double speed = (slamBeat && ticks <= 15) ? (0.032 + rand.nextDouble() * 0.034) : (0.020 + rand.nextDouble() * 0.022);
+                    double vx = Math.cos(angle) * speed;
+                    double vy = 0.012 + rand.nextDouble() * 0.018;
+                    double vz = Math.sin(angle) * speed;
                     boolean isPuff = rand.nextInt(3) != 0;
                     level.addParticle(
                             isPuff ? ModParticles.DUST_PUFF.get() : ModParticles.DUST_MOTE.get(),

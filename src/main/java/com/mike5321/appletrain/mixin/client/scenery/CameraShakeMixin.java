@@ -52,6 +52,7 @@ public class CameraShakeMixin {
 
             if (downed.isDowned()) {
                 FallStyle style = downed.getFallStyle();
+                int side = downed.getFallSide();
                 float u = Mth.clamp(((downed.getDownedTicks() + partialTick) / 20.0f) / DownedPoseMath.FALL_DURATION_SEC, 0f, 1f);
                 float td = Math.max(0f, ((downed.getDownedTicks() + partialTick) / 20.0f) - DownedPoseMath.FALL_DURATION_SEC);
                 float targetEyeY;
@@ -59,43 +60,45 @@ public class CameraShakeMixin {
                 float lateralX = 0f;
 
                 if (style == FallStyle.WALL_SLUMP) {
-                    // Wall thud -> friction slide down wall into low seated slump (eyeY = 0.56m!)
-                    float wSlam = DownedPoseMath.smoothstep(0.0f, 0.26f, u);
-                    float wSlide = DownedPoseMath.smootherstep(0.22f, 0.86f, u);
-                    targetEyeY = Mth.lerp(wSlide, Mth.lerp(wSlam, 1.62f, 1.48f), 0.56f);
-                    float backWall = -Mth.clamp(downed.getWallBackDist() - 0.34f, 0.04f, 0.32f);
+                    // Wall slam -> accelerating slide into floor hip-impact -> heavy sideways floor slump (eyeY = 0.34m!)
+                    float wSlam = DownedPoseMath.smoothstep(0.0f, 0.22f, u);
+                    float wSlide = DownedPoseMath.easeInGravity(0.18f, 0.58f, u, 1.90f);
+                    float wSide = DownedPoseMath.smoothstep(0.48f, 0.92f, u);
+                    float hipBounce = DownedPoseMath.dampedImpactBounce(0.58f, 0.20f, u) * 0.048f;
+                    targetEyeY = Mth.lerp(wSide, Mth.lerp(wSlide, Mth.lerp(wSlam, 1.62f, 1.48f), 0.48f), 0.34f) + hipBounce;
+                    float backWall = -Mth.clamp(downed.getWallBackDist() - 0.32f, 0.05f, 0.34f);
                     forwardDist = Mth.lerp(wSlam, 0.0f, backWall);
+                    lateralX = side * 0.18f * wSide;
                 } else if (style == FallStyle.BACK_SLUMP) {
-                    // Gunshot recoil backward -> drop onto hip & elbow semi-supine (eyeY = 0.36m!)
-                    float wHit = DownedPoseMath.smoothstep(0.0f, 0.24f, u);
-                    float wDrop = (float) Math.pow(DownedPoseMath.smoothstep(0.18f, 0.82f, u), 1.45);
-                    float bounce = (u > 0.78f && u < 0.98f)
-                            ? Mth.sin(((u - 0.78f) / 0.20f) * Mth.PI) * (1f - (u - 0.78f) / 0.20f) * 0.06f : 0f;
-                    targetEyeY = Mth.lerp(wDrop, Mth.lerp(wHit, 1.62f, 1.44f), 0.36f) + bounce;
-                    forwardDist = Mth.lerp(wDrop, -0.08f * wHit, -0.22f);
-                    lateralX = downed.getFallSide() * 0.06f * wDrop;
+                    // Gunshot jolt -> accelerating backward crash flat onto back on carpet (eyeY = 0.21m!)
+                    float wHit = DownedPoseMath.smoothstep(0.0f, 0.17f, u);
+                    float wBackSlam = DownedPoseMath.easeInGravity(0.15f, 0.55f, u, 2.20f);
+                    float bounce = DownedPoseMath.dampedImpactBounce(0.55f, 0.22f, u) * 0.068f;
+                    targetEyeY = Mth.lerp(wBackSlam, Mth.lerp(wHit, 1.62f, 1.44f), 0.21f) + bounce;
+                    forwardDist = Mth.lerp(wBackSlam, -0.09f * wHit, -0.34f);
+                    lateralX = side * 0.11f * wBackSlam;
                 } else if (style == FallStyle.POISON_CLUTCH) {
-                    // Throat-clutch convulsion drop to knees (0.86m) -> side slump (0.24m)
-                    float wChoke = DownedPoseMath.smoothstep(0.0f, 0.38f, u);
-                    float wFall = (float) Math.pow(DownedPoseMath.smoothstep(0.42f, 0.98f, u), 1.35);
-                    float conv = (u < 0.55f) ? Mth.sin(u * 34f) * 0.035f * wChoke : 0f;
-                    targetEyeY = Mth.lerp(wFall, Mth.lerp(wChoke, 1.62f, 0.86f) + conv, 0.24f);
-                    forwardDist = Mth.lerp(wFall, 0.16f * wChoke, 0.54f);
-                    lateralX = downed.getFallSide() * 0.10f * wFall;
+                    // Standing choke stagger (1.42m) -> accelerating whole-body crash cheek-down onto carpet (0.185m at u=0.60!)
+                    float wChoke = DownedPoseMath.smoothstep(0.0f, 0.22f, u);
+                    float wFall = DownedPoseMath.easeInGravity(0.20f, 0.60f, u, 2.20f);
+                    float conv = (u < 0.48f) ? Mth.sin(u * 36f) * 0.032f * wChoke * (1.0f - wFall) : 0f;
+                    float bounce = DownedPoseMath.dampedImpactBounce(0.60f, 0.22f, u) * 0.058f;
+                    targetEyeY = Mth.lerp(wFall, Mth.lerp(wChoke, 1.62f, 1.42f) + conv, 0.185f) + bounce;
+                    forwardDist = Mth.lerp(wFall, 0.14f * wChoke, 0.60f);
+                    lateralX = side * 0.18f * wFall;
                 } else {
-                    // KNEE_COLLAPSE_SIDE: Two-beat drop! Standing -> Knees hit floor (0.80m pause!) -> Side roll (0.24m)
-                    float wKnees = DownedPoseMath.smoothstep(0.0f, 0.36f, u);
-                    float wSide = (float) Math.pow(DownedPoseMath.smoothstep(0.46f, 0.96f, u), 1.3);
-                    float bounce = (u > 0.82f && u < 0.99f)
-                            ? Mth.sin(((u - 0.82f) / 0.17f) * Mth.PI) * (1f - (u - 0.82f) / 0.17f) * 0.055f : 0f;
-                    targetEyeY = Mth.lerp(wSide, Mth.lerp(wKnees, 1.62f, 0.80f), 0.24f) + bounce;
-                    forwardDist = Mth.lerp(wSide, 0.18f * wKnees, 0.56f);
-                    lateralX = downed.getFallSide() * 0.12f * wSide;
+                    // KNEE_COLLAPSE_SIDE: Rear-hit stumble (1.50m) -> continuous gravity topple flat onto side/cheek (0.185m at u=0.56!)
+                    float wHit = DownedPoseMath.smoothstep(0.0f, 0.16f, u);
+                    float wTopple = DownedPoseMath.easeInGravity(0.08f, 0.56f, u, 2.15f);
+                    float bounce = DownedPoseMath.dampedImpactBounce(0.56f, 0.22f, u) * 0.062f;
+                    targetEyeY = Mth.lerp(wTopple, Mth.lerp(wHit, 1.62f, 1.50f), 0.185f) + bounce;
+                    forwardDist = Mth.lerp(wTopple, 0.14f * wHit, 0.62f);
+                    lateralX = side * 0.22f * wTopple;
                 }
 
                 // Post-landing breathing, pulse crawling surges, rescue compression pulses, & supine dragging!
-                if (u >= 0.85f) {
-                    float postW = DownedPoseMath.smoothstep(0.85f, 1.0f, u);
+                if (u >= 0.78f) {
+                    float postW = DownedPoseMath.smoothstep(0.78f, 0.98f, u);
                     float breath = Mth.sin(td * 1.85f) * 0.012f + downed.clientGaspBoost * 0.032f;
                     targetEyeY += breath * postW;
 
