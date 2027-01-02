@@ -220,6 +220,7 @@ public final class GameplayEventHandler {
         }
         BED_POISON_TASKS.clear();
         com.mike5321.appletrain.game.gift.PlayerGiftService.clearAll();
+        com.mike5321.appletrain.game.view.PlayerViewService.clearAll();
     }
 
     /**

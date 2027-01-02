@@ -6,6 +6,7 @@ import com.mike5321.appletrain.client.screen.PassengerScreen;
 import com.mike5321.appletrain.client.screen.PlayerCommissionScreen;
 import com.mike5321.appletrain.client.screen.PlayerInteractionScreen;
 import com.mike5321.appletrain.client.screen.PlayerTradeScreen;
+import com.mike5321.appletrain.client.screen.PlayerViewScreen;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mike5321.appletrain.util.AdventureUsable;
 import net.minecraft.client.Minecraft;
@@ -40,6 +41,9 @@ public class GameRendererOutlineMixin {
             return screen.blurRadius();
         }
         if (minecraft.screen instanceof PlayerCommissionScreen screen) {
+            return screen.blurRadius();
+        }
+        if (minecraft.screen instanceof PlayerViewScreen screen) {
             return screen.blurRadius();
         }
         return normal;

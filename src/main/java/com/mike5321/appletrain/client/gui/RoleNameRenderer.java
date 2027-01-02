@@ -39,9 +39,7 @@ public final class RoleNameRenderer {
     }
 
     public static boolean hasEnoughLight(Player player) {
-        BlockPos eyePos = BlockPos.containing(player.getEyePosition());
-        return player.level().getBrightness(LightLayer.BLOCK, eyePos) >= 3
-                || player.level().getBrightness(LightLayer.SKY, eyePos) >= 10;
+        return com.mike5321.appletrain.game.view.PlayerViewService.hasEnoughLight(player);
     }
 
     public static void renderHud(@NotNull Font font, @NotNull LocalPlayer player, @NotNull GuiGraphics guiGraphics, @NotNull DeltaTracker deltaTracker) {

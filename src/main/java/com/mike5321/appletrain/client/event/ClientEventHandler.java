@@ -19,6 +19,7 @@ import com.mike5321.appletrain.client.screen.PassengerScreen;
 import com.mike5321.appletrain.client.screen.PlayerCommissionScreen;
 import com.mike5321.appletrain.client.screen.PlayerInteractionScreen;
 import com.mike5321.appletrain.client.screen.PlayerTradeScreen;
+import com.mike5321.appletrain.client.screen.PlayerViewScreen;
 import com.mike5321.appletrain.client.screen.TitleMusicController;
 import com.mike5321.appletrain.client.screen.TrainJoin;
 import com.mike5321.appletrain.client.stamina.StaminaClientController;
@@ -129,6 +130,7 @@ public final class ClientEventHandler {
         NeoForge.EVENT_BUS.addListener(PlayerInteractionScreen::zoom);
         NeoForge.EVENT_BUS.addListener(PlayerTradeScreen::zoom);
         NeoForge.EVENT_BUS.addListener(PlayerCommissionScreen::zoom);
+        NeoForge.EVENT_BUS.addListener(PlayerViewScreen::zoom);
         NeoForge.EVENT_BUS.addListener(TrainJoin::onOpening);
         NeoForge.EVENT_BUS.addListener(TrainJoin::onRender);
         NeoForge.EVENT_BUS.addListener(TitleMusicController::onPlaySound);
@@ -177,6 +179,7 @@ public final class ClientEventHandler {
         Minecraft client = Minecraft.getInstance();
         if (client.screen instanceof PassengerScreen || client.screen instanceof PlayerInteractionScreen
                 || client.screen instanceof PlayerTradeScreen || client.screen instanceof PlayerCommissionScreen
+                || client.screen instanceof PlayerViewScreen
                 || client.options.hideGui || !ClientStateCache.isPlayerAliveAndInSurvival()) {
             return;
         }
@@ -197,6 +200,7 @@ public final class ClientEventHandler {
         }
         PlayerInteractionInput.renderHoldPreview(guiGraphics, deltaTracker);
         com.mike5321.appletrain.client.gift.ClientGiftState.renderHud(guiGraphics);
+        com.mike5321.appletrain.client.view.ClientViewState.renderHud(guiGraphics);
         TrainState trainState = ClientStateCache.getTrainState();
         LocalPlayer player = client.player;
         if (trainState == null || !trainState.hasHud() || player == null) {
@@ -497,6 +501,8 @@ public final class ClientEventHandler {
                     || event.getNewScreen() instanceof PassengerScreen
                     || event.getNewScreen() instanceof PlayerInteractionScreen
                     || event.getNewScreen() instanceof PlayerTradeScreen
+                    || event.getNewScreen() instanceof PlayerCommissionScreen
+                    || event.getNewScreen() instanceof PlayerViewScreen
                     || event.getNewScreen() instanceof LimitedInventoryScreen
                     || event.getNewScreen() instanceof AbstractContainerScreen<?>
                     || event.getNewScreen() instanceof NoteScreen) {

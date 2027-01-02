@@ -623,6 +623,66 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
                 if (!handovers.isEmpty()) commTag.put("handovers", handovers);
             }
             tag.put("commissions", commTag);
+            if (!concluded) {
+                var props = new ListTag();
+                for (var lot : ledger.lotsOf(c.id()).entrySet()) {
+                    int origin = lot.getKey();
+                    int count = lot.getValue();
+                    if (origin <= 0 || count <= 0) continue;
+                    var good = ledger.good(origin);
+                    if (good == null) continue;
+                    var p = new CompoundTag();
+                    p.putInt("source", origin);
+                    p.putString("name", good.name());
+                    p.putInt("model", good.model());
+                    p.putInt("count", count);
+                    p.putBoolean("ownProp", origin == c.id());
+                    Card originCard = ch.card(origin);
+                    p.putString("originRole", originCard.job() + " · " + originCard.name());
+                    var proofRules = ledger.proofRulesUsing(chapter, origin);
+                    if (!proofRules.isEmpty()) {
+                        List<String> titles = proofRules.stream().map(JourneyLedger.Rule::title).distinct().toList();
+                        p.putString("proofTitles", String.join(" / ", titles));
+                        var proofPeers = new ListTag();
+                        Set<String> seenPeers = new LinkedHashSet<>();
+                        for (var r : proofRules) {
+                            UUID actorUuid = uuidOf(r.actor());
+                            UUID peerUuid = r.peer() == 0 ? null : uuidOf(r.peer());
+                            if (actorUuid != null && !actorUuid.equals(owner)) seenPeers.add(actorUuid.toString());
+                            if (peerUuid != null && !peerUuid.equals(owner)) seenPeers.add(peerUuid.toString());
+                            for (var seat : seats.entrySet()) {
+                                if (!seat.getKey().equals(owner) && seat.getValue().card.scene() == ch.card(r.actor()).scene()) {
+                                    seenPeers.add(seat.getKey().toString());
+                                }
+                            }
+                        }
+                        seenPeers.forEach(u -> proofPeers.add(net.minecraft.nbt.StringTag.valueOf(u)));
+                        if (!proofPeers.isEmpty()) p.put("proofPeers", proofPeers);
+                    }
+                    var sameScenePeers = new ListTag();
+                    for (var seat : seats.entrySet()) {
+                        if (!seat.getKey().equals(owner) && seat.getValue().card.scene() == c.scene()) {
+                            sameScenePeers.add(net.minecraft.nbt.StringTag.valueOf(seat.getKey().toString()));
+                        }
+                    }
+                    if (!sameScenePeers.isEmpty()) p.put("sameScenePeers", sameScenePeers);
+                    p.putString("sceneTitle", ch.scenes().get(c.scene() - 1));
+                    props.add(p);
+                }
+                if (!props.isEmpty()) tag.put("presentableProps", props);
+            }
+        }
+        if (!concluded) {
+            var cardPreview = new CompoundTag();
+            cardPreview.putInt("room", c.room());
+            cardPreview.putString("job", c.job());
+            cardPreview.putString("name", c.name());
+            cardPreview.putString("player", e.player);
+            cardPreview.putString("action", c.action());
+            cardPreview.putString("actionDesc", BOOK.actions().getOrDefault(c.action(), ""));
+            cardPreview.putString("opening", c.opening());
+            cardPreview.putString("tripLine", ch.code() + " · " + ch.title() + "（" + ch.date() + " · " + ch.route() + "）");
+            tag.put("cardPreview", cardPreview);
         }
         Entry friend = contact(e);
         tag.putString("friend", friend == null ? "另找一位乘客" : describe(friend));
@@ -1534,6 +1594,147 @@ public final class JourneyState implements INBTSerializable<CompoundTag> {
                     net.minecraft.sounds.SoundEvents.ITEM_PICKUP, net.minecraft.sounds.SoundSource.PLAYERS, 0.55f, 1.15f);
         }
         return new GiftOutcome(true, wasPreview ? "已送交「" + title + "」，等候对方签收。" : "已办妥「" + title + "」。");
+    }
+
+    public record PresentedDocument(
+            String categoryTag,
+            String title,
+            String subtitle,
+            List<String> lines,
+            String verificationLine,
+            net.minecraft.world.item.ItemStack icon
+    ) {}
+
+    /** Returns the public occupation nameplate ("职业 · 角色名") if the player is an active Baiyu participant. */
+    public String publicBadge(ServerPlayer target) {
+        if (target == null || concluded) return "";
+        GameState game = target.level().getData(ModAttachments.GAME_STATE);
+        if (!game.isRunning() || game.getGameMode() != ModGameModes.BAIYU) return "";
+        Entry entry = seats.get(target.getUUID());
+        return entry == null ? "" : entry.card.job() + " · " + entry.card.name();
+    }
+
+    /** Builds the public passenger calling card for face-to-face presentation (never exposes private goals or relations). */
+    public PresentedDocument buildCardPresentation(ServerPlayer presenter) {
+        if (!active(presenter)) return null;
+        Entry entry = seats.get(presenter.getUUID());
+        if (entry == null) return null;
+        Card c = entry.card;
+        Chapter ch = book();
+        String title = c.job() + " · " + c.name() + " 的名片";
+        String subtitle = c.room() + " 号房  ·  #" + c.action() + "  ·  旅客 " + entry.player;
+        List<String> lines = List.of(
+                "车次：" + ch.code() + " · " + ch.title() + "（" + ch.date() + " · " + ch.route() + "）",
+                "公开身份：" + c.room() + " 号房 · " + c.job() + " " + c.name(),
+                "协作专长：#" + c.action() + " — " + BOOK.actions().getOrDefault(c.action(), ""),
+                "当面自述：“" + c.opening() + "”"
+        );
+        return new PresentedDocument(
+                "乘客名片",
+                title,
+                subtitle,
+                lines,
+                "✓ 本趟列车旅客名册核验 · 仅当面展示",
+                net.minecraft.world.item.ItemStack.EMPTY
+        );
+    }
+
+    /** Checks whether a story prop stack in inventory is still genuinely backed by the current trip ledger. */
+    public boolean isValidStoryPropFor(ServerPlayer presenter, net.minecraft.world.item.ItemStack stack) {
+        if (ledger == null || !active(presenter) || stack == null || stack.isEmpty()
+                || !stack.is(com.mike5321.appletrain.registry.ModItems.STORY_PROP.get())) {
+            return false;
+        }
+        Entry actorEntry = seats.get(presenter.getUUID());
+        if (actorEntry == null) return false;
+        var custom = stack.get(net.minecraft.core.component.DataComponents.CUSTOM_DATA);
+        if (custom == null) return false;
+        CompoundTag tag = custom.copyTag();
+        if (!tag.hasUUID("trip") || !ledger.tripId().equals(tag.getUUID("trip"))) return false;
+        int ownerId = actorEntry.card.id();
+        int source = tag.getInt("source");
+        return tag.getInt("owner") == ownerId
+                && tag.getInt("generation") == ledger.generation(ownerId)
+                && source >= 1 && source <= 40
+                && ledger.holds(ownerId, source, 1);
+    }
+
+    /**
+     * Verifies a story prop against the authoritative server ledger and builds a face-to-face
+     * presentation view without transferring ownership or exposing private ledger tokens.
+     */
+    public PresentedDocument verifyAndBuildPropPresentation(ServerPlayer presenter, ServerPlayer audience,
+                                                            net.minecraft.world.item.ItemStack stack) {
+        if (!isValidStoryPropFor(presenter, stack)) {
+            return null;
+        }
+        Entry actorEntry = seats.get(presenter.getUUID());
+        Entry audienceEntry = audience == null ? null : seats.get(audience.getUUID());
+        Card actorCard = actorEntry.card;
+        CompoundTag tag = stack.get(net.minecraft.core.component.DataComponents.CUSTOM_DATA).copyTag();
+        int source = tag.getInt("source");
+        int count = ledger.lotCount(actorCard.id(), source);
+        var good = ledger.good(source);
+        if (good == null || count <= 0) return null;
+
+        Chapter ch = book();
+        Card originCard = ch.card(source);
+        var proofRules = ledger.proofRulesUsing(chapter, source);
+        List<String> relevantProofTitles = new ArrayList<>();
+        for (var r : proofRules) {
+            boolean matchesSceneOrPeer = audienceEntry == null
+                    || audienceEntry.card.scene() == ch.card(r.actor()).scene()
+                    || audienceEntry.card.id() == r.actor()
+                    || audienceEntry.card.id() == r.peer();
+            if (matchesSceneOrPeer && !relevantProofTitles.contains(r.title())) {
+                relevantProofTitles.add(r.title());
+            }
+        }
+        if (relevantProofTitles.isEmpty() && !proofRules.isEmpty()) {
+            for (var r : proofRules) {
+                if (!relevantProofTitles.contains(r.title())) {
+                    relevantProofTitles.add(r.title());
+                }
+            }
+        }
+
+        boolean sameCase = audienceEntry != null && audienceEntry.card.scene() == actorCard.scene();
+        String categoryTag = !relevantProofTitles.isEmpty() ? "剧情证明物"
+                : source != actorCard.id() ? "流转凭证"
+                : sameCase ? "同案证物"
+                : "职业道具";
+        String title = count > 1 ? good.name() + " ×" + count : good.name();
+        String subtitle = "持有人：" + actorCard.job() + " " + actorCard.name() + "（" + actorEntry.player + "）";
+
+        List<String> lines = new ArrayList<>(4);
+        lines.add("核验物件：「" + good.name() + "」×" + count);
+        if (source == actorCard.id()) {
+            lines.add("持有登记：" + actorCard.job() + " · " + actorCard.name() + " 本人随身物件");
+        } else {
+            lines.add("流转登记：原属 " + originCard.job() + " · " + originCard.name() + "，现由 " + actorCard.job() + " 合法持有");
+        }
+        if (!relevantProofTitles.isEmpty()) {
+            lines.add("凭据效力：✓ 可作为「" + String.join(" / ", relevantProofTitles) + "」在场持有证明");
+        } else if (sameCase) {
+            lines.add("同案关联：✓ 与《" + ch.scenes().get(actorCard.scene() - 1) + "》相关的在场实物");
+        }
+        lines.add("所有权说明：仅当面展示核验，不发生交割，物件仍留存于持有人行囊。");
+
+        var icon = new net.minecraft.world.item.ItemStack(com.mike5321.appletrain.registry.ModItems.STORY_PROP.get(),
+                Math.min(count, 64));
+        icon.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME,
+                Component.literal(good.name()).withColor(0xF5CC84));
+        icon.set(net.minecraft.core.component.DataComponents.CUSTOM_MODEL_DATA,
+                new net.minecraft.world.item.component.CustomModelData(good.model()));
+
+        return new PresentedDocument(
+                categoryTag,
+                title,
+                subtitle,
+                List.copyOf(lines),
+                "✓ 白榆账本在场核验真品 · 离开 5 格或遮挡视线立即收回",
+                icon
+        );
     }
 
     private boolean needsWitness(Entry e) {

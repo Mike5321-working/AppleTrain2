@@ -166,6 +166,7 @@ public final class GameFunctions {
 
     public static void stopGame(@NotNull ServerLevel level) {
         com.mike5321.appletrain.game.gift.PlayerGiftService.reset(level);
+        com.mike5321.appletrain.game.view.PlayerViewService.reset(level);
         GameState game = level.getData(ModAttachments.GAME_STATE);
         if (game.getGameStatus() == GameState.GameStatus.ACTIVE) {
             game.setGameStatus(GameState.GameStatus.STOPPING);
@@ -204,6 +205,7 @@ public final class GameFunctions {
         serverLevel.getData(ModAttachments.TELEPHONES).reset();
         serverLevel.getData(ModAttachments.TRUNKS).reset();
         com.mike5321.appletrain.game.gift.PlayerGiftService.reset(serverLevel);
+        com.mike5321.appletrain.game.view.PlayerViewService.reset(serverLevel);
         GameLifecycleEvent.fireStart(gameState.getGameMode());
         baseInitialize(serverLevel, gameState, readyPlayers);
         gameState.getGameMode().initializeGame(serverLevel, gameState, readyPlayers);

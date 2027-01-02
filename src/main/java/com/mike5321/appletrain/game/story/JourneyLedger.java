@@ -333,6 +333,30 @@ final class JourneyLedger {
         return bills.values().stream().filter(b -> now >= b.expires).distinct().toList();
     }
     void close() { bills.clear(); }
+    UUID tripId() { return trip; }
+    int generation(int id) {
+        Account a = accounts.get(id);
+        return a == null ? -1 : a.generation;
+    }
+    int lotCount(int id, int origin) {
+        Account a = accounts.get(id);
+        return a == null ? 0 : a.lots.getOrDefault(origin, 0);
+    }
+    Map<Integer, Integer> lotsOf(int id) {
+        Account a = accounts.get(id);
+        return a == null ? Map.of() : Collections.unmodifiableMap(a.lots);
+    }
+    List<Rule> proofRulesUsing(int chapterIndex, int propOrigin) {
+        if (propOrigin <= 0) return List.of();
+        List<Rule> matches = new ArrayList<>();
+        CATALOG.rules.forEach((key, r) -> {
+            int chIdx = key.equals("print") ? 0 : key.charAt(0) - 'A';
+            if (chIdx == chapterIndex && r.proof == propOrigin) {
+                matches.add(r);
+            }
+        });
+        return matches;
+    }
     String goodName(int origin) { return origin == 0 ? "" : good(origin).name; }
     int coins(int id) { return accounts.get(id).coins; }
     boolean holds(int id, int origin, int count) {

@@ -4,9 +4,11 @@ import com.mike5321.appletrain.client.gift.ClientGiftState;
 import com.mike5321.appletrain.client.gui.RoleNameRenderer;
 import com.mike5321.appletrain.client.gui.StoryPanel;
 import com.mike5321.appletrain.client.state.ClientStateCache;
+import com.mike5321.appletrain.client.view.ClientViewState;
 import com.mike5321.appletrain.game.gift.PlayerGiftService;
 import com.mike5321.appletrain.network.GiftActionC2SPayload;
 import com.mike5321.appletrain.network.GiftOfferView;
+import com.mike5321.appletrain.network.PresentationView;
 import com.mike5321.appletrain.registry.ModItems;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.player.PlayerDownedState;
@@ -37,7 +39,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
-public final class PlayerInteractionScreen extends Screen {
+public final class PlayerInteractionScreen extends Screen implements ClientViewState.Listener {
     private static final String PREFIX = "appletrain.gui.interaction.";
     private static final Component HEADER_TITLE = Component.translatable(PREFIX + "header");
     private static final Component GIFT_HEADER = Component.translatable(PREFIX + "gift");
@@ -84,6 +86,8 @@ public final class PlayerInteractionScreen extends Screen {
     private int lastMouseY = Integer.MIN_VALUE;
     private CompoundTag trackedStory = ClientStateCache.story;
     private long trackedGiftRevision = -1;
+    private long trackedViewRevision = -1;
+    private boolean trackedLit;
     private int trackedInventoryHash;
     private long trackedSecond = -1;
 
@@ -113,6 +117,9 @@ public final class PlayerInteractionScreen extends Screen {
             if (ClientGiftState.incomingFrom(target.getUUID()) != null) {
                 return RootSlot.GIFT.ordinal();
             }
+            if (ClientViewState.incomingFrom(target.getUUID()) != null) {
+                return RootSlot.VIEW.ordinal();
+            }
             if (PlayerCommissionScreen.hasUrgentForTarget(card, targetUuid)) {
                 return RootSlot.COMMISSION.ordinal();
             }
@@ -120,6 +127,12 @@ public final class PlayerInteractionScreen extends Screen {
                 return RootSlot.TRADE.ordinal();
             }
             return RootSlot.GIFT.ordinal();
+        }
+        if (ClientGiftState.incomingFrom(target.getUUID()) != null) {
+            return RootSlot.GIFT.ordinal();
+        }
+        if (ClientViewState.incomingFrom(target.getUUID()) != null) {
+            return RootSlot.VIEW.ordinal();
         }
         return RootSlot.GIFT.ordinal();
     }
@@ -168,6 +181,14 @@ public final class PlayerInteractionScreen extends Screen {
     }
 
     public void onGiftStateUpdated(String feedback) {
+        rebuildEntries(true);
+        if (feedback != null && !feedback.isBlank()) {
+            motion.showFeedback(Util.getMillis(), Component.literal(feedback));
+        }
+    }
+
+    @Override
+    public void onViewStateUpdated(String feedback) {
         rebuildEntries(true);
         if (feedback != null && !feedback.isBlank()) {
             motion.showFeedback(Util.getMillis(), Component.literal(feedback));
@@ -223,8 +244,11 @@ public final class PlayerInteractionScreen extends Screen {
         }
         long second = minecraft.level != null ? minecraft.level.getGameTime() / 20L : -1L;
         int invHash = computeInventoryHash(player);
+        boolean litNow = RoleNameRenderer.hasEnoughLight(player);
         boolean stateChanged = trackedStory != ClientStateCache.story
                 || trackedGiftRevision != ClientGiftState.revision()
+                || trackedViewRevision != ClientViewState.revision()
+                || trackedLit != litNow
                 || trackedInventoryHash != invHash
                 || (hasActiveTimer() && trackedSecond != second);
         if (stateChanged) {
@@ -427,6 +451,8 @@ public final class PlayerInteractionScreen extends Screen {
         Player local = ClientStateCache.getLocalPlayer();
         trackedStory = ClientStateCache.story;
         trackedGiftRevision = ClientGiftState.revision();
+        trackedViewRevision = ClientViewState.revision();
+        trackedLit = local != null && RoleNameRenderer.hasEnoughLight(local);
         trackedInventoryHash = local != null ? computeInventoryHash(local) : 0;
 
         entries = page == Page.GIFT ? buildGiftEntries(local) : buildRootEntries(local);
@@ -526,18 +552,66 @@ public final class PlayerInteractionScreen extends Screen {
                 this::openCommissionScreen
         ));
         Component viewLabel = Component.translatable(PREFIX + "view");
+        String viewTag = resolveRootViewTag(card, targetUuid);
         list.add(new MenuEntry(
                 "root.view",
                 viewLabel,
-                null,
+                viewTag,
                 viewLabel,
-                Component.translatable(PREFIX + "view.desc"),
+                resolveRootViewDescription(local, card, targetUuid),
                 null,
-                false,
+                viewTag != null,
                 true,
-                () -> motion.showFeedback(Util.getMillis(), Component.translatable(PREFIX + "unavailable", viewLabel))
+                this::openViewScreen
         ));
         return list;
+    }
+
+    private void openViewScreen() {
+        if (minecraft == null || motion.closing()) return;
+        minecraft.setScreen(new PlayerViewScreen(target));
+    }
+
+    private @Nullable String resolveRootViewTag(@Nullable CompoundTag card, String targetUuid) {
+        if (ClientViewState.incomingFrom(target.getUUID()) != null) {
+            return "正出示";
+        }
+        if (ClientViewState.outgoingTo(target.getUUID()) != null) {
+            return "展示中";
+        }
+        if (PlayerViewScreen.hasProofForTarget(card, targetUuid)) {
+            return "可核验";
+        }
+        return null;
+    }
+
+    private Component resolveRootViewDescription(@Nullable Player local, @Nullable CompoundTag card, String targetUuid) {
+        boolean lit = local != null && RoleNameRenderer.hasEnoughLight(local);
+        PresentationView incoming = ClientViewState.incomingFrom(target.getUUID());
+        if (incoming != null) {
+            if (!lit) {
+                return Component.literal("对方正在向你出示物件，但当前光线昏暗。移步亮处后进入即可阅览全文。");
+            }
+            return Component.literal("对方正向你当面出示「" + incoming.title() + "」（" + incoming.categoryTag()
+                    + "）。进入即可检视内容或回示证明物。");
+        }
+        PresentationView outgoing = ClientViewState.outgoingTo(target.getUUID());
+        if (outgoing != null) {
+            return Component.literal("正在向对方当面展示「" + outgoing.title()
+                    + "」（离开 5 格或遮挡视线立即收回）。进入可收回、切换展示或检视对方。");
+        }
+        if (!lit) {
+            return Component.literal("当前周围光线昏暗，对方名牌、手持物与外显神态将被遮蔽；仍可进入向对方出示名片、信件、便条或证明物。");
+        }
+        int presentable = PlayerViewScreen.countPresentableItems(local, card);
+        if (PlayerViewScreen.hasProofForTarget(card, targetUuid)) {
+            return Component.literal("你持有可在场核验的剧情证明物，可面对面出示（不交出所有权），并检视对方公开名牌、手持物与生理状态。");
+        }
+        if (presentable > 1) {
+            return Component.literal("检视对方公开职业名牌、手持物与外显生理状态，或从 " + presentable
+                    + " 项名片、信笺与剧情物件中选一项当面出示。");
+        }
+        return Component.translatable(PREFIX + "view.desc");
     }
 
     private void openTradeScreen(PlayerTradeScreen.Mode mode) {

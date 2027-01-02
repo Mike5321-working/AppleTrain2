@@ -91,6 +91,7 @@ public final class PassengerScreen extends Screen implements MenuAccess<Inventor
         Minecraft mc = Minecraft.getInstance();
         if (mc.screen instanceof PassengerScreen || mc.screen instanceof PlayerInteractionScreen
                 || mc.screen instanceof PlayerTradeScreen || mc.screen instanceof PlayerCommissionScreen
+                || mc.screen instanceof PlayerViewScreen
                 || mc.options.hideGui || mc.player == null) return;
         var inv = mc.player.getInventory();
         int start = (g.guiWidth() - 20 * PassengerInventory.SIZE) / 2;
