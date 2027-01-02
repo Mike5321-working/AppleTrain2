@@ -7,9 +7,13 @@ import com.mike5321.appletrain.game.GameFunctions;
 import com.mike5321.appletrain.game.PlayerStaminaAccess;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.player.PlayerDownedState;
+import com.mike5321.appletrain.state.sync.PlayerStateKind;
+import com.mike5321.appletrain.state.sync.StateSyncManager;
 import com.mike5321.appletrain.state.world.GameState;
 import com.mike5321.appletrain.train.TrainService;
+import com.mike5321.appletrain.train.Workshop;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.EntityDimensions;
 import net.minecraft.world.entity.EntityType;
@@ -36,6 +40,21 @@ public abstract class PlayerMixin extends LivingEntity implements PlayerStaminaA
     @Unique
     private boolean appletrain$sprintExhausted = false;
 
+    @Unique
+    private int appletrain$syncedMaxSprintTicks = 0;
+
+    @Unique
+    private boolean appletrain$prevServerSprinting = false;
+
+    @Unique
+    private boolean appletrain$prevServerPantZone = false;
+
+    @Unique
+    private boolean appletrain$prevServerPenaltyZone = false;
+
+    @Unique
+    private boolean appletrain$prevServerExhausted = false;
+
     protected PlayerMixin(EntityType<? extends LivingEntity> entityType, Level level) {
         super(entityType, level);
     }
@@ -50,9 +69,13 @@ public abstract class PlayerMixin extends LivingEntity implements PlayerStaminaA
         Player self = (Player) (Object) this;
         GameState gameState = this.level().getData(ModAttachments.GAME_STATE);
         Role role = gameState.getRole(self);
-        return (role != null && role.getMaxSprintTime() > 0)
-                ? role.getMaxSprintTime()
-                : GameConstants.MAX_SPRINT_TICKS;
+        if (role != null && role.getMaxSprintTime() > 0) {
+            return role.getMaxSprintTime();
+        }
+        if (this.level().isClientSide && this.appletrain$syncedMaxSprintTicks > 0) {
+            return this.appletrain$syncedMaxSprintTicks;
+        }
+        return GameConstants.MAX_SPRINT_TICKS;
     }
 
     @Override
@@ -85,9 +108,49 @@ public abstract class PlayerMixin extends LivingEntity implements PlayerStaminaA
     }
 
     @Override
+    public void appletrain$applySyncedStamina(float ticks, int maxTicks, boolean exhausted) {
+        if (maxTicks > 0) {
+            this.appletrain$syncedMaxSprintTicks = maxTicks;
+        }
+        int max = this.appletrain$getMaxStaminaTicks();
+        this.appletrain$sprintingTicks = Mth.clamp(ticks, 0.0f, max);
+        this.appletrain$sprintExhausted = exhausted || this.appletrain$sprintingTicks <= 0.0f;
+        if (this.appletrain$sprintExhausted && this.isSprinting()) {
+            super.setSprinting(false);
+        }
+    }
+
+    @Override
     public void appletrain$resetStamina() {
-        this.appletrain$sprintingTicks = GameConstants.MAX_SPRINT_TICKS;
+        this.appletrain$syncedMaxSprintTicks = 0;
+        int max = this.appletrain$getMaxStaminaTicks();
+        boolean changed = Math.abs(this.appletrain$sprintingTicks - max) > 0.01f || this.appletrain$sprintExhausted;
+        this.appletrain$sprintingTicks = max;
         this.appletrain$sprintExhausted = false;
+        this.appletrain$prevServerSprinting = false;
+        this.appletrain$prevServerPantZone = false;
+        this.appletrain$prevServerPenaltyZone = false;
+        this.appletrain$prevServerExhausted = false;
+        if (changed && (Object) this instanceof ServerPlayer serverPlayer && serverPlayer.connection != null) {
+            StateSyncManager.syncPlayerState(serverPlayer, PlayerStateKind.PLAYER_VARS);
+        }
+    }
+
+    @Unique
+    private boolean appletrain$isGameplayRelaxed(Player self) {
+        if (this.level().isClientSide && !self.isLocalPlayer()) {
+            // Remote passengers' roles are stripped on viewers' clients during active rounds,
+            // so TrainService.relaxed(self) would falsely report true on modular trains.
+            if (Workshop.is(this.level())) {
+                return true;
+            }
+            if (!this.level().getData(ModAttachments.TRAIN_STATE).modular()) {
+                return false;
+            }
+            return !this.level().getData(ModAttachments.GAME_STATE).isRunning()
+                    || !this.level().getData(ModAttachments.MAP_VARIABLES).getPlayArea().contains(self.position());
+        }
+        return TrainService.relaxed(self);
     }
 
     @Unique
@@ -95,7 +158,7 @@ public abstract class PlayerMixin extends LivingEntity implements PlayerStaminaA
         GameState gameState = this.level().getData(ModAttachments.GAME_STATE);
         return GameFunctions.isPlayerAliveAndSurvival(self)
                 && gameState.isRunning()
-                && !TrainService.relaxed(self);
+                && !this.appletrain$isGameplayRelaxed(self);
     }
 
     @Unique
@@ -158,7 +221,7 @@ public abstract class PlayerMixin extends LivingEntity implements PlayerStaminaA
         if (downed.isWeak()) {
             return 0.052f;
         }
-        if (GameFunctions.isPlayerAliveAndSurvival(self) && !TrainService.relaxed(self)) {
+        if (GameFunctions.isPlayerAliveAndSurvival(self) && !this.appletrain$isGameplayRelaxed(self)) {
             float baseSpeed = this.isSprinting() ? GameConstants.BASE_SPRINT_SPEED : GameConstants.BASE_WALK_SPEED;
             if (self.level().getData(ModAttachments.GAME_STATE).isRunning()) {
                 int maxSprint = this.appletrain$getMaxStaminaTicks();
@@ -200,9 +263,29 @@ public abstract class PlayerMixin extends LivingEntity implements PlayerStaminaA
                     this.appletrain$sprintExhausted = false;
                 }
             }
+            if (self instanceof ServerPlayer serverPlayer && serverPlayer.connection != null) {
+                boolean sprintingNow = this.isSprinting() && !this.appletrain$sprintExhausted;
+                boolean inPenalty = this.appletrain$isInExhaustionPenaltyZone();
+                boolean inPant = this.appletrain$getStaminaRatio() < GameConstants.SPRINT_PANT_THRESHOLD_RATIO;
+                boolean exhausted = this.appletrain$sprintExhausted;
+                if (exhausted != this.appletrain$prevServerExhausted
+                        || inPenalty != this.appletrain$prevServerPenaltyZone
+                        || inPant != this.appletrain$prevServerPantZone
+                        || (this.appletrain$prevServerSprinting && !sprintingNow)) {
+                    StateSyncManager.syncPlayerState(serverPlayer, PlayerStateKind.PLAYER_VARS);
+                }
+                this.appletrain$prevServerSprinting = sprintingNow;
+                this.appletrain$prevServerPantZone = inPant;
+                this.appletrain$prevServerPenaltyZone = inPenalty;
+                this.appletrain$prevServerExhausted = exhausted;
+            }
         } else {
             this.appletrain$sprintExhausted = false;
             this.appletrain$sprintingTicks = Math.min(this.appletrain$sprintingTicks + 1.0f, GameConstants.MAX_SPRINT_TICKS);
+            this.appletrain$prevServerSprinting = false;
+            this.appletrain$prevServerPantZone = false;
+            this.appletrain$prevServerPenaltyZone = false;
+            this.appletrain$prevServerExhausted = false;
         }
     }
 

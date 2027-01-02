@@ -72,12 +72,18 @@ public final class StateSyncManager {
             return;
         }
 
-        CompoundTag tag = serializePlayerStateForSync(serverPlayer, kind, true);
-        SyncPlayerStatePayload payload = new SyncPlayerStatePayload(serverPlayer.getId(), kind, tag);
-        if (kind.isPrivateOnly()) {
-            PacketDistributor.sendToPlayer(serverPlayer, payload);
-        } else {
-            PacketDistributor.sendToPlayersTrackingEntityAndSelf(serverPlayer, payload);
+        CompoundTag selfTag = serializePlayerStateForSync(serverPlayer, kind, true);
+        PacketDistributor.sendToPlayer(serverPlayer, new SyncPlayerStatePayload(serverPlayer.getId(), kind, selfTag));
+        if (!kind.isPrivateOnly()) {
+            CompoundTag publicTag = serializePlayerStateForSync(serverPlayer, kind, false);
+            SyncPlayerStatePayload publicPayload = new SyncPlayerStatePayload(serverPlayer.getId(), kind, publicTag);
+            int rangeBlocks = Math.max(64, (serverPlayer.server.getPlayerList().getViewDistance() + 1) * 16);
+            double maxDistSq = (double) rangeBlocks * (double) rangeBlocks;
+            for (ServerPlayer viewer : serverPlayer.serverLevel().players()) {
+                if (viewer != serverPlayer && viewer.distanceToSqr(serverPlayer) <= maxDistSq) {
+                    PacketDistributor.sendToPlayer(viewer, publicPayload);
+                }
+            }
         }
     }
 
@@ -149,7 +155,7 @@ public final class StateSyncManager {
         return switch (kind) {
             case POISON -> player.getData(ModAttachments.PLAYER_POISON).writeSyncTag();
             case NOTE -> player.getData(ModAttachments.PLAYER_NOTE).serializeNBT(provider);
-            case PLAYER_VARS -> player.getData(ModAttachments.PLAYER_VARS).serializeNBT(provider);
+            case PLAYER_VARS -> player.getData(ModAttachments.PLAYER_VARS).writeSyncTag();
             case STORY -> includePrivate ? player.level().getData(ModAttachments.JOURNEY).liveView(player) : new CompoundTag();
             case DOWNED -> player.getData(ModAttachments.PLAYER_DOWNED).writeSyncTag();
         };

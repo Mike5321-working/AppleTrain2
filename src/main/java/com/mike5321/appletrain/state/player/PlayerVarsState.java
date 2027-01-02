@@ -96,11 +96,21 @@ public class PlayerVarsState implements INBTSerializable<CompoundTag> {
         }
     }
 
-    @Override
-    public @NotNull CompoundTag serializeNBT(HolderLookup.@NotNull Provider provider) {
+    public @NotNull CompoundTag writeSyncTag() {
         CompoundTag tag = new CompoundTag();
         tag.putFloat("Cold", cold);
         tag.putBoolean("Warming", warming);
+        if (player instanceof com.mike5321.appletrain.game.PlayerStaminaAccess stamina) {
+            tag.putFloat("StaminaTicks", stamina.appletrain$getStaminaTicks());
+            tag.putInt("MaxStaminaTicks", stamina.appletrain$getMaxStaminaTicks());
+            tag.putBoolean("SprintExhausted", stamina.appletrain$isSprintExhausted());
+        }
+        return tag;
+    }
+
+    @Override
+    public @NotNull CompoundTag serializeNBT(HolderLookup.@NotNull Provider provider) {
+        CompoundTag tag = writeSyncTag();
         tag.putInt("FreezingTicks", freezingTicks);
         return tag;
     }
@@ -111,5 +121,16 @@ public class PlayerVarsState implements INBTSerializable<CompoundTag> {
         warming = tag.getBoolean("Warming");
         freezingTicks = cold == ColdExposure.MAX && !warming
                 ? Math.clamp(tag.getInt("FreezingTicks"), 0, ColdExposure.DAMAGE_INTERVAL_TICKS - 1) : 0;
+        if (player.level() != null
+                && player.level().isClientSide
+                && tag.contains("StaminaTicks")
+                && player instanceof com.mike5321.appletrain.game.PlayerStaminaAccess stamina) {
+            int syncedMax = tag.contains("MaxStaminaTicks") ? tag.getInt("MaxStaminaTicks") : 0;
+            stamina.appletrain$applySyncedStamina(
+                    tag.getFloat("StaminaTicks"),
+                    syncedMax,
+                    tag.getBoolean("SprintExhausted")
+            );
+        }
     }
 }

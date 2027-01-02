@@ -17,5 +17,9 @@ public interface PlayerStaminaAccess {
 
     void appletrain$setStaminaTicks(float ticks);
 
+    default void appletrain$applySyncedStamina(float ticks, int maxTicks, boolean exhausted) {
+        this.appletrain$setStaminaTicks(ticks);
+    }
+
     void appletrain$resetStamina();
 }

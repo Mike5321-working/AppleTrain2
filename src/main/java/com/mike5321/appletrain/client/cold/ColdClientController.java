@@ -3,26 +3,72 @@ package com.mike5321.appletrain.client.cold;
 import com.mike5321.appletrain.client.downed.DownedPoseMath;
 import com.mike5321.appletrain.config.ClientConfig;
 import com.mike5321.appletrain.game.ColdExposure;
+import com.mike5321.appletrain.registry.ModSounds;
 import com.mike5321.appletrain.state.ModAttachments;
 import com.mike5321.appletrain.state.player.PlayerDownedState;
 import com.mike5321.appletrain.state.world.GameState;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.player.Player;
 import org.joml.Vector3f;
 
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.Map;
+import java.util.UUID;
+
 /**
  * Client-side animation & physiological feedback controller for cold exposure:
  * <ul>
- *   <li>Stateful first-person hand-rubbing animation that blends smoothly and is never interrupted by walking or sprinting</li>
+ *   <li>Stateful first-person & third-person hand-rubbing animation that blends smoothly and is never interrupted by walking or sprinting</li>
  *   <li>Progressive continuous cold trembling (tremor) that intensifies from frost through severe cold and active freezing</li>
  *   <li>Periodic involuntary chill shudders (spasms) that rack hands, camera, frost vignette, and 3P body pose</li>
+ *   <li>Spatialized third-person teeth-chattering audio ({@code COLD_CHILL}) for nearby cold remote passengers</li>
  * </ul>
  */
 public final class ColdClientController {
     private static final int RUB_DURATION_TICKS = 46;
+    private static final double SPATIAL_CHILL_RANGE_SQ = 15.0 * 15.0;
+
+    private static final class RemoteColdTrack {
+        float prevTremorIntensity;
+        float tremorIntensity;
+        float freezingRamp;
+
+        float prevShudderEnvelope;
+        float shudderEnvelope;
+        int shudderTicksLeft;
+        int shudderDuration;
+        float shudderPeakStrength;
+        int shudderCooldown = 36;
+        int chillSoundDelay;
+
+        boolean rubActive;
+        int rubElapsedTicks;
+        int rubCooldownTicks;
+        float prevRubBlend;
+        float rubBlend;
+        float prevRubPhase;
+        float rubPhase;
+        boolean wasColdForRub;
+
+        RemoteColdTrack(RandomSource random) {
+            this.chillSoundDelay = 30 + random.nextInt(55);
+            this.rubCooldownTicks = 10 + random.nextInt(24);
+        }
+
+        void triggerChillShudder(float strength, RandomSource random) {
+            this.shudderDuration = 9 + random.nextInt(6);
+            this.shudderTicksLeft = this.shudderDuration;
+            this.shudderPeakStrength = Math.max(this.shudderPeakStrength * 0.5f, Mth.clamp(strength, 0.2f, 1.4f));
+        }
+    }
+
+    private static final Map<UUID, RemoteColdTrack> REMOTE_TRACKS = new HashMap<>();
 
     // Continuous cold tremor (颤抖)
     private static float prevTremorIntensity;
@@ -56,6 +102,7 @@ public final class ColdClientController {
     }
 
     public static void clear() {
+        REMOTE_TRACKS.clear();
         prevTremorIntensity = tremorIntensity = 0f;
         freezingRamp = 0f;
         prevShudderEnvelope = shudderEnvelope = 0f;
@@ -73,9 +120,13 @@ public final class ColdClientController {
         wasColdForRub = false;
     }
 
-    public static boolean isColdActive(LocalPlayer player) {
+    public static boolean isPlayerColdActive(Player player) {
         return player != null && player.isAlive() && !player.isSpectator() && !player.isCreative()
                 && player.level().getData(ModAttachments.GAME_STATE).getGameStatus() == GameState.GameStatus.ACTIVE;
+    }
+
+    public static boolean isColdActive(LocalPlayer player) {
+        return isPlayerColdActive(player);
     }
 
     public static void tick(LocalPlayer player) {
@@ -85,12 +136,21 @@ public final class ColdClientController {
         prevRubBlend = rubBlend;
         prevRubPhase = rubPhase;
 
-        if (!isColdActive(player)) {
+        Minecraft mc = Minecraft.getInstance();
+        ClientLevel level = mc.level;
+        if (player == null || level == null
+                || level.getData(ModAttachments.GAME_STATE).getGameStatus() != GameState.GameStatus.ACTIVE) {
             clear();
             return;
         }
 
-        Minecraft mc = Minecraft.getInstance();
+        tickRemotePlayers(player, level);
+
+        if (!isColdActive(player)) {
+            resetLocalOnly();
+            return;
+        }
+
         var vars = player.getData(ModAttachments.PLAYER_VARS);
         PlayerDownedState downed = player.getData(ModAttachments.PLAYER_DOWNED);
         float cold = vars.getCold();
@@ -221,6 +281,186 @@ public final class ColdClientController {
             }
         }
         wasColdForRub = !warming && cold >= ColdExposure.FROST;
+    }
+
+    private static void resetLocalOnly() {
+        prevTremorIntensity = tremorIntensity = 0f;
+        freezingRamp = 0f;
+        prevShudderEnvelope = shudderEnvelope = 0f;
+        shudderTicksLeft = 0;
+        shudderDuration = 0;
+        shudderPeakStrength = 0f;
+        shudderSide = 1f;
+        shudderCooldown = 40;
+        prevShiverPhase = shiverPhase = 0f;
+        rubActive = false;
+        rubElapsedTicks = 0;
+        rubCooldownTicks = 12;
+        prevRubBlend = rubBlend = 0f;
+        prevRubPhase = rubPhase = 0f;
+        wasColdForRub = false;
+    }
+
+    private static void tickRemotePlayers(LocalPlayer local, ClientLevel level) {
+        Iterator<Map.Entry<UUID, RemoteColdTrack>> it = REMOTE_TRACKS.entrySet().iterator();
+        while (it.hasNext()) {
+            if (level.getPlayerByUUID(it.next().getKey()) == null) {
+                it.remove();
+            }
+        }
+
+        for (Player target : level.players()) {
+            if (target == local || !isPlayerColdActive(target)) {
+                REMOTE_TRACKS.remove(target.getUUID());
+                continue;
+            }
+
+            RandomSource random = target.getRandom();
+            RemoteColdTrack track = REMOTE_TRACKS.computeIfAbsent(target.getUUID(), k -> new RemoteColdTrack(random));
+            track.prevTremorIntensity = track.tremorIntensity;
+            track.prevShudderEnvelope = track.shudderEnvelope;
+            track.prevRubBlend = track.rubBlend;
+            track.prevRubPhase = track.rubPhase;
+
+            var vars = target.getData(ModAttachments.PLAYER_VARS);
+            PlayerDownedState downed = target.getData(ModAttachments.PLAYER_DOWNED);
+            float cold = vars.getCold();
+            boolean warming = vars.isWarming();
+
+            // 1. Progressive continuous tremor + freezing ramp
+            if (!warming && cold >= ColdExposure.MAX && !downed.isIncapacitated()) {
+                track.freezingRamp = Math.min(1.0f, track.freezingRamp + 1.0f / 60.0f);
+            } else {
+                track.freezingRamp = Math.max(0.0f, track.freezingRamp - 0.08f);
+            }
+
+            float chillT = Mth.clamp((cold - ColdExposure.FROST) / (float) (ColdExposure.MAX - ColdExposure.FROST), 0f, 1f);
+            float severeT = Mth.clamp((cold - ColdExposure.SEVERE) / (float) (ColdExposure.MAX - ColdExposure.SEVERE), 0f, 1f);
+
+            float targetTremor = 0f;
+            if (!warming && cold > ColdExposure.FROST) {
+                targetTremor = (float) Math.pow(chillT, 1.35) * 0.80f + severeT * 0.20f + track.freezingRamp * 0.25f;
+            }
+            track.tremorIntensity = Mth.lerp(warming ? 0.16f : 0.11f, track.tremorIntensity, targetTremor);
+            if (track.tremorIntensity < 0.003f) {
+                track.tremorIntensity = 0f;
+            }
+
+            // 2. Periodic involuntary chill shudders
+            if (!warming && cold >= ColdExposure.FROST + 4 && !downed.isIncapacitated()) {
+                if (cold >= ColdExposure.MAX && target.hurtTime > 0 && target.hurtTime == target.hurtDuration) {
+                    track.triggerChillShudder(1.35f, random);
+                }
+                if (track.shudderTicksLeft > 0) {
+                    track.shudderTicksLeft--;
+                    float u = 1.0f - (float) track.shudderTicksLeft / (float) Math.max(1, track.shudderDuration);
+                    float env = (float) Math.pow(Mth.sin(Mth.clamp(u, 0f, 1f) * Mth.PI), 0.72) * (1.0f - 0.35f * u);
+                    track.shudderEnvelope = env * track.shudderPeakStrength;
+                } else {
+                    track.shudderEnvelope = Mth.lerp(0.32f, track.shudderEnvelope, 0f);
+                    if (track.shudderEnvelope < 0.004f) {
+                        track.shudderEnvelope = 0f;
+                    }
+                    if (track.shudderCooldown > 0) {
+                        track.shudderCooldown--;
+                    } else {
+                        float strength = 0.26f + 0.62f * chillT + 0.22f * severeT + 0.22f * track.freezingRamp;
+                        track.triggerChillShudder(strength, random);
+                        int minCd = Math.round(Mth.lerp(chillT, 120f, 34f));
+                        int spread = Math.round(Mth.lerp(chillT, 55f, 22f));
+                        track.shudderCooldown = minCd + random.nextInt(Math.max(1, spread));
+                    }
+                }
+            } else {
+                track.shudderTicksLeft = 0;
+                track.shudderEnvelope = Mth.lerp(0.28f, track.shudderEnvelope, 0f);
+                if (track.shudderEnvelope < 0.004f) {
+                    track.shudderEnvelope = 0f;
+                }
+                track.shudderCooldown = Math.min(track.shudderCooldown, 24);
+            }
+
+            // 3. Spatialized 3P teeth-chattering sound (COLD_CHILL) synced with chill shudder
+            if (!warming && cold >= ColdExposure.SHIVER && !downed.isIncapacitated() && !target.isInvisible()) {
+                if (track.chillSoundDelay > 0) {
+                    track.chillSoundDelay--;
+                }
+                if (track.chillSoundDelay <= 0) {
+                    track.triggerChillShudder(cold >= ColdExposure.SEVERE ? 1.0f : 0.68f, random);
+                    if (target.distanceToSqr(local) <= SPATIAL_CHILL_RANGE_SQ) {
+                        float pitch = 0.92f + random.nextFloat() * 0.15f;
+                        level.playLocalSound(
+                                target.getX(), target.getEyeY() - 0.15, target.getZ(),
+                                ModSounds.COLD_CHILL.get(), SoundSource.PLAYERS,
+                                0.50f, pitch, false
+                        );
+                    }
+                    track.chillSoundDelay = (cold >= ColdExposure.SEVERE ? 240 : 140) + random.nextInt(60);
+                }
+            } else {
+                track.chillSoundDelay = Math.min(track.chillSoundDelay, 36);
+            }
+
+            // 4. Stateful 3P hand-rubbing animation for remote cold passengers
+            boolean shovingOrHit = target.hasData(ModAttachments.PLAYER_SHOVE)
+                    && (target.getData(ModAttachments.PLAYER_SHOVE).isPushing()
+                    || target.getData(ModAttachments.PLAYER_SHOVE).isHitStaggering());
+            boolean immediateYield = target.swinging
+                    || target.isUsingItem()
+                    || !target.getMainHandItem().isEmpty()
+                    || !target.getOffhandItem().isEmpty()
+                    || downed.isIncapacitated()
+                    || downed.isWeak()
+                    || downed.isActorInRescueVisual()
+                    || downed.isActorInDragVisual()
+                    || shovingOrHit
+                    || target.isInvisible();
+            boolean eligibleForRub = !immediateYield && !warming && cold >= ColdExposure.FROST;
+
+            if (immediateYield) {
+                track.rubActive = false;
+                track.rubElapsedTicks = 0;
+                track.rubBlend = 0f;
+                track.prevRubBlend = 0f;
+                track.rubCooldownTicks = Math.max(track.rubCooldownTicks, 18);
+            } else if (!eligibleForRub) {
+                track.rubActive = false;
+                track.rubElapsedTicks = 0;
+                track.rubBlend = Math.max(0f, track.rubBlend - 0.22f);
+                track.rubPhase += 0.05f * 12.0f;
+            } else {
+                if (!track.wasColdForRub) {
+                    track.rubCooldownTicks = Math.min(track.rubCooldownTicks, 12);
+                }
+                if (!track.rubActive) {
+                    if (track.rubCooldownTicks > 0) {
+                        track.rubCooldownTicks--;
+                    }
+                    if (track.rubCooldownTicks <= 0) {
+                        track.rubActive = true;
+                        track.rubElapsedTicks = 0;
+                    }
+                    track.rubBlend = Math.max(0f, track.rubBlend - 0.20f);
+                }
+                if (track.rubActive) {
+                    track.rubElapsedTicks++;
+                    float u = Mth.clamp((float) track.rubElapsedTicks / (float) RUB_DURATION_TICKS, 0f, 1f);
+                    float liftIn = DownedPoseMath.smoothstep(0f, 0.20f, u);
+                    float liftOut = 1.0f - DownedPoseMath.smoothstep(0.78f, 1.0f, u);
+                    track.rubBlend = liftIn * liftOut;
+                    float rubSpeed = Mth.lerp(chillT, 13.5f, 17.5f) + track.shudderEnvelope * 3.5f;
+                    track.rubPhase += 0.05f * rubSpeed;
+                    if (track.rubElapsedTicks >= RUB_DURATION_TICKS) {
+                        track.rubActive = false;
+                        track.rubElapsedTicks = 0;
+                        track.rubBlend = 0f;
+                        int baseCd = Math.round(Mth.lerp(chillT, 115f, 52f));
+                        track.rubCooldownTicks = baseCd + random.nextInt(32);
+                    }
+                }
+            }
+            track.wasColdForRub = !warming && cold >= ColdExposure.FROST;
+        }
     }
 
     /**
@@ -364,7 +604,7 @@ public final class ColdClientController {
         return 1.0f - tremor * 0.008f - shudder * 0.014f;
     }
 
-    // ---- Third-Person / F5 Body Shivering Helpers ----
+    // ---- Third-Person / F5 Body Shivering & Hand-Rubbing Helpers ----
 
     public static float getPlayerShiverIntensity(Player player, float partialTick) {
         Minecraft mc = Minecraft.getInstance();
@@ -374,17 +614,50 @@ public final class ColdClientController {
             }
             return Mth.clamp(getTremorIntensity(partialTick) + getShudderEnvelope(partialTick) * 0.85f, 0f, 1.8f);
         }
+        if (!isPlayerColdActive(player)) {
+            return 0f;
+        }
+        RemoteColdTrack track = REMOTE_TRACKS.get(player.getUUID());
+        if (track != null) {
+            float tremor = Mth.lerp(partialTick, track.prevTremorIntensity, track.tremorIntensity);
+            float shudder = Mth.lerp(partialTick, track.prevShudderEnvelope, track.shudderEnvelope);
+            return Mth.clamp(tremor + shudder * 0.85f, 0f, 1.8f);
+        }
         var vars = player.getData(ModAttachments.PLAYER_VARS);
         float cold = vars.getCold();
         if (vars.isWarming() || cold <= ColdExposure.FROST) {
             return 0f;
         }
         float chillT = Mth.clamp((cold - ColdExposure.FROST) / (float) (ColdExposure.MAX - ColdExposure.FROST), 0f, 1f);
-        return (float) Math.pow(chillT, 1.35);
+        return (float) Math.pow(chillT, 1.35) * 0.80f;
+    }
+
+    public static float getPlayerRubBlend(Player player, float partialTick) {
+        Minecraft mc = Minecraft.getInstance();
+        if (player == mc.player) {
+            return getRubBlend(partialTick);
+        }
+        if (!isPlayerColdActive(player)) {
+            return 0f;
+        }
+        RemoteColdTrack track = REMOTE_TRACKS.get(player.getUUID());
+        return track != null ? Mth.lerp(partialTick, track.prevRubBlend, track.rubBlend) : 0f;
+    }
+
+    public static float getPlayerRubPhase(Player player, float partialTick) {
+        Minecraft mc = Minecraft.getInstance();
+        if (player == mc.player) {
+            return getRubPhase(partialTick);
+        }
+        RemoteColdTrack track = REMOTE_TRACKS.get(player.getUUID());
+        return track != null ? Mth.lerp(partialTick, track.prevRubPhase, track.rubPhase) : 0f;
+    }
+
+    public static boolean isPlayerRubbing(Player player, float partialTick) {
+        return getPlayerRubBlend(player, partialTick) > 0.02f;
     }
 
     public static boolean isLocalPlayerRubbing(Player player, float partialTick) {
-        Minecraft mc = Minecraft.getInstance();
-        return player == mc.player && getRubBlend(partialTick) > 0.02f;
+        return isPlayerRubbing(player, partialTick);
     }
 }

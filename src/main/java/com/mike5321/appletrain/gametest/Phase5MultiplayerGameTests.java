@@ -581,6 +581,8 @@ public final class Phase5MultiplayerGameTests {
             clients.add(connectTestClient(level, "CabinB", heater.west().getCenter(), GameType.ADVENTURE));
             var first = clients.getFirst().player();
             var second = clients.getLast().player();
+            level.getChunkSource().move(first);
+            level.getChunkSource().move(second);
             game.addRole(first, ModRoles.TRAVELER);
             game.addRole(second, ModRoles.TRAVELER);
             game.setGameStatus(GameState.GameStatus.ACTIVE);
@@ -594,6 +596,7 @@ public final class Phase5MultiplayerGameTests {
             a.setCold(81, false);
             b.setCold(50, false);
             helper.assertTrue(first.getAttributeValue(Attributes.MOVEMENT_SPEED) < baseSpeed * 0.75, "No severe slowdown");
+            ((com.mike5321.appletrain.game.PlayerStaminaAccess) first).appletrain$setStaminaTicks(30.0f);
             clients.forEach(TestClient::clearOutbound);
             ColdSystem.sample(level);
             helper.assertTrue(a.getCold() < 80 && b.getCold() < 50 && a.isWarming() && b.isWarming(),
@@ -601,10 +604,19 @@ public final class Phase5MultiplayerGameTests {
             helper.assertTrue(first.getAttributeValue(Attributes.MOVEMENT_SPEED) > baseSpeed * 0.85,
                     "Recovery should reduce the penalty");
             for (TestClient client : clients) {
-                var updates = client.drainPayloads().stream().filter(p -> p instanceof SyncPlayerStatePayload state
-                        && state.kind() == PlayerStateKind.PLAYER_VARS).toList();
-                helper.assertTrue(updates.size() == 1 && ((SyncPlayerStatePayload) updates.getFirst()).entityId() == client.player().getId(),
-                        "Cold should only sync to the player it belongs to");
+                var updates = client.drainPayloads().stream()
+                        .filter(p -> p instanceof SyncPlayerStatePayload state && state.kind() == PlayerStateKind.PLAYER_VARS)
+                        .map(SyncPlayerStatePayload.class::cast)
+                        .toList();
+                boolean gotFirst = updates.stream().anyMatch(u -> u.entityId() == first.getId()
+                        && Math.abs(u.data().getFloat("Cold") - a.getCold()) < 0.01f
+                        && Math.abs(u.data().getFloat("StaminaTicks") - 30.0f) < 0.01f
+                        && !u.data().contains("FreezingTicks"));
+                boolean gotSecond = updates.stream().anyMatch(u -> u.entityId() == second.getId()
+                        && Math.abs(u.data().getFloat("Cold") - b.getCold()) < 0.01f
+                        && !u.data().contains("FreezingTicks"));
+                helper.assertTrue(gotFirst && gotSecond,
+                        "Cold and stamina checkpoints must sync publicly to self and nearby tracking viewers without leaking server-only FreezingTicks");
             }
             first.teleportTo(heater.getX() + 5.5, heater.getY() + 0.5, heater.getZ() + 5.5);
             second.setGameMode(GameType.SPECTATOR);

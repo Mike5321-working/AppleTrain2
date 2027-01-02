@@ -158,7 +158,7 @@ public final class ShoveClientController {
         if (pusher != null) {
             pusher.getData(ModAttachments.PLAYER_SHOVE)
                     .beginPush(payload.pushYawDeg(), payload.pusherCooldownTicks());
-            if (pusher == local && pusher instanceof PlayerStaminaAccess access) {
+            if (pusher instanceof PlayerStaminaAccess access) {
                 access.appletrain$setStaminaTicks(payload.pusherNewStaminaTicks());
                 if (access.appletrain$isSprintExhausted() && pusher.isSprinting()) {
                     pusher.setSprinting(false);

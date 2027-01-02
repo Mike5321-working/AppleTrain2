@@ -13,7 +13,7 @@ import java.util.function.IntFunction;
 public enum PlayerStateKind {
     POISON(0, false),      // Only poison timers are public
     NOTE(1, true),         // Note draft lines are private to owning player
-    PLAYER_VARS(2, true),  // Innocent kill count and cold exposure
+    PLAYER_VARS(2, false), // Cold exposure & stamina sync state are public to tracking viewers
     DOWNED(3, false),      // Downed/drag/rescue visual state is public (killer UUID stays server-only)
     STORY(4, true);
 

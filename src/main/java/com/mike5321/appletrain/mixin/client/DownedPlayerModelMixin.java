@@ -446,14 +446,78 @@ public abstract class DownedPlayerModelMixin<T extends LivingEntity> extends Hum
                     this.rightLeg.zRot += 0.11f * catchW;
                 }
             }
-            if (!shoveHandled) {
+            if (!shoveHandled && !player.isPassenger() && !player.isSleeping()) {
+                float fatigue = com.mike5321.appletrain.client.stamina.StaminaClientController.getPlayerFatigue(player, pt);
+                float cough = com.mike5321.appletrain.client.stamina.StaminaClientController.getPlayerCoughPulse(player, pt);
                 float shiver = ColdClientController.getPlayerShiverIntensity(player, pt);
-                boolean rubbing = ColdClientController.isLocalPlayerRubbing(player, pt);
-                if ((shiver > 0.02f || rubbing) && this.attackTime <= 0.01f && !player.isUsingItem()) {
+                float rubBlend = ColdClientController.getPlayerRubBlend(player, pt);
+                boolean canPoseArms = this.attackTime <= 0.01f && !player.isUsingItem();
+
+                if (fatigue > 0.01f || cough > 0.01f) {
                     modified = true;
-                    float rubBlend = rubbing ? ColdClientController.getRubBlend(pt) : 0f;
+                    float breathPh = com.mike5321.appletrain.client.stamina.StaminaClientController.getPlayerBreathPhase(player, pt);
+                    float breathWave = Mth.sin(breathPh);
+                    float walkAmt = Mth.clamp(limbSwingAmount, 0.0f, 1.0f);
+
+                    // Subtle hip-hinged weary forward droop + chest breathing heave + brief cough contraction
+                    float torsoLean = Mth.clamp(
+                            fatigue * 0.165f + breathWave * 0.022f * fatigue + cough * 0.055f,
+                            0.0f, 0.25f
+                    );
+                    if (!player.isCrouching() && torsoLean > 0.002f) {
+                        float hipShiftZ = 12.0f * Mth.sin(torsoLean);
+                        float hipDropY = 12.0f * (1.0f - Mth.cos(torsoLean));
+                        this.body.xRot += torsoLean;
+                        this.body.y = hipDropY;
+                        this.body.z = -hipShiftZ;
+                        this.head.y = hipDropY;
+                        this.head.z = -hipShiftZ;
+                        this.leftArm.y = 2.0f + hipDropY;
+                        this.leftArm.z = -hipShiftZ;
+                        this.rightArm.y = 2.0f + hipDropY;
+                        this.rightArm.z = -hipShiftZ;
+                    }
+
+                    // Tired downward head droop + soft footstep sway + restrained double-beat cough nod
+                    this.head.xRot += 0.115f * fatigue - breathWave * 0.018f * fatigue;
+                    this.head.zRot += Mth.sin(limbSwing * 0.6662f) * 0.032f * fatigue * walkAmt;
+                    if (cough > 0.01f) {
+                        float coughBeat = 0.72f + 0.28f * Mth.sin(cough * Mth.PI * 3.0f);
+                        this.head.xRot += cough * 0.145f * coughBeat;
+                    }
+
+                    // Heavy, listless arm pendulum: dampen brisk swing & let arms hang slightly forward under gravity
+                    if (canPoseArms) {
+                        boolean mainRight = player.getMainArm() == net.minecraft.world.entity.HumanoidArm.RIGHT;
+                        boolean holdingGun = player.getMainHandItem().is(com.mike5321.appletrain.registry.ModItemTags.GUNS);
+                        float swingDamp = 1.0f - 0.56f * fatigue;
+                        float gravityHang = 0.085f * fatigue + breathWave * 0.018f * fatigue + cough * 0.045f;
+
+                        if (!holdingGun || mainRight) {
+                            this.leftArm.xRot = this.leftArm.xRot * swingDamp + gravityHang;
+                            this.leftArm.zRot -= 0.036f * fatigue;
+                        }
+                        if (!holdingGun || !mainRight) {
+                            float rightDamp = this.rightArmPose == ArmPose.EMPTY ? swingDamp : (1.0f - 0.35f * fatigue);
+                            this.rightArm.xRot = this.rightArm.xRot * rightDamp + gravityHang;
+                            this.rightArm.zRot += 0.036f * fatigue;
+                        }
+                    }
+
+                    // Slightly shorter, heavier leg stride matching exhausted speed decay
+                    if (!player.isCrouching()) {
+                        float legKeep = 1.0f - 0.26f * fatigue;
+                        this.leftLeg.xRot *= legKeep;
+                        this.rightLeg.xRot *= legKeep;
+                        this.leftLeg.zRot -= 0.022f * fatigue;
+                        this.rightLeg.zRot += 0.022f * fatigue;
+                    }
+                }
+
+                if ((shiver > 0.02f || rubBlend > 0.02f) && canPoseArms) {
+                    modified = true;
                     if (rubBlend > 0.02f) {
-                        float rubStroke = Mth.sin(ColdClientController.getRubPhase(pt)) * 0.14f * rubBlend;
+                        float rubStroke = Mth.sin(ColdClientController.getPlayerRubPhase(player, pt)) * 0.14f * rubBlend;
                         this.leftArm.xRot = Mth.lerp(rubBlend, this.leftArm.xRot, -0.82f - rubStroke);
                         this.leftArm.yRot = Mth.lerp(rubBlend, this.leftArm.yRot, 0.44f);
                         this.leftArm.zRot = Mth.lerp(rubBlend, this.leftArm.zRot, -0.10f);

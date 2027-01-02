@@ -49,10 +49,19 @@ public final class StaminaClientController {
     private static final ResourceLocation VIGNETTE_TEX = AppleTrainMod.id("textures/misc/tunnel_vignette.png");
     private static final ResourceLocation VEINS_TEX = AppleTrainMod.id("textures/misc/blood_veins_overlay.png");
 
+    private static final double SPATIAL_AUDIO_RANGE_SQ = 15.0 * 15.0;
+    private static final double VISUAL_TRACK_RANGE_SQ = 40.0 * 40.0;
+
     private static final class RemoteTrack {
         int pantTimer = 0;
         int coughTimer = 0;
         boolean wasInPenalty20 = false;
+        float prevFatigue = 0f;
+        float fatigue = 0f;
+        float prevBreathPhase = 0f;
+        float breathPhase = 0f;
+        float prevCoughPulse = 0f;
+        float coughPulse = 0f;
     }
 
     private static final Map<UUID, RemoteTrack> REMOTE_TRACKS = new HashMap<>();
@@ -64,6 +73,12 @@ public final class StaminaClientController {
     private static float penaltyIntensity = 0f;
     private static float prevSwayPhase = 0f;
     private static float swayPhase = 0f;
+
+    // Local 3P / F5 smoothed fatigue & breathing envelopes
+    private static float prevLocalFatigue = 0f;
+    private static float localFatigue = 0f;
+    private static float prevLocalBreathPhase = 0f;
+    private static float localBreathPhase = 0f;
 
     private static float pulsePhase = 0f;
     private static int lastPulseCycle = -1;
@@ -91,6 +106,10 @@ public final class StaminaClientController {
         penaltyIntensity = 0f;
         prevSwayPhase = 0f;
         swayPhase = 0f;
+        prevLocalFatigue = 0f;
+        localFatigue = 0f;
+        prevLocalBreathPhase = 0f;
+        localBreathPhase = 0f;
         pulsePhase = 0f;
         lastPulseCycle = -1;
         prevPulseEnvelope = 0f;
@@ -116,6 +135,8 @@ public final class StaminaClientController {
         prevDizzyIntensity = dizzyIntensity;
         prevPenaltyIntensity = penaltyIntensity;
         prevSwayPhase = swayPhase;
+        prevLocalFatigue = localFatigue;
+        prevLocalBreathPhase = localBreathPhase;
         prevPulseEnvelope = pulseEnvelope;
         prevCoughJolt = coughJolt;
         prevPantHeave = pantHeave;
@@ -143,6 +164,7 @@ public final class StaminaClientController {
     private static void decayLocalToIdle() {
         dizzyIntensity = Mth.lerp(0.22f, dizzyIntensity, 0f);
         penaltyIntensity = Mth.lerp(0.22f, penaltyIntensity, 0f);
+        localFatigue = Mth.lerp(0.20f, localFatigue, 0f);
         pulseEnvelope = Mth.lerp(0.25f, pulseEnvelope, 0f);
         if (dizzyIntensity < 0.005f) {
             dizzyIntensity = 0f;
@@ -151,6 +173,9 @@ public final class StaminaClientController {
         }
         if (penaltyIntensity < 0.005f) {
             penaltyIntensity = 0f;
+        }
+        if (localFatigue < 0.005f) {
+            localFatigue = 0f;
         }
         localPantTimer = 0;
         localCoughTimer = 0;
@@ -197,11 +222,19 @@ public final class StaminaClientController {
 
         dizzyIntensity = Mth.lerp(0.16f, dizzyIntensity, targetDizzy);
         penaltyIntensity = Mth.lerp(0.20f, penaltyIntensity, targetPenalty);
+        float targetLocalFatigue = computeTargetFatigue(ratio, exhaustedLock, inPenalty20);
+        localFatigue = Mth.lerp(0.15f, localFatigue, targetLocalFatigue);
         if (dizzyIntensity < 0.004f) {
             dizzyIntensity = 0f;
         }
         if (penaltyIntensity < 0.004f) {
             penaltyIntensity = 0f;
+        }
+        if (localFatigue < 0.004f) {
+            localFatigue = 0f;
+        }
+        if (localFatigue > 0.004f) {
+            localBreathPhase += 0.05f * Mth.TWO_PI * Mth.lerp(localFatigue, 0.76f, 1.14f);
         }
 
         // Advance continuous vertigo head-swim phase faster when deeply winded
@@ -284,15 +317,36 @@ public final class StaminaClientController {
                 continue;
             }
             double distSq = target.distanceToSqr(local);
-            if (distSq > 15.0 * 15.0) {
+            if (distSq > VISUAL_TRACK_RANGE_SQ) {
+                REMOTE_TRACKS.remove(target.getUUID());
                 continue;
             }
 
             RemoteTrack track = REMOTE_TRACKS.computeIfAbsent(target.getUUID(), k -> new RemoteTrack());
+            track.prevFatigue = track.fatigue;
+            track.prevBreathPhase = track.breathPhase;
+            track.prevCoughPulse = track.coughPulse;
+
+            track.coughPulse *= 0.74f;
+            if (track.coughPulse < 0.005f) {
+                track.coughPulse = 0f;
+            }
+
             float ratio = GameFunctions.getPlayerStaminaRatio(target);
+            boolean exhaustedLock = GameFunctions.isPlayerSprintExhausted(target);
             boolean inPenalty20 = GameFunctions.isPlayerInExhaustionPenaltyZone(target);
             RandomSource random = target.getRandom();
 
+            float targetFatigue = computeTargetFatigue(ratio, exhaustedLock, inPenalty20);
+            track.fatigue = Mth.lerp(0.15f, track.fatigue, targetFatigue);
+            if (track.fatigue < 0.004f) {
+                track.fatigue = 0f;
+            }
+            if (track.fatigue > 0.004f) {
+                track.breathPhase += 0.05f * Mth.TWO_PI * Mth.lerp(track.fatigue, 0.76f, 1.14f);
+            }
+
+            boolean audible = distSq <= SPATIAL_AUDIO_RANGE_SQ && !target.isInvisible();
             if (inPenalty20) {
                 if (!track.wasInPenalty20) {
                     track.coughTimer = 8 + random.nextInt(8);
@@ -301,8 +355,11 @@ public final class StaminaClientController {
                     track.coughTimer--;
                 }
                 if (track.coughTimer <= 0) {
-                    playSpatial(level, target.getX(), target.getEyeY() - 0.15, target.getZ(),
-                            ModSounds.STAMINA_COUGH.get(), 0.50f, 0.96f + random.nextFloat() * 0.08f);
+                    if (audible) {
+                        playSpatial(level, target.getX(), target.getEyeY() - 0.15, target.getZ(),
+                                ModSounds.STAMINA_COUGH.get(), 0.50f, 0.96f + random.nextFloat() * 0.08f);
+                    }
+                    track.coughPulse = 1.0f;
                     track.pantTimer = Math.max(track.pantTimer, 15);
                     track.coughTimer = 36 + random.nextInt(22);
                 }
@@ -317,14 +374,78 @@ public final class StaminaClientController {
                 }
                 if (track.pantTimer <= 0) {
                     float urgency = Mth.clamp(1.0f - (ratio / 0.35f), 0.15f, 1.0f);
-                    playSpatial(level, target.getX(), target.getEyeY() - 0.15, target.getZ(),
-                            ModSounds.STAMINA_PANT.get(), Mth.lerp(urgency, 0.20f, 0.46f), 0.97f + random.nextFloat() * 0.06f);
+                    if (audible) {
+                        playSpatial(level, target.getX(), target.getEyeY() - 0.15, target.getZ(),
+                                ModSounds.STAMINA_PANT.get(), Mth.lerp(urgency, 0.20f, 0.46f), 0.97f + random.nextFloat() * 0.06f);
+                    }
                     track.pantTimer = Math.round(Mth.lerp(urgency, 28f, 19f));
                 }
             } else {
                 track.pantTimer = Math.min(track.pantTimer, 4);
             }
         }
+    }
+
+    private static float computeTargetFatigue(float ratio, boolean exhaustedLock, boolean inPenalty20) {
+        float target = 0f;
+        if (inPenalty20) {
+            float norm20 = Mth.clamp(ratio / GameConstants.SPRINT_EXHAUSTION_RATIO, 0f, 1f);
+            target = Mth.lerp(norm20, 1.0f, 0.58f);
+        } else if (ratio < 0.36f) {
+            target = smoothstep(0.36f, GameConstants.SPRINT_EXHAUSTION_RATIO, ratio) * 0.34f;
+        }
+        if (exhaustedLock) {
+            float lockProgress = Mth.clamp(ratio / GameConstants.SPRINT_EXHAUSTION_RATIO, 0f, 1f);
+            target = Math.max(target, Mth.lerp(lockProgress, 1.0f, 0.62f));
+        }
+        return target;
+    }
+
+    // ---- Third-Person / F5 Exhaustion Posture Queries ----
+
+    public static float getPlayerFatigue(Player player, float partialTick) {
+        var game = ClientStateCache.getGameState();
+        if (player == null || game == null || !game.isRunning() || !GameFunctions.isPlayerStandingAndAlive(player)) {
+            return 0f;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (player == mc.player) {
+            return Mth.lerp(partialTick, prevLocalFatigue, localFatigue);
+        }
+        RemoteTrack track = REMOTE_TRACKS.get(player.getUUID());
+        if (track != null) {
+            return Mth.lerp(partialTick, track.prevFatigue, track.fatigue);
+        }
+        return computeTargetFatigue(
+                GameFunctions.getPlayerStaminaRatio(player),
+                GameFunctions.isPlayerSprintExhausted(player),
+                GameFunctions.isPlayerInExhaustionPenaltyZone(player)
+        );
+    }
+
+    public static float getPlayerBreathPhase(Player player, float partialTick) {
+        Minecraft mc = Minecraft.getInstance();
+        if (player == mc.player) {
+            return Mth.lerp(partialTick, prevLocalBreathPhase, localBreathPhase);
+        }
+        RemoteTrack track = REMOTE_TRACKS.get(player.getUUID());
+        if (track != null) {
+            return Mth.lerp(partialTick, track.prevBreathPhase, track.breathPhase);
+        }
+        return (player.tickCount + partialTick) * 0.05f * Mth.TWO_PI * 0.90f;
+    }
+
+    public static float getPlayerCoughPulse(Player player, float partialTick) {
+        var game = ClientStateCache.getGameState();
+        if (player == null || game == null || !game.isRunning()) {
+            return 0f;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (player == mc.player) {
+            return Mth.lerp(partialTick, prevCoughJolt, coughJolt);
+        }
+        RemoteTrack track = REMOTE_TRACKS.get(player.getUUID());
+        return track != null ? Mth.lerp(partialTick, track.prevCoughPulse, track.coughPulse) : 0f;
     }
 
     private static void playInternal(Minecraft mc, SoundEvent event, float volume, float pitch) {

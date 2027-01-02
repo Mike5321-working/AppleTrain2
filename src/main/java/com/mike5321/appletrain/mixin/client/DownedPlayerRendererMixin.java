@@ -95,7 +95,24 @@ public class DownedPlayerRendererMixin {
             boolean shovingOrHit = player.hasData(ModAttachments.PLAYER_SHOVE)
                     && (player.getData(ModAttachments.PLAYER_SHOVE).isPushing()
                     || player.getData(ModAttachments.PLAYER_SHOVE).isHitStaggering());
-            if (!shovingOrHit) {
+            if (!shovingOrHit && !player.isPassenger() && !player.isSleeping()) {
+                float fatigue = com.mike5321.appletrain.client.stamina.StaminaClientController.getPlayerFatigue(player, partialTick);
+                float cough = com.mike5321.appletrain.client.stamina.StaminaClientController.getPlayerCoughPulse(player, partialTick);
+                if (fatigue > 0.01f || cough > 0.01f) {
+                    float walkPos = player.walkAnimation.position(partialTick);
+                    float walkSpd = Mth.clamp(player.walkAnimation.speed(partialTick), 0.0f, 1.0f);
+                    float breathPh = com.mike5321.appletrain.client.stamina.StaminaClientController.getPlayerBreathPhase(player, partialTick);
+
+                    // Subtle weary center-of-gravity sink + heavy trudging step dip & gentle lateral weight shift
+                    float stepDip = Math.abs(Mth.sin(walkPos * 0.6662f)) * 0.016f * walkSpd * fatigue;
+                    float coughDip = cough * 0.012f;
+                    poseStack.translate(0.0F, -0.022F * fatigue - stepDip - coughDip, 0.0F);
+
+                    float walkRoll = Mth.sin(walkPos * 0.6662f) * 2.3f * walkSpd * fatigue;
+                    float idleSway = Mth.sin(breathPh * 0.5f) * 0.75f * (1.0f - walkSpd) * fatigue;
+                    poseStack.mulPose(Axis.ZP.rotationDegrees(walkRoll + idleSway));
+                }
+
                 float shiver = ColdClientController.getPlayerShiverIntensity(player, partialTick);
                 if (shiver > 0.02f) {
                     float ph = (player.tickCount + partialTick) * 1.85f;
